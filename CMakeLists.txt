@@ -81,10 +81,16 @@ add_subdirectory(modules)
 # 核心库
 add_subdirectory(src)
 
+# 新架构：状态层（见 docs-new/08-状态层重设计提案.md）
+add_subdirectory(src-new)
+
 # ===================================================================================================
 # TEST
 
 add_subdirectory(tests)
+
+# 新架构测试
+add_subdirectory(tests-new)
 
 # ===================================================================================================
 # EXECUTABLE
