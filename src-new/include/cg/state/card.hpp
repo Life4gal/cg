@@ -139,9 +139,56 @@ namespace cg::state
 
 		// 卡牌类型
 		[[nodiscard]] auto origin_kind() const noexcept -> domain::CardType;
+		// 是否是指定卡类型
+		[[nodiscard]] auto origin_is_card_type(domain::CardType type) const noexcept -> bool;
+		// 是否是怪兽卡
+		[[nodiscard]] auto origin_is_monster_card() const noexcept -> bool;
+		// 是否是魔法卡
+		[[nodiscard]] auto origin_is_spell_card() const noexcept -> bool;
+		// 是否是陷阱卡
+		[[nodiscard]] auto origin_is_trap_card() const noexcept -> bool;
 
 		// 卡牌子类型
 		[[nodiscard]] auto origin_card_subtypes() const noexcept -> utility::EnumMask<domain::CardSubtype>;
+		// 是否是指定卡子类型
+		[[nodiscard]] auto origin_is_card_subtype(domain::CardSubtype subtype) const noexcept -> bool;
+		[[nodiscard]] auto origin_is_card_subtypes(utility::EnumMask<domain::CardSubtype> subtypes) const noexcept -> bool;
+
+		// 属性 -- 假定是怪兽卡
+		[[nodiscard]] auto origin_attribute() const noexcept -> domain::Attribute;
+		[[nodiscard]] auto origin_is_attribute(domain::Attribute attribute) const noexcept -> bool;
+
+		// 种族 -- 假定是怪兽卡
+		[[nodiscard]] auto origin_race() const noexcept -> domain::Race;
+		[[nodiscard]] auto origin_is_race(domain::Race race) const noexcept -> bool;
+
+		// 等级/阶级 -- 假定是怪兽卡
+		[[nodiscard]] auto origin_level() const noexcept -> std::underlying_type_t<domain::LevelRank>;
+		[[nodiscard]] auto origin_is_level(std::underlying_type_t<domain::LevelRank> level) const noexcept -> bool;
+
+		// 攻击力 -- 假定是怪兽卡
+		[[nodiscard]] auto origin_attack() const noexcept -> std::underlying_type_t<domain::AttackDefense>;
+		[[nodiscard]] auto origin_is_attack(std::underlying_type_t<domain::AttackDefense> attack) const noexcept -> bool;
+
+		// 守备力 -- 假定是怪兽卡
+		[[nodiscard]] auto origin_defense() const noexcept -> std::underlying_type_t<domain::AttackDefense>;
+		[[nodiscard]] auto origin_is_defense(std::underlying_type_t<domain::AttackDefense> defense) const noexcept -> bool;
+
+		// 是否有灵摆刻度 -- 假定是怪兽卡
+		[[nodiscard]] auto origin_has_pendulum_scale() const noexcept -> bool;
+		// 灵摆刻度 -- 假定是灵摆怪兽
+		[[nodiscard]] auto origin_pendulum_scale() const noexcept -> dsl::CardIdentity::Monster::PendulumScale;
+		[[nodiscard]] auto origin_is_pendulum_scale(domain::PendulumSide side, std::underlying_type_t<domain::PendulumScale> scale) const noexcept -> bool;
+
+		// 是否有连接箭头 -- 假定是怪兽卡
+		[[nodiscard]] auto origin_has_link_marker() const noexcept -> bool;
+		// 连接箭头 -- 假定是连接怪兽
+		[[nodiscard]] auto origin_link_marker() const noexcept -> utility::EnumMask<domain::LinkMarker>;
+		[[nodiscard]] auto origin_contains_link_marker(domain::LinkMarker mark) const noexcept -> bool;
+		[[nodiscard]] auto origin_contains_link_marker(utility::EnumMask<domain::LinkMarker> marks) const noexcept -> bool;
+
+		// 是否属于指定系列/字段
+		[[nodiscard]] auto origin_has_archetype(dsl::ArchetypeId archetype) const noexcept -> bool;
 
 		// ================================================================
 		// 运行时状态

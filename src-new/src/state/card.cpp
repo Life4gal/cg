@@ -95,6 +95,26 @@ namespace cg::state
 		return {};
 	}
 
+	auto CardInstance::origin_is_card_type(const domain::CardType type) const noexcept -> bool
+	{
+		return origin_kind() == type;
+	}
+
+	auto CardInstance::origin_is_monster_card() const noexcept -> bool
+	{
+		return origin_is_card_type(domain::CardType::MONSTER);
+	}
+
+	auto CardInstance::origin_is_spell_card() const noexcept -> bool
+	{
+		return origin_is_card_type(domain::CardType::SPELL);
+	}
+
+	auto CardInstance::origin_is_trap_card() const noexcept -> bool
+	{
+		return origin_is_card_type(domain::CardType::TRAP);
+	}
+
 	auto CardInstance::origin_card_subtypes() const noexcept -> utility::EnumMask<domain::CardSubtype>
 	{
 		LIBASSERT_DEBUG_ASSERT(has_identity(), "卡牌身份未设置,要么卡牌里侧表示,要么是BUG");
@@ -105,6 +125,233 @@ namespace cg::state
 		}
 
 		return {};
+	}
+
+	auto CardInstance::origin_is_card_subtype(const domain::CardSubtype subtype) const noexcept -> bool
+	{
+		return origin_card_subtypes().contains(subtype);
+	}
+
+	auto CardInstance::origin_is_card_subtypes(const utility::EnumMask<domain::CardSubtype> subtypes) const noexcept -> bool
+	{
+		return !origin_card_subtypes().intersect(subtypes).empty();
+	}
+
+	auto CardInstance::origin_attribute() const noexcept -> domain::Attribute
+	{
+		LIBASSERT_DEBUG_ASSERT(origin_is_monster_card());
+
+		const auto* monster = std::get_if<dsl::CardIdentity::Monster>(&identity_->kind);
+		LIBASSERT_DEBUG_ASSERT(monster != nullptr);
+
+		if (monster != nullptr)
+		{
+			return monster->attribute;
+		}
+
+		return {};
+	}
+
+	auto CardInstance::origin_is_attribute(const domain::Attribute attribute) const noexcept -> bool
+	{
+		return origin_attribute() == attribute;
+	}
+
+	auto CardInstance::origin_race() const noexcept -> domain::Race
+	{
+		LIBASSERT_DEBUG_ASSERT(origin_is_monster_card());
+
+		const auto* monster = std::get_if<dsl::CardIdentity::Monster>(&identity_->kind);
+		LIBASSERT_DEBUG_ASSERT(monster != nullptr);
+
+		if (monster != nullptr)
+		{
+			return monster->race;
+		}
+
+		return {};
+	}
+
+	auto CardInstance::origin_is_race(const domain::Race race) const noexcept -> bool
+	{
+		return origin_race() == race;
+	}
+
+	auto CardInstance::origin_level() const noexcept -> std::underlying_type_t<domain::LevelRank>
+	{
+		LIBASSERT_DEBUG_ASSERT(origin_is_monster_card());
+
+		const auto* monster = std::get_if<dsl::CardIdentity::Monster>(&identity_->kind);
+		LIBASSERT_DEBUG_ASSERT(monster != nullptr);
+
+		if (monster != nullptr)
+		{
+			return std::to_underlying(monster->level);
+		}
+
+		return {};
+	}
+
+	auto CardInstance::origin_is_level(const std::underlying_type_t<domain::LevelRank> level) const noexcept -> bool
+	{
+		return origin_level() == level;
+	}
+
+	auto CardInstance::origin_attack() const noexcept -> std::underlying_type_t<domain::AttackDefense>
+	{
+		LIBASSERT_DEBUG_ASSERT(origin_is_monster_card());
+
+		const auto* monster = std::get_if<dsl::CardIdentity::Monster>(&identity_->kind);
+		LIBASSERT_DEBUG_ASSERT(monster != nullptr);
+
+		if (monster != nullptr)
+		{
+			return std::to_underlying(monster->attack);
+		}
+
+		return {};
+	}
+
+	auto CardInstance::origin_is_attack(const std::underlying_type_t<domain::AttackDefense> attack) const noexcept -> bool
+	{
+		return origin_attack() == attack;
+	}
+
+	auto CardInstance::origin_defense() const noexcept -> std::underlying_type_t<domain::AttackDefense>
+	{
+		LIBASSERT_DEBUG_ASSERT(origin_is_monster_card());
+
+		const auto* monster = std::get_if<dsl::CardIdentity::Monster>(&identity_->kind);
+		LIBASSERT_DEBUG_ASSERT(monster != nullptr);
+
+		if (monster != nullptr)
+		{
+			return std::to_underlying(monster->defense);
+		}
+
+		return {};
+	}
+
+	auto CardInstance::origin_is_defense(const std::underlying_type_t<domain::AttackDefense> defense) const noexcept -> bool
+	{
+		return origin_defense() == defense;
+	}
+
+	auto CardInstance::origin_has_pendulum_scale() const noexcept -> bool
+	{
+		LIBASSERT_DEBUG_ASSERT(origin_is_monster_card());
+
+		const auto* monster = std::get_if<dsl::CardIdentity::Monster>(&identity_->kind);
+		LIBASSERT_DEBUG_ASSERT(monster != nullptr);
+
+		if (monster != nullptr)
+		{
+			return monster->pendulum_scale.has_value();
+		}
+
+		return false;
+	}
+
+	auto CardInstance::origin_pendulum_scale() const noexcept -> dsl::CardIdentity::Monster::PendulumScale
+	{
+		LIBASSERT_DEBUG_ASSERT(origin_is_monster_card());
+
+		const auto* monster = std::get_if<dsl::CardIdentity::Monster>(&identity_->kind);
+		LIBASSERT_DEBUG_ASSERT(monster != nullptr);
+
+		if (monster != nullptr)
+		{
+			LIBASSERT_DEBUG_ASSERT(monster->pendulum_scale.has_value());
+
+			if (monster->pendulum_scale.has_value())
+			{
+				return *monster->pendulum_scale;
+			}
+		}
+
+		return {};
+	}
+
+	auto CardInstance::origin_is_pendulum_scale(const domain::PendulumSide side, const std::underlying_type_t<domain::PendulumScale> scale) const noexcept -> bool
+	{
+		LIBASSERT_DEBUG_ASSERT(origin_is_monster_card());
+
+		const auto* monster = std::get_if<dsl::CardIdentity::Monster>(&identity_->kind);
+		LIBASSERT_DEBUG_ASSERT(monster != nullptr);
+
+		if (monster != nullptr)
+		{
+			LIBASSERT_DEBUG_ASSERT(monster->pendulum_scale.has_value());
+
+			if (monster->pendulum_scale.has_value())
+			{
+				if (side == domain::PendulumSide::LEFT)
+				{
+					return std::to_underlying(monster->pendulum_scale->left) == scale;
+				}
+				if (side == domain::PendulumSide::RIGHT)
+				{
+					return std::to_underlying(monster->pendulum_scale->right) == scale;
+				}
+
+				std::unreachable();
+			}
+		}
+
+		return false;
+	}
+
+	auto CardInstance::origin_has_link_marker() const noexcept -> bool
+	{
+		LIBASSERT_DEBUG_ASSERT(origin_is_monster_card());
+
+		const auto* monster = std::get_if<dsl::CardIdentity::Monster>(&identity_->kind);
+		LIBASSERT_DEBUG_ASSERT(monster != nullptr);
+
+		if (monster != nullptr)
+		{
+			return monster->link_marker.has_value();
+		}
+
+		return false;
+	}
+
+	auto CardInstance::origin_link_marker() const noexcept -> utility::EnumMask<domain::LinkMarker>
+	{
+		LIBASSERT_DEBUG_ASSERT(origin_is_monster_card());
+
+		const auto* monster = std::get_if<dsl::CardIdentity::Monster>(&identity_->kind);
+		LIBASSERT_DEBUG_ASSERT(monster != nullptr);
+
+		if (monster != nullptr)
+		{
+			LIBASSERT_DEBUG_ASSERT(monster->link_marker.has_value());
+
+			if (monster->link_marker.has_value())
+			{
+				return *monster->link_marker;
+			}
+		}
+
+		return {};
+	}
+
+	auto CardInstance::origin_contains_link_marker(const domain::LinkMarker mark) const noexcept -> bool
+	{
+		const auto o = origin_link_marker();
+		return o.contains(mark);
+	}
+
+	auto CardInstance::origin_contains_link_marker(const utility::EnumMask<domain::LinkMarker> marks) const noexcept -> bool
+	{
+		const auto o = origin_link_marker();
+		return !o.intersect(marks).empty();
+	}
+
+	auto CardInstance::origin_has_archetype(const dsl::ArchetypeId archetype) const noexcept -> bool
+	{
+		LIBASSERT_DEBUG_ASSERT(has_identity());
+		return std::ranges::contains(identity_->archetypes, archetype);
 	}
 
 	auto CardInstance::overlays() const noexcept -> const std::vector<CardInstanceId>&
