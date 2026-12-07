@@ -1,5 +1,8 @@
 #include <cg/state/query.hpp>
 
+#include <algorithm>
+#include <ranges>
+
 #include <libassert/assert.hpp>
 
 namespace cg::state
@@ -88,6 +91,14 @@ namespace cg::state
 		const auto& field = data.field.get();
 
 		return field.player_board(player);
+	}
+
+	auto Query::instances() const noexcept -> reference_slots_type
+	{
+		const auto data = get_data();
+		const auto& instances = data.instances.get();
+
+		return instances | std::ranges::to<reference_slots_type>();
 	}
 
 	auto Query::turn_id() const noexcept -> domain::TurnId

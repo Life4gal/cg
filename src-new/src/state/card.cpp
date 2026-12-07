@@ -7,9 +7,8 @@
 
 namespace cg::state
 {
-	CardInstance::CardInstance(const CardInstanceId id, const domain::Player owner, const dsl::CardIdentity* identity) noexcept
+	CardInstance::CardInstance(const domain::Player owner, const Identity identity) noexcept
 		: identity_{identity},
-		  id_{id},
 		  owner_{owner},
 		  controller_{owner},
 		  placement_{domain::NotExistPlacement{}},
@@ -26,21 +25,23 @@ namespace cg::state
 				  //
 		  } {}
 
-	auto CardInstance::operator==(const CardInstance& other) const noexcept -> bool = default;
+	// auto CardInstance::operator==(const CardInstance& other) const noexcept -> bool
+	// {
+	// 	return this == &other;
+	// }
+	auto operator==(const CardInstance& lhs, const CardInstance& rhs) noexcept -> bool
+	{
+		return &lhs == &rhs;
+	}
 
 	auto CardInstance::has_identity() const noexcept -> bool
 	{
-		return identity_ != nullptr;
+		return identity_.known();
 	}
 
-	auto CardInstance::identity() const noexcept -> const dsl::CardIdentity*
+	auto CardInstance::identity() const noexcept -> const Identity&
 	{
 		return identity_;
-	}
-
-	auto CardInstance::id() const noexcept -> CardInstanceId
-	{
-		return id_;
 	}
 
 	auto CardInstance::owner() const noexcept -> domain::Player
@@ -64,7 +65,7 @@ namespace cg::state
 
 		if (has_identity())
 		{
-			return identity_->code;
+			return identity_.get()->code;
 		}
 
 		return {};
@@ -76,15 +77,15 @@ namespace cg::state
 
 		if (has_identity())
 		{
-			if (std::holds_alternative<dsl::CardIdentity::Monster>(identity_->kind))
+			if (std::holds_alternative<dsl::CardIdentity::Monster>(identity_.get()->kind))
 			{
 				return domain::CardType::MONSTER;
 			}
-			if (std::holds_alternative<dsl::CardIdentity::Spell>(identity_->kind))
+			if (std::holds_alternative<dsl::CardIdentity::Spell>(identity_.get()->kind))
 			{
 				return domain::CardType::SPELL;
 			}
-			if (std::holds_alternative<dsl::CardIdentity::Trap>(identity_->kind))
+			if (std::holds_alternative<dsl::CardIdentity::Trap>(identity_.get()->kind))
 			{
 				return domain::CardType::TRAP;
 			}
@@ -121,7 +122,7 @@ namespace cg::state
 
 		if (has_identity())
 		{
-			return identity_->subtypes;
+			return identity_.get()->subtypes;
 		}
 
 		return {};
@@ -141,7 +142,7 @@ namespace cg::state
 	{
 		LIBASSERT_DEBUG_ASSERT(origin_is_monster_card());
 
-		const auto* monster = std::get_if<dsl::CardIdentity::Monster>(&identity_->kind);
+		const auto* monster = std::get_if<dsl::CardIdentity::Monster>(&identity_.get()->kind);
 		LIBASSERT_DEBUG_ASSERT(monster != nullptr);
 
 		if (monster != nullptr)
@@ -161,7 +162,7 @@ namespace cg::state
 	{
 		LIBASSERT_DEBUG_ASSERT(origin_is_monster_card());
 
-		const auto* monster = std::get_if<dsl::CardIdentity::Monster>(&identity_->kind);
+		const auto* monster = std::get_if<dsl::CardIdentity::Monster>(&identity_.get()->kind);
 		LIBASSERT_DEBUG_ASSERT(monster != nullptr);
 
 		if (monster != nullptr)
@@ -181,7 +182,7 @@ namespace cg::state
 	{
 		LIBASSERT_DEBUG_ASSERT(origin_is_monster_card());
 
-		const auto* monster = std::get_if<dsl::CardIdentity::Monster>(&identity_->kind);
+		const auto* monster = std::get_if<dsl::CardIdentity::Monster>(&identity_.get()->kind);
 		LIBASSERT_DEBUG_ASSERT(monster != nullptr);
 
 		if (monster != nullptr)
@@ -201,7 +202,7 @@ namespace cg::state
 	{
 		LIBASSERT_DEBUG_ASSERT(origin_is_monster_card());
 
-		const auto* monster = std::get_if<dsl::CardIdentity::Monster>(&identity_->kind);
+		const auto* monster = std::get_if<dsl::CardIdentity::Monster>(&identity_.get()->kind);
 		LIBASSERT_DEBUG_ASSERT(monster != nullptr);
 
 		if (monster != nullptr)
@@ -221,7 +222,7 @@ namespace cg::state
 	{
 		LIBASSERT_DEBUG_ASSERT(origin_is_monster_card());
 
-		const auto* monster = std::get_if<dsl::CardIdentity::Monster>(&identity_->kind);
+		const auto* monster = std::get_if<dsl::CardIdentity::Monster>(&identity_.get()->kind);
 		LIBASSERT_DEBUG_ASSERT(monster != nullptr);
 
 		if (monster != nullptr)
@@ -241,7 +242,7 @@ namespace cg::state
 	{
 		LIBASSERT_DEBUG_ASSERT(origin_is_monster_card());
 
-		const auto* monster = std::get_if<dsl::CardIdentity::Monster>(&identity_->kind);
+		const auto* monster = std::get_if<dsl::CardIdentity::Monster>(&identity_.get()->kind);
 		LIBASSERT_DEBUG_ASSERT(monster != nullptr);
 
 		if (monster != nullptr)
@@ -256,7 +257,7 @@ namespace cg::state
 	{
 		LIBASSERT_DEBUG_ASSERT(origin_is_monster_card());
 
-		const auto* monster = std::get_if<dsl::CardIdentity::Monster>(&identity_->kind);
+		const auto* monster = std::get_if<dsl::CardIdentity::Monster>(&identity_.get()->kind);
 		LIBASSERT_DEBUG_ASSERT(monster != nullptr);
 
 		if (monster != nullptr)
@@ -276,7 +277,7 @@ namespace cg::state
 	{
 		LIBASSERT_DEBUG_ASSERT(origin_is_monster_card());
 
-		const auto* monster = std::get_if<dsl::CardIdentity::Monster>(&identity_->kind);
+		const auto* monster = std::get_if<dsl::CardIdentity::Monster>(&identity_.get()->kind);
 		LIBASSERT_DEBUG_ASSERT(monster != nullptr);
 
 		if (monster != nullptr)
@@ -305,7 +306,7 @@ namespace cg::state
 	{
 		LIBASSERT_DEBUG_ASSERT(origin_is_monster_card());
 
-		const auto* monster = std::get_if<dsl::CardIdentity::Monster>(&identity_->kind);
+		const auto* monster = std::get_if<dsl::CardIdentity::Monster>(&identity_.get()->kind);
 		LIBASSERT_DEBUG_ASSERT(monster != nullptr);
 
 		if (monster != nullptr)
@@ -320,7 +321,7 @@ namespace cg::state
 	{
 		LIBASSERT_DEBUG_ASSERT(origin_is_monster_card());
 
-		const auto* monster = std::get_if<dsl::CardIdentity::Monster>(&identity_->kind);
+		const auto* monster = std::get_if<dsl::CardIdentity::Monster>(&identity_.get()->kind);
 		LIBASSERT_DEBUG_ASSERT(monster != nullptr);
 
 		if (monster != nullptr)
@@ -351,10 +352,10 @@ namespace cg::state
 	auto CardInstance::origin_has_archetype(const dsl::ArchetypeId archetype) const noexcept -> bool
 	{
 		LIBASSERT_DEBUG_ASSERT(has_identity());
-		return std::ranges::contains(identity_->archetypes, archetype);
+		return std::ranges::contains(identity_.get()->archetypes, archetype);
 	}
 
-	auto CardInstance::overlays() const noexcept -> const std::vector<CardInstanceId>&
+	auto CardInstance::overlays() const noexcept -> const reference_slots_type&
 	{
 		// 卡牌里侧表示不影响超量素材
 		return overlays_;
@@ -406,14 +407,13 @@ namespace cg::state
 		return card.get();
 	}
 
-	auto CardInstance::ModifyData::set_identity(const dsl::CardIdentity* identity) noexcept -> void
+	auto CardInstance::ModifyData::set_identity(const dsl::CardIdentity& identity) noexcept -> void
 	{
 		auto& instance = self();
 
-		// 已知身份不能被改成另一个身份
-		// 允许幂等设置(同一个身份) 与 已知->未知/未知->已知
-		LIBASSERT_DEBUG_ASSERT(instance.identity_ == nullptr || identity == nullptr || instance.identity_ == identity, "不允许更改卡牌身份");
-		instance.identity_ = identity;
+		// 已知身份不能被改成另一个身份(允许幂等设置)
+		LIBASSERT_DEBUG_ASSERT(!instance.identity_.known() || instance.identity_.get() == &identity, "不允许更改卡牌身份");
+		instance.identity_ = Identity{identity};
 	}
 
 	auto CardInstance::ModifyData::set_controller(const domain::Player controller) noexcept -> void
@@ -464,14 +464,14 @@ namespace cg::state
 	{
 		auto& instance = self();
 
-		instance.overlays_.push_back(material.id());
+		instance.overlays_.emplace_back(std::ref(material));
 	}
 
 	auto CardInstance::ModifyData::remove_overlay(const CardInstance& material) noexcept -> bool
 	{
 		auto& instance = self();
 
-		return std::erase(instance.overlays_, material.id()) != 0;
+		return std::erase(instance.overlays_, std::ref(material)) != 0;
 	}
 
 	auto CardInstance::ModifyData::prevent_attack(const domain::TurnId turn_id) noexcept -> void

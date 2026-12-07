@@ -11,7 +11,8 @@
 
 #include <cg/dsl/identity.hpp>
 
-#include <cg/state/id.hpp>
+#include <cg/state/slot.hpp>
+#include <cg/state/identity.hpp>
 
 namespace cg::state
 {
@@ -49,18 +50,15 @@ namespace cg::state
 			// 召唤前的位置
 			domain::Placement from;
 			// 召唤使用的素材
-			std::vector<CardInstanceId> materials;
+			reference_slots_type materials;
 
 			[[nodiscard]] constexpr auto operator==(const SummonRecord&) const noexcept -> bool = default;
 		};
 
 	private:
-		// 卡牌定义的引用;
-		// 空 = 该视角下不可知
-		const dsl::CardIdentity* identity_;
+		// 卡牌身份;未知 = 该视角下不可知
+		Identity identity_;
 
-		// 实例ID
-		CardInstanceId id_;
 		// 拥有者
 		domain::Player owner_;
 		// 控制者
@@ -69,7 +67,7 @@ namespace cg::state
 		domain::Placement placement_;
 
 		// 当前持有的超量素材
-		std::vector<CardInstanceId> overlays_;
+		reference_slots_type overlays_;
 
 		// 表侧存在周期:离场或翻里侧时递增
 		// 用于 dsl::UsageKind::ONCE_PER_CARD 的限制;控制权转移不改变该值
@@ -91,7 +89,7 @@ namespace cg::state
 		SummonRecord summon_;
 
 	public:
-		CardInstance(CardInstanceId id, domain::Player owner, const dsl::CardIdentity* identity) noexcept;
+		CardInstance(domain::Player owner, Identity identity) noexcept;
 
 		CardInstance(const CardInstance&) noexcept = delete;
 		auto operator=(CardInstance&) noexcept -> CardInstance& = delete;
@@ -100,7 +98,9 @@ namespace cg::state
 
 		~CardInstance() noexcept = default;
 
-		[[nodiscard]] auto operator==(const CardInstance& other) const noexcept -> bool;
+		// [[nodiscard]] auto operator==(const CardInstance& other) const noexcept -> bool;
+		// https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2024/p2944r3.html
+		[[nodiscard]] friend auto operator==(const CardInstance& lhs, const CardInstance& rhs) noexcept -> bool;
 
 		// ================================================================
 		// 身份
@@ -111,15 +111,12 @@ namespace cg::state
 		[[nodiscard]] auto has_identity() const noexcept -> bool;
 
 		// 身份
-		// 不可知时为空指针
-		[[nodiscard]] auto identity() const noexcept -> const dsl::CardIdentity*;
+		// known() == false 表示该视角下不可知
+		[[nodiscard]] auto identity() const noexcept -> const Identity&;
 
 		// ================================================================
 		// 实例信息
 		// ================================================================
-
-		// 卡牌实例ID
-		[[nodiscard]] auto id() const noexcept -> CardInstanceId;
 
 		// 卡牌拥有者
 		[[nodiscard]] auto owner() const noexcept -> domain::Player;
@@ -195,7 +192,7 @@ namespace cg::state
 		// ================================================================
 
 		// 卡牌当前持有的超量素材
-		[[nodiscard]] auto overlays() const noexcept -> const std::vector<CardInstanceId>&;
+		[[nodiscard]] auto overlays() const noexcept -> const reference_slots_type&;
 
 		// 当前表侧存在周期(离场/翻里侧后递增)
 		[[nodiscard]] auto face_up_generation() const noexcept -> std::uint32_t;
@@ -236,7 +233,7 @@ namespace cg::state
 
 		public:
 			// 设置身份(里侧转为表侧)
-			auto set_identity(const dsl::CardIdentity* identity) noexcept -> void;
+			auto set_identity(const dsl::CardIdentity& identity) noexcept -> void;
 
 			// 设置卡牌控制者
 			auto set_controller(domain::Player controller) noexcept -> void;
@@ -263,10 +260,4 @@ namespace cg::state
 			auto set_summon_record(SummonRecord record) noexcept -> void;
 		};
 	};
-
-	// https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2024/p2944r3.html
-	[[nodiscard]] inline auto operator==(const CardInstance& lhs, const CardInstance& rhs) noexcept -> bool
-	{
-		return lhs.operator==(rhs);
-	}
 }

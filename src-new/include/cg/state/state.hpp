@@ -1,6 +1,6 @@
 #pragma once
 
-#include <map>
+#include <deque>
 
 #include <cg/domain/phase.hpp>
 #include <cg/domain/player.hpp>
@@ -33,7 +33,7 @@ namespace cg::state
 	class State
 	{
 	public:
-		using instances_type = std::map<CardInstanceId, CardInstance>;
+		using instances_type = std::deque<CardInstance>;
 		using size_type = instances_type::size_type;
 
 		class QueryData
@@ -41,6 +41,7 @@ namespace cg::state
 			friend Query;
 
 		public:
+			std::reference_wrapper<const instances_type> instances;
 			std::reference_wrapper<const domain::TurnId> turn_id;
 			std::reference_wrapper<const Field> field;
 			std::reference_wrapper<const HiddenData> hidden_data;
@@ -54,6 +55,7 @@ namespace cg::state
 			friend Modify;
 
 		public:
+			std::reference_wrapper<instances_type> instances;
 			std::reference_wrapper<domain::TurnId> turn_id;
 			std::reference_wrapper<Field> field;
 			std::reference_wrapper<HiddenData> hidden_data;
@@ -63,10 +65,8 @@ namespace cg::state
 		};
 
 	private:
-		// 所有卡牌实例
+		// 所有卡牌实例(地址稳定;追加不失效)
 		instances_type instances_;
-		// 下一个实例的id
-		CardInstanceId::value_type next_instance_id_;
 
 		// 所属玩家(视角)
 		// null-opt: 服务端
@@ -78,8 +78,6 @@ namespace cg::state
 		Field field_;
 		// 隐藏数据
 		HiddenData hidden_data_;
-
-		[[nodiscard]] auto generate_instance_id() noexcept -> CardInstanceId;
 
 	public:
 		explicit State(std::optional<domain::Player> viewer = std::nullopt) noexcept;
@@ -97,10 +95,7 @@ namespace cg::state
 
 		// 创建一张卡
 		// identity为空表示该视角下不可知
-		[[nodiscard]] auto create_card(domain::Player owner, const dsl::CardIdentity* identity = nullptr) noexcept -> CardInstance&;
-
-		[[nodiscard]] auto find_instance(CardInstanceId card) noexcept -> CardInstance*;
-		[[nodiscard]] auto find_instance(CardInstanceId card) const noexcept -> const CardInstance*;
+		[[nodiscard]] auto create_card(domain::Player owner, Identity identity = {}) noexcept -> CardInstance&;
 
 		[[nodiscard]] auto viewer() const noexcept -> std::optional<domain::Player>;
 	};

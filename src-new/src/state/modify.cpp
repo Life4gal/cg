@@ -1,5 +1,7 @@
 #include <cg/state/modify.hpp>
 
+#include <libassert/assert.hpp>
+
 namespace cg::state
 {
 	auto Modify::get_data() noexcept -> State::ModifyData
@@ -12,6 +14,17 @@ namespace cg::state
 
 	Modify::Modify(State& state) noexcept
 		: state_{state} {}
+
+	auto Modify::acquire(const reference_slot_type card) noexcept -> CardInstance&
+	{
+		const auto data = get_data();
+		auto& instances = data.instances.get();
+
+		// return const_cast<CardInstance&>(card.get());
+		auto it = std::ranges::find(instances, card.get());
+		LIBASSERT_DEBUG_ASSERT(it != instances.end());
+		return *it;
+	}
 
 	auto Modify::set_turn_id(const domain::TurnId new_turn_id) noexcept -> void
 	{
@@ -236,7 +249,7 @@ namespace cg::state
 		const domain::Player controller,
 		const domain::SummonMethod method,
 		const domain::Placement from,
-		std::vector<CardInstanceId> materials
+		reference_slots_type materials
 	) noexcept -> void
 	{
 		const auto data = get_data();

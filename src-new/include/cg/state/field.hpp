@@ -10,10 +10,10 @@
 #include <cg/domain/field.hpp>
 #include <cg/domain/player.hpp>
 
+#include <cg/state/slot.hpp>
+
 namespace cg::state
 {
-	class CardInstance;
-
 	[[nodiscard]] auto zone_of(const CardInstance& card) noexcept -> domain::Zone;
 	[[nodiscard]] auto location_of(const CardInstance& card) noexcept -> domain::Location;
 
@@ -23,24 +23,6 @@ namespace cg::state
 	[[nodiscard]] auto is_defense(const CardInstance& card) noexcept -> bool;
 	[[nodiscard]] auto is_face_up_attack(const CardInstance& card) noexcept -> bool;
 	[[nodiscard]] auto is_face_up_defense(const CardInstance& card) noexcept -> bool;
-
-	// ============================================================================
-	// 区域槽位约定:
-	//
-	// - 槽位卡牌可选:
-	//  CardInstance* -> nullptr = 无卡
-	//  !instance->has_identity() = 有卡但未知身份
-	//  instance->has_identity() = 有卡且已知身份
-	// - 槽位卡牌非可选:
-	//  CardInstance&
-	//  !instance.has_identity() = 有卡但未知身份
-	//  instance.has_identity() = 有卡且已知身份
-	// ============================================================================
-
-	using optional_slot_type = const CardInstance*;
-	using reference_slot_type = std::reference_wrapper<const CardInstance>;
-
-	using reference_slots_type = std::vector<reference_slot_type>;
 
 	// 怪兽区域
 	class MonsterZone
