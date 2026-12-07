@@ -69,12 +69,13 @@ namespace cg::dsl
 		};
 
 		// 卡密
-		// TODO: 目前的设计是卡牌脚本文件名即卡密,这意味着解析脚本内容时我们不知道卡牌的卡密,这个值必须由外部设置
+		// 目前的设计是卡牌脚本文件名即卡密,这意味着解析脚本内容时我们不知道卡牌的卡密,这个值必须由外部设置
 		domain::CardCode code;
 
 		// 卡类型
 		Kind kind;
 		// 子类型
+		// TODO: 不单独定义subtypes字段,而是在各自Kind子类型中指定CardSubtype,意义更加明确
 		utility::EnumMask<domain::CardSubtype> subtypes;
 
 		// 系列/字段

@@ -246,6 +246,7 @@ namespace cg::state
 
 	auto Modify::set_summon_record(
 		CardInstance& card,
+		const utility::EnumMask<domain::CardSubtype> subtypes,
 		const domain::Player controller,
 		const domain::SummonMethod method,
 		const domain::Placement from,
@@ -263,7 +264,8 @@ namespace cg::state
 					.turn_id = turn_id,
 					.from = from,
 					.materials = std::move(materials),
-			}
+			},
+			subtypes
 		);
 	}
 

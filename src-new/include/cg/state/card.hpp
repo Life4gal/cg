@@ -9,10 +9,9 @@
 #include <cg/domain/reason.hpp>
 #include <cg/domain/summon.hpp>
 
-#include <cg/dsl/identity.hpp>
-
 #include <cg/state/slot.hpp>
-#include <cg/state/identity.hpp>
+
+#include <cg/dsl/id.hpp>
 
 namespace cg::state
 {
@@ -56,8 +55,8 @@ namespace cg::state
 		};
 
 	private:
-		// 卡牌身份;未知 = 该视角下不可知
-		Identity identity_;
+		// 卡密;空 = 该视角下不可知(里侧卡)
+		std::optional<domain::CardCode> code_;
 
 		// 拥有者
 		domain::Player owner_;
@@ -89,7 +88,7 @@ namespace cg::state
 		SummonRecord summon_;
 
 	public:
-		CardInstance(domain::Player owner, Identity identity) noexcept;
+		explicit CardInstance(domain::Player owner, std::optional<domain::CardCode> code = std::nullopt) noexcept;
 
 		CardInstance(const CardInstance&) noexcept = delete;
 		auto operator=(CardInstance&) noexcept -> CardInstance& = delete;
@@ -99,20 +98,16 @@ namespace cg::state
 		~CardInstance() noexcept = default;
 
 		// [[nodiscard]] auto operator==(const CardInstance& other) const noexcept -> bool;
-		// https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2024/p2944r3.html
-		[[nodiscard]] friend auto operator==(const CardInstance& lhs, const CardInstance& rhs) noexcept -> bool;
 
 		// ================================================================
-		// 身份
+		// 卡密
 		// ================================================================
 
-		// 身份是否可知
-		// 服务端恒为true;客户端里侧卡为false
-		[[nodiscard]] auto has_identity() const noexcept -> bool;
+		// 该视角下是否知道卡密(里侧卡为false)
+		[[nodiscard]] auto has_code() const noexcept -> bool;
 
-		// 身份
-		// known() == false 表示该视角下不可知
-		[[nodiscard]] auto identity() const noexcept -> const Identity&;
+		// 卡密;不可知时为空
+		[[nodiscard]] auto code() const noexcept -> std::optional<domain::CardCode>;
 
 		// ================================================================
 		// 实例信息
@@ -126,66 +121,6 @@ namespace cg::state
 
 		// 卡牌当前位置
 		[[nodiscard]] auto placement() const noexcept -> const domain::Placement&;
-
-		// ================================================================
-		// 印刷数据(要求不是里侧表示,身份已知)
-		// ================================================================
-
-		// 卡牌卡密
-		[[nodiscard]] auto origin_code() const noexcept -> domain::CardCode;
-
-		// 卡牌类型
-		[[nodiscard]] auto origin_kind() const noexcept -> domain::CardType;
-		// 是否是指定卡类型
-		[[nodiscard]] auto origin_is_card_type(domain::CardType type) const noexcept -> bool;
-		// 是否是怪兽卡
-		[[nodiscard]] auto origin_is_monster_card() const noexcept -> bool;
-		// 是否是魔法卡
-		[[nodiscard]] auto origin_is_spell_card() const noexcept -> bool;
-		// 是否是陷阱卡
-		[[nodiscard]] auto origin_is_trap_card() const noexcept -> bool;
-
-		// 卡牌子类型
-		[[nodiscard]] auto origin_card_subtypes() const noexcept -> utility::EnumMask<domain::CardSubtype>;
-		// 是否是指定卡子类型
-		[[nodiscard]] auto origin_is_card_subtype(domain::CardSubtype subtype) const noexcept -> bool;
-		[[nodiscard]] auto origin_is_card_subtypes(utility::EnumMask<domain::CardSubtype> subtypes) const noexcept -> bool;
-
-		// 属性 -- 假定是怪兽卡
-		[[nodiscard]] auto origin_attribute() const noexcept -> domain::Attribute;
-		[[nodiscard]] auto origin_is_attribute(domain::Attribute attribute) const noexcept -> bool;
-
-		// 种族 -- 假定是怪兽卡
-		[[nodiscard]] auto origin_race() const noexcept -> domain::Race;
-		[[nodiscard]] auto origin_is_race(domain::Race race) const noexcept -> bool;
-
-		// 等级/阶级 -- 假定是怪兽卡
-		[[nodiscard]] auto origin_level() const noexcept -> std::underlying_type_t<domain::LevelRank>;
-		[[nodiscard]] auto origin_is_level(std::underlying_type_t<domain::LevelRank> level) const noexcept -> bool;
-
-		// 攻击力 -- 假定是怪兽卡
-		[[nodiscard]] auto origin_attack() const noexcept -> std::underlying_type_t<domain::AttackDefense>;
-		[[nodiscard]] auto origin_is_attack(std::underlying_type_t<domain::AttackDefense> attack) const noexcept -> bool;
-
-		// 守备力 -- 假定是怪兽卡
-		[[nodiscard]] auto origin_defense() const noexcept -> std::underlying_type_t<domain::AttackDefense>;
-		[[nodiscard]] auto origin_is_defense(std::underlying_type_t<domain::AttackDefense> defense) const noexcept -> bool;
-
-		// 是否有灵摆刻度 -- 假定是怪兽卡
-		[[nodiscard]] auto origin_has_pendulum_scale() const noexcept -> bool;
-		// 灵摆刻度 -- 假定是灵摆怪兽
-		[[nodiscard]] auto origin_pendulum_scale() const noexcept -> dsl::CardIdentity::Monster::PendulumScale;
-		[[nodiscard]] auto origin_is_pendulum_scale(domain::PendulumSide side, std::underlying_type_t<domain::PendulumScale> scale) const noexcept -> bool;
-
-		// 是否有连接箭头 -- 假定是怪兽卡
-		[[nodiscard]] auto origin_has_link_marker() const noexcept -> bool;
-		// 连接箭头 -- 假定是连接怪兽
-		[[nodiscard]] auto origin_link_marker() const noexcept -> utility::EnumMask<domain::LinkMarker>;
-		[[nodiscard]] auto origin_contains_link_marker(domain::LinkMarker mark) const noexcept -> bool;
-		[[nodiscard]] auto origin_contains_link_marker(utility::EnumMask<domain::LinkMarker> marks) const noexcept -> bool;
-
-		// 是否属于指定系列/字段
-		[[nodiscard]] auto origin_has_archetype(dsl::ArchetypeId archetype) const noexcept -> bool;
 
 		// ================================================================
 		// 运行时状态
@@ -232,8 +167,8 @@ namespace cg::state
 			[[nodiscard]] auto self() noexcept -> CardInstance&;
 
 		public:
-			// 设置身份(里侧转为表侧)
-			auto set_identity(const dsl::CardIdentity& identity) noexcept -> void;
+			// 设置卡密(里侧转为表侧)
+			auto set_code(domain::CardCode code) noexcept -> void;
 
 			// 设置卡牌控制者
 			auto set_controller(domain::Player controller) noexcept -> void;
@@ -257,7 +192,13 @@ namespace cg::state
 			auto set_move_provenance(const MoveProvenance& provenance) noexcept -> void;
 
 			// 设置召唤记录
-			auto set_summon_record(SummonRecord record) noexcept -> void;
+			auto set_summon_record(SummonRecord record, utility::EnumMask<domain::CardSubtype> subtypes) noexcept -> void;
 		};
 	};
+
+	// https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2024/p2944r3.html
+	[[nodiscard]] inline auto operator==(const CardInstance& lhs, const CardInstance& rhs) noexcept -> bool
+	{
+		return &lhs == &rhs;
+	}
 }

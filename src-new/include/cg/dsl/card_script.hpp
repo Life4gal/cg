@@ -13,10 +13,11 @@ namespace cg::dsl
 	class CardScript
 	{
 	public:
+		// 卡牌身份
 		CardIdentity identity;
+		// 召唤手续
 		SummonProcedureList summons;
+		// 效果
 		EffectList effects;
-
-		[[nodiscard]] constexpr auto operator==(const CardScript&) const -> bool = default;
 	};
 }

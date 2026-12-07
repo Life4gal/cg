@@ -78,11 +78,12 @@ namespace cg::dsl::json
 
 		[[nodiscard]] auto read_identity(const nlohmann::json::const_iterator& identity, std::string_view path) noexcept -> std::optional<CardIdentity>;
 
-		[[nodiscard]] auto read_identity_kind(const nlohmann::json::const_iterator& kind, std::string_view path) noexcept -> std::optional<domain::CardType>;
-		[[nodiscard]] auto read_identity_subtypes(const nlohmann::json::const_iterator& subtypes, std::string_view path) noexcept -> std::optional<utility::EnumMask<domain::CardSubtype>>;
 		[[nodiscard]] auto read_identity_monster(const nlohmann::json::const_iterator& monster, std::string_view path) noexcept -> std::optional<CardIdentity::Monster>;
 		[[nodiscard]] auto read_identity_monster_pendulum(const nlohmann::json::const_iterator& pendulum, std::string_view path) noexcept -> std::optional<CardIdentity::Monster::PendulumScale>;
 		[[nodiscard]] auto read_identity_monster_link_marker(const nlohmann::json::const_iterator& link_marker, std::string_view path) noexcept -> std::optional<utility::EnumMask<domain::LinkMarker>>;
+		[[nodiscard]] auto read_identity_spell(const nlohmann::json::const_iterator& spell, std::string_view path) noexcept -> std::optional<CardIdentity::Spell>;
+		[[nodiscard]] auto read_identity_trap(const nlohmann::json::const_iterator& trap, std::string_view path) noexcept -> std::optional<CardIdentity::Trap>;
+		[[nodiscard]] auto read_identity_subtypes(const nlohmann::json::const_iterator& subtypes, std::string_view path) noexcept -> std::optional<utility::EnumMask<domain::CardSubtype>>;
 		[[nodiscard]] auto read_identity_archetypes(const nlohmann::json::const_iterator& archetypes, std::string_view path) noexcept -> std::optional<std::vector<ArchetypeId>>;
 		[[nodiscard]] auto read_identity_code_list(const nlohmann::json::const_iterator& code_list, std::string_view path) noexcept -> std::optional<std::vector<domain::CardCode>>;
 
@@ -134,6 +135,7 @@ namespace cg::dsl::json
 		// 获取产生的诊断
 		[[nodiscard]] auto take_diagnostics() noexcept -> Diagnostics;
 
-		[[nodiscard]] auto read_card_script(const nlohmann::json& json, std::string_view path) noexcept -> std::optional<CardScript>;
+		// 读取卡牌脚本
+		[[nodiscard]] auto read_card_script(domain::CardCode code, const nlohmann::json& json, std::string_view path) noexcept -> std::optional<CardScript>;
 	};
 }

@@ -147,7 +147,14 @@ namespace cg::state
 		// ==================================================================================
 
 		// 记录卡牌实例召唤信息
-		auto set_summon_record(CardInstance& card, domain::Player controller, domain::SummonMethod method, domain::Placement from, reference_slots_type materials) noexcept -> void;
+		auto set_summon_record(
+			CardInstance& card,
+			utility::EnumMask<domain::CardSubtype> subtypes,
+			domain::Player controller,
+			domain::SummonMethod method,
+			domain::Placement from,
+			reference_slots_type materials
+		) noexcept -> void;
 
 		// 禁止该卡牌实例在当前回合攻击(离场或重新召唤时清除)
 		auto prevent_attack(CardInstance& card) noexcept -> void;

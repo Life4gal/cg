@@ -6,6 +6,17 @@ add_executable(
 	${CMAKE_CURRENT_SOURCE_DIR}/main.cpp
 
 	${CMAKE_CURRENT_SOURCE_DIR}/state_layer.cpp
+	${CMAKE_CURRENT_SOURCE_DIR}/dsl.cpp
+)
+
+target_compile_definitions(
+	${PROJECT_NAME}
+	PRIVATE
+
+	CG_CARDS_DIR="${CMAKE_SOURCE_DIR}/cards"
+	CG_CARDS_NEW_DIR="${CMAKE_SOURCE_DIR}/cards-new"
+	CG_TEST_CARDS_DIR="${CMAKE_CURRENT_SOURCE_DIR}/cards"
+	CG_TEST_CONFIG_DIR="${CMAKE_SOURCE_DIR}/configs"
 )
 
 target_compile_options(

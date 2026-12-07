@@ -1,60 +1,9 @@
-#include <map>
-
 #include <cg/state/query.hpp>
 #include <cg/state/modify.hpp>
 
 #include <doctest/doctest.h>
 
-namespace
-{
-	using namespace cg;
-
-	class IdentityPool
-	{
-	public:
-		using identities_type = std::map<domain::CardCode, dsl::CardIdentity>;
-
-	private:
-		identities_type identities_;
-
-	public:
-		auto make(const domain::CardCode code, const domain::CardType type) noexcept -> state::Identity
-		{
-			if (const auto it = identities_.find(code);
-				it != identities_.end())
-			{
-				return state::Identity{it->second};
-			}
-
-			const auto kind = [type] noexcept -> dsl::CardIdentity::Kind
-			{
-				switch (type)
-				{
-					case domain::CardType::MONSTER:
-					{
-						return dsl::CardIdentity::Monster{};
-					}
-					case domain::CardType::SPELL:
-					{
-						return dsl::CardIdentity::Spell{};
-					}
-					case domain::CardType::TRAP:
-					{
-						return dsl::CardIdentity::Trap{};
-					}
-					default: // NOLINT(clang-diagnostic-covered-switch-default)
-					{
-						std::unreachable();
-					}
-				}
-			}();
-
-			return state::Identity{identities_.emplace(code, dsl::CardIdentity{code, kind}).first->second};
-		}
-	};
-
-	IdentityPool g_identity_pool;
-}
+using namespace cg;
 
 TEST_CASE("state:: 卡组顺序与移动")
 {
@@ -62,7 +11,7 @@ TEST_CASE("state:: 卡组顺序与移动")
 	state::Query query{world};
 	state::Modify modify{world};
 
-	const auto& identity = g_identity_pool.make(domain::CardCode{89631139}, domain::CardType::MONSTER);
+	constexpr auto identity = domain::CardCode{89631139};
 
 	auto& a = world.create_card(domain::Player::FIRST, identity);
 	auto& b = world.create_card(domain::Player::FIRST, identity);
@@ -90,7 +39,7 @@ TEST_CASE("state:: 场上放置/覆盖/取出")
 	state::Query query{world};
 	state::Modify modify{world};
 
-	const auto& identity = g_identity_pool.make(domain::CardCode{53129443}, domain::CardType::MONSTER);
+	constexpr auto identity = domain::CardCode{53129443};
 
 	auto& a = world.create_card(domain::Player::FIRST, identity);
 	auto& b = world.create_card(domain::Player::FIRST, identity);
@@ -121,7 +70,7 @@ TEST_CASE("state:: 额外怪兽区共享,归属按控制者")
 	state::Query query{world};
 	state::Modify modify{world};
 
-	const auto& identity = g_identity_pool.make(domain::CardCode{1861629}, domain::CardType::MONSTER);
+	constexpr auto identity = domain::CardCode{1861629};
 
 	auto& first = world.create_card(domain::Player::FIRST, identity);
 	auto& second = world.create_card(domain::Player::SECOND, identity);
@@ -144,8 +93,7 @@ TEST_CASE("state:: 未知卡 = 真实实例 + 空身份")
 	auto& hidden = world.create_card(domain::Player::SECOND);
 	modify.place(hidden, domain::SpellTrapPlacement{.column = domain::FieldColumn::C2, .position = domain::Position::FACE_DOWN_DEFENSE});
 
-	CHECK(hidden.has_identity() == false);
-	CHECK_FALSE(hidden.identity().known());
+	CHECK(hidden.has_code() == false);
 
 	// 仍然可以按位置寻址/被选中
 	CHECK(state::zone_of(hidden) == domain::Zone::SPELL_TRAP);
@@ -161,7 +109,7 @@ TEST_CASE("state:: HiddenCount:对手私有区域只给张数")
 		state::Query query{client};
 		state::Modify modify{client};
 
-		const auto& identity = g_identity_pool.make(domain::CardCode{81439173}, domain::CardType::SPELL);
+		constexpr auto identity = domain::CardCode{81439173};
 
 		// 自己手牌 1 张(实例已知)
 		auto& mine = client.create_card(domain::Player::FIRST, identity);
@@ -195,7 +143,7 @@ TEST_CASE("state:: 袋区归属拥有者,场上归属控制者")
 	state::Query query{world};
 	state::Modify modify{world};
 
-	const auto& identity = g_identity_pool.make(domain::CardCode{89631139}, domain::CardType::MONSTER);
+	constexpr auto identity = domain::CardCode{89631139};
 
 	auto& card = world.create_card(domain::Player::FIRST, identity);
 
@@ -213,19 +161,19 @@ TEST_CASE("state:: CardInstance:正规召唤与表侧周期由行为推导")
 	// state::Query query{world};
 	state::Modify modify{world};
 
-	const auto& identity = g_identity_pool.make(domain::CardCode{89631139}, domain::CardType::MONSTER);
+	constexpr auto identity = domain::CardCode{89631139};
 
 	auto& card = world.create_card(domain::Player::FIRST, identity);
 
 	CHECK(card.properly_summoned() == false);
 
-	modify.set_summon_record(card, domain::Player::FIRST, domain::SummonMethod::NORMAL, domain::HandPlacement{}, {});
+	modify.set_summon_record(card, {}, domain::Player::FIRST, domain::SummonMethod::NORMAL, domain::HandPlacement{}, {});
 	CHECK(card.properly_summoned());
 
 	modify.place(card, domain::MonsterPlacement{.column = domain::FieldColumn::C1, .position = domain::Position::FACE_UP_ATTACK});
 	CHECK(card.face_up_generation() == 0);
 
-	modify.move_to_graveyard(card, utility::EnumMask<domain::Reason>{domain::Reason::EFFECT});
+	modify.move_to_graveyard(card, {domain::Reason::EFFECT});
 	CHECK(card.face_up_generation() == 1);
 }
 
@@ -251,7 +199,8 @@ TEST_CASE("state:: 场上移动保持控制者")
 	state::Query query{world};
 	state::Modify modify{world};
 
-	const auto& identity = g_identity_pool.make(domain::CardCode{89631139}, domain::CardType::MONSTER);
+	constexpr auto identity = domain::CardCode{89631139};
+
 	auto& card = world.create_card(domain::Player::FIRST, identity);
 
 	// 控制权给 SECOND,放到 SECOND 的魔陷区
@@ -265,18 +214,4 @@ TEST_CASE("state:: 场上移动保持控制者")
 	CHECK(card.controller() == domain::Player::SECOND);
 	CHECK(query.count_zone_card(domain::Player::SECOND, domain::Zone::MONSTER) == 1);
 	CHECK(query.count_zone_card(domain::Player::FIRST, domain::Zone::MONSTER) == 0);
-}
-
-TEST_CASE("state::Identity:未知身份不允许读取")
-{
-	const dsl::CardIdentity identity{domain::CardCode{1}, dsl::CardIdentity::Spell{}};
-	const state::Identity known{identity};
-
-	CHECK(known.known());
-	REQUIRE(known.get() != nullptr);
-	CHECK(known.get()->code == domain::CardCode{1});
-
-	constexpr state::Identity unknown{};
-	CHECK_FALSE(unknown.known());
-	CHECK(unknown.get() == nullptr);
 }

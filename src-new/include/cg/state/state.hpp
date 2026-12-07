@@ -93,9 +93,14 @@ namespace cg::state
 		// 卡牌实例
 		// ================================================================
 
-		// 创建一张卡
+		// 创建一个卡牌实例
 		// identity为空表示该视角下不可知
-		[[nodiscard]] auto create_card(domain::Player owner, Identity identity = {}) noexcept -> CardInstance&;
+		// 创建一张卡;code 为空表示该视角下不可知
+		[[nodiscard]] auto create_card(domain::Player owner, std::optional<domain::CardCode> code = std::nullopt) noexcept -> CardInstance&;
+
+		// ================================================================
+		// 所属玩家(视角)
+		// ================================================================
 
 		[[nodiscard]] auto viewer() const noexcept -> std::optional<domain::Player>;
 	};

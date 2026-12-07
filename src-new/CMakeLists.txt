@@ -12,6 +12,18 @@ add_library(
 	src/state/state.cpp
 	src/state/query.cpp
 	src/state/modify.cpp
+
+	# ===================================
+	# DSL
+	# ===================================
+
+	src/dsl/archetype.cpp
+	src/dsl/types.cpp
+	src/dsl/effect.cpp
+	src/dsl/vocabulary.cpp
+
+	src/dsl/json/reader.cpp
+
 )
 
 target_sources(
@@ -53,7 +65,7 @@ target_sources(
 	# STATE
 	# ===================================
 
-	include/cg/state/id.hpp
+	include/cg/state/slot.hpp
 	include/cg/state/card.hpp
 	include/cg/state/field.hpp
 	include/cg/state/state.hpp
@@ -105,6 +117,7 @@ target_link_libraries(
 
 	PUBLIC
 	magic_enum::magic_enum
+	nlohmann_json::nlohmann_json
 
 	PRIVATE
 	libassert::assert

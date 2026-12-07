@@ -926,28 +926,59 @@ namespace cg::dsl::json
 			return std::nullopt;
 		}
 
-		if (!only_specified_keys(identity.value(), {"kind", "subtypes", "monster", "pendulum", "link_marker", "archetypes", "code_list"}))
+		if (!only_specified_keys(identity.value(), {"monster", "spell", "trap", "subtypes", "archetypes", "code_list"}))
 		{
 			fail(path, "identity has unknown field");
 			return std::nullopt;
 		}
 
-		domain::CardType kind;
-		if (const auto it = identity.value().find("kind");
-			it == identity.value().end())
+		const auto monster_it = identity.value().find("monster");
+		const auto spell_it = identity.value().find("spell");
+		const auto trap_it = identity.value().find("trap");
+
+		// 三种卡有且只有一种数据块
+		if (
+			const auto present =
+					static_cast<int>(monster_it != identity.value().end()) +
+					static_cast<int>(spell_it != identity.value().end()) +
+					static_cast<int>(trap_it != identity.value().end());
+			present != 1
+		)
 		{
-			fail(std::format("{}.kind", path), "is required field");
+			fail(std::format("{}.monster/spell/trap", path), "requires exactly one of `monster` / `spell` / `trap`");
 			return std::nullopt;
 		}
-		else
+
+		CardIdentity::Kind kind{};
+		if (monster_it != identity.value().end())
 		{
-			const auto result = read_identity_kind(it, path);
-			if (!result.has_value())
+			auto monster = read_identity_monster(monster_it, path);
+			if (!monster.has_value())
 			{
 				return std::nullopt;
 			}
 
-			kind = *result;
+			kind = *monster;
+		}
+		else if (spell_it != identity.value().end())
+		{
+			auto spell = read_identity_spell(spell_it, path);
+			if (!spell.has_value())
+			{
+				return std::nullopt;
+			}
+
+			kind = *spell;
+		}
+		else
+		{
+			auto trap = read_identity_trap(trap_it, path);
+			if (!trap.has_value())
+			{
+				return std::nullopt;
+			}
+
+			kind = *trap;
 		}
 
 		utility::EnumMask<domain::CardSubtype> subtypes;
@@ -961,17 +992,6 @@ namespace cg::dsl::json
 			}
 
 			subtypes = *result;
-		}
-
-		std::optional<CardIdentity::Monster> monster;
-		if (const auto it = identity.value().find("monster");
-			it != identity.value().end())
-		{
-			monster = read_identity_monster(it, path);
-			if (!monster.has_value())
-			{
-				return std::nullopt;
-			}
 		}
 
 		std::vector<ArchetypeId> archetypes;
@@ -1002,78 +1022,14 @@ namespace cg::dsl::json
 
 		return CardIdentity
 		{
-				.code = {},
-				.kind = kind,
-				.subtypes = subtypes,
-				.monster = monster,
-				.spell = std::nullopt,
-				.trap = std::nullopt,
-				.archetypes = std::move(archetypes),
-				.code_list = std::move(code_list),
+				domain::CardCode{},
+				kind,
+				subtypes,
+				std::move(archetypes),
+				std::move(code_list),
 		};
 	}
 
-	auto Reader::read_identity_kind(
-		const nlohmann::json::const_iterator& kind,
-		const std::string_view path
-	) noexcept -> std::optional<domain::CardType>
-	{
-		auto kind_path = std::format("{}.kind", path);
-
-		if (!kind.value().is_string())
-		{
-			fail(std::move(kind_path), "must be a string");
-			return std::nullopt;
-		}
-
-		const auto& text = kind.value().get_ref<const nlohmann::json::string_t&>();
-		const auto result = utility::from_string<domain::CardType>(text);
-		if (!result.has_value())
-		{
-			fail(std::move(kind_path), "unknown card kind");
-			return std::nullopt;
-		}
-
-		return result;
-	}
-
-	auto Reader::read_identity_subtypes(
-		const nlohmann::json::const_iterator& subtypes,
-		const std::string_view path
-	) noexcept -> std::optional<utility::EnumMask<domain::CardSubtype>>
-	{
-		auto subtypes_path = std::format("{}.subtypes", path);
-
-		if (!subtypes.value().is_array())
-		{
-			fail(std::move(subtypes_path), "must be an array");
-			return std::nullopt;
-		}
-
-		utility::EnumMask<domain::CardSubtype> result{};
-		for (const auto [index, item]: subtypes.value() | std::views::enumerate)
-		{
-			auto subtype_item_path = std::format("{}[{}]", subtypes_path, index);
-
-			if (!item.is_string())
-			{
-				fail(std::move(subtype_item_path), "must be a string");
-				return std::nullopt;
-			}
-
-			const auto& text = item.get_ref<const nlohmann::json::string_t&>();
-			const auto subtype = utility::from_string<domain::CardSubtype>(text);
-			if (!subtype.has_value())
-			{
-				fail(std::move(subtype_item_path), std::format("unknown subtype `{}`", text));
-				return std::nullopt;
-			}
-
-			result.add_with(*subtype);
-		}
-
-		return result;
-	}
 
 	auto Reader::read_identity_monster(
 		const nlohmann::json::const_iterator& monster,
@@ -1292,6 +1248,90 @@ namespace cg::dsl::json
 		}
 
 		return markers;
+	}
+
+	auto Reader::read_identity_spell(
+		const nlohmann::json::const_iterator& spell,
+		const std::string_view path
+	) noexcept -> std::optional<CardIdentity::Spell>
+	{
+		auto spell_path = std::format("{}.spell", path);
+
+		if (!spell.value().is_object())
+		{
+			fail(std::move(spell_path), "must be an object");
+			return std::nullopt;
+		}
+
+		// 目前魔法/陷阱没有额外数据;写了别的键就是笔误
+		if (!only_specified_keys(spell.value(), {}))
+		{
+			fail(std::move(spell_path), "has unknown field");
+			return std::nullopt;
+		}
+
+		return CardIdentity::Spell{};
+	}
+
+	auto Reader::read_identity_trap(
+		const nlohmann::json::const_iterator& trap,
+		const std::string_view path
+	) noexcept -> std::optional<CardIdentity::Trap>
+	{
+		auto trap_path = std::format("{}.trap", path);
+
+		if (!trap.value().is_object())
+		{
+			fail(std::move(trap_path), "must be an object");
+			return std::nullopt;
+		}
+
+		// 目前魔法/陷阱没有额外数据;写了别的键就是笔误
+		if (!only_specified_keys(trap.value(), {}))
+		{
+			fail(std::move(trap_path), "has unknown field");
+			return std::nullopt;
+		}
+
+		return CardIdentity::Trap{};
+	}
+
+	auto Reader::read_identity_subtypes(
+		const nlohmann::json::const_iterator& subtypes,
+		const std::string_view path
+	) noexcept -> std::optional<utility::EnumMask<domain::CardSubtype>>
+	{
+		auto subtypes_path = std::format("{}.subtypes", path);
+
+		if (!subtypes.value().is_array())
+		{
+			fail(std::move(subtypes_path), "must be an array");
+			return std::nullopt;
+		}
+
+		utility::EnumMask<domain::CardSubtype> result{};
+		for (const auto [index, item]: subtypes.value() | std::views::enumerate)
+		{
+			auto subtype_item_path = std::format("{}[{}]", subtypes_path, index);
+
+			if (!item.is_string())
+			{
+				fail(std::move(subtype_item_path), "must be a string");
+				return std::nullopt;
+			}
+
+			const auto& text = item.get_ref<const nlohmann::json::string_t&>();
+			const auto subtype = utility::from_string<domain::CardSubtype>(text);
+			if (!subtype.has_value())
+			{
+				fail(std::move(subtype_item_path), std::format("unknown subtype `{}`", text));
+				return std::nullopt;
+			}
+
+			result.add_with(*subtype);
+		}
+
+		return result;
 	}
 
 	auto Reader::read_identity_archetypes(
@@ -2907,7 +2947,7 @@ namespace cg::dsl::json
 		return std::exchange(diagnostics_, {});
 	}
 
-	auto Reader::read_card_script(const nlohmann::json& json, const std::string_view path) noexcept -> std::optional<CardScript>
+	auto Reader::read_card_script(const domain::CardCode code, const nlohmann::json& json, const std::string_view path) noexcept -> std::optional<CardScript>
 	{
 		if (!json.is_object())
 		{
@@ -2921,24 +2961,29 @@ namespace cg::dsl::json
 			return std::nullopt;
 		}
 
-		auto identity_path = std::format("{}.identity", path);
+		auto identity = [&]() noexcept -> std::optional<CardIdentity>
+		{
+			auto identity_path = std::format("{}.identity", path);
 
-		CardIdentity identity;
-		if (const auto it = json.find("identity");
-			it == json.end())
-		{
-			fail(std::move(identity_path), "missing");
-			return std::nullopt;
-		}
-		else
-		{
-			auto i = read_identity(it, identity_path);
-			if (!i.has_value())
+			const auto it = json.find("identity");
+			if (it == json.end())
 			{
+				fail(std::move(identity_path), "missing");
 				return std::nullopt;
 			}
 
-			identity = *std::move(i);
+			auto result = read_identity(it, identity_path);
+			if (result.has_value())
+			{
+				result->code = code;
+			}
+
+			return result;
+		}();
+
+		if (!identity.has_value())
+		{
+			return std::nullopt;
 		}
 
 		SummonProcedureList summons;
@@ -2971,6 +3016,6 @@ namespace cg::dsl::json
 			effects = *std::move(list);
 		}
 
-		return CardScript{.identity = std::move(identity), .summons = std::move(summons), .effects = std::move(effects)};
+		return CardScript{.identity = *std::move(identity), .summons = std::move(summons), .effects = std::move(effects)};
 	}
 }

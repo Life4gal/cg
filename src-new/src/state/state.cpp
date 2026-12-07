@@ -27,9 +27,9 @@ namespace cg::state
 				  .opponent_banished = 0,
 		  } {}
 
-	auto State::create_card(const domain::Player owner, const Identity identity) noexcept -> CardInstance&
+	auto State::create_card(const domain::Player owner, const std::optional<domain::CardCode> code) noexcept -> CardInstance&
 	{
-		return instances_.emplace_back(owner, identity);
+		return instances_.emplace_back(owner, code);
 	}
 
 	auto State::viewer() const noexcept -> std::optional<domain::Player>

@@ -7,8 +7,8 @@
 
 namespace cg::state
 {
-	CardInstance::CardInstance(const domain::Player owner, const Identity identity) noexcept
-		: identity_{identity},
+	CardInstance::CardInstance(const domain::Player owner, const std::optional<domain::CardCode> code) noexcept
+		: code_{code},
 		  owner_{owner},
 		  controller_{owner},
 		  placement_{domain::NotExistPlacement{}},
@@ -18,30 +18,23 @@ namespace cg::state
 		  token_{false},
 		  cannot_attack_turn_{std::nullopt},
 		  attacked_turn_{std::nullopt},
-		  move_{
+		  move_
+		  {
 				  //
 		  },
-		  summon_{
+		  summon_
+		  {
 				  //
 		  } {}
 
-	// auto CardInstance::operator==(const CardInstance& other) const noexcept -> bool
-	// {
-	// 	return this == &other;
-	// }
-	auto operator==(const CardInstance& lhs, const CardInstance& rhs) noexcept -> bool
+	auto CardInstance::has_code() const noexcept -> bool
 	{
-		return &lhs == &rhs;
+		return code_.has_value();
 	}
 
-	auto CardInstance::has_identity() const noexcept -> bool
+	auto CardInstance::code() const noexcept -> std::optional<domain::CardCode>
 	{
-		return identity_.known();
-	}
-
-	auto CardInstance::identity() const noexcept -> const Identity&
-	{
-		return identity_;
+		return code_;
 	}
 
 	auto CardInstance::owner() const noexcept -> domain::Player
@@ -57,302 +50,6 @@ namespace cg::state
 	auto CardInstance::placement() const noexcept -> const domain::Placement&
 	{
 		return placement_;
-	}
-
-	auto CardInstance::origin_code() const noexcept -> domain::CardCode
-	{
-		LIBASSERT_DEBUG_ASSERT(has_identity(), "卡牌身份未设置,要么卡牌里侧表示,要么是BUG");
-
-		if (has_identity())
-		{
-			return identity_.get()->code;
-		}
-
-		return {};
-	}
-
-	auto CardInstance::origin_kind() const noexcept -> domain::CardType
-	{
-		LIBASSERT_DEBUG_ASSERT(has_identity(), "卡牌身份未设置,要么卡牌里侧表示,要么是BUG");
-
-		if (has_identity())
-		{
-			if (std::holds_alternative<dsl::CardIdentity::Monster>(identity_.get()->kind))
-			{
-				return domain::CardType::MONSTER;
-			}
-			if (std::holds_alternative<dsl::CardIdentity::Spell>(identity_.get()->kind))
-			{
-				return domain::CardType::SPELL;
-			}
-			if (std::holds_alternative<dsl::CardIdentity::Trap>(identity_.get()->kind))
-			{
-				return domain::CardType::TRAP;
-			}
-
-			std::unreachable();
-		}
-
-		return {};
-	}
-
-	auto CardInstance::origin_is_card_type(const domain::CardType type) const noexcept -> bool
-	{
-		return origin_kind() == type;
-	}
-
-	auto CardInstance::origin_is_monster_card() const noexcept -> bool
-	{
-		return origin_is_card_type(domain::CardType::MONSTER);
-	}
-
-	auto CardInstance::origin_is_spell_card() const noexcept -> bool
-	{
-		return origin_is_card_type(domain::CardType::SPELL);
-	}
-
-	auto CardInstance::origin_is_trap_card() const noexcept -> bool
-	{
-		return origin_is_card_type(domain::CardType::TRAP);
-	}
-
-	auto CardInstance::origin_card_subtypes() const noexcept -> utility::EnumMask<domain::CardSubtype>
-	{
-		LIBASSERT_DEBUG_ASSERT(has_identity(), "卡牌身份未设置,要么卡牌里侧表示,要么是BUG");
-
-		if (has_identity())
-		{
-			return identity_.get()->subtypes;
-		}
-
-		return {};
-	}
-
-	auto CardInstance::origin_is_card_subtype(const domain::CardSubtype subtype) const noexcept -> bool
-	{
-		return origin_card_subtypes().contains(subtype);
-	}
-
-	auto CardInstance::origin_is_card_subtypes(const utility::EnumMask<domain::CardSubtype> subtypes) const noexcept -> bool
-	{
-		return !origin_card_subtypes().intersect(subtypes).empty();
-	}
-
-	auto CardInstance::origin_attribute() const noexcept -> domain::Attribute
-	{
-		LIBASSERT_DEBUG_ASSERT(origin_is_monster_card());
-
-		const auto* monster = std::get_if<dsl::CardIdentity::Monster>(&identity_.get()->kind);
-		LIBASSERT_DEBUG_ASSERT(monster != nullptr);
-
-		if (monster != nullptr)
-		{
-			return monster->attribute;
-		}
-
-		return {};
-	}
-
-	auto CardInstance::origin_is_attribute(const domain::Attribute attribute) const noexcept -> bool
-	{
-		return origin_attribute() == attribute;
-	}
-
-	auto CardInstance::origin_race() const noexcept -> domain::Race
-	{
-		LIBASSERT_DEBUG_ASSERT(origin_is_monster_card());
-
-		const auto* monster = std::get_if<dsl::CardIdentity::Monster>(&identity_.get()->kind);
-		LIBASSERT_DEBUG_ASSERT(monster != nullptr);
-
-		if (monster != nullptr)
-		{
-			return monster->race;
-		}
-
-		return {};
-	}
-
-	auto CardInstance::origin_is_race(const domain::Race race) const noexcept -> bool
-	{
-		return origin_race() == race;
-	}
-
-	auto CardInstance::origin_level() const noexcept -> std::underlying_type_t<domain::LevelRank>
-	{
-		LIBASSERT_DEBUG_ASSERT(origin_is_monster_card());
-
-		const auto* monster = std::get_if<dsl::CardIdentity::Monster>(&identity_.get()->kind);
-		LIBASSERT_DEBUG_ASSERT(monster != nullptr);
-
-		if (monster != nullptr)
-		{
-			return std::to_underlying(monster->level);
-		}
-
-		return {};
-	}
-
-	auto CardInstance::origin_is_level(const std::underlying_type_t<domain::LevelRank> level) const noexcept -> bool
-	{
-		return origin_level() == level;
-	}
-
-	auto CardInstance::origin_attack() const noexcept -> std::underlying_type_t<domain::AttackDefense>
-	{
-		LIBASSERT_DEBUG_ASSERT(origin_is_monster_card());
-
-		const auto* monster = std::get_if<dsl::CardIdentity::Monster>(&identity_.get()->kind);
-		LIBASSERT_DEBUG_ASSERT(monster != nullptr);
-
-		if (monster != nullptr)
-		{
-			return std::to_underlying(monster->attack);
-		}
-
-		return {};
-	}
-
-	auto CardInstance::origin_is_attack(const std::underlying_type_t<domain::AttackDefense> attack) const noexcept -> bool
-	{
-		return origin_attack() == attack;
-	}
-
-	auto CardInstance::origin_defense() const noexcept -> std::underlying_type_t<domain::AttackDefense>
-	{
-		LIBASSERT_DEBUG_ASSERT(origin_is_monster_card());
-
-		const auto* monster = std::get_if<dsl::CardIdentity::Monster>(&identity_.get()->kind);
-		LIBASSERT_DEBUG_ASSERT(monster != nullptr);
-
-		if (monster != nullptr)
-		{
-			return std::to_underlying(monster->defense);
-		}
-
-		return {};
-	}
-
-	auto CardInstance::origin_is_defense(const std::underlying_type_t<domain::AttackDefense> defense) const noexcept -> bool
-	{
-		return origin_defense() == defense;
-	}
-
-	auto CardInstance::origin_has_pendulum_scale() const noexcept -> bool
-	{
-		LIBASSERT_DEBUG_ASSERT(origin_is_monster_card());
-
-		const auto* monster = std::get_if<dsl::CardIdentity::Monster>(&identity_.get()->kind);
-		LIBASSERT_DEBUG_ASSERT(monster != nullptr);
-
-		if (monster != nullptr)
-		{
-			return monster->pendulum_scale.has_value();
-		}
-
-		return false;
-	}
-
-	auto CardInstance::origin_pendulum_scale() const noexcept -> dsl::CardIdentity::Monster::PendulumScale
-	{
-		LIBASSERT_DEBUG_ASSERT(origin_is_monster_card());
-
-		const auto* monster = std::get_if<dsl::CardIdentity::Monster>(&identity_.get()->kind);
-		LIBASSERT_DEBUG_ASSERT(monster != nullptr);
-
-		if (monster != nullptr)
-		{
-			LIBASSERT_DEBUG_ASSERT(monster->pendulum_scale.has_value());
-
-			if (monster->pendulum_scale.has_value())
-			{
-				return *monster->pendulum_scale;
-			}
-		}
-
-		return {};
-	}
-
-	auto CardInstance::origin_is_pendulum_scale(const domain::PendulumSide side, const std::underlying_type_t<domain::PendulumScale> scale) const noexcept -> bool
-	{
-		LIBASSERT_DEBUG_ASSERT(origin_is_monster_card());
-
-		const auto* monster = std::get_if<dsl::CardIdentity::Monster>(&identity_.get()->kind);
-		LIBASSERT_DEBUG_ASSERT(monster != nullptr);
-
-		if (monster != nullptr)
-		{
-			LIBASSERT_DEBUG_ASSERT(monster->pendulum_scale.has_value());
-
-			if (monster->pendulum_scale.has_value())
-			{
-				if (side == domain::PendulumSide::LEFT)
-				{
-					return std::to_underlying(monster->pendulum_scale->left) == scale;
-				}
-				if (side == domain::PendulumSide::RIGHT)
-				{
-					return std::to_underlying(monster->pendulum_scale->right) == scale;
-				}
-
-				std::unreachable();
-			}
-		}
-
-		return false;
-	}
-
-	auto CardInstance::origin_has_link_marker() const noexcept -> bool
-	{
-		LIBASSERT_DEBUG_ASSERT(origin_is_monster_card());
-
-		const auto* monster = std::get_if<dsl::CardIdentity::Monster>(&identity_.get()->kind);
-		LIBASSERT_DEBUG_ASSERT(monster != nullptr);
-
-		if (monster != nullptr)
-		{
-			return monster->link_marker.has_value();
-		}
-
-		return false;
-	}
-
-	auto CardInstance::origin_link_marker() const noexcept -> utility::EnumMask<domain::LinkMarker>
-	{
-		LIBASSERT_DEBUG_ASSERT(origin_is_monster_card());
-
-		const auto* monster = std::get_if<dsl::CardIdentity::Monster>(&identity_.get()->kind);
-		LIBASSERT_DEBUG_ASSERT(monster != nullptr);
-
-		if (monster != nullptr)
-		{
-			LIBASSERT_DEBUG_ASSERT(monster->link_marker.has_value());
-
-			if (monster->link_marker.has_value())
-			{
-				return *monster->link_marker;
-			}
-		}
-
-		return {};
-	}
-
-	auto CardInstance::origin_contains_link_marker(const domain::LinkMarker mark) const noexcept -> bool
-	{
-		const auto o = origin_link_marker();
-		return o.contains(mark);
-	}
-
-	auto CardInstance::origin_contains_link_marker(const utility::EnumMask<domain::LinkMarker> marks) const noexcept -> bool
-	{
-		const auto o = origin_link_marker();
-		return !o.intersect(marks).empty();
-	}
-
-	auto CardInstance::origin_has_archetype(const dsl::ArchetypeId archetype) const noexcept -> bool
-	{
-		LIBASSERT_DEBUG_ASSERT(has_identity());
-		return std::ranges::contains(identity_.get()->archetypes, archetype);
 	}
 
 	auto CardInstance::overlays() const noexcept -> const reference_slots_type&
@@ -407,13 +104,13 @@ namespace cg::state
 		return card.get();
 	}
 
-	auto CardInstance::ModifyData::set_identity(const dsl::CardIdentity& identity) noexcept -> void
+	auto CardInstance::ModifyData::set_code(const domain::CardCode code) noexcept -> void
 	{
 		auto& instance = self();
 
-		// 已知身份不能被改成另一个身份(允许幂等设置)
-		LIBASSERT_DEBUG_ASSERT(!instance.identity_.known() || instance.identity_.get() == &identity, "不允许更改卡牌身份");
-		instance.identity_ = Identity{identity};
+		// 已知卡密不能被改成另一个(允许幂等设置)
+		LIBASSERT_DEBUG_ASSERT(!instance.code_.has_value() || *instance.code_ == code, "不允许更改卡牌卡密");
+		instance.code_ = code;
 	}
 
 	auto CardInstance::ModifyData::set_controller(const domain::Player controller) noexcept -> void
@@ -495,7 +192,7 @@ namespace cg::state
 		instance.move_ = provenance;
 	}
 
-	auto CardInstance::ModifyData::set_summon_record(SummonRecord record) noexcept -> void
+	auto CardInstance::ModifyData::set_summon_record(SummonRecord record, const utility::EnumMask<domain::CardSubtype> subtypes) noexcept -> void
 	{
 		auto& instance = self();
 
@@ -506,8 +203,6 @@ namespace cg::state
 		{
 			instance.properly_summoned_ = [&] noexcept -> bool
 			{
-				const auto subtypes = instance.origin_card_subtypes();
-
 				switch (instance.summon_.method)
 				{
 					case domain::SummonMethod::NORMAL:
