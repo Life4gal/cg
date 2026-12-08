@@ -8,7 +8,7 @@
 
 #include <cg/dsl/trigger.hpp>
 
-#include <cg/state/id.hpp>
+#include <cg/state/slot.hpp>
 
 namespace cg::execution
 {
@@ -17,7 +17,7 @@ namespace cg::execution
 	{
 	public:
 		domain::EventCode code;
-		state::CardInstanceId card;
+		state::reference_slot_type card;
 	};
 
 	class PendingEventList : public std::vector<PendingEvent> {};
@@ -29,7 +29,7 @@ namespace cg::execution
 	{
 	public:
 		dsl::TriggerSource source;
-		std::optional<state::CardInstanceId> card;
+		std::optional<state::reference_slot_type> card;
 
 		// 事件关联玩家(如 BATTLE_DAMAGE 的受伤玩家;绝对玩家)
 		std::optional<domain::Player> player;

@@ -33,7 +33,7 @@ namespace cg::execution
 		// 效果控制者
 		domain::Player controller;
 		// 效果来源卡
-		state::CardInstanceId source;
+		state::reference_slot_type source;
 
 		// 执行帧(绑定/作用域);仅执行层内部使用
 		Frame frame;
@@ -46,7 +46,7 @@ namespace cg::execution
 
 		Context(
 			const domain::Player controller,
-			const state::CardInstanceId source
+			const state::reference_slot_type source
 		) noexcept
 			: controller{controller},
 			  source{source},
@@ -55,7 +55,7 @@ namespace cg::execution
 
 		Context(
 			const domain::Player controller,
-			const state::CardInstanceId source,
+			const state::reference_slot_type source,
 			const EventWindow& event
 		) noexcept
 			: controller{controller},
@@ -65,7 +65,7 @@ namespace cg::execution
 
 		Context(
 			const domain::Player controller,
-			const state::CardInstanceId source,
+			const state::reference_slot_type source,
 			const ChainCursor& chain
 		) noexcept
 			: controller{controller},

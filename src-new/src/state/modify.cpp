@@ -70,7 +70,8 @@ namespace cg::state
 	{
 		const auto data = get_data();
 		auto& field = data.field.get();
-		auto card_data = CardInstance::ModifyData{card};
+
+		CardInstance::ModifyData card_data{card};
 
 		field.remove(card);
 
@@ -91,7 +92,8 @@ namespace cg::state
 	{
 		const auto data = get_data();
 		auto& field = data.field.get();
-		auto card_data = CardInstance::ModifyData{card};
+
+		CardInstance::ModifyData card_data{card};
 
 		field.remove(card);
 
@@ -120,7 +122,8 @@ namespace cg::state
 	{
 		const auto data = get_data();
 		const auto turn_id = data.turn_id.get();
-		auto card_data = CardInstance::ModifyData{card};
+
+		CardInstance::ModifyData card_data{card};
 
 		card_data.set_move_provenance(
 			{
@@ -128,7 +131,7 @@ namespace cg::state
 					.reason = reason,
 					.turn_id = turn_id,
 					.placement = card.placement(),
-					.effect = dsl::EffectId{dsl::EffectId::invalid_id}
+					.effect = std::nullopt
 			}
 		);
 
@@ -145,7 +148,8 @@ namespace cg::state
 	{
 		const auto data = get_data();
 		const auto turn_id = data.turn_id.get();
-		auto card_data = CardInstance::ModifyData{card};
+
+		CardInstance::ModifyData card_data{card};
 
 		card_data.set_move_provenance(
 			{
@@ -153,7 +157,7 @@ namespace cg::state
 					.reason = reason,
 					.turn_id = turn_id,
 					.placement = card.placement(),
-					.effect = dsl::EffectId{dsl::EffectId::invalid_id}
+					.effect = std::nullopt
 			}
 		);
 
@@ -255,7 +259,8 @@ namespace cg::state
 	{
 		const auto data = get_data();
 		const auto turn_id = data.turn_id.get();
-		auto card_data = CardInstance::ModifyData{card};
+
+		CardInstance::ModifyData card_data{card};
 
 		card_data.set_summon_record(
 			{
@@ -273,7 +278,8 @@ namespace cg::state
 	{
 		const auto data = get_data();
 		const auto turn_id = data.turn_id.get();
-		auto card_data = CardInstance::ModifyData{card};
+
+		CardInstance::ModifyData card_data{card};
 
 		card_data.prevent_attack(turn_id);
 	}
@@ -282,7 +288,8 @@ namespace cg::state
 	{
 		const auto data = get_data();
 		const auto turn_id = data.turn_id.get();
-		auto card_data = CardInstance::ModifyData{card};
+
+		CardInstance::ModifyData card_data{card};
 
 		card_data.mark_attacked(turn_id);
 	}
@@ -291,7 +298,7 @@ namespace cg::state
 	{
 		std::ignore = this;
 
-		auto card_data = CardInstance::ModifyData{card};
+		CardInstance::ModifyData card_data{card};
 
 		card_data.add_overlay(material);
 	}
@@ -300,7 +307,7 @@ namespace cg::state
 	{
 		std::ignore = this;
 
-		auto card_data = CardInstance::ModifyData{card};
+		CardInstance::ModifyData card_data{card};
 
 		card_data.remove_overlay(material);
 	}

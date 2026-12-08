@@ -3,19 +3,25 @@
 #include <algorithm>
 #include <ranges>
 
-#include <cg/utility/functional.hpp>
 #include <cg/dsl/expression.hpp>
 #include <cg/dsl/statement.hpp>
 #include <cg/dsl/types.hpp>
 #include <cg/dsl/vocabulary.hpp>
-#include <cg/state/game.hpp>
-#include <cg/execution/card_state_resolver.hpp>
+#include <cg/state/query.hpp>
+#include <cg/state/modify.hpp>
 #include <cg/execution/decision.hpp>
-#include <cg/execution/chain.hpp>
-#include <cg/execution/script_registry.hpp>
+#include <cg/content/vocabulary.hpp>
+
+#include <libassert/assert.hpp>
 
 namespace cg::execution
 {
+	// 没必要加一个value.cpp文件 :)
+	auto Card::operator==(const Card& other) const noexcept -> bool
+	{
+		return value_ == other.value_;
+	}
+
 	namespace
 	{
 		template<dsl::ValueClass Class>
@@ -51,7 +57,7 @@ namespace cg::execution
 			}
 		}
 
-		[[nodiscard]] auto argument(const std::vector<std::optional<Value>>& args, const std::size_t index) noexcept -> const Value*
+		[[nodiscard]] auto argument(const Interpreter::argument_list_type& args, const std::size_t index) noexcept -> const Value*
 		{
 			if (index >= args.size() || !args[index].has_value())
 			{
@@ -62,7 +68,7 @@ namespace cg::execution
 		}
 
 		template<dsl::ValueClass Class>
-		[[nodiscard]] auto as_argument(const std::vector<std::optional<Value>>& args, const std::size_t index) noexcept -> const auto*
+		[[nodiscard]] auto as_argument(const Interpreter::argument_list_type& args, const std::size_t index) noexcept -> const auto*
 		{
 			const auto* value = argument(args, index);
 			if (value == nullptr)
@@ -151,6 +157,113 @@ namespace cg::execution
 		}
 	}
 
+	auto Interpreter::make_invoke_handlers() noexcept -> std::vector<InvokeEntry::primitive_handler_type>
+	{
+		constexpr static InvokeEntry entries[]
+		{
+				// ---------------- 谓词/查询 ----------------
+
+				{.name = "is_code", .handler = &Interpreter::is_code},
+				{.name = "is_card_type", .handler = &Interpreter::is_card_type},
+				{.name = "is_card_subtype", .handler = &Interpreter::is_card_subtype},
+				{.name = "is_archetype", .handler = &Interpreter::is_archetype},
+				{.name = "is_attribute", .handler = &Interpreter::is_attribute},
+				{.name = "is_race", .handler = &Interpreter::is_race},
+				{.name = "is_level", .handler = &Interpreter::is_level},
+				{.name = "can_change_to_face_down", .handler = &Interpreter::can_change_to_face_down},
+				{.name = "is_in_zone", .handler = &Interpreter::is_in_zone},
+				{.name = "is_face_up", .handler = &Interpreter::is_face_up},
+
+				// ---------------- 区域查询(非取对象) ----------------
+
+				{.name = "sent_to_graveyard_this_turn", .handler = &Interpreter::sent_to_graveyard_this_turn},
+				{.name = "summoned_from_hand", .handler = &Interpreter::summoned_from_hand},
+				{.name = "find_cards", .handler = &Interpreter::find_cards},
+				{.name = "exists_matching", .handler = &Interpreter::exists_matching},
+				// {.name = "current_attack", .handler = &Interpreter::current_attack},
+				// {.name = "current_defense", .handler = &Interpreter::current_defense},
+				{.name = "attack", .handler = &Interpreter::attack},
+				{.name = "defense", .handler = &Interpreter::defense},
+				{.name = "level", .handler = &Interpreter::level},
+				{.name = "sole_card", .handler = &Interpreter::sole_card},
+				{.name = "this_card", .handler = &Interpreter::this_card},
+				{.name = "$", .handler = &Interpreter::candidate_card},
+				{.name = "chain_exists", .handler = &Interpreter::chain_exists},
+				{.name = "event_card", .handler = &Interpreter::event_card},
+				{.name = "event_amount", .handler = &Interpreter::event_amount},
+				{.name = "event_player", .handler = &Interpreter::event_player},
+				// {.name = "equipped_card", .handler = &Interpreter::equipped_card},
+
+				// ---------------- 选择 ----------------
+
+				{.name = "pick_cost", .handler = &Interpreter::pick},
+				{.name = "pick_target", .handler = &Interpreter::pick},
+				{.name = "pick_resolution", .handler = &Interpreter::pick},
+
+				// ---------------- 动作 ----------------
+
+				{.name = "destroy", .handler = &Interpreter::destroy},
+				{.name = "negate_activation", .handler = &Interpreter::negate_activation},
+				{.name = "negate_activation_and_destroy", .handler = &Interpreter::negate_activation_and_destroy},
+				{.name = "negate_effect", .handler = &Interpreter::negate_effect},
+				{.name = "special_summon", .handler = &Interpreter::special_summon},
+				{.name = "ritual_summon", .handler = &Interpreter::ritual_summon},
+				{.name = "discard", .handler = &Interpreter::discard},
+				{.name = "reveal", .handler = &Interpreter::reveal},
+				{.name = "release", .handler = &Interpreter::release},
+				{.name = "pay_life", .handler = &Interpreter::pay_life},
+				{.name = "pay_half_life", .handler = &Interpreter::pay_half_life},
+				{.name = "send_to_graveyard", .handler = &Interpreter::send_to_graveyard},
+				{.name = "return_to_deck", .handler = &Interpreter::return_to_deck},
+				{.name = "draw", .handler = &Interpreter::draw},
+				{.name = "add_to_hand", .handler = &Interpreter::add_to_hand},
+				{.name = "banish", .handler = &Interpreter::banish},
+				{.name = "change_position", .handler = &Interpreter::change_position},
+				{.name = "prevent_attack_this_turn", .handler = &Interpreter::prevent_attack_this_turn},
+				{.name = "effect_damage", .handler = &Interpreter::effect_damage},
+				{.name = "recover_life", .handler = &Interpreter::recover_life},
+
+				// ---------------- 静态修饰符 ----------------
+
+				// {.name = "change_name", .handler = &Interpreter::change_name},
+				// {.name = "change_name_to_code", .handler = &Interpreter::change_name_to_code},
+				// {.name = "add_card_type", .handler = &Interpreter::add_card_type},
+				// {.name = "add_card_subtype", .handler = &Interpreter::add_card_subtype},
+				// {.name = "remove_card_subtype", .handler = &Interpreter::remove_card_subtype},
+				// {.name = "add_attribute", .handler = &Interpreter::add_attribute},
+				// {.name = "change_level", .handler = &Interpreter::change_level},
+				// {.name = "add_numeric_property", .handler = &Interpreter::add_numeric_property},
+				// {.name = "add_protection", .handler = &Interpreter::add_protection},
+		};
+
+		const auto& vocabulary = content::Vocabulary::instance();
+		std::vector<InvokeEntry::primitive_handler_type> handlers(vocabulary.size() + 1);
+
+		for (std::size_t index = 1; index <= vocabulary.size(); ++index)
+		{
+			// TODO: 这里的ID有什么办法从content::Vocabulary拿到?
+			const dsl::PrimitiveId id{static_cast<dsl::PrimitiveId::value_type>(index)};
+			const auto* definition = vocabulary.find(id);
+			if (definition == nullptr)
+			{
+				continue;
+			}
+
+			for (const auto& [name, handler]: entries)
+			{
+				if (name != definition->name)
+				{
+					continue;
+				}
+
+				handlers[index] = handler;
+				break;
+			}
+		}
+
+		return handlers;
+	}
+
 	auto Interpreter::players_of(const Context& context, const EnumMask mask) const noexcept -> std::vector<domain::Player>
 	{
 		std::ignore = this;
@@ -173,14 +286,16 @@ namespace cg::execution
 
 	auto Interpreter::collect(const std::span<const domain::Player> players, const utility::EnumMask<domain::Zone> zones) const noexcept -> Group
 	{
-		const auto& game = game_.get();
+		const state::Query query{state_};
 
 		Group result{};
 
 		for (const auto player: players)
 		{
-			auto cards = game.collect_zones_card(player, zones);
-			result.append_range(std::move(cards));
+			for (const auto& card: query.collect_zones_card(player, zones))
+			{
+				result.push_back(card);
+			}
 		}
 
 		return result;
@@ -215,17 +330,17 @@ namespace cg::execution
 		return result;
 	}
 
-	auto Interpreter::evaluate_arguments(const dsl::PrimitiveDef& definition, const dsl::PrimitiveCall& call, Context& context) noexcept -> std::optional<std::vector<std::optional<Value>>>
+	auto Interpreter::evaluate_arguments(const dsl::PrimitiveDefinition& definition, const dsl::PrimitiveCall& call, Context& context) noexcept -> std::optional<argument_list_type>
 	{
-		std::vector<std::optional<Value>> values{};
+		argument_list_type values{};
 		values.reserve(call.args.size());
 
 		for (std::size_t i = 0; i < call.args.size(); ++i)
 		{
 			// 作用域参数由原语按候选逐个求值
-			if (i < definition.params.size() && std::holds_alternative<dsl::ParamDef::Scoped>(definition.params[i].kind))
+			if (i < definition.params.size() && std::holds_alternative<dsl::ParamDefinition::Scoped>(definition.params[i].kind))
 			{
-				values.emplace_back(std::nullopt);
+				values.push_back(std::nullopt);
 				continue;
 			}
 
@@ -235,7 +350,7 @@ namespace cg::execution
 				return std::nullopt;
 			}
 
-			values.emplace_back(*std::move(value));
+			values.push_back(*std::move(value));
 		}
 
 		return values;
@@ -243,195 +358,26 @@ namespace cg::execution
 
 	auto Interpreter::invoke(const dsl::PrimitiveCall& call, Context& context) noexcept -> std::optional<Value>
 	{
-		const auto* definition = vocabulary_.get().find(call.primitive);
+		const auto* definition = content::Vocabulary::instance().find(call.primitive);
 		if (definition == nullptr)
 		{
 			return std::nullopt;
 		}
 
-		if (definition->name == "find_cards")
+		const auto index = static_cast<std::size_t>(call.primitive.raw());
+		if (index >= invoke_handlers_.size())
 		{
-			return find_cards(*definition, call, context);
-		}
-		if (definition->name == "exists_matching")
-		{
-			return exists_matching(*definition, call, context);
-		}
-		if (definition->name == "pick_cost" || definition->name == "pick_target" || definition->name == "pick_resolution")
-		{
-			return pick(*definition, call, context);
-		}
-		if (definition->name == "destroy")
-		{
-			return destroy(*definition, call, context);
-		}
-		if (definition->name == "discard")
-		{
-			return discard(*definition, call, context);
-		}
-		if (definition->name == "reveal")
-		{
-			return reveal(*definition, call, context);
-		}
-		if (definition->name == "send_to_graveyard")
-		{
-			return send_to_graveyard(*definition, call, context);
-		}
-		if (definition->name == "return_to_deck")
-		{
-			return return_to_deck(*definition, call, context);
-		}
-		if (definition->name == "release")
-		{
-			return release(*definition, call, context);
-		}
-		if (definition->name == "is_code")
-		{
-			return is_code(*definition, call, context);
-		}
-		if (definition->name == "is_card_type")
-		{
-			return is_card_type(*definition, call, context);
-		}
-		if (definition->name == "is_card_subtype")
-		{
-			return is_card_subtype(*definition, call, context);
-		}
-		if (definition->name == "is_attribute")
-		{
-			return is_attribute(*definition, call, context);
-		}
-		if (definition->name == "is_race")
-		{
-			return is_race(*definition, call, context);
-		}
-		if (definition->name == "is_archetype")
-		{
-			return is_archetype(*definition, call, context);
-		}
-		if (definition->name == "is_level")
-		{
-			return is_level(*definition, call, context);
-		}
-		if (definition->name == "can_change_to_face_down")
-		{
-			return can_change_to_face_down(*definition, call, context);
-		}
-		if (definition->name == "is_in_zone")
-		{
-			return is_in_zone(*definition, call, context);
-		}
-		if (definition->name == "is_face_up")
-		{
-			return is_face_up(*definition, call, context);
-		}
-		if (definition->name == "sent_to_graveyard_this_turn")
-		{
-			return sent_to_graveyard_this_turn(*definition, call, context);
-		}
-		if (definition->name == "summoned_from_hand")
-		{
-			return summoned_from_hand(*definition, call, context);
-		}
-		if (definition->name == "attack")
-		{
-			return attack(*definition, call, context);
-		}
-		if (definition->name == "defense")
-		{
-			return defense(*definition, call, context);
-		}
-		if (definition->name == "level")
-		{
-			return level(*definition, call, context);
-		}
-		if (definition->name == "this_card")
-		{
-			return this_card(*definition, call, context);
-		}
-		if (definition->name == "$")
-		{
-			return candidate_card(*definition, call, context);
-		}
-		if (definition->name == "chain_exists")
-		{
-			return chain_exists(*definition, call, context);
-		}
-		if (definition->name == "event_card")
-		{
-			return event_card(*definition, call, context);
-		}
-		if (definition->name == "event_amount")
-		{
-			return event_amount(*definition, call, context);
-		}
-		if (definition->name == "event_player")
-		{
-			return event_player(*definition, call, context);
-		}
-		if (definition->name == "sole_card")
-		{
-			return sole_card(*definition, call, context);
-		}
-		if (definition->name == "draw")
-		{
-			return draw(*definition, call, context);
-		}
-		if (definition->name == "add_to_hand")
-		{
-			return add_to_hand(*definition, call, context);
-		}
-		if (definition->name == "banish")
-		{
-			return banish(*definition, call, context);
-		}
-		if (definition->name == "effect_damage")
-		{
-			return effect_damage(*definition, call, context);
-		}
-		if (definition->name == "recover_life")
-		{
-			return recover_life(*definition, call, context);
-		}
-		if (definition->name == "pay_life")
-		{
-			return pay_life(*definition, call, context);
-		}
-		if (definition->name == "pay_half_life")
-		{
-			return pay_half_life(*definition, call, context);
-		}
-		if (definition->name == "change_position")
-		{
-			return change_position(*definition, call, context);
-		}
-		if (definition->name == "prevent_attack_this_turn")
-		{
-			return prevent_attack_this_turn(*definition, call, context);
-		}
-		if (definition->name == "special_summon")
-		{
-			return special_summon(*definition, call, context);
-		}
-		if (definition->name == "ritual_summon")
-		{
-			return ritual_summon(*definition, call, context);
-		}
-		if (definition->name == "negate_activation")
-		{
-			return negate_activation(*definition, call, context);
-		}
-		if (definition->name == "negate_activation_and_destroy")
-		{
-			return negate_activation_and_destroy(*definition, call, context);
-		}
-		if (definition->name == "negate_effect")
-		{
-			return negate_effect(*definition, call, context);
+			return std::nullopt;
 		}
 
-		// TODO: 其余原语
-		return std::nullopt;
+		const auto handler = invoke_handlers_[index];
+		if (handler == nullptr)
+		{
+			// 该原语没有实现:交给调用方按"未实现"处理
+			return std::nullopt;
+		}
+
+		return (this->*handler)(*definition, call, context);
 	}
 
 	auto Interpreter::execute_action(const dsl::ActionCall& call, Context& context) noexcept -> bool
@@ -549,7 +495,7 @@ namespace cg::execution
 		return execute_statements(effect.effect, context);
 	}
 
-	auto Interpreter::find_cards(const dsl::PrimitiveDef& definition, const dsl::PrimitiveCall& call, Context& context) noexcept -> std::optional<Value>
+	auto Interpreter::find_cards(const dsl::PrimitiveDefinition& definition, const dsl::PrimitiveCall& call, Context& context) noexcept -> std::optional<Value>
 	{
 		const auto args = evaluate_arguments(definition, call, context);
 		if (!args.has_value())
@@ -582,7 +528,7 @@ namespace cg::execution
 		return Group{std::move(candidates)};
 	}
 
-	auto Interpreter::exists_matching(const dsl::PrimitiveDef& definition, const dsl::PrimitiveCall& call, Context& context) noexcept -> std::optional<Value>
+	auto Interpreter::exists_matching(const dsl::PrimitiveDefinition& definition, const dsl::PrimitiveCall& call, Context& context) noexcept -> std::optional<Value>
 	{
 		const auto args = evaluate_arguments(definition, call, context);
 		if (!args.has_value())
@@ -616,7 +562,7 @@ namespace cg::execution
 		return Boolean{std::cmp_greater_equal(candidates.size(), static_cast<Group::size_type>(*min))};
 	}
 
-	auto Interpreter::pick(const dsl::PrimitiveDef& definition, const dsl::PrimitiveCall& call, Context& context) noexcept -> std::optional<Value>
+	auto Interpreter::pick(const dsl::PrimitiveDefinition& definition, const dsl::PrimitiveCall& call, Context& context) noexcept -> std::optional<Value>
 	{
 		const auto args = evaluate_arguments(definition, call, context);
 		if (!args.has_value())
@@ -666,9 +612,9 @@ namespace cg::execution
 		return Group{std::move(*selected)};
 	}
 
-	auto Interpreter::destroy(const dsl::PrimitiveDef& definition, const dsl::PrimitiveCall& call, Context& context) noexcept -> std::optional<Value>
+	auto Interpreter::destroy(const dsl::PrimitiveDefinition& definition, const dsl::PrimitiveCall& call, Context& context) noexcept -> std::optional<Value>
 	{
-		auto& game = game_.get();
+		state::Modify modify{state_};
 
 		const auto args = evaluate_arguments(definition, call, context);
 		if (!args.has_value())
@@ -686,13 +632,7 @@ namespace cg::execution
 		for (const utility::EnumMask reasons{static_cast<domain::Reason>(static_cast<std::underlying_type_t<domain::Reason>>(*reason))};
 		     const auto card: *cards)
 		{
-			auto* instance = game.find_instance_mutable(card);
-			if (instance == nullptr)
-			{
-				return std::nullopt;
-			}
-
-			game.move_to_graveyard(*instance, reasons);
+			modify.move_to_graveyard(modify.acquire(card), reasons);
 
 			pending_events_.emplace_back(domain::EventCode::DESTROYED, card);
 			pending_events_.emplace_back(domain::EventCode::EFFECT_DESTROYED, card);
@@ -702,9 +642,9 @@ namespace cg::execution
 		return Void{};
 	}
 
-	auto Interpreter::discard(const dsl::PrimitiveDef& definition, const dsl::PrimitiveCall& call, Context& context) noexcept -> std::optional<Value>
+	auto Interpreter::discard(const dsl::PrimitiveDefinition& definition, const dsl::PrimitiveCall& call, Context& context) noexcept -> std::optional<Value>
 	{
-		auto& game = game_.get();
+		state::Modify modify{state_};
 
 		const auto args = evaluate_arguments(definition, call, context);
 		if (!args.has_value())
@@ -720,13 +660,7 @@ namespace cg::execution
 
 		for (const auto card: *cards)
 		{
-			auto* instance = game.find_instance_mutable(card);
-			if (instance == nullptr)
-			{
-				return std::nullopt;
-			}
-
-			game.move_to_graveyard(*instance, {domain::Reason::DISCARD});
+			modify.move_to_graveyard(modify.acquire(card), {domain::Reason::DISCARD});
 
 			pending_events_.emplace_back(domain::EventCode::DISCARDED, card);
 			pending_events_.emplace_back(domain::EventCode::SENT_TO_GRAVEYARD, card);
@@ -735,10 +669,8 @@ namespace cg::execution
 		return Void{};
 	}
 
-	auto Interpreter::reveal(const dsl::PrimitiveDef& definition, const dsl::PrimitiveCall& call, Context& context) noexcept -> std::optional<Value>
+	auto Interpreter::reveal(const dsl::PrimitiveDefinition& definition, const dsl::PrimitiveCall& call, Context& context) noexcept -> std::optional<Value>
 	{
-		const auto& game = game_.get();
-
 		const auto args = evaluate_arguments(definition, call, context);
 		if (!args.has_value())
 		{
@@ -751,20 +683,14 @@ namespace cg::execution
 			return std::nullopt;
 		}
 
-		for (const auto card: *cards)
-		{
-			if (game.find_instance(card) == nullptr)
-			{
-				return std::nullopt;
-			}
-		}
+		// Group内是引用,无需验证实例
 
 		return Void{};
 	}
 
-	auto Interpreter::send_to_graveyard(const dsl::PrimitiveDef& definition, const dsl::PrimitiveCall& call, Context& context) noexcept -> std::optional<Value>
+	auto Interpreter::send_to_graveyard(const dsl::PrimitiveDefinition& definition, const dsl::PrimitiveCall& call, Context& context) noexcept -> std::optional<Value>
 	{
-		auto& game = game_.get();
+		state::Modify modify{state_};
 
 		const auto args = evaluate_arguments(definition, call, context);
 		if (!args.has_value())
@@ -780,13 +706,7 @@ namespace cg::execution
 
 		for (const auto card: *cards)
 		{
-			auto* instance = game.find_instance_mutable(card);
-			if (instance == nullptr)
-			{
-				return std::nullopt;
-			}
-
-			game.move_to_graveyard(*instance, {domain::Reason::EFFECT});
+			modify.move_to_graveyard(modify.acquire(card), {domain::Reason::EFFECT});
 
 			pending_events_.emplace_back(domain::EventCode::SENT_TO_GRAVEYARD, card);
 		}
@@ -794,9 +714,9 @@ namespace cg::execution
 		return Void{};
 	}
 
-	auto Interpreter::return_to_deck(const dsl::PrimitiveDef& definition, const dsl::PrimitiveCall& call, Context& context) noexcept -> std::optional<Value>
+	auto Interpreter::return_to_deck(const dsl::PrimitiveDefinition& definition, const dsl::PrimitiveCall& call, Context& context) noexcept -> std::optional<Value>
 	{
-		auto& game = game_.get();
+		state::Modify modify{state_};
 
 		const auto args = evaluate_arguments(definition, call, context);
 		if (!args.has_value())
@@ -827,20 +747,20 @@ namespace cg::execution
 		std::vector<domain::Player> owners{};
 		for (const auto card: *cards)
 		{
-			auto* instance = game.find_instance_mutable(card);
+			auto* instance = &modify.acquire(card);
 			if (instance == nullptr)
 			{
 				return std::nullopt;
 			}
 
-			const auto owner = instance->owner();
+			const auto owner = card.get().owner();
 			if (top)
 			{
-				game.move_to_deck_top(*instance, {domain::Reason::EFFECT});
+				modify.move_to_deck_top(modify.acquire(card), {domain::Reason::EFFECT});
 			}
 			else
 			{
-				game.move_to_deck(*instance, {domain::Reason::EFFECT});
+				modify.move_to_deck(modify.acquire(card), {domain::Reason::EFFECT});
 			}
 
 			pending_events_.emplace_back(domain::EventCode::RETURNED_TO_DECK, card);
@@ -855,16 +775,16 @@ namespace cg::execution
 		{
 			for (const auto owner: owners)
 			{
-				game.shuffle_deck(owner, random_.get());
+				modify.shuffle_deck(owner, random_.get());
 			}
 		}
 
 		return Void{};
 	}
 
-	auto Interpreter::release(const dsl::PrimitiveDef& definition, const dsl::PrimitiveCall& call, Context& context) noexcept -> std::optional<Value>
+	auto Interpreter::release(const dsl::PrimitiveDefinition& definition, const dsl::PrimitiveCall& call, Context& context) noexcept -> std::optional<Value>
 	{
-		auto& game = game_.get();
+		state::Modify modify{state_};
 
 		const auto args = evaluate_arguments(definition, call, context);
 		if (!args.has_value())
@@ -880,13 +800,7 @@ namespace cg::execution
 
 		for (const auto card: *cards)
 		{
-			auto* instance = game.find_instance_mutable(card);
-			if (instance == nullptr)
-			{
-				return std::nullopt;
-			}
-
-			game.move_to_graveyard(*instance, {domain::Reason::RELEASE});
+			modify.move_to_graveyard(modify.acquire(card), {domain::Reason::RELEASE});
 
 			pending_events_.emplace_back(domain::EventCode::RELEASED, card);
 			pending_events_.emplace_back(domain::EventCode::SENT_TO_GRAVEYARD, card);
@@ -895,10 +809,8 @@ namespace cg::execution
 		return Void{};
 	}
 
-	auto Interpreter::is_card_type(const dsl::PrimitiveDef& definition, const dsl::PrimitiveCall& call, Context& context) noexcept -> std::optional<Value>
+	auto Interpreter::is_card_type(const dsl::PrimitiveDefinition& definition, const dsl::PrimitiveCall& call, Context& context) noexcept -> std::optional<Value>
 	{
-		const auto& game = game_.get();
-
 		const auto args = evaluate_arguments(definition, call, context);
 		if (!args.has_value())
 		{
@@ -912,21 +824,13 @@ namespace cg::execution
 			return std::nullopt;
 		}
 
-		const auto* instance = game.find_instance(*card);
-		if (instance == nullptr)
-		{
-			return std::nullopt;
-		}
-
 		const auto value = static_cast<domain::CardType>(static_cast<std::underlying_type_t<domain::CardType>>(*kind));
-		const auto result = state_resolver_.contains_card_type(*instance, value);
+		const auto result = state_resolver_.contains_card_type(*card, value);
 		return Boolean{result};
 	}
 
-	auto Interpreter::is_code(const dsl::PrimitiveDef& definition, const dsl::PrimitiveCall& call, Context& context) noexcept -> std::optional<Value>
+	auto Interpreter::is_code(const dsl::PrimitiveDefinition& definition, const dsl::PrimitiveCall& call, Context& context) noexcept -> std::optional<Value>
 	{
-		const auto& game = game_.get();
-
 		const auto args = evaluate_arguments(definition, call, context);
 		if (!args.has_value())
 		{
@@ -940,22 +844,14 @@ namespace cg::execution
 			return std::nullopt;
 		}
 
-		const auto* instance = game.find_instance(*card);
-		if (instance == nullptr)
-		{
-			return std::nullopt;
-		}
-
 		const auto expected = static_cast<domain::CardCode>(
 			static_cast<std::underlying_type_t<domain::CardCode>>(*code)
 		);
-		return Boolean{state_resolver_.has_code(*instance, expected)};
+		return Boolean{state_resolver_.has_code(*card, expected)};
 	}
 
-	auto Interpreter::is_card_subtype(const dsl::PrimitiveDef& definition, const dsl::PrimitiveCall& call, Context& context) noexcept -> std::optional<Value>
+	auto Interpreter::is_card_subtype(const dsl::PrimitiveDefinition& definition, const dsl::PrimitiveCall& call, Context& context) noexcept -> std::optional<Value>
 	{
-		const auto& game = game_.get();
-
 		const auto args = evaluate_arguments(definition, call, context);
 		if (!args.has_value())
 		{
@@ -969,21 +865,13 @@ namespace cg::execution
 			return std::nullopt;
 		}
 
-		const auto* instance = game.find_instance(*card);
-		if (instance == nullptr)
-		{
-			return std::nullopt;
-		}
-
 		const auto value = static_cast<domain::CardSubtype>(static_cast<std::underlying_type_t<domain::CardSubtype>>(*subtype));
-		const auto result = state_resolver_.contains_card_subtype(*instance, value);
+		const auto result = state_resolver_.contains_card_subtype(*card, value);
 		return Boolean{result};
 	}
 
-	auto Interpreter::is_attribute(const dsl::PrimitiveDef& definition, const dsl::PrimitiveCall& call, Context& context) noexcept -> std::optional<Value>
+	auto Interpreter::is_attribute(const dsl::PrimitiveDefinition& definition, const dsl::PrimitiveCall& call, Context& context) noexcept -> std::optional<Value>
 	{
-		const auto& game = game_.get();
-
 		const auto args = evaluate_arguments(definition, call, context);
 		if (!args.has_value())
 		{
@@ -997,26 +885,18 @@ namespace cg::execution
 			return std::nullopt;
 		}
 
-		const auto* instance = game.find_instance(*card);
-		if (instance == nullptr)
-		{
-			return std::nullopt;
-		}
-
-		if (!state_resolver_.contains_card_type(*instance, domain::CardType::MONSTER))
+		if (!state_resolver_.contains_card_type(*card, domain::CardType::MONSTER))
 		{
 			return std::nullopt;
 		}
 
 		const auto value = static_cast<domain::Attribute>(static_cast<std::underlying_type_t<domain::Attribute>>(*attribute));
-		const auto result = state_resolver_.contains_attribute(*instance, value);
+		const auto result = state_resolver_.contains_attribute(*card, value);
 		return Boolean{result};
 	}
 
-	auto Interpreter::is_race(const dsl::PrimitiveDef& definition, const dsl::PrimitiveCall& call, Context& context) noexcept -> std::optional<Value>
+	auto Interpreter::is_race(const dsl::PrimitiveDefinition& definition, const dsl::PrimitiveCall& call, Context& context) noexcept -> std::optional<Value>
 	{
-		const auto& game = game_.get();
-
 		const auto args = evaluate_arguments(definition, call, context);
 		if (!args.has_value())
 		{
@@ -1030,26 +910,18 @@ namespace cg::execution
 			return std::nullopt;
 		}
 
-		const auto* instance = game.find_instance(*card);
-		if (instance == nullptr)
-		{
-			return std::nullopt;
-		}
-
-		if (!state_resolver_.contains_card_type(*instance, domain::CardType::MONSTER))
+		if (!state_resolver_.contains_card_type(*card, domain::CardType::MONSTER))
 		{
 			return std::nullopt;
 		}
 
 		const auto value = static_cast<domain::Race>(static_cast<std::underlying_type_t<domain::Race>>(*race));
-		const auto result = state_resolver_.is_race(*instance, value);
+		const auto result = state_resolver_.is_race(*card, value);
 		return Boolean{result};
 	}
 
-	auto Interpreter::is_archetype(const dsl::PrimitiveDef& definition, const dsl::PrimitiveCall& call, Context& context) noexcept -> std::optional<Value>
+	auto Interpreter::is_archetype(const dsl::PrimitiveDefinition& definition, const dsl::PrimitiveCall& call, Context& context) noexcept -> std::optional<Value>
 	{
-		const auto& game = game_.get();
-
 		const auto args = evaluate_arguments(definition, call, context);
 		if (!args.has_value())
 		{
@@ -1063,20 +935,12 @@ namespace cg::execution
 			return std::nullopt;
 		}
 
-		const auto* instance = game.find_instance(*card);
-		if (instance == nullptr)
-		{
-			return std::nullopt;
-		}
-
-		const auto id = dsl::ArchetypeId{static_cast<dsl::ArchetypeId::value_type>(static_cast<Integer::value_type>(*archetype))};
-		return Boolean{instance->origin_has_archetype(id)};
+		const dsl::ArchetypeId id{static_cast<dsl::ArchetypeId::value_type>(static_cast<Integer::value_type>(*archetype))};
+		return Boolean{state_resolver_.has_archetype(*card, id)};
 	}
 
-	auto Interpreter::is_level(const dsl::PrimitiveDef& definition, const dsl::PrimitiveCall& call, Context& context) noexcept -> std::optional<Value>
+	auto Interpreter::is_level(const dsl::PrimitiveDefinition& definition, const dsl::PrimitiveCall& call, Context& context) noexcept -> std::optional<Value>
 	{
-		const auto& game = game_.get();
-
 		const auto args = evaluate_arguments(definition, call, context);
 		if (!args.has_value())
 		{
@@ -1090,29 +954,21 @@ namespace cg::execution
 			return std::nullopt;
 		}
 
-		const auto* instance = game.find_instance(*card);
-		if (instance == nullptr)
-		{
-			return std::nullopt;
-		}
-
-		if (!state_resolver_.contains_card_type(*instance, domain::CardType::MONSTER))
+		if (!state_resolver_.contains_card_type(*card, domain::CardType::MONSTER))
 		{
 			return Boolean{false};
 		}
 
 		const auto value = static_cast<std::underlying_type_t<domain::LevelRank>>(*level);
-		return Boolean{state_resolver_.level(*instance) == value};
+		return Boolean{state_resolver_.level(*card) == value};
 	}
 
 	auto Interpreter::can_change_to_face_down(
-		const dsl::PrimitiveDef& definition,
+		const dsl::PrimitiveDefinition& definition,
 		const dsl::PrimitiveCall& call,
 		Context& context
 	) noexcept -> std::optional<Value>
 	{
-		const auto& game = game_.get();
-
 		const auto args = evaluate_arguments(definition, call, context);
 		if (!args.has_value())
 		{
@@ -1125,13 +981,7 @@ namespace cg::execution
 			return std::nullopt;
 		}
 
-		const auto* instance = game.find_instance(*card);
-		if (instance == nullptr)
-		{
-			return Value{Boolean{false}};
-		}
-
-		const auto placement = instance->placement();
+		const auto placement = static_cast<const state::CardInstance&>(*card).placement();
 		const auto* monster = std::get_if<domain::MonsterPlacement>(&placement);
 		const auto* extra_monster = std::get_if<domain::ExtraMonsterPlacement>(&placement);
 		if (monster == nullptr && extra_monster == nullptr)
@@ -1145,7 +995,7 @@ namespace cg::execution
 			return Value{Boolean{false}};
 		}
 
-		if (instance->is_token() || instance->origin_is_card_subtype(domain::CardSubtype::LINK))
+		if (static_cast<const state::CardInstance&>(*card).is_token() || state_resolver_.contains_card_subtype(*card, domain::CardSubtype::LINK))
 		{
 			return Value{Boolean{false}};
 		}
@@ -1153,10 +1003,8 @@ namespace cg::execution
 		return Value{Boolean{true}};
 	}
 
-	auto Interpreter::is_in_zone(const dsl::PrimitiveDef& definition, const dsl::PrimitiveCall& call, Context& context) noexcept -> std::optional<Value>
+	auto Interpreter::is_in_zone(const dsl::PrimitiveDefinition& definition, const dsl::PrimitiveCall& call, Context& context) noexcept -> std::optional<Value>
 	{
-		const auto& game = game_.get();
-
 		const auto args = evaluate_arguments(definition, call, context);
 		if (!args.has_value())
 		{
@@ -1171,15 +1019,13 @@ namespace cg::execution
 		}
 
 		const auto zones_mask = to_enum_mask<domain::Zone>(*zones);
-		const auto zone = game.zone_of(*card);
+		const auto zone = state::zone_of(*card);
 
 		return Boolean{zones_mask.contains(zone)};
 	}
 
-	auto Interpreter::is_face_up(const dsl::PrimitiveDef& definition, const dsl::PrimitiveCall& call, Context& context) noexcept -> std::optional<Value>
+	auto Interpreter::is_face_up(const dsl::PrimitiveDefinition& definition, const dsl::PrimitiveCall& call, Context& context) noexcept -> std::optional<Value>
 	{
-		const auto& game = game_.get();
-
 		const auto args = evaluate_arguments(definition, call, context);
 		if (!args.has_value())
 		{
@@ -1192,13 +1038,7 @@ namespace cg::execution
 			return std::nullopt;
 		}
 
-		const auto* instance = game.find_instance(*card);
-		if (instance == nullptr)
-		{
-			return std::nullopt;
-		}
-
-		const auto placement = instance->placement();
+		const auto placement = static_cast<const state::CardInstance&>(*card).placement();
 
 		if (const auto position = domain::position_of(placement);
 			position.has_value())
@@ -1210,9 +1050,9 @@ namespace cg::execution
 		return Boolean{std::holds_alternative<domain::GraveyardPlacement>(placement)};
 	}
 
-	auto Interpreter::sent_to_graveyard_this_turn(const dsl::PrimitiveDef& definition, const dsl::PrimitiveCall& call, Context& context) noexcept -> std::optional<Value>
+	auto Interpreter::sent_to_graveyard_this_turn(const dsl::PrimitiveDefinition& definition, const dsl::PrimitiveCall& call, Context& context) noexcept -> std::optional<Value>
 	{
-		const auto& game = game_.get();
+		const state::Query query{state_};
 
 		const auto args = evaluate_arguments(definition, call, context);
 		if (!args.has_value())
@@ -1226,24 +1066,16 @@ namespace cg::execution
 			return std::nullopt;
 		}
 
-		const auto* instance = game.find_instance(*card);
-		if (instance == nullptr)
-		{
-			return std::nullopt;
-		}
-
-		if (game.zone_of(*card) != domain::Zone::GRAVEYARD)
+		if (state::zone_of(*card) != domain::Zone::GRAVEYARD)
 		{
 			return Boolean{false};
 		}
 
-		return Boolean{instance->move_provenance().turn_id == game.turn_id()};
+		return Boolean{static_cast<const state::CardInstance&>(*card).move_provenance().turn_id == query.turn_id()};
 	}
 
-	auto Interpreter::summoned_from_hand(const dsl::PrimitiveDef& definition, const dsl::PrimitiveCall& call, Context& context) noexcept -> std::optional<Value>
+	auto Interpreter::summoned_from_hand(const dsl::PrimitiveDefinition& definition, const dsl::PrimitiveCall& call, Context& context) noexcept -> std::optional<Value>
 	{
-		const auto& game = game_.get();
-
 		const auto args = evaluate_arguments(definition, call, context);
 		if (!args.has_value())
 		{
@@ -1256,19 +1088,11 @@ namespace cg::execution
 			return std::nullopt;
 		}
 
-		const auto* instance = game.find_instance(*card);
-		if (instance == nullptr)
-		{
-			return std::nullopt;
-		}
-
-		return Boolean{domain::zone_of(instance->summon_record().from) == domain::Zone::HAND};
+		return Boolean{domain::zone_of(static_cast<const state::CardInstance&>(*card).summon_record().from) == domain::Zone::HAND};
 	}
 
-	auto Interpreter::level(const dsl::PrimitiveDef& definition, const dsl::PrimitiveCall& call, Context& context) noexcept -> std::optional<Value>
+	auto Interpreter::level(const dsl::PrimitiveDefinition& definition, const dsl::PrimitiveCall& call, Context& context) noexcept -> std::optional<Value>
 	{
-		const auto& game = game_.get();
-
 		const auto args = evaluate_arguments(definition, call, context);
 		if (!args.has_value())
 		{
@@ -1281,24 +1105,16 @@ namespace cg::execution
 			return std::nullopt;
 		}
 
-		const auto* instance = game.find_instance(*card);
-		if (instance == nullptr)
+		if (!state_resolver_.contains_card_type(*card, domain::CardType::MONSTER))
 		{
 			return std::nullopt;
 		}
 
-		if (!state_resolver_.contains_card_type(*instance, domain::CardType::MONSTER))
-		{
-			return std::nullopt;
-		}
-
-		return Integer{state_resolver_.level(*instance)};
+		return Integer{state_resolver_.level(*card)};
 	}
 
-	auto Interpreter::attack(const dsl::PrimitiveDef& definition, const dsl::PrimitiveCall& call, Context& context) noexcept -> std::optional<Value>
+	auto Interpreter::attack(const dsl::PrimitiveDefinition& definition, const dsl::PrimitiveCall& call, Context& context) noexcept -> std::optional<Value>
 	{
-		const auto& game = game_.get();
-
 		const auto args = evaluate_arguments(definition, call, context);
 		if (!args.has_value())
 		{
@@ -1311,24 +1127,16 @@ namespace cg::execution
 			return std::nullopt;
 		}
 
-		const auto* instance = game.find_instance(*card);
-		if (instance == nullptr)
+		if (!state_resolver_.contains_card_type(*card, domain::CardType::MONSTER))
 		{
 			return std::nullopt;
 		}
 
-		if (!state_resolver_.contains_card_type(*instance, domain::CardType::MONSTER))
-		{
-			return std::nullopt;
-		}
-
-		return Integer{state_resolver_.attack(*instance)};
+		return Integer{state_resolver_.attack(*card)};
 	}
 
-	auto Interpreter::defense(const dsl::PrimitiveDef& definition, const dsl::PrimitiveCall& call, Context& context) noexcept -> std::optional<Value>
+	auto Interpreter::defense(const dsl::PrimitiveDefinition& definition, const dsl::PrimitiveCall& call, Context& context) noexcept -> std::optional<Value>
 	{
-		const auto& game = game_.get();
-
 		const auto args = evaluate_arguments(definition, call, context);
 		if (!args.has_value())
 		{
@@ -1341,21 +1149,15 @@ namespace cg::execution
 			return std::nullopt;
 		}
 
-		const auto* instance = game.find_instance(*card);
-		if (instance == nullptr)
+		if (!state_resolver_.contains_card_type(*card, domain::CardType::MONSTER))
 		{
 			return std::nullopt;
 		}
 
-		if (!state_resolver_.contains_card_type(*instance, domain::CardType::MONSTER))
-		{
-			return std::nullopt;
-		}
-
-		return Integer{state_resolver_.defense(*instance)};
+		return Integer{state_resolver_.defense(*card)};
 	}
 
-	auto Interpreter::this_card(const dsl::PrimitiveDef& definition, const dsl::PrimitiveCall& call, Context& context) noexcept -> std::optional<Value>
+	auto Interpreter::this_card(const dsl::PrimitiveDefinition& definition, const dsl::PrimitiveCall& call, Context& context) noexcept -> std::optional<Value>
 	{
 		if (const auto args = evaluate_arguments(definition, call, context);
 			!args.has_value())
@@ -1366,7 +1168,7 @@ namespace cg::execution
 		return Card{context.source};
 	}
 
-	auto Interpreter::candidate_card(const dsl::PrimitiveDef& definition, const dsl::PrimitiveCall& call, Context& context) noexcept -> std::optional<Value>
+	auto Interpreter::candidate_card(const dsl::PrimitiveDefinition& definition, const dsl::PrimitiveCall& call, Context& context) noexcept -> std::optional<Value>
 	{
 		if (const auto args = evaluate_arguments(definition, call, context);
 			!args.has_value())
@@ -1382,7 +1184,7 @@ namespace cg::execution
 		return Card{context.frame.element_scopes.back()};
 	}
 
-	auto Interpreter::chain_exists(const dsl::PrimitiveDef& definition, const dsl::PrimitiveCall& call, Context& context) noexcept -> std::optional<Value>
+	auto Interpreter::chain_exists(const dsl::PrimitiveDefinition& definition, const dsl::PrimitiveCall& call, Context& context) noexcept -> std::optional<Value>
 	{
 		if (const auto args = evaluate_arguments(definition, call, context);
 			!args.has_value())
@@ -1398,7 +1200,7 @@ namespace cg::execution
 		return Boolean{!context.chain->chain.get().empty()};
 	}
 
-	auto Interpreter::event_card(const dsl::PrimitiveDef& definition, const dsl::PrimitiveCall& call, Context& context) noexcept -> std::optional<Value>
+	auto Interpreter::event_card(const dsl::PrimitiveDefinition& definition, const dsl::PrimitiveCall& call, Context& context) noexcept -> std::optional<Value>
 	{
 		if (const auto args = evaluate_arguments(definition, call, context);
 			!args.has_value())
@@ -1414,7 +1216,7 @@ namespace cg::execution
 		return Card{*context.event->card};
 	}
 
-	auto Interpreter::event_amount(const dsl::PrimitiveDef& definition, const dsl::PrimitiveCall& call, Context& context) noexcept -> std::optional<Value>
+	auto Interpreter::event_amount(const dsl::PrimitiveDefinition& definition, const dsl::PrimitiveCall& call, Context& context) noexcept -> std::optional<Value>
 	{
 		if (const auto args = evaluate_arguments(definition, call, context);
 			!args.has_value())
@@ -1430,7 +1232,7 @@ namespace cg::execution
 		return Integer{*context.event->amount};
 	}
 
-	auto Interpreter::event_player(const dsl::PrimitiveDef& definition, const dsl::PrimitiveCall& call, Context& context) noexcept -> std::optional<Value>
+	auto Interpreter::event_player(const dsl::PrimitiveDefinition& definition, const dsl::PrimitiveCall& call, Context& context) noexcept -> std::optional<Value>
 	{
 		if (const auto args = evaluate_arguments(definition, call, context);
 			!args.has_value())
@@ -1447,7 +1249,7 @@ namespace cg::execution
 		return Integer{relative};
 	}
 
-	auto Interpreter::sole_card(const dsl::PrimitiveDef& definition, const dsl::PrimitiveCall& call, Context& context) noexcept -> std::optional<Value>
+	auto Interpreter::sole_card(const dsl::PrimitiveDefinition& definition, const dsl::PrimitiveCall& call, Context& context) noexcept -> std::optional<Value>
 	{
 		const auto args = evaluate_arguments(definition, call, context);
 		if (!args.has_value())
@@ -1464,9 +1266,10 @@ namespace cg::execution
 		return Card{*group->begin()};
 	}
 
-	auto Interpreter::draw(const dsl::PrimitiveDef& definition, const dsl::PrimitiveCall& call, Context& context) noexcept -> std::optional<Value>
+	auto Interpreter::draw(const dsl::PrimitiveDefinition& definition, const dsl::PrimitiveCall& call, Context& context) noexcept -> std::optional<Value>
 	{
-		auto& game = game_.get();
+		const state::Query query{state_};
+		state::Modify modify{state_};
 
 		const auto args = evaluate_arguments(definition, call, context);
 		if (!args.has_value())
@@ -1486,29 +1289,22 @@ namespace cg::execution
 		{
 			for (Integer::value_type i = 0; i < *count; ++i)
 			{
-				const auto deck = game.collect_zone_card(player, domain::Zone::DECK);
+				const auto deck = query.collect_zone_card(player, domain::Zone::DECK);
 				if (deck.empty())
 				{
 					break;
 				}
 
-				const auto card = deck.front();
-				auto* instance = game.find_instance_mutable(card);
-				if (instance == nullptr)
-				{
-					return std::nullopt;
-				}
-
-				game.move_to_hand(*instance, {domain::Reason::DRAW}, domain::Position::FACE_DOWN_DEFENSE);
+				modify.move_to_hand(modify.acquire(deck.front()), {domain::Reason::DRAW}, domain::Position::FACE_DOWN_DEFENSE);
 			}
 		}
 
 		return Void{};
 	}
 
-	auto Interpreter::add_to_hand(const dsl::PrimitiveDef& definition, const dsl::PrimitiveCall& call, Context& context) noexcept -> std::optional<Value>
+	auto Interpreter::add_to_hand(const dsl::PrimitiveDefinition& definition, const dsl::PrimitiveCall& call, Context& context) noexcept -> std::optional<Value>
 	{
-		auto& game = game_.get();
+		state::Modify modify{state_};
 
 		const auto args = evaluate_arguments(definition, call, context);
 		if (!args.has_value())
@@ -1524,21 +1320,15 @@ namespace cg::execution
 
 		for (const auto card: *cards)
 		{
-			auto* instance = game.find_instance_mutable(card);
-			if (instance == nullptr)
-			{
-				return std::nullopt;
-			}
-
-			game.move_to_hand(*instance, {domain::Reason::EFFECT}, domain::Position::FACE_DOWN_DEFENSE);
+			modify.move_to_hand(modify.acquire(card), {domain::Reason::EFFECT}, domain::Position::FACE_DOWN_DEFENSE);
 		}
 
 		return Void{};
 	}
 
-	auto Interpreter::banish(const dsl::PrimitiveDef& definition, const dsl::PrimitiveCall& call, Context& context) noexcept -> std::optional<Value>
+	auto Interpreter::banish(const dsl::PrimitiveDefinition& definition, const dsl::PrimitiveCall& call, Context& context) noexcept -> std::optional<Value>
 	{
-		auto& game = game_.get();
+		state::Modify modify{state_};
 
 		const auto args = evaluate_arguments(definition, call, context);
 		if (!args.has_value())
@@ -1557,21 +1347,15 @@ namespace cg::execution
 
 		for (const auto card: *cards)
 		{
-			auto* instance = game.find_instance_mutable(card);
-			if (instance == nullptr)
-			{
-				return std::nullopt;
-			}
-
-			game.move_to_banished(*instance, {domain::Reason::EFFECT}, position);
+			modify.move_to_banished(modify.acquire(card), {domain::Reason::EFFECT}, position);
 		}
 
 		return Void{};
 	}
 
-	auto Interpreter::effect_damage(const dsl::PrimitiveDef& definition, const dsl::PrimitiveCall& call, Context& context) noexcept -> std::optional<Value>
+	auto Interpreter::effect_damage(const dsl::PrimitiveDefinition& definition, const dsl::PrimitiveCall& call, Context& context) noexcept -> std::optional<Value>
 	{
-		auto& game = game_.get();
+		state::Modify modify{state_};
 
 		const auto args = evaluate_arguments(definition, call, context);
 		if (!args.has_value())
@@ -1591,15 +1375,15 @@ namespace cg::execution
 
 		for (const auto player: players)
 		{
-			game.change_life_points(player, -value);
+			modify.change_life_points(player, -value);
 		}
 
 		return Void{};
 	}
 
-	auto Interpreter::recover_life(const dsl::PrimitiveDef& definition, const dsl::PrimitiveCall& call, Context& context) noexcept -> std::optional<Value>
+	auto Interpreter::recover_life(const dsl::PrimitiveDefinition& definition, const dsl::PrimitiveCall& call, Context& context) noexcept -> std::optional<Value>
 	{
-		auto& game = game_.get();
+		state::Modify modify{state_};
 
 		const auto args = evaluate_arguments(definition, call, context);
 		if (!args.has_value())
@@ -1619,15 +1403,16 @@ namespace cg::execution
 
 		for (const auto player: players)
 		{
-			game.change_life_points(player, value);
+			modify.change_life_points(player, value);
 		}
 
 		return Void{};
 	}
 
-	auto Interpreter::pay_life(const dsl::PrimitiveDef& definition, const dsl::PrimitiveCall& call, Context& context) noexcept -> std::optional<Value>
+	auto Interpreter::pay_life(const dsl::PrimitiveDefinition& definition, const dsl::PrimitiveCall& call, Context& context) noexcept -> std::optional<Value>
 	{
-		auto& game = game_.get();
+		const state::Query query{state_};
+		state::Modify modify{state_};
 
 		const auto args = evaluate_arguments(definition, call, context);
 		if (!args.has_value())
@@ -1642,18 +1427,19 @@ namespace cg::execution
 		}
 
 		const auto value = static_cast<std::underlying_type_t<domain::AttackDefense>>(*amount);
-		if (value < 0 || game.life_points(context.controller) < value)
+		if (value < 0 || query.life_points(context.controller) < value)
 		{
 			return std::nullopt;
 		}
 
-		game.change_life_points(context.controller, -value);
+		modify.change_life_points(context.controller, -value);
 		return Void{};
 	}
 
-	auto Interpreter::pay_half_life(const dsl::PrimitiveDef& definition, const dsl::PrimitiveCall& call, Context& context) noexcept -> std::optional<Value>
+	auto Interpreter::pay_half_life(const dsl::PrimitiveDefinition& definition, const dsl::PrimitiveCall& call, Context& context) noexcept -> std::optional<Value>
 	{
-		auto& game = game_.get();
+		const state::Query query{state_};
+		state::Modify modify{state_};
 
 		if (const auto args = evaluate_arguments(definition, call, context);
 			!args.has_value())
@@ -1661,17 +1447,17 @@ namespace cg::execution
 			return std::nullopt;
 		}
 
-		const auto life = game.life_points(context.controller);
+		const auto life = query.life_points(context.controller);
 		// 规则:一半生命值,出现小数时向上取整
 		const auto amount = (life + 1) / 2;
-		game.change_life_points(context.controller, -amount);
+		modify.change_life_points(context.controller, -amount);
 
 		return Void{};
 	}
 
-	auto Interpreter::change_position(const dsl::PrimitiveDef& definition, const dsl::PrimitiveCall& call, Context& context) noexcept -> std::optional<Value>
+	auto Interpreter::change_position(const dsl::PrimitiveDefinition& definition, const dsl::PrimitiveCall& call, Context& context) noexcept -> std::optional<Value>
 	{
-		auto& game = game_.get();
+		state::Modify modify{state_};
 
 		const auto args = evaluate_arguments(definition, call, context);
 		if (!args.has_value())
@@ -1686,13 +1472,7 @@ namespace cg::execution
 			return std::nullopt;
 		}
 
-		auto* instance = game.find_instance_mutable(*card);
-		if (instance == nullptr)
-		{
-			return std::nullopt;
-		}
-
-		const auto placement = instance->placement();
+		const auto placement = static_cast<const state::CardInstance&>(*card).placement();
 		const auto value = static_cast<domain::Position>(static_cast<std::underlying_type_t<domain::Position>>(*position));
 
 		const auto updated = std::visit(
@@ -1727,14 +1507,15 @@ namespace cg::execution
 			return std::nullopt;
 		}
 
-		game.place(*instance, *updated);
+		modify.place(modify.acquire(*card), *updated);
 
 		return Void{};
 	}
 
-	auto Interpreter::prevent_attack_this_turn(const dsl::PrimitiveDef& definition, const dsl::PrimitiveCall& call, Context& context) noexcept -> std::optional<Value>
+	auto Interpreter::prevent_attack_this_turn(const dsl::PrimitiveDefinition& definition, const dsl::PrimitiveCall& call, Context& context) noexcept -> std::optional<Value>
 	{
-		auto& game = game_.get();
+		const state::Query query{state_};
+		state::Modify modify{state_};
 
 		const auto args = evaluate_arguments(definition, call, context);
 		if (!args.has_value())
@@ -1748,31 +1529,26 @@ namespace cg::execution
 			return std::nullopt;
 		}
 
-		auto* instance = game.find_instance_mutable(*card);
-		if (instance == nullptr)
-		{
-			return std::nullopt;
-		}
-
-		if (const auto zone = game.zone_of(*card);
+		if (const auto zone = state::zone_of(*card);
 			zone != domain::Zone::MONSTER && zone != domain::Zone::EXTRA_MONSTER)
 		{
 			return std::nullopt;
 		}
 
-		if (instance->has_attacked(game.turn_id()))
+		if (static_cast<const state::CardInstance&>(*card).has_attacked(query.turn_id()))
 		{
 			return std::nullopt;
 		}
 
-		game.prevent_attack(*instance);
+		modify.prevent_attack(modify.acquire(*card));
 
 		return Void{};
 	}
 
-	auto Interpreter::special_summon(const dsl::PrimitiveDef& definition, const dsl::PrimitiveCall& call, Context& context) noexcept -> std::optional<Value>
+	auto Interpreter::special_summon(const dsl::PrimitiveDefinition& definition, const dsl::PrimitiveCall& call, Context& context) noexcept -> std::optional<Value>
 	{
-		auto& game = game_.get();
+		const state::Query query{state_};
+		state::Modify modify{state_};
 
 		const auto args = evaluate_arguments(definition, call, context);
 		if (!args.has_value())
@@ -1789,8 +1565,7 @@ namespace cg::execution
 			return std::nullopt;
 		}
 
-		auto* instance = game.find_instance_mutable(*card);
-		if (instance == nullptr || !state_resolver_.contains_card_type(*instance, domain::CardType::MONSTER))
+		if (!state_resolver_.contains_card_type(*card, domain::CardType::MONSTER))
 		{
 			return std::nullopt;
 		}
@@ -1802,10 +1577,10 @@ namespace cg::execution
 		}
 
 		const auto method_value = static_cast<domain::SummonMethod>(static_cast<std::underlying_type_t<domain::SummonMethod>>(*method));
-		const auto from = instance->placement();
-		const auto source_zone = game.zone_of(*card);
+		const auto from = static_cast<const state::CardInstance&>(*card).placement();
+		const auto source_zone = state::zone_of(*card);
 		const auto requires_proper_summon = state_resolver_.contains_card_subtypes(
-			*instance,
+			*card,
 			utility::EnumMask
 			{
 					domain::CardSubtype::FUSION,
@@ -1821,13 +1596,13 @@ namespace cg::execution
 			source_zone != domain::Zone::MONSTER &&
 			source_zone != domain::Zone::EXTRA_MONSTER &&
 			requires_proper_summon &&
-			!instance->properly_summoned()
+			!static_cast<const state::CardInstance&>(*card).properly_summoned()
 		)
 		{
 			return std::nullopt;
 		}
 
-		auto candidates = game.collect_monster_empty_zone(context.controller);
+		auto candidates = query.collect_monster_empty_zone(context.controller);
 
 		const auto location = selector_.get().select_monster_location(context.controller, *card, candidates);
 		if (!location.has_value() || !std::ranges::contains(candidates, *location))
@@ -1835,17 +1610,18 @@ namespace cg::execution
 			return std::nullopt;
 		}
 
-		game.move_to_monster(*instance, context.controller, {domain::Reason::EFFECT}, domain::MonsterPlacement{.column = location->column, .position = value});
-		game.set_summon_record(*instance, context.controller, method_value, from, {});
+		modify.move_to_monster(modify.acquire(*card), context.controller, {domain::Reason::EFFECT}, domain::MonsterPlacement{.column = location->column, .position = value});
+		modify.set_summon_record(modify.acquire(*card), state_resolver_.card_subtypes(*card), context.controller, method_value, from, {});
 
 		pending_events_.emplace_back(domain::EventCode::SPECIAL_SUMMON_SUCCESS, *card);
 
 		return Void{};
 	}
 
-	auto Interpreter::ritual_summon(const dsl::PrimitiveDef& definition, const dsl::PrimitiveCall& call, Context& context) noexcept -> std::optional<Value>
+	auto Interpreter::ritual_summon(const dsl::PrimitiveDefinition& definition, const dsl::PrimitiveCall& call, Context& context) noexcept -> std::optional<Value>
 	{
-		auto& game = game_.get();
+		const state::Query query{state_};
+		state::Modify modify{state_};
 
 		const auto args = evaluate_arguments(definition, call, context);
 		if (!args.has_value())
@@ -1865,27 +1641,29 @@ namespace cg::execution
 			return std::nullopt;
 		}
 
-		// 仪式怪兽:自己手牌、仪式怪兽、脚本含 RitualProcedure。
+		// 仪式怪兽:自己手牌、仪式怪兽、脚本含RitualProcedure
 		auto monster_candidates = collect({&context.controller, 1}, utility::EnumMask{domain::Zone::HAND});
 		std::erase_if(
 			monster_candidates.operator Group::value_type&(),
-			[&](const state::CardInstanceId card) noexcept -> bool
+			[&](const state::reference_slot_type card) noexcept -> bool
 			{
-				const auto* instance = game.find_instance(card);
-				if (instance == nullptr)
+				const auto code = card.get().code();
+				LIBASSERT_DEBUG_ASSERT(code.has_value());
+				if (!code.has_value())
 				{
+					// 里侧?
 					return true;
 				}
 
 				if (
-					!state_resolver_.contains_card_type(*instance, domain::CardType::MONSTER) ||
-					!state_resolver_.contains_card_subtype(*instance, domain::CardSubtype::RITUAL)
+					!state_resolver_.contains_card_type(card, domain::CardType::MONSTER) ||
+					!state_resolver_.contains_card_subtype(card, domain::CardSubtype::RITUAL)
 				)
 				{
 					return true;
 				}
 
-				const auto* script = find_script(instance->origin_code());
+				const auto* script = card_set_.find_script(*code);
 				if (script == nullptr)
 				{
 					return true;
@@ -1918,14 +1696,16 @@ namespace cg::execution
 			return std::nullopt;
 		}
 
-		const auto monster_id = *selected_monster->begin();
-		auto* monster = game.find_instance_mutable(monster_id);
-		if (monster == nullptr)
+		const auto& monster = selected_monster->begin()->get();
+		const auto code = monster.code();
+		LIBASSERT_DEBUG_ASSERT(code.has_value());
+		if (!code.has_value())
 		{
+			// 里侧?
 			return std::nullopt;
 		}
 
-		const auto* script = find_script(monster->origin_code());
+		const auto* script = card_set_.find_script(*code);
 		if (script == nullptr)
 		{
 			return std::nullopt;
@@ -1948,7 +1728,7 @@ namespace cg::execution
 			return std::nullopt;
 		}
 
-		Context monster_context{monster->controller(), monster->id()};
+		Context monster_context{monster.controller(), monster};
 		const auto target = evaluate(procedure->level, monster_context);
 		if (!target.has_value())
 		{
@@ -1968,29 +1748,32 @@ namespace cg::execution
 		);
 		std::erase_if(
 			material_candidates.operator Group::value_type&(),
-			[&](const state::CardInstanceId card) noexcept -> bool
+			[&](const state::reference_slot_type card) noexcept -> bool
 			{
-				if (card == monster_id)
+				if (card == monster)
 				{
 					return true;
 				}
 
-				const auto* instance = game.find_instance(card);
-				if (instance == nullptr || instance->controller() != context.controller)
+				const auto* instance = &card.get();
+				if (instance->controller() != context.controller)
 				{
 					return true;
 				}
 
-				const auto zone = game.zone_of(card);
+				const auto zone = state::zone_of(card);
 				if (zone != domain::Zone::MONSTER && zone != domain::Zone::EXTRA_MONSTER)
 				{
 					return false;
 				}
 
 				const auto field_info = domain::field_info_of(instance->placement());
-				return !field_info.has_value() ||
-				       (field_info->position != domain::Position::FACE_UP_ATTACK &&
-				        field_info->position != domain::Position::FACE_UP_DEFENSE);
+				return
+						!field_info.has_value() ||
+						(
+							field_info->position != domain::Position::FACE_UP_ATTACK &&
+							field_info->position != domain::Position::FACE_UP_DEFENSE
+						);
 			}
 		);
 
@@ -2009,13 +1792,7 @@ namespace cg::execution
 		std::uint64_t total_level{};
 		for (const auto material: *selected_materials)
 		{
-			const auto* instance = game.find_instance(material);
-			if (instance == nullptr)
-			{
-				return std::nullopt;
-			}
-
-			total_level += static_cast<std::uint64_t>(state_resolver_.level(*instance));
+			total_level += static_cast<std::uint64_t>(state_resolver_.level(material));
 		}
 
 		if (std::cmp_not_equal(total_level, target_level->operator Integer::value_type()))
@@ -2023,36 +1800,43 @@ namespace cg::execution
 			return std::nullopt;
 		}
 
-		auto candidates = game.collect_monster_empty_zone(context.controller);
+		auto candidates = query.collect_monster_empty_zone(context.controller);
 
-		const auto location = selector_.get().select_monster_location(context.controller, monster->id(), candidates);
+		const auto location = selector_.get().select_monster_location(context.controller, monster, candidates);
 		if (!location.has_value() || !std::ranges::contains(candidates, *location))
 		{
 			return std::nullopt;
 		}
 
-		const auto from = monster->placement();
+		const auto from = monster.placement();
 		for (const auto material: *selected_materials)
 		{
-			auto* material_instance = game.find_instance_mutable(material);
-			if (material_instance == nullptr)
-			{
-				return std::nullopt;
-			}
+			auto* material_instance = &modify.acquire(material);
 
-			game.move_to_graveyard(*material_instance, {domain::Reason::RITUAL});
+			modify.move_to_graveyard(*material_instance, {domain::Reason::RITUAL});
 			pending_events_.emplace_back(domain::EventCode::SENT_TO_GRAVEYARD, material);
 		}
 
-		game.move_to_monster(*monster, {domain::Reason::EFFECT}, {.column = location->column, .position = position});
-		game.set_summon_record(*monster, context.controller, domain::SummonMethod::RITUAL, from, {selected_materials->begin(), selected_materials->end()});
+		modify.move_to_monster(
+			modify.acquire(monster),
+			{domain::Reason::EFFECT},
+			{.column = location->column, .position = position}
+		);
+		modify.set_summon_record(
+			modify.acquire(monster),
+			state_resolver_.card_subtypes(monster),
+			context.controller,
+			domain::SummonMethod::RITUAL,
+			from,
+			{selected_materials->begin(), selected_materials->end()}
+		);
 
-		pending_events_.emplace_back(domain::EventCode::SPECIAL_SUMMON_SUCCESS, monster_id);
+		pending_events_.emplace_back(domain::EventCode::SPECIAL_SUMMON_SUCCESS, monster);
 
 		return Void{};
 	}
 
-	auto Interpreter::negate_activation(const dsl::PrimitiveDef& definition, const dsl::PrimitiveCall& call, Context& context) noexcept -> std::optional<Value>
+	auto Interpreter::negate_activation(const dsl::PrimitiveDefinition& definition, const dsl::PrimitiveCall& call, Context& context) noexcept -> std::optional<Value>
 	{
 		const auto args = evaluate_arguments(definition, call, context);
 		if (!args.has_value())
@@ -2074,9 +1858,9 @@ namespace cg::execution
 		return Void{};
 	}
 
-	auto Interpreter::negate_activation_and_destroy(const dsl::PrimitiveDef& definition, const dsl::PrimitiveCall& call, Context& context) noexcept -> std::optional<Value>
+	auto Interpreter::negate_activation_and_destroy(const dsl::PrimitiveDefinition& definition, const dsl::PrimitiveCall& call, Context& context) noexcept -> std::optional<Value>
 	{
-		auto& game = game_.get();
+		state::Modify modify{state_};
 
 		const auto args = evaluate_arguments(definition, call, context);
 		if (!args.has_value())
@@ -2095,13 +1879,7 @@ namespace cg::execution
 
 		link.negate_activation();
 
-		auto* instance = game.find_instance_mutable(source);
-		if (instance == nullptr)
-		{
-			return std::nullopt;
-		}
-
-		game.move_to_graveyard(*instance, {domain::Reason::EFFECT, domain::Reason::DESTROY});
+		modify.move_to_graveyard(modify.acquire(source), {domain::Reason::EFFECT, domain::Reason::DESTROY});
 
 		pending_events_.emplace_back(domain::EventCode::DESTROYED, source);
 		pending_events_.emplace_back(domain::EventCode::EFFECT_DESTROYED, source);
@@ -2109,7 +1887,7 @@ namespace cg::execution
 		return Void{};
 	}
 
-	auto Interpreter::negate_effect(const dsl::PrimitiveDef& definition, const dsl::PrimitiveCall& call, Context& context) noexcept -> std::optional<Value>
+	auto Interpreter::negate_effect(const dsl::PrimitiveDefinition& definition, const dsl::PrimitiveCall& call, Context& context) noexcept -> std::optional<Value>
 	{
 		const auto args = evaluate_arguments(definition, call, context);
 		if (!args.has_value())
@@ -2130,50 +1908,22 @@ namespace cg::execution
 		return Void{};
 	}
 
-	Interpreter::Interpreter(
-		state::Game& game,
-		std::mt19937_64& random,
-		const dsl::TypeRegistry& types,
-		const dsl::Vocabulary& vocabulary,
-		Selector& selector
-	) noexcept
-		: game_{game},
+	Interpreter::Interpreter(state::State& state, std::mt19937_64& random, Selector& selector) noexcept
+		: state_{state},
 		  random_{random},
-		  types_
-		  {types},
-		  vocabulary_{vocabulary},
 		  selector_{selector},
-		  // scripts_{},
-		  state_resolver_{game, vocabulary, *this, scripts_} {}
+		  invoke_handlers_{make_invoke_handlers()},
+		  card_set_{},
+		  state_resolver_{*this, state_, card_set_} {}
 
-	auto Interpreter::load_scripts(const std::filesystem::path& directory) noexcept -> bool
+	auto Interpreter::set_card_set(content::CardSet card_set) noexcept -> void
 	{
-		return scripts_.load_directory(directory, types_, vocabulary_);
+		card_set_ = std::move(card_set);
 	}
 
-	auto Interpreter::load_script(const std::filesystem::path& file) noexcept -> bool
+	auto Interpreter::card_set() const noexcept -> const content::CardSet&
 	{
-		return scripts_.load_file(file, types_, vocabulary_);
-	}
-
-	auto Interpreter::add_script(const domain::CardCode code, dsl::CardScript script) noexcept -> bool
-	{
-		return scripts_.add(code, std::move(script));
-	}
-
-	auto Interpreter::find_script(const domain::CardCode code) const noexcept -> const dsl::CardScript*
-	{
-		return scripts_.find(code);
-	}
-
-	auto Interpreter::scripts() const noexcept -> const ScriptRegistry&
-	{
-		return scripts_;
-	}
-
-	auto Interpreter::take_script_errors() noexcept -> std::vector<std::string>
-	{
-		return scripts_.take_errors();
+		return card_set_;
 	}
 
 	auto Interpreter::state_resolver() const noexcept -> const CardStateResolver&
@@ -2384,7 +2134,7 @@ namespace cg::execution
 		);
 	}
 
-	auto Interpreter::evaluate_scoped(const dsl::Expression& expression, const state::CardInstanceId element, Context& context) noexcept -> std::optional<Value>
+	auto Interpreter::evaluate_scoped(const dsl::Expression& expression, const state::reference_slot_type element, Context& context) noexcept -> std::optional<Value>
 	{
 		context.frame.element_scopes.push_back(element);
 
@@ -2460,18 +2210,26 @@ namespace cg::execution
 
 	auto Interpreter::collect_triggered(const std::span<const EventWindow> windows, const domain::Player turn_player) noexcept -> TriggeredEffectList
 	{
-		const auto& game = game_.get();
+		const state::Query query{state_};
 
 		TriggeredEffectList result{};
-		for (const auto& instance: game.instances())
+		for (const auto instance: query.instances())
 		{
-			const auto* script = scripts_.find(instance.origin_code());
+			const auto code = instance.get().code();
+			LIBASSERT_DEBUG_ASSERT(code.has_value());
+			if (!code.has_value())
+			{
+				// 里侧?
+				continue;
+			}
+
+			const auto* script = card_set_.find_script(*code);
 			if (script == nullptr)
 			{
 				continue;
 			}
 
-			const auto zone = game.zone_of(instance.id());
+			const auto zone = state::zone_of(instance);
 
 			// 卡组/额外卡组中的卡不会发动效果
 			if (zone == domain::Zone::DECK || zone == domain::Zone::EXTRA_DECK || zone == domain::Zone::NOT_EXIST)
@@ -2501,7 +2259,7 @@ namespace cg::execution
 				// 命中任一事件时点即可;同一效果只取首个命中的窗口
 				for (const auto& window: windows)
 				{
-					if (Context context{instance.controller(), instance.id(), window};
+					if (Context context{instance.get().controller(), instance, window};
 						!matches(*trigger, context))
 					{
 						continue;
@@ -2509,8 +2267,8 @@ namespace cg::execution
 
 					const TriggeredEffect triggered_effect
 					{
-							.controller = instance.controller(),
-							.instance = std::ref(instance),
+							.controller = instance.get().controller(),
+							.instance = instance,
 							.effect = std::ref(effect),
 							.activated = std::ref(*activated),
 							.trigger = std::ref(*trigger),
@@ -2528,8 +2286,8 @@ namespace cg::execution
 			result,
 			[&](const TriggeredEffect& lhs, const TriggeredEffect& rhs) noexcept -> bool
 			{
-				const auto lhs_priority = std::tuple{!lhs.trigger.get().optional ? 0 : 1, lhs.controller == turn_player ? 0 : 1};
-				const auto rhs_priority = std::tuple{!rhs.trigger.get().optional ? 0 : 1, rhs.controller == turn_player ? 0 : 1};
+				const std::tuple<int, int> lhs_priority{!lhs.trigger.get().optional ? 0 : 1, lhs.controller == turn_player ? 0 : 1};
+				const std::tuple<int, int> rhs_priority{!rhs.trigger.get().optional ? 0 : 1, rhs.controller == turn_player ? 0 : 1};
 
 				return lhs_priority < rhs_priority;
 			}
@@ -2581,8 +2339,10 @@ namespace cg::execution
 				continue;
 			}
 
-			if (const auto* activated = link.activated_effect();
-				activated != nullptr && !resolve(*activated, link.context()))
+			const auto* effect = card_set_.find_effect(link.effect_ref());
+			const auto* activated = effect != nullptr ? std::get_if<dsl::ActivatedEffect>(&effect->body) : nullptr;
+
+			if (activated != nullptr && !resolve(*activated, link.context()))
 			{
 				// 单个效果处理失败不阻断更早的连锁
 				resolved = false;
@@ -2594,10 +2354,18 @@ namespace cg::execution
 
 	auto Interpreter::make_link(const TriggeredEffect& entry) noexcept -> std::optional<ChainLink>
 	{
-		Context link_context{entry.controller, entry.instance.get().id(), entry.window};
+		Context link_context{entry.controller, entry.instance, entry.window};
 
 		if (!activate(entry.activated.get(), link_context))
 		{
+			return std::nullopt;
+		}
+
+		const auto code = entry.instance.get().code();
+		LIBASSERT_DEBUG_ASSERT(code.has_value());
+		if (!code.has_value())
+		{
+			// 里侧?
 			return std::nullopt;
 		}
 
@@ -2606,9 +2374,8 @@ namespace cg::execution
 				entry.controller,
 				// 诱发效果固定为速度1
 				domain::EffectSpeed::NORMAL,
-				entry.instance.get().id(),
-				&entry.activated.get(),
-				&entry.effect.get(),
+				entry.instance,
+				dsl::EffectRef{.code = *code, .index = entry.effect.get().index},
 				std::move(link_context),
 		};
 	}

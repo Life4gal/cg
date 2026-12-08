@@ -6,12 +6,9 @@
 #include <cg/domain/field.hpp>
 #include <cg/domain/player.hpp>
 
-#include <cg/dsl/id.hpp>
-
+#include <cg/execution/effect_source.hpp>
 #include <cg/execution/event.hpp>
 #include <cg/execution/value.hpp>
-
-#include <cg/state/id.hpp>
 
 namespace cg::execution
 {
@@ -21,10 +18,8 @@ namespace cg::execution
 	public:
 		// 控制者
 		domain::Player controller;
-		// 效果来源卡
-		state::CardInstanceId source;
-		// 效果稳定标识
-		dsl::EffectId effect;
+		// 效果来源
+		EffectSource source;
 		// 触发事件快照(触发源 + 事件关联卡)
 		EventWindow window;
 		// 选发/必发
@@ -61,14 +56,14 @@ namespace cg::execution
 		// 选择怪兽区域(主怪兽区/额外怪兽区的候选由调用方限定)
 		[[nodiscard]] virtual auto select_monster_location(
 			domain::Player player,
-			state::CardInstanceId card,
+			state::reference_slot_type card,
 			std::span<const domain::MonsterLocation> candidates
 		) noexcept -> std::optional<domain::MonsterLocation> = 0;
 
 		// 选择魔法/陷阱区域
 		[[nodiscard]] virtual auto select_spell_trap_location(
 			domain::Player player,
-			state::CardInstanceId card,
+			state::reference_slot_type card,
 			std::span<const domain::SpellTrapLocation> candidates
 		) noexcept -> std::optional<domain::SpellTrapLocation> = 0;
 

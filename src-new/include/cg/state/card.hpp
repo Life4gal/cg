@@ -1,5 +1,6 @@
 #pragma once
 
+#include <optional>
 #include <vector>
 
 #include <cg/domain/card.hpp>
@@ -11,7 +12,7 @@
 
 #include <cg/state/slot.hpp>
 
-#include <cg/dsl/id.hpp>
+#include <cg/dsl/effect_ref.hpp>
 
 namespace cg::state
 {
@@ -31,8 +32,8 @@ namespace cg::state
 			domain::TurnId turn_id;
 			// 移动前位置
 			domain::Placement placement;
-			// 导致移动的效果
-			dsl::EffectId effect;
+			// 导致移动的效果(卡密 + 脚本内下标);非效果导致的移动为空
+			std::optional<dsl::EffectRef> effect;
 
 			[[nodiscard]] constexpr auto operator==(const MoveProvenance&) const noexcept -> bool = default;
 		};

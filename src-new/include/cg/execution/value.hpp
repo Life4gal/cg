@@ -3,7 +3,7 @@
 #include <variant>
 #include <vector>
 
-#include <cg/state/id.hpp>
+#include <cg/state/slot.hpp>
 
 namespace cg::execution
 {
@@ -61,7 +61,7 @@ namespace cg::execution
 	class Card
 	{
 	public:
-		using value_type = state::CardInstanceId;
+		using value_type = state::reference_slot_type;
 
 	private:
 		value_type value_;
@@ -75,16 +75,18 @@ namespace cg::execution
 			return value_;
 		}
 
-		[[nodiscard]] constexpr auto operator==(const Card& other) const noexcept -> bool
+		[[nodiscard]] constexpr explicit(false) operator value_type::type&() const noexcept
 		{
-			return value_ == other.value_;
+			return value_.get();
 		}
+
+		[[nodiscard]] auto operator==(const Card& other) const noexcept -> bool;
 	};
 
 	class Group
 	{
 	public:
-		using value_type = std::vector<state::CardInstanceId>;
+		using value_type = state::reference_slots_type;
 
 		using element_type = value_type::value_type;
 		using size_type = value_type::size_type;

@@ -2,6 +2,10 @@
 
 #include <cg/domain/effect.hpp>
 
+#include <cg/state/slot.hpp>
+
+#include <cg/content/card_set.hpp>
+
 #include <cg/execution/context.hpp>
 
 namespace cg::dsl
@@ -26,12 +30,10 @@ namespace cg::execution
 		// 发动时的咒文速度(结算/展示用)
 		domain::EffectSpeed speed_;
 		// 效果来源卡
-		state::CardInstanceId source_;
+		state::reference_slot_type source_;
 
-		// 发动的效果体
-		const dsl::ActivatedEffect* activated_;
-		// 效果定义(使用次数/互斥);无效果体时为空
-		const dsl::Effect* effect_;
+		// 发动的效果(卡密 + 效果ID;结算时经 CardSet 解析)
+		dsl::EffectRef effect_;
 
 		// 发动时产生的绑定
 		Context context_;
@@ -47,15 +49,13 @@ namespace cg::execution
 		ChainLink(
 			const domain::Player controller,
 			const domain::EffectSpeed speed,
-			const state::CardInstanceId source,
-			const dsl::ActivatedEffect* activated,
-			const dsl::Effect* effect,
+			const state::reference_slot_type source,
+			const dsl::EffectRef effect,
 			Context context
 		) noexcept
 			: controller_{controller},
 			  speed_{speed},
 			  source_{source},
-			  activated_{activated},
 			  effect_{effect},
 			  context_{std::move(context)},
 			  activation_negated_{false},
@@ -72,17 +72,12 @@ namespace cg::execution
 			return speed_;
 		}
 
-		[[nodiscard]] auto source() const noexcept -> state::CardInstanceId
+		[[nodiscard]] auto source() const noexcept -> state::reference_slot_type
 		{
 			return source_;
 		}
 
-		[[nodiscard]] auto activated_effect() const noexcept -> const dsl::ActivatedEffect*
-		{
-			return activated_;
-		}
-
-		[[nodiscard]] auto effect() const noexcept -> const dsl::Effect*
+		[[nodiscard]] auto effect_ref() const noexcept -> dsl::EffectRef
 		{
 			return effect_;
 		}
@@ -130,5 +125,9 @@ namespace cg::execution
 	};
 
 	// 连锁;下标 0 = Chain Link 1,结算时逆序
-	class Chain : public std::vector<ChainLink> {};
+	class Chain : public std::vector<ChainLink>
+	{
+	public:
+		using vector::vector;
+	};
 }

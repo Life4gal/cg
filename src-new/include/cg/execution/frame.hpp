@@ -3,11 +3,11 @@
 #include <map>
 #include <vector>
 
-#include <cg/dsl/id.hpp>
+#include <cg/dsl/expression.hpp>
 
 #include <cg/execution/value.hpp>
 
-#include <cg/state/id.hpp>
+#include <cg/state/slot.hpp>
 
 namespace cg::execution
 {
@@ -16,7 +16,7 @@ namespace cg::execution
 	{
 	public:
 		using bindings_type = std::map<dsl::BindingId, Value>;
-		using scopes_type = std::vector<state::CardInstanceId>;
+		using scopes_type = state::reference_slots_type;
 
 		// 效果帧绑定
 		bindings_type bindings;

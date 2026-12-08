@@ -12,21 +12,21 @@ namespace cg::utility
 
 		using value_type = ValueType;
 
-		constexpr static value_type invalid_id = Invalid;
+		constexpr static value_type invalid = Invalid;
 
 	private:
 		value_type handler_;
 
 	public:
 		constexpr Opacity() noexcept
-			: handler_{invalid_id} {}
+			: handler_{invalid} {}
 
 		constexpr explicit Opacity(const value_type id) noexcept
 			: handler_{id} {}
 
 		[[nodiscard]] constexpr auto valid() const noexcept -> bool
 		{
-			return handler_ != invalid_id;
+			return handler_ != invalid;
 		}
 
 		[[nodiscard]] constexpr auto raw() const noexcept -> value_type

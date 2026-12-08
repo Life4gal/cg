@@ -1,22 +1,16 @@
 #pragma once
 
-#include <string>
-#include <unordered_map>
+#include <limits>
 
-#include <cg/dsl/id.hpp>
+#include <cg/utility/opacity.hpp>
 
 namespace cg::dsl
 {
-	class ArchetypeRegistry
+	// 系列/字段ID
+	// FNV-1a 64位哈希值 => hash("字段名称")
+	class ArchetypeId : public utility::Opacity<class TagArchetype, std::uint64_t, std::numeric_limits<std::uint64_t>::max()>
 	{
-		// 理论上不需要,不过可以用于定位问题
-		static std::unordered_map<std::uint64_t, std::string> registry_;
-
-		[[nodiscard]] static auto do_hash(std::string_view text) noexcept -> std::uint64_t;
-
 	public:
-		[[nodiscard]] static auto id_of(std::string_view text) noexcept -> ArchetypeId;
-
-		[[nodiscard]] static auto name_of(ArchetypeId id) noexcept -> std::string_view;
+		using Opacity::Opacity;
 	};
 }

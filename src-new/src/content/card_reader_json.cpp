@@ -1,15 +1,16 @@
-#include <cg/dsl/json/reader.hpp>
+#include <cg/content/card_reader_json.hpp>
 
 #include <algorithm>
 #include <ranges>
 
 #include <cg/utility/functional.hpp>
-#include <cg/dsl/archetype.hpp>
-#include <cg/dsl/types.hpp>
+#include <cg/dsl/expression_names.hpp>
+#include <cg/content/archetype.hpp>
+#include <cg/content/types.hpp>
 
 #include <libassert/assert.hpp>
 
-namespace cg::dsl::json
+namespace cg::content
 {
 	namespace
 	{
@@ -97,17 +98,17 @@ namespace cg::dsl::json
 		}
 	}
 
-	auto Reader::fail(std::string path, std::string message) noexcept -> void
+	auto CardReaderJson::fail(std::string path, std::string message) noexcept -> void
 	{
 		diagnostics_.emplace_back(std::move(path), std::move(message));
 	}
 
-	auto Reader::fail(const std::string_view path, std::string message) noexcept -> void
+	auto CardReaderJson::fail(const std::string_view path, std::string message) noexcept -> void
 	{
 		fail(std::string{path}, std::move(message));
 	}
 
-	auto Reader::contains_binding(const std::string_view name) const noexcept -> bool
+	auto CardReaderJson::contains_binding(const std::string_view name) const noexcept -> bool
 	{
 		for (const auto& scope: scopes_ | std::views::reverse)
 		{
@@ -120,7 +121,7 @@ namespace cg::dsl::json
 		return false;
 	}
 
-	auto Reader::find_binding(const std::string_view name) const noexcept -> std::optional<BindingId>
+	auto CardReaderJson::find_binding(const std::string_view name) const noexcept -> std::optional<dsl::BindingId>
 	{
 		for (const auto& scope: scopes_ | std::views::reverse)
 		{
@@ -136,15 +137,15 @@ namespace cg::dsl::json
 		return std::nullopt;
 	}
 
-	auto Reader::generate_binding_id() noexcept -> BindingId
+	auto CardReaderJson::generate_binding_id() noexcept -> dsl::BindingId
 	{
 		const auto current = binding_id_;
 		binding_id_ += 1;
 
-		return BindingId{current};
+		return dsl::BindingId{current};
 	}
 
-	auto Reader::read_statement_list(const nlohmann::json& json, const Phase phase, const std::string_view path) noexcept -> std::optional<StatementList>
+	auto CardReaderJson::read_statement_list(const nlohmann::json& json, const dsl::Phase phase, const std::string_view path) noexcept -> std::optional<dsl::StatementList>
 	{
 		if (!json.is_array())
 		{
@@ -152,7 +153,7 @@ namespace cg::dsl::json
 			return std::nullopt;
 		}
 
-		StatementList list{};
+		dsl::StatementList list{};
 		list.reserve(json.size());
 
 		for (const auto [index, item]: json | std::views::enumerate)
@@ -171,7 +172,7 @@ namespace cg::dsl::json
 		return list;
 	}
 
-	auto Reader::read_statement(const nlohmann::json& json, const Phase phase, const std::string_view path) noexcept -> std::optional<Statement>
+	auto CardReaderJson::read_statement(const nlohmann::json& json, const dsl::Phase phase, const std::string_view path) noexcept -> std::optional<dsl::Statement>
 	{
 		if (!json.is_object())
 		{
@@ -179,7 +180,7 @@ namespace cg::dsl::json
 			return std::nullopt;
 		}
 
-		auto conjunction = Conjunction::NONE;
+		auto conjunction = dsl::Conjunction::NONE;
 		if (const auto it = json.find("conjunction");
 			it != json.end())
 		{
@@ -200,7 +201,7 @@ namespace cg::dsl::json
 				return std::nullopt;
 			}
 
-			return Statement{.conjunction = conjunction, .body = *std::move(body)};
+			return dsl::Statement{.conjunction = conjunction, .body = *std::move(body)};
 		}
 
 		if (json.contains("guard"))
@@ -211,7 +212,7 @@ namespace cg::dsl::json
 				return std::nullopt;
 			}
 
-			return Statement{.conjunction = conjunction, .body = *std::move(body)};
+			return dsl::Statement{.conjunction = conjunction, .body = *std::move(body)};
 		}
 
 		if (json.contains("if"))
@@ -222,7 +223,7 @@ namespace cg::dsl::json
 				return std::nullopt;
 			}
 
-			return Statement{.conjunction = conjunction, .body = *std::move(body)};
+			return dsl::Statement{.conjunction = conjunction, .body = *std::move(body)};
 		}
 
 		if (json.contains("foreach"))
@@ -233,17 +234,17 @@ namespace cg::dsl::json
 				return std::nullopt;
 			}
 
-			return Statement{.conjunction = conjunction, .body = *std::move(body)};
+			return dsl::Statement{.conjunction = conjunction, .body = *std::move(body)};
 		}
 
 		fail(path, "unknown statement form");
 		return std::nullopt;
 	}
 
-	auto Reader::read_statement_conjunction(
+	auto CardReaderJson::read_statement_conjunction(
 		const nlohmann::json::const_iterator& conjunction,
 		const std::string_view path
-	) noexcept -> std::optional<Conjunction>
+	) noexcept -> std::optional<dsl::Conjunction>
 	{
 		auto item_path = std::format("{}.conjunction", path);
 
@@ -254,7 +255,7 @@ namespace cg::dsl::json
 		}
 
 		const auto& text = conjunction.value().get_ref<const nlohmann::json::string_t&>();
-		const auto c = utility::from_string<Conjunction>(text);
+		const auto c = utility::from_string<dsl::Conjunction>(text);
 		if (!c.has_value())
 		{
 			fail(std::move(item_path), std::format("unknown conjunction `{}`", text));
@@ -264,7 +265,7 @@ namespace cg::dsl::json
 		return c;
 	}
 
-	auto Reader::read_call_statement_body(const nlohmann::json& json, const Phase phase, const std::string_view path) noexcept -> std::optional<ActionCall>
+	auto CardReaderJson::read_call_statement_body(const nlohmann::json& json, const dsl::Phase phase, const std::string_view path) noexcept -> std::optional<dsl::ActionCall>
 	{
 		LIBASSERT_DEBUG_ASSERT(json.contains("call"));
 
@@ -284,14 +285,14 @@ namespace cg::dsl::json
 		}
 
 		const auto& text = call.get_ref<const nlohmann::json::string_t&>();
-		const auto* def = vocabulary_.get().find(text);
+		const auto* def = Vocabulary::instance().find(text);
 		if (def == nullptr)
 		{
 			fail(std::move(item_path), std::format("unknown primitive `{}`", text));
 			return std::nullopt;
 		}
 
-		if (def->kind != PrimitiveKind::SELECT && def->kind != PrimitiveKind::ACTION && def->kind != PrimitiveKind::CONTROL && def->kind != PrimitiveKind::STATIC)
+		if (def->kind != dsl::PrimitiveKind::SELECT && def->kind != dsl::PrimitiveKind::ACTION && def->kind != dsl::PrimitiveKind::CONTROL && def->kind != dsl::PrimitiveKind::STATIC)
 		{
 			fail(std::move(item_path), std::format("primitive `{}` is not usable as a statement", text));
 			return std::nullopt;
@@ -309,7 +310,7 @@ namespace cg::dsl::json
 			return std::nullopt;
 		}
 
-		std::optional<BindingId> binding;
+		std::optional<dsl::BindingId> binding;
 		if (const auto it = json.find("bind");
 			it != json.end())
 		{
@@ -333,13 +334,13 @@ namespace cg::dsl::json
 			binding = id;
 		}
 
-		return ActionCall{.primitive = def->id, .args = *std::move(args), .binding = binding};
+		return dsl::ActionCall{.primitive = def->id, .args = *std::move(args), .binding = binding};
 	}
 
-	auto Reader::read_guard_statement_body(const nlohmann::json& json, const std::string_view path) noexcept -> std::optional<Guard>
+	auto CardReaderJson::read_guard_statement_body(const nlohmann::json& json, const std::string_view path) noexcept -> std::optional<dsl::Guard>
 	{
 		LIBASSERT_DEBUG_ASSERT(json.contains("guard"));
-		LIBASSERT_DEBUG_ASSERT(types_.get().contains("bool"));
+		LIBASSERT_DEBUG_ASSERT(TypeRegistry::instance().contains("bool"));
 
 		if (!only_specified_keys(json, {"guard", "conjunction"}))
 		{
@@ -350,19 +351,19 @@ namespace cg::dsl::json
 		const auto guard_path = std::format("{}.guard", path);
 
 		const auto guard_it = json.find("guard");
-		auto condition = read_expression(guard_it.value(), types_.get().find("bool")->id, guard_path);
+		auto condition = read_expression(guard_it.value(), TypeRegistry::instance().find("bool")->id, guard_path);
 		if (!condition.has_value())
 		{
 			return std::nullopt;
 		}
 
-		return Guard{.condition = *std::move(condition)};
+		return dsl::Guard{.condition = *std::move(condition)};
 	}
 
-	auto Reader::read_if_statement_body(const nlohmann::json& json, const Phase phase, const std::string_view path) noexcept -> std::optional<If>
+	auto CardReaderJson::read_if_statement_body(const nlohmann::json& json, const dsl::Phase phase, const std::string_view path) noexcept -> std::optional<dsl::If>
 	{
 		LIBASSERT_DEBUG_ASSERT(json.contains("if"));
-		LIBASSERT_DEBUG_ASSERT(types_.get().contains("bool"));
+		LIBASSERT_DEBUG_ASSERT(TypeRegistry::instance().contains("bool"));
 
 		if (!only_specified_keys(json, {"if", "then", "else", "conjunction"}))
 		{
@@ -373,13 +374,13 @@ namespace cg::dsl::json
 		const auto if_path = std::format("{}.if", path);
 
 		const auto if_it = json.find("if");
-		auto condition = read_expression(if_it.value(), types_.get().find("bool")->id, if_path);
+		auto condition = read_expression(if_it.value(), TypeRegistry::instance().find("bool")->id, if_path);
 		if (!condition.has_value())
 		{
 			return std::nullopt;
 		}
 
-		StatementList then_body;
+		dsl::StatementList then_body;
 		if (const auto it = json.find("then");
 			it != json.end())
 		{
@@ -397,7 +398,7 @@ namespace cg::dsl::json
 			then_body = *std::move(list);
 		}
 
-		StatementList else_body;
+		dsl::StatementList else_body;
 		if (const auto it = json.find("else");
 			it != json.end())
 		{
@@ -415,13 +416,13 @@ namespace cg::dsl::json
 			else_body = *std::move(list);
 		}
 
-		return If{.condition = *std::move(condition), .then_body = std::move(then_body), .else_body = std::move(else_body)};
+		return dsl::If{.condition = *std::move(condition), .then_body = std::move(then_body), .else_body = std::move(else_body)};
 	}
 
-	auto Reader::read_foreach_statement_body(const nlohmann::json& json, const Phase phase, const std::string_view path) noexcept -> std::optional<ForEach>
+	auto CardReaderJson::read_foreach_statement_body(const nlohmann::json& json, const dsl::Phase phase, const std::string_view path) noexcept -> std::optional<dsl::ForEach>
 	{
 		LIBASSERT_DEBUG_ASSERT(json.contains("foreach"));
-		LIBASSERT_DEBUG_ASSERT(types_.get().contains("group"));
+		LIBASSERT_DEBUG_ASSERT(TypeRegistry::instance().contains("group"));
 
 		if (!only_specified_keys(json, {"foreach", "as", "do", "conjunction"}))
 		{
@@ -441,7 +442,7 @@ namespace cg::dsl::json
 			return std::nullopt;
 		}
 
-		auto group = read_expression(foreach_it.value(), types_.get().find("group")->id, foreach_path);
+		auto group = read_expression(foreach_it.value(), TypeRegistry::instance().find("group")->id, foreach_path);
 		if (!group.has_value())
 		{
 			return std::nullopt;
@@ -458,7 +459,7 @@ namespace cg::dsl::json
 		auto& scope = scopes_.emplace_back();
 		scope.emplace(name, binding_id);
 
-		StatementList body;
+		dsl::StatementList body;
 		if (const auto do_it = json.find("do");
 			do_it != json.end())
 		{
@@ -476,10 +477,10 @@ namespace cg::dsl::json
 
 		scopes_.pop_back();
 
-		return ForEach{.group = *std::move(group), .binding = binding_id, .body = std::move(body)};
+		return dsl::ForEach{.group = *std::move(group), .binding = binding_id, .body = std::move(body)};
 	}
 
-	auto Reader::read_expression(const nlohmann::json& json, const TypeId expected, const std::string_view path) noexcept -> std::optional<Expression>
+	auto CardReaderJson::read_expression(const nlohmann::json& json, const dsl::TypeId expected, const std::string_view path) noexcept -> std::optional<dsl::Expression>
 	{
 		// dsl::Literal::number_type
 		if (json.is_number_integer())
@@ -526,122 +527,122 @@ namespace cg::dsl::json
 		}
 
 		// dsl::BooleanOperation
-		if (const auto it = json.find(boolean_operator_names[std::to_underlying(BooleanOperator::AND)]);
+		if (const auto it = json.find(dsl::boolean_operator_names[std::to_underlying(dsl::BooleanOperator::AND)]);
 			it != json.end())
 		{
-			return read_boolean_operation_expression(it, BooleanOperator::AND, path);
+			return read_boolean_operation_expression(it, dsl::BooleanOperator::AND, path);
 		}
-		if (const auto it = json.find(boolean_operator_names[std::to_underlying(BooleanOperator::OR)]);
+		if (const auto it = json.find(dsl::boolean_operator_names[std::to_underlying(dsl::BooleanOperator::OR)]);
 			it != json.end())
 		{
-			return read_boolean_operation_expression(it, BooleanOperator::OR, path);
+			return read_boolean_operation_expression(it, dsl::BooleanOperator::OR, path);
 		}
-		if (const auto it = json.find(boolean_operator_names[std::to_underlying(BooleanOperator::NOT)]);
+		if (const auto it = json.find(dsl::boolean_operator_names[std::to_underlying(dsl::BooleanOperator::NOT)]);
 			it != json.end())
 		{
-			return read_boolean_operation_expression(it, BooleanOperator::NOT, path);
+			return read_boolean_operation_expression(it, dsl::BooleanOperator::NOT, path);
 		}
 
 		// dsl::CompareOperation
-		if (const auto it = json.find(compare_operator_names[std::to_underlying(CompareOperator::EQUAL)]);
+		if (const auto it = json.find(dsl::compare_operator_names[std::to_underlying(dsl::CompareOperator::EQUAL)]);
 			it != json.end())
 		{
-			return read_compare_operation_expression(it, CompareOperator::EQUAL, path);
+			return read_compare_operation_expression(it, dsl::CompareOperator::EQUAL, path);
 		}
-		if (const auto it = json.find(compare_operator_names[std::to_underlying(CompareOperator::NOT_EQUAL)]);
+		if (const auto it = json.find(dsl::compare_operator_names[std::to_underlying(dsl::CompareOperator::NOT_EQUAL)]);
 			it != json.end())
 		{
-			return read_compare_operation_expression(it, CompareOperator::NOT_EQUAL, path);
+			return read_compare_operation_expression(it, dsl::CompareOperator::NOT_EQUAL, path);
 		}
-		if (const auto it = json.find(compare_operator_names[std::to_underlying(CompareOperator::LESS_THAN)]);
+		if (const auto it = json.find(dsl::compare_operator_names[std::to_underlying(dsl::CompareOperator::LESS_THAN)]);
 			it != json.end())
 		{
-			return read_compare_operation_expression(it, CompareOperator::LESS_THAN, path);
+			return read_compare_operation_expression(it, dsl::CompareOperator::LESS_THAN, path);
 		}
-		if (const auto it = json.find(compare_operator_names[std::to_underlying(CompareOperator::LESS_EQUAL)]);
+		if (const auto it = json.find(dsl::compare_operator_names[std::to_underlying(dsl::CompareOperator::LESS_EQUAL)]);
 			it != json.end())
 		{
-			return read_compare_operation_expression(it, CompareOperator::LESS_EQUAL, path);
+			return read_compare_operation_expression(it, dsl::CompareOperator::LESS_EQUAL, path);
 		}
-		if (const auto it = json.find(compare_operator_names[std::to_underlying(CompareOperator::GREATER_THAN)]);
+		if (const auto it = json.find(dsl::compare_operator_names[std::to_underlying(dsl::CompareOperator::GREATER_THAN)]);
 			it != json.end())
 		{
-			return read_compare_operation_expression(it, CompareOperator::GREATER_THAN, path);
+			return read_compare_operation_expression(it, dsl::CompareOperator::GREATER_THAN, path);
 		}
-		if (const auto it = json.find(compare_operator_names[std::to_underlying(CompareOperator::GREATER_EQUAL)]);
+		if (const auto it = json.find(dsl::compare_operator_names[std::to_underlying(dsl::CompareOperator::GREATER_EQUAL)]);
 			it != json.end())
 		{
-			return read_compare_operation_expression(it, CompareOperator::GREATER_EQUAL, path);
+			return read_compare_operation_expression(it, dsl::CompareOperator::GREATER_EQUAL, path);
 		}
 
 		// dsl::ArithmeticOperation
-		if (const auto it = json.find(arithmetic_operator_names[std::to_underlying(ArithmeticOperator::ADD)]);
+		if (const auto it = json.find(dsl::arithmetic_operator_names[std::to_underlying(dsl::ArithmeticOperator::ADD)]);
 			it != json.end())
 		{
-			return read_arithmetic_operation_expression(it, ArithmeticOperator::ADD, path);
+			return read_arithmetic_operation_expression(it, dsl::ArithmeticOperator::ADD, path);
 		}
-		if (const auto it = json.find(arithmetic_operator_names[std::to_underlying(ArithmeticOperator::SUB)]);
+		if (const auto it = json.find(dsl::arithmetic_operator_names[std::to_underlying(dsl::ArithmeticOperator::SUB)]);
 			it != json.end())
 		{
-			return read_arithmetic_operation_expression(it, ArithmeticOperator::SUB, path);
+			return read_arithmetic_operation_expression(it, dsl::ArithmeticOperator::SUB, path);
 		}
-		if (const auto it = json.find(arithmetic_operator_names[std::to_underlying(ArithmeticOperator::MUL)]);
+		if (const auto it = json.find(dsl::arithmetic_operator_names[std::to_underlying(dsl::ArithmeticOperator::MUL)]);
 			it != json.end())
 		{
-			return read_arithmetic_operation_expression(it, ArithmeticOperator::MUL, path);
+			return read_arithmetic_operation_expression(it, dsl::ArithmeticOperator::MUL, path);
 		}
-		if (const auto it = json.find(arithmetic_operator_names[std::to_underlying(ArithmeticOperator::DIV)]);
+		if (const auto it = json.find(dsl::arithmetic_operator_names[std::to_underlying(dsl::ArithmeticOperator::DIV)]);
 			it != json.end())
 		{
-			return read_arithmetic_operation_expression(it, ArithmeticOperator::DIV, path);
+			return read_arithmetic_operation_expression(it, dsl::ArithmeticOperator::DIV, path);
 		}
-		if (const auto it = json.find(arithmetic_operator_names[std::to_underlying(ArithmeticOperator::MIN)]);
+		if (const auto it = json.find(dsl::arithmetic_operator_names[std::to_underlying(dsl::ArithmeticOperator::MIN)]);
 			it != json.end())
 		{
-			return read_arithmetic_operation_expression(it, ArithmeticOperator::MIN, path);
+			return read_arithmetic_operation_expression(it, dsl::ArithmeticOperator::MIN, path);
 		}
-		if (const auto it = json.find(arithmetic_operator_names[std::to_underlying(ArithmeticOperator::MAX)]);
+		if (const auto it = json.find(dsl::arithmetic_operator_names[std::to_underlying(dsl::ArithmeticOperator::MAX)]);
 			it != json.end())
 		{
-			return read_arithmetic_operation_expression(it, ArithmeticOperator::MAX, path);
+			return read_arithmetic_operation_expression(it, dsl::ArithmeticOperator::MAX, path);
 		}
 
 		fail(path, "unknown expression form");
 		return std::nullopt;
 	}
 
-	auto Reader::read_literal_number_expression(const nlohmann::json& json, const std::string_view path) noexcept -> std::optional<Expression>
+	auto CardReaderJson::read_literal_number_expression(const nlohmann::json& json, const std::string_view path) noexcept -> std::optional<dsl::Expression>
 	{
 		LIBASSERT_DEBUG_ASSERT(json.is_number_integer());
 
 		std::ignore = this;
 
 		const auto raw = json.get<nlohmann::json::number_integer_t>();
-		// if (raw < std::numeric_limits<Literal::number_type>::min() || raw > std::numeric_limits<Literal::number_type>::max())
+		// if (raw < std::numeric_limits<dsl::Literal::number_type>::min() || raw > std::numeric_limits<dsl::Literal::number_type>::max())
 		// {
 		// 	fail(path, "Literal.integer out of int32 range");
 		// 	return std::nullopt;
 		// }
 
-		return Expression{Literal{.value = static_cast<Literal::number_type>(raw)}};
+		return dsl::Expression{dsl::Literal{.value = static_cast<dsl::Literal::number_type>(raw)}};
 	}
 
-	auto Reader::read_literal_boolean_expression(const nlohmann::json& json, [[maybe_unused]] const std::string_view path) noexcept -> std::optional<Expression>
+	auto CardReaderJson::read_literal_boolean_expression(const nlohmann::json& json, [[maybe_unused]] const std::string_view path) noexcept -> std::optional<dsl::Expression>
 	{
 		LIBASSERT_DEBUG_ASSERT(json.is_boolean());
 
 		std::ignore = this;
 
 		const auto b = json.get<nlohmann::json::boolean_t>();
-		return Expression{Literal{.value = b}};
+		return dsl::Expression{dsl::Literal{.value = b}};
 	}
 
-	auto Reader::read_literal_symbol_expression(const nlohmann::json& json, const TypeId expected, const std::string_view path) noexcept -> std::optional<Expression>
+	auto CardReaderJson::read_literal_symbol_expression(const nlohmann::json& json, const dsl::TypeId expected, const std::string_view path) noexcept -> std::optional<dsl::Expression>
 	{
 		LIBASSERT_DEBUG_ASSERT(json.is_string());
 
-		const auto* type = types_.get().find(expected);
-		if (type == nullptr || type->symbol_resolver.symbol == nullptr || !(type->value_class == ValueClass::ENUM || type->value_class == ValueClass::SYMBOL))
+		const auto* type = TypeRegistry::instance().find(expected);
+		if (type == nullptr || type->symbol_resolver.symbol == nullptr || !(type->value_class == dsl::ValueClass::ENUM || type->value_class == dsl::ValueClass::SYMBOL))
 		{
 			fail(path, "string literal requires an enum/symbol-typed context");
 			return std::nullopt;
@@ -655,17 +656,17 @@ namespace cg::dsl::json
 			return std::nullopt;
 		}
 
-		return Expression{Literal{.value = Literal::Symbol{.type = type->id, .value = *resolved}}};
+		return dsl::Expression{dsl::Literal{.value = dsl::Literal::Symbol{.type = type->id, .value = *resolved}}};
 	}
 
-	auto Reader::read_enum_set_constant_expression(const nlohmann::json& json, const TypeId expected, const std::string_view path) noexcept -> std::optional<Expression>
+	auto CardReaderJson::read_enum_set_constant_expression(const nlohmann::json& json, const dsl::TypeId expected, const std::string_view path) noexcept -> std::optional<dsl::Expression>
 	{
 		LIBASSERT_DEBUG_ASSERT(json.is_array());
 
-		using value_type = EnumSetConstant::value_type;
+		using value_type = dsl::EnumSetConstant::value_type;
 
-		const auto* type = types_.get().find(expected);
-		if (type == nullptr || type->symbol_resolver.symbol == nullptr || type->value_class != ValueClass::ENUM_SET)
+		const auto* type = TypeRegistry::instance().find(expected);
+		if (type == nullptr || type->symbol_resolver.symbol == nullptr || type->value_class != dsl::ValueClass::ENUM_SET)
 		{
 			fail(path, "array literal requires an enum-set-typed context");
 			return std::nullopt;
@@ -693,13 +694,13 @@ namespace cg::dsl::json
 			mask |= flag;
 		}
 
-		return Expression{EnumSetConstant{.type = type->id, .mask = mask}};
+		return dsl::Expression{dsl::EnumSetConstant{.type = type->id, .mask = mask}};
 	}
 
-	auto Reader::read_binding_ref_expression(
+	auto CardReaderJson::read_binding_ref_expression(
 		const nlohmann::json::const_iterator& binding,
 		const std::string_view path
-	) noexcept -> std::optional<Expression>
+	) noexcept -> std::optional<dsl::Expression>
 	{
 		auto item_path = std::format("{}.var", path);
 
@@ -717,10 +718,10 @@ namespace cg::dsl::json
 			return std::nullopt;
 		}
 
-		return Expression{BindingRef{.id = *id}};
+		return dsl::Expression{dsl::BindingRef{.id = *id}};
 	}
 
-	auto Reader::read_call_expression(const nlohmann::json& json, const std::string_view path) noexcept -> std::optional<Expression>
+	auto CardReaderJson::read_call_expression(const nlohmann::json& json, const std::string_view path) noexcept -> std::optional<dsl::Expression>
 	{
 		LIBASSERT_DEBUG_ASSERT(json.contains("call"));
 
@@ -740,14 +741,14 @@ namespace cg::dsl::json
 		}
 
 		const auto& text = call.get_ref<const nlohmann::json::string_t&>();
-		const auto* def = vocabulary_.get().find(text);
+		const auto* def = Vocabulary::instance().find(text);
 		if (def == nullptr)
 		{
 			fail(std::move(item_path), std::format("unknown primitive `{}`", text));
 			return std::nullopt;
 		}
 
-		if (def->kind != PrimitiveKind::PREDICATE && def->kind != PrimitiveKind::QUERY)
+		if (def->kind != dsl::PrimitiveKind::PREDICATE && def->kind != dsl::PrimitiveKind::QUERY)
 		{
 			fail(std::move(item_path), std::format("primitive `{}` is not usable in an expression", text));
 			return std::nullopt;
@@ -759,32 +760,32 @@ namespace cg::dsl::json
 			return std::nullopt;
 		}
 
-		return Expression{PrimitiveCall{.primitive = def->id, .args = *std::move(args)}};
+		return dsl::Expression{dsl::PrimitiveCall{.primitive = def->id, .args = *std::move(args)}};
 	}
 
-	auto Reader::read_boolean_operation_expression(
+	auto CardReaderJson::read_boolean_operation_expression(
 		const nlohmann::json::const_iterator& operation,
-		const BooleanOperator op,
+		const dsl::BooleanOperator op,
 		const std::string_view path
-	) noexcept -> std::optional<Expression>
+	) noexcept -> std::optional<dsl::Expression>
 	{
-		const auto item_path = std::format("{}.{}", path, boolean_operator_names[std::to_underlying(op)]);
+		const auto item_path = std::format("{}.{}", path, dsl::boolean_operator_names[std::to_underlying(op)]);
 
-		if (op == BooleanOperator::NOT)
+		if (op == dsl::BooleanOperator::NOT)
 		{
-			auto operand = read_expression(operation.value(), TypeId{TypeId::invalid_id}, item_path);
+			auto operand = read_expression(operation.value(), dsl::TypeId{dsl::TypeId::invalid}, item_path);
 			if (!operand.has_value())
 			{
 				return std::nullopt;
 			}
 
-			ExpressionList operands{};
+			dsl::ExpressionList operands{};
 			operands.push_back(*std::move(operand));
 
-			return Expression{BooleanOperation{.op = BooleanOperator::NOT, .operands = std::move(operands)}};
+			return dsl::Expression{dsl::BooleanOperation{.op = dsl::BooleanOperator::NOT, .operands = std::move(operands)}};
 		}
 
-		LIBASSERT_DEBUG_ASSERT(op == BooleanOperator::AND || op == BooleanOperator::OR);
+		LIBASSERT_DEBUG_ASSERT(op == dsl::BooleanOperator::AND || op == dsl::BooleanOperator::OR);
 
 		if (!operation.value().is_array() || operation.value().size() < 2)
 		{
@@ -792,13 +793,13 @@ namespace cg::dsl::json
 			return std::nullopt;
 		}
 
-		ExpressionList operands{};
+		dsl::ExpressionList operands{};
 		operands.reserve(operation.value().size());
 
 		for (const auto [index, operand]: operation.value() | std::views::enumerate)
 		{
 			const auto nested_item_path = std::format("{}[{}]", item_path, index);
-			auto result = read_expression(operand, TypeId{TypeId::invalid_id}, nested_item_path);
+			auto result = read_expression(operand, dsl::TypeId{dsl::TypeId::invalid}, nested_item_path);
 			if (!result.has_value())
 			{
 				return std::nullopt;
@@ -807,16 +808,16 @@ namespace cg::dsl::json
 			operands.push_back(*std::move(result));
 		}
 
-		return Expression{BooleanOperation{.op = op, .operands = std::move(operands)}};
+		return dsl::Expression{dsl::BooleanOperation{.op = op, .operands = std::move(operands)}};
 	}
 
-	auto Reader::read_compare_operation_expression(
+	auto CardReaderJson::read_compare_operation_expression(
 		const nlohmann::json::const_iterator& operation,
-		const CompareOperator op,
+		const dsl::CompareOperator op,
 		const std::string_view path
-	) noexcept -> std::optional<Expression>
+	) noexcept -> std::optional<dsl::Expression>
 	{
-		const auto item_path = std::format("{}.{}", path, compare_operator_names[std::to_underlying(op)]);
+		const auto item_path = std::format("{}.{}", path, dsl::compare_operator_names[std::to_underlying(op)]);
 
 		if (!operation.value().is_array() || operation.value().size() != 2)
 		{
@@ -825,34 +826,34 @@ namespace cg::dsl::json
 		}
 
 		const auto left_nested_item_path = std::format("{}[0]", item_path);
-		auto left_operand = read_expression(operation.value()[0], TypeId{TypeId::invalid_id}, left_nested_item_path);
+		auto left_operand = read_expression(operation.value()[0], dsl::TypeId{dsl::TypeId::invalid}, left_nested_item_path);
 		if (!left_operand.has_value())
 		{
 			return std::nullopt;
 		}
 		const auto right_nested_item_path = std::format("{}[1]", item_path);
-		auto right_operand = read_expression(operation.value()[1], TypeId{TypeId::invalid_id}, right_nested_item_path);
+		auto right_operand = read_expression(operation.value()[1], dsl::TypeId{dsl::TypeId::invalid}, right_nested_item_path);
 		if (!right_operand.has_value())
 		{
 			return std::nullopt;
 		}
 
-		ExpressionList operands{};
+		dsl::ExpressionList operands{};
 		operands.reserve(2);
 
 		operands.push_back(*std::move(left_operand));
 		operands.push_back(*std::move(right_operand));
 
-		return Expression{CompareOperation{.op = op, .operands = std::move(operands)}};
+		return dsl::Expression{dsl::CompareOperation{.op = op, .operands = std::move(operands)}};
 	}
 
-	auto Reader::read_arithmetic_operation_expression(
+	auto CardReaderJson::read_arithmetic_operation_expression(
 		const nlohmann::json::const_iterator& operation,
-		const ArithmeticOperator op,
+		const dsl::ArithmeticOperator op,
 		const std::string_view path
-	) noexcept -> std::optional<Expression>
+	) noexcept -> std::optional<dsl::Expression>
 	{
-		const auto item_path = std::format("{}.{}", path, arithmetic_operator_names[std::to_underlying(op)]);
+		const auto item_path = std::format("{}.{}", path, dsl::arithmetic_operator_names[std::to_underlying(op)]);
 
 		if (!operation.value().is_array() || operation.value().size() != 2)
 		{
@@ -861,52 +862,60 @@ namespace cg::dsl::json
 		}
 
 		const auto left_nested_item_path = std::format("{}[0]", item_path);
-		auto left_operand = read_expression(operation.value()[0], TypeId{TypeId::invalid_id}, left_nested_item_path);
+		auto left_operand = read_expression(operation.value()[0], dsl::TypeId{dsl::TypeId::invalid}, left_nested_item_path);
 		if (!left_operand.has_value())
 		{
 			return std::nullopt;
 		}
 		const auto right_nested_item_path = std::format("{}[1]", item_path);
-		auto right_operand = read_expression(operation.value()[1], TypeId{TypeId::invalid_id}, right_nested_item_path);
+		auto right_operand = read_expression(operation.value()[1], dsl::TypeId{dsl::TypeId::invalid}, right_nested_item_path);
 		if (!right_operand.has_value())
 		{
 			return std::nullopt;
 		}
 
-		ExpressionList operands{};
+		dsl::ExpressionList operands{};
 		operands.reserve(2);
 
 		operands.push_back(*std::move(left_operand));
 		operands.push_back(*std::move(right_operand));
 
-		return Expression{ArithmeticOperation{.op = op, .operands = std::move(operands)}};
+		return dsl::Expression{dsl::ArithmeticOperation{.op = op, .operands = std::move(operands)}};
 	}
 
-	auto Reader::read_call_arguments(const PrimitiveDef& primitive, const nlohmann::json& json, const std::string_view path) noexcept -> std::optional<ExpressionList>
+	auto CardReaderJson::read_call_arguments(
+		const dsl::PrimitiveDefinition& primitive,
+		const nlohmann::json& json,
+		const std::string_view path
+	) noexcept -> std::optional<dsl::ExpressionList>
 	{
 		const auto args_path = std::format("{}.args", path);
 		const auto args_it = json.find("args");
 
 		if (args_it == json.end())
 		{
-			// 仅零参数原语允许省略 args;带可选参数的原语仍必须显式给出参数对象
+			// 仅零参数原语允许省略args;带可选参数的原语仍必须显式给出参数对象
 			if (!primitive.params.empty())
 			{
 				fail(args_path, std::format("primitive `{}` with non-empty parameters must explicitly specify the parameter list", primitive.name));
 				return std::nullopt;
 			}
 
-			return ExpressionList{};
+			return dsl::ExpressionList{};
 		}
 
 		return read_argument_list(primitive, args_it, args_path);
 	}
 
-	auto Reader::read_argument_list(const PrimitiveDef& primitive, const nlohmann::json::const_iterator& args, const std::string_view path) noexcept -> std::optional<ExpressionList>
+	auto CardReaderJson::read_argument_list(
+		const dsl::PrimitiveDefinition& primitive,
+		const nlohmann::json::const_iterator& args,
+		const std::string_view path
+	) noexcept -> std::optional<dsl::ExpressionList>
 	{
 		const auto item_path = std::format("{}.args", path);
 
-		if (const auto required_params_count = static_cast<std::size_t>(std::ranges::count(primitive.params, true, &ParamDef::required));
+		if (const auto required_params_count = static_cast<std::size_t>(std::ranges::count(primitive.params, true, &dsl::ParamDefinition::required));
 			!args.value().is_object() || args.value().size() < required_params_count || args.value().size() > primitive.params.size())
 		{
 			fail(item_path, std::format("primitive `{}` expects [{}..{}] args, got {}", primitive.name, required_params_count, primitive.params.size(), args.value().size()));
@@ -918,7 +927,7 @@ namespace cg::dsl::json
 
 		for (const auto& [key, value]: args.value().items())
 		{
-			const auto it = std::ranges::find(primitive.params, key, &ParamDef::name);
+			const auto it = std::ranges::find(primitive.params, key, &dsl::ParamDefinition::name);
 			if (it == primitive.params.end())
 			{
 				fail(item_path, std::format("unknown parameter `{}` for primitive `{}`", key, primitive.name));
@@ -935,7 +944,7 @@ namespace cg::dsl::json
 			provided[index] = &value;
 		}
 
-		ExpressionList list{};
+		dsl::ExpressionList list{};
 		for (
 			// 位置槽无空洞:一旦省略可选参数,其后不得再提供
 			auto omitted = false;
@@ -954,11 +963,11 @@ namespace cg::dsl::json
 				auto arg = std::visit(
 					utility::Overloaded
 					{
-							[&](const ParamDef::Value& value) noexcept -> std::optional<Expression>
+							[&](const dsl::ParamDefinition::Value& value) noexcept -> std::optional<dsl::Expression>
 							{
 								return read_expression(*provided[index], value.type, nested_item_path);
 							},
-							[&](const ParamDef::Scoped& scoped) noexcept -> std::optional<Expression>
+							[&](const dsl::ParamDefinition::Scoped& scoped) noexcept -> std::optional<dsl::Expression>
 							{
 								return read_expression(*provided[index], scoped.type, nested_item_path);
 							},
@@ -987,7 +996,7 @@ namespace cg::dsl::json
 		return list;
 	}
 
-	auto Reader::reject_tags(const utility::EnumMask<domain::CardSubtype> tags, const utility::EnumMask<domain::CardSubtype> forbidden, const std::string_view path) noexcept -> bool
+	auto CardReaderJson::reject_tags(const utility::EnumMask<domain::CardSubtype> tags, const utility::EnumMask<domain::CardSubtype> forbidden, const std::string_view path) noexcept -> bool
 	{
 		return std::ranges::all_of(
 			forbidden,
@@ -1004,7 +1013,7 @@ namespace cg::dsl::json
 		);
 	}
 
-	auto Reader::reject_multiple_tags(const utility::EnumMask<domain::CardSubtype> tags, const utility::EnumMask<domain::CardSubtype> exclusive, const std::string_view path) noexcept -> bool
+	auto CardReaderJson::reject_multiple_tags(const utility::EnumMask<domain::CardSubtype> tags, const utility::EnumMask<domain::CardSubtype> exclusive, const std::string_view path) noexcept -> bool
 	{
 		std::size_t count = 0;
 		domain::CardSubtype first{};
@@ -1031,7 +1040,7 @@ namespace cg::dsl::json
 		return true;
 	}
 
-	auto Reader::read_identity(domain::CardCode code, const nlohmann::json::const_iterator& identity, const std::string_view path) noexcept -> std::optional<CardIdentity>
+	auto CardReaderJson::read_identity(domain::CardCode code, const nlohmann::json::const_iterator& identity, const std::string_view path) noexcept -> std::optional<dsl::CardIdentity>
 	{
 		if (!identity.value().is_object())
 		{
@@ -1065,7 +1074,7 @@ namespace cg::dsl::json
 		// 子类型在各自的种类块内声明(monster/spell/trap.tags)
 		utility::EnumMask<domain::CardSubtype> subtypes;
 
-		CardIdentity::Kind kind{};
+		dsl::CardIdentity::Kind kind{};
 		if (monster_it != identity.value().end())
 		{
 			auto monster = read_identity_monster(monster_it, path, subtypes);
@@ -1101,7 +1110,7 @@ namespace cg::dsl::json
 			std::unreachable();
 		}
 
-		std::vector<ArchetypeId> archetypes;
+		std::vector<dsl::ArchetypeId> archetypes;
 		if (const auto it = identity.value().find("archetypes");
 			it != identity.value().end())
 		{
@@ -1127,7 +1136,7 @@ namespace cg::dsl::json
 			code_list = *std::move(result);
 		}
 
-		return CardIdentity
+		return dsl::CardIdentity
 		{
 				code,
 				kind,
@@ -1137,11 +1146,11 @@ namespace cg::dsl::json
 		};
 	}
 
-	auto Reader::read_identity_monster(
+	auto CardReaderJson::read_identity_monster(
 		const nlohmann::json::const_iterator& monster,
 		const std::string_view path,
 		utility::EnumMask<domain::CardSubtype>& out_subtypes
-	) noexcept -> std::optional<CardIdentity::Monster>
+	) noexcept -> std::optional<dsl::CardIdentity::Monster>
 	{
 		auto monster_path = std::format("{}.monster", path);
 
@@ -1247,7 +1256,7 @@ namespace cg::dsl::json
 			return std::nullopt;
 		}
 
-		std::optional<CardIdentity::Monster::PendulumScale> pendulum_scale;
+		std::optional<dsl::CardIdentity::Monster::PendulumScale> pendulum_scale;
 		if (const auto it = monster.value().find("pendulum");
 			it != monster.value().end())
 		{
@@ -1321,7 +1330,7 @@ namespace cg::dsl::json
 			out_subtypes.add_with(domain::CardSubtype::LINK);
 		}
 
-		return CardIdentity::Monster
+		return dsl::CardIdentity::Monster
 		{
 				.attribute = *attribute,
 				.race = *race,
@@ -1333,10 +1342,10 @@ namespace cg::dsl::json
 		};
 	}
 
-	auto Reader::read_identity_monster_pendulum(
+	auto CardReaderJson::read_identity_monster_pendulum(
 		const nlohmann::json::const_iterator& pendulum,
 		const std::string_view path
-	) noexcept -> std::optional<CardIdentity::Monster::PendulumScale>
+	) noexcept -> std::optional<dsl::CardIdentity::Monster::PendulumScale>
 	{
 		auto pendulum_path = std::format("{}.pendulum", path);
 
@@ -1378,14 +1387,14 @@ namespace cg::dsl::json
 			return std::nullopt;
 		}
 
-		return CardIdentity::Monster::PendulumScale
+		return dsl::CardIdentity::Monster::PendulumScale
 		{
 				.left = static_cast<domain::PendulumScale>(static_cast<std::underlying_type_t<domain::PendulumScale>>(left)),
 				.right = static_cast<domain::PendulumScale>(static_cast<std::underlying_type_t<domain::PendulumScale>>(right)),
 		};
 	}
 
-	auto Reader::read_identity_monster_link_marker(
+	auto CardReaderJson::read_identity_monster_link_marker(
 		const nlohmann::json::const_iterator& link_marker,
 		const std::string_view path
 	) noexcept -> std::optional<utility::EnumMask<domain::LinkMarker>>
@@ -1423,11 +1432,11 @@ namespace cg::dsl::json
 		return markers;
 	}
 
-	auto Reader::read_identity_spell(
+	auto CardReaderJson::read_identity_spell(
 		const nlohmann::json::const_iterator& spell,
 		const std::string_view path,
 		utility::EnumMask<domain::CardSubtype>& out_subtypes
-	) noexcept -> std::optional<CardIdentity::Spell>
+	) noexcept -> std::optional<dsl::CardIdentity::Spell>
 	{
 		auto spell_path = std::format("{}.spell", path);
 
@@ -1467,14 +1476,14 @@ namespace cg::dsl::json
 			return std::nullopt;
 		}
 
-		return CardIdentity::Spell{};
+		return dsl::CardIdentity::Spell{};
 	}
 
-	auto Reader::read_identity_trap(
+	auto CardReaderJson::read_identity_trap(
 		const nlohmann::json::const_iterator& trap,
 		const std::string_view path,
 		utility::EnumMask<domain::CardSubtype>& out_subtypes
-	) noexcept -> std::optional<CardIdentity::Trap>
+	) noexcept -> std::optional<dsl::CardIdentity::Trap>
 	{
 		auto trap_path = std::format("{}.trap", path);
 
@@ -1515,10 +1524,10 @@ namespace cg::dsl::json
 			return std::nullopt;
 		}
 
-		return CardIdentity::Trap{};
+		return dsl::CardIdentity::Trap{};
 	}
 
-	auto Reader::read_identity_subtypes(
+	auto CardReaderJson::read_identity_subtypes(
 		const nlohmann::json::const_iterator& subtypes,
 		const std::string_view path
 	) noexcept -> std::optional<utility::EnumMask<domain::CardSubtype>>
@@ -1554,10 +1563,10 @@ namespace cg::dsl::json
 		return result;
 	}
 
-	auto Reader::read_identity_archetypes(
+	auto CardReaderJson::read_identity_archetypes(
 		const nlohmann::json::const_iterator& archetypes,
 		const std::string_view path
-	) noexcept -> std::optional<std::vector<ArchetypeId>>
+	) noexcept -> std::optional<std::vector<dsl::ArchetypeId>>
 	{
 		auto archetypes_path = std::format("{}.archetypes", path);
 
@@ -1567,7 +1576,7 @@ namespace cg::dsl::json
 			return std::nullopt;
 		}
 
-		std::vector<ArchetypeId> as{};
+		std::vector<dsl::ArchetypeId> as{};
 		as.reserve(archetypes.value().size());
 
 		for (const auto [index, item]: archetypes.value() | std::views::enumerate)
@@ -1581,7 +1590,7 @@ namespace cg::dsl::json
 			}
 
 			const auto& text = item.get_ref<const nlohmann::json::string_t&>();
-			const auto archetype = ArchetypeRegistry::id_of(text);
+			const auto archetype = ArchetypeRegistry::instance().id_of(text);
 
 			as.push_back(archetype);
 		}
@@ -1589,7 +1598,7 @@ namespace cg::dsl::json
 		return as;
 	}
 
-	auto Reader::read_identity_code_list(
+	auto CardReaderJson::read_identity_code_list(
 		const nlohmann::json::const_iterator& code_list,
 		const std::string_view path
 	) noexcept -> std::optional<std::vector<domain::CardCode>>
@@ -1628,10 +1637,10 @@ namespace cg::dsl::json
 		return cl;
 	}
 
-	auto Reader::read_summon_list(
+	auto CardReaderJson::read_summon_list(
 		const nlohmann::json::const_iterator& summons,
 		const std::string_view path
-	) noexcept -> std::optional<SummonProcedureList>
+	) noexcept -> std::optional<dsl::SummonProcedureList>
 	{
 		auto summons_path = std::format("{}.summons", path);
 
@@ -1641,7 +1650,7 @@ namespace cg::dsl::json
 			return std::nullopt;
 		}
 
-		SummonProcedureList list{};
+		dsl::SummonProcedureList list{};
 		list.reserve(summons.value().size());
 
 		for (const auto [index, item]: summons.value() | std::views::enumerate)
@@ -1660,7 +1669,7 @@ namespace cg::dsl::json
 		return list;
 	}
 
-	auto Reader::read_summon(const nlohmann::json& json, const std::string_view path) noexcept -> std::optional<SummonProcedure>
+	auto CardReaderJson::read_summon(const nlohmann::json& json, const std::string_view path) noexcept -> std::optional<dsl::SummonProcedure>
 	{
 		if (!json.is_object())
 		{
@@ -1677,7 +1686,8 @@ namespace cg::dsl::json
 			return std::nullopt;
 		}
 
-		const auto do_read_procedure = [&]<typename Result>(auto (Reader::*f)(const nlohmann::json&, std::string_view) noexcept -> std::optional<Result>) noexcept -> std::optional<SummonProcedure>
+		const auto do_read_procedure = [&]<typename Result>(
+			auto (CardReaderJson::*f)(const nlohmann::json&, std::string_view) noexcept -> std::optional<Result>) noexcept -> std::optional<dsl::SummonProcedure>
 		{
 			auto procedure = std::invoke(f, this, json, path);
 			if (!procedure)
@@ -1685,46 +1695,46 @@ namespace cg::dsl::json
 				return std::nullopt;
 			}
 
-			return SummonProcedure{*std::move(procedure)};
+			return dsl::SummonProcedure{*std::move(procedure)};
 		};
 
 		const auto& method_text = method_it.value().get_ref<const nlohmann::json::string_t&>();
 
 		if (method_text == "fusion")
 		{
-			return do_read_procedure(&Reader::read_summon_fusion_procedure);
+			return do_read_procedure(&CardReaderJson::read_summon_fusion_procedure);
 		}
 
 		if (method_text == "synchro")
 		{
-			return do_read_procedure(&Reader::read_summon_synchro_procedure);
+			return do_read_procedure(&CardReaderJson::read_summon_synchro_procedure);
 		}
 
 		if (method_text == "xyz")
 		{
-			return do_read_procedure(&Reader::read_summon_xyz_procedure);
+			return do_read_procedure(&CardReaderJson::read_summon_xyz_procedure);
 		}
 
 		if (method_text == "link")
 		{
-			return do_read_procedure(&Reader::read_summon_link_procedure);
+			return do_read_procedure(&CardReaderJson::read_summon_link_procedure);
 		}
 
 		if (method_text == "ritual")
 		{
-			return do_read_procedure(&Reader::read_summon_ritual_procedure);
+			return do_read_procedure(&CardReaderJson::read_summon_ritual_procedure);
 		}
 
 		if (method_text == "special")
 		{
-			return do_read_procedure(&Reader::read_summon_rule_special_procedure);
+			return do_read_procedure(&CardReaderJson::read_summon_rule_special_procedure);
 		}
 
 		fail(std::move(method_path), std::format("unknown summon method `{}`", method_text));
 		return std::nullopt;
 	}
 
-	auto Reader::read_summon_fusion_procedure(const nlohmann::json& json, const std::string_view path) noexcept -> std::optional<FusionProcedure>
+	auto CardReaderJson::read_summon_fusion_procedure(const nlohmann::json& json, const std::string_view path) noexcept -> std::optional<dsl::FusionProcedure>
 	{
 		LIBASSERT_DEBUG_ASSERT(json.is_object());
 		LIBASSERT_DEBUG_ASSERT(json.contains("method") && json.at("method").is_string() && json.at("method").get_ref<const nlohmann::json::string_t&>() == "fusion");
@@ -1737,7 +1747,7 @@ namespace cg::dsl::json
 
 		auto materials_path = std::format("{}.materials", path);
 
-		MaterialSpecList materials{};
+		dsl::MaterialSpecList materials{};
 		if (const auto it = json.find("materials");
 			it != json.end())
 		{
@@ -1763,12 +1773,12 @@ namespace cg::dsl::json
 			}
 		}
 
-		return FusionProcedure{.materials = std::move(materials)};
+		return dsl::FusionProcedure{.materials = std::move(materials)};
 	}
 
-	auto Reader::read_summon_fusion_procedure_material(const nlohmann::json& json, const std::string_view path) noexcept -> std::optional<MaterialSpec>
+	auto CardReaderJson::read_summon_fusion_procedure_material(const nlohmann::json& json, const std::string_view path) noexcept -> std::optional<dsl::MaterialSpec>
 	{
-		LIBASSERT_DEBUG_ASSERT(types_.get().contains("bool"));
+		LIBASSERT_DEBUG_ASSERT(TypeRegistry::instance().contains("bool"));
 
 		if (!json.is_object())
 		{
@@ -1797,7 +1807,7 @@ namespace cg::dsl::json
 			return std::nullopt;
 		}
 
-		MaterialSpec::selector_type selector{};
+		dsl::MaterialSpec::selector_type selector{};
 		if (has_card)
 		{
 			if (!card_it.value().is_number_unsigned())
@@ -1830,7 +1840,7 @@ namespace cg::dsl::json
 			std::unreachable();
 		}
 
-		MaterialSpec::size_type count = 1;
+		dsl::MaterialSpec::size_type count = 1;
 		if (const auto it = json.find("count");
 			it != json.end())
 		{
@@ -1843,23 +1853,23 @@ namespace cg::dsl::json
 			}
 
 			const auto v = it.value().get<nlohmann::json::number_unsigned_t>();
-			if (v == 0 || v > std::numeric_limits<MaterialSpec::size_type>::max())
+			if (v == 0 || v > std::numeric_limits<dsl::MaterialSpec::size_type>::max())
 			{
-				fail(std::move(count_path), std::format("must greater than 0 and less than {}", std::numeric_limits<MaterialSpec::size_type>::max()));
+				fail(std::move(count_path), std::format("must greater than 0 and less than {}", std::numeric_limits<dsl::MaterialSpec::size_type>::max()));
 				return std::nullopt;
 			}
 
-			count = static_cast<MaterialSpec::size_type>(v);
+			count = static_cast<dsl::MaterialSpec::size_type>(v);
 		}
 
-		return MaterialSpec{.selector = std::move(selector), .count = count};
+		return dsl::MaterialSpec{.selector = std::move(selector), .count = count};
 	}
 
-	auto Reader::read_summon_synchro_procedure(const nlohmann::json& json, const std::string_view path) noexcept -> std::optional<SynchroProcedure>
+	auto CardReaderJson::read_summon_synchro_procedure(const nlohmann::json& json, const std::string_view path) noexcept -> std::optional<dsl::SynchroProcedure>
 	{
 		LIBASSERT_DEBUG_ASSERT(json.is_object());
 		LIBASSERT_DEBUG_ASSERT(json.contains("method") && json.at("method").is_string() && json.at("method").get_ref<const nlohmann::json::string_t&>() == "synchro");
-		LIBASSERT_DEBUG_ASSERT(types_.get().contains("bool"));
+		LIBASSERT_DEBUG_ASSERT(TypeRegistry::instance().contains("bool"));
 
 		if (!only_specified_keys(json, {"method", "tuner", "non_tuner"}))
 		{
@@ -1890,14 +1900,14 @@ namespace cg::dsl::json
 			return std::nullopt;
 		}
 
-		return SynchroProcedure{.tuner = *std::move(tuner), .non_tuner = *std::move(non_tuner)};
+		return dsl::SynchroProcedure{.tuner = *std::move(tuner), .non_tuner = *std::move(non_tuner)};
 	}
 
-	auto Reader::read_summon_xyz_procedure(const nlohmann::json& json, const std::string_view path) noexcept -> std::optional<XyzProcedure>
+	auto CardReaderJson::read_summon_xyz_procedure(const nlohmann::json& json, const std::string_view path) noexcept -> std::optional<dsl::XyzProcedure>
 	{
 		LIBASSERT_DEBUG_ASSERT(json.is_object());
 		LIBASSERT_DEBUG_ASSERT(json.contains("method") && json.at("method").is_string() && json.at("method").get_ref<const nlohmann::json::string_t&>() == "xyz");
-		LIBASSERT_DEBUG_ASSERT(types_.get().contains("bool"));
+		LIBASSERT_DEBUG_ASSERT(TypeRegistry::instance().contains("bool"));
 
 		if (!only_specified_keys(json, {"method", "material", "count"}))
 		{
@@ -1919,7 +1929,7 @@ namespace cg::dsl::json
 			return std::nullopt;
 		}
 
-		XyzProcedure::size_type count = 0;
+		dsl::XyzProcedure::size_type count = 0;
 		if (const auto it = json.find("count");
 			it != json.end())
 		{
@@ -1932,23 +1942,23 @@ namespace cg::dsl::json
 			}
 
 			const auto v = it.value().get<nlohmann::json::number_unsigned_t>();
-			if (v == 0 || v > std::numeric_limits<XyzProcedure::size_type>::max())
+			if (v == 0 || v > std::numeric_limits<dsl::XyzProcedure::size_type>::max())
 			{
-				fail(std::move(count_path), std::format("must greater than 0 and less than {}", std::numeric_limits<XyzProcedure::size_type>::max()));
+				fail(std::move(count_path), std::format("must greater than 0 and less than {}", std::numeric_limits<dsl::XyzProcedure::size_type>::max()));
 				return std::nullopt;
 			}
 
-			count = static_cast<XyzProcedure::size_type>(v);
+			count = static_cast<dsl::XyzProcedure::size_type>(v);
 		}
 
-		return XyzProcedure{.material = *std::move(material), .count = count};
+		return dsl::XyzProcedure{.material = *std::move(material), .count = count};
 	}
 
-	auto Reader::read_summon_link_procedure(const nlohmann::json& json, const std::string_view path) noexcept -> std::optional<LinkProcedure>
+	auto CardReaderJson::read_summon_link_procedure(const nlohmann::json& json, const std::string_view path) noexcept -> std::optional<dsl::LinkProcedure>
 	{
 		LIBASSERT_DEBUG_ASSERT(json.is_object());
 		LIBASSERT_DEBUG_ASSERT(json.contains("method") && json.at("method").is_string() && json.at("method").get_ref<const nlohmann::json::string_t&>() == "link");
-		LIBASSERT_DEBUG_ASSERT(types_.get().contains("bool"));
+		LIBASSERT_DEBUG_ASSERT(TypeRegistry::instance().contains("bool"));
 
 		if (!only_specified_keys(json, {"method", "material", "count"}))
 		{
@@ -1970,7 +1980,7 @@ namespace cg::dsl::json
 			return std::nullopt;
 		}
 
-		LinkProcedure::size_type count = 0;
+		dsl::LinkProcedure::size_type count = 0;
 		if (const auto it = json.find("count"); it != json.end())
 		{
 			auto count_path = std::format("{}.count", path);
@@ -1982,23 +1992,23 @@ namespace cg::dsl::json
 			}
 
 			const auto v = it.value().get<nlohmann::json::number_unsigned_t>();
-			if (v == 0 || v > std::numeric_limits<LinkProcedure::size_type>::max())
+			if (v == 0 || v > std::numeric_limits<dsl::LinkProcedure::size_type>::max())
 			{
-				fail(std::move(count_path), std::format("must greater than 0 and less than {}", std::numeric_limits<LinkProcedure::size_type>::max()));
+				fail(std::move(count_path), std::format("must greater than 0 and less than {}", std::numeric_limits<dsl::LinkProcedure::size_type>::max()));
 				return std::nullopt;
 			}
 
-			count = static_cast<LinkProcedure::size_type>(v);
+			count = static_cast<dsl::LinkProcedure::size_type>(v);
 		}
 
-		return LinkProcedure{.material = *std::move(material), .count = count};
+		return dsl::LinkProcedure{.material = *std::move(material), .count = count};
 	}
 
-	auto Reader::read_summon_ritual_procedure(const nlohmann::json& json, const std::string_view path) noexcept -> std::optional<RitualProcedure>
+	auto CardReaderJson::read_summon_ritual_procedure(const nlohmann::json& json, const std::string_view path) noexcept -> std::optional<dsl::RitualProcedure>
 	{
 		LIBASSERT_DEBUG_ASSERT(json.is_object());
 		LIBASSERT_DEBUG_ASSERT(json.contains("method") && json.at("method").is_string() && json.at("method").get_ref<const nlohmann::json::string_t&>() == "ritual");
-		LIBASSERT_DEBUG_ASSERT(types_.get().contains("bool") && types_.get().contains("int"));
+		LIBASSERT_DEBUG_ASSERT(TypeRegistry::instance().contains("bool") && TypeRegistry::instance().contains("int"));
 
 		if (!only_specified_keys(json, {"method", "material", "level"}))
 		{
@@ -2023,20 +2033,20 @@ namespace cg::dsl::json
 		{
 			return std::nullopt;
 		}
-		auto level = read_expression(level_it.value(), types_.get().find("int")->id, level_path);
+		auto level = read_expression(level_it.value(), TypeRegistry::instance().find("int")->id, level_path);
 		if (!level.has_value())
 		{
 			return std::nullopt;
 		}
 
-		return RitualProcedure{.material = *std::move(material), .level = *std::move(level)};
+		return dsl::RitualProcedure{.material = *std::move(material), .level = *std::move(level)};
 	}
 
-	auto Reader::read_summon_rule_special_procedure(const nlohmann::json& json, const std::string_view path) noexcept -> std::optional<RuleSpecialProcedure>
+	auto CardReaderJson::read_summon_rule_special_procedure(const nlohmann::json& json, const std::string_view path) noexcept -> std::optional<dsl::RuleSpecialProcedure>
 	{
 		LIBASSERT_DEBUG_ASSERT(json.is_object());
 		LIBASSERT_DEBUG_ASSERT(json.contains("method") && json.at("method").is_string() && json.at("method").get_ref<const nlohmann::json::string_t&>() == "special");
-		LIBASSERT_DEBUG_ASSERT(types_.get().contains("bool"));
+		LIBASSERT_DEBUG_ASSERT(TypeRegistry::instance().contains("bool"));
 
 		if (!only_specified_keys(json, {"method", "condition", "cost", "source_zones", "once_per_turn"}))
 		{
@@ -2044,8 +2054,8 @@ namespace cg::dsl::json
 			return std::nullopt;
 		}
 
-		std::optional<Expression> condition;
-		StatementList cost;
+		std::optional<dsl::Expression> condition;
+		dsl::StatementList cost;
 		bool error = false;
 
 		scopes_.emplace_back();
@@ -2054,7 +2064,7 @@ namespace cg::dsl::json
 		{
 			const auto condition_path = std::format("{}.condition", path);
 
-			condition = read_expression(it.value(), types_.get().find("bool")->id, condition_path);
+			condition = read_expression(it.value(), TypeRegistry::instance().find("bool")->id, condition_path);
 			if (!condition.has_value())
 			{
 				error = true;
@@ -2067,7 +2077,7 @@ namespace cg::dsl::json
 			{
 				const auto cost_path = std::format("{}.cost", path);
 
-				if (auto c = read_statement_list(it.value(), Phase::COST, cost_path);
+				if (auto c = read_statement_list(it.value(), dsl::Phase::COST, cost_path);
 					!c.has_value())
 				{
 					error = true;
@@ -2134,7 +2144,7 @@ namespace cg::dsl::json
 			}
 		}
 
-		return RuleSpecialProcedure
+		return dsl::RuleSpecialProcedure
 		{
 				.condition = std::move(condition),
 				.cost = std::move(cost),
@@ -2143,17 +2153,17 @@ namespace cg::dsl::json
 		};
 	}
 
-	auto Reader::read_summon_material_expression(const nlohmann::json& json, const std::string_view path) noexcept -> std::optional<Expression>
+	auto CardReaderJson::read_summon_material_expression(const nlohmann::json& json, const std::string_view path) noexcept -> std::optional<dsl::Expression>
 	{
-		LIBASSERT_DEBUG_ASSERT(types_.get().contains("bool") && types_.get().contains("card"));
+		LIBASSERT_DEBUG_ASSERT(TypeRegistry::instance().contains("bool") && TypeRegistry::instance().contains("card"));
 
-		return read_expression(json, types_.get().find("bool")->id, path);
+		return read_expression(json, TypeRegistry::instance().find("bool")->id, path);
 	}
 
-	auto Reader::read_effect_list(
+	auto CardReaderJson::read_effect_list(
 		const nlohmann::json::const_iterator& effects,
 		const std::string_view path
-	) noexcept -> std::optional<EffectList>
+	) noexcept -> std::optional<dsl::EffectList>
 	{
 		if (!effects.value().is_array())
 		{
@@ -2161,7 +2171,13 @@ namespace cg::dsl::json
 			return std::nullopt;
 		}
 
-		EffectList list{};
+		if (effects.value().size() > dsl::EffectRef::max_count)
+		{
+			fail(path, std::format("too many effects ({} > {})", effects.value().size(), dsl::EffectRef::max_count));
+			return std::nullopt;
+		}
+
+		dsl::EffectList list{};
 		list.reserve(effects.value().size());
 
 		for (const auto [index, item]: effects.value() | std::views::enumerate)
@@ -2176,7 +2192,7 @@ namespace cg::dsl::json
 
 			// usage/properties/mutex属于EffectBody,但是不在EffectBody中解析
 
-			std::optional<UsageRestriction> usage;
+			std::optional<dsl::UsageRestriction> usage;
 			if (const auto it = item.find("usage");
 				it != item.end())
 			{
@@ -2210,9 +2226,10 @@ namespace cg::dsl::json
 				}
 
 				const auto v = it.value().get<nlohmann::json::number_unsigned_t>();
-				if (v > std::numeric_limits<EffectId::value_type>::max())
+				if (v >= dsl::EffectRef::max_count)
 				{
-					fail(std::move(mutex_path), "effect index out of range");
+					fail(std::move(mutex_path), std::format("mutex target {} out of range", v));
+					return std::nullopt;
 				}
 
 				if (std::cmp_greater_equal(v, index))
@@ -2221,10 +2238,10 @@ namespace cg::dsl::json
 					return std::nullopt;
 				}
 
-				mutex_index = v;
+				mutex_index = static_cast<std::size_t>(v);
 			}
 
-			utility::EnumMask<EffectProperty> properties{};
+			utility::EnumMask<dsl::EffectProperty> properties{};
 			if (const auto it = item.find("properties");
 				it != item.end())
 			{
@@ -2239,32 +2256,29 @@ namespace cg::dsl::json
 				properties = *parsed;
 			}
 
-			// TODO: EffectId如何设计?是全局ID,还是卡牌内效果ID?
-			EffectId id{static_cast<EffectId::value_type>(index)};
-
 			if (mutex_index.has_value())
 			{
 				auto& target_effect = list[*mutex_index];
 
 				// 目标已有组则沿用,否则目标自身
-				if (!target_effect.mutex.has_value())
+				if (!target_effect.mutex_indices.has_value())
 				{
-					target_effect.mutex = target_effect.id;
+					target_effect.mutex_indices = target_effect.index;
 				}
 
-				const auto mutex = *target_effect.mutex;
-				list.emplace_back(id, *std::move(body), usage, mutex, properties);
+				const auto mutex = *target_effect.mutex_indices;
+				list.emplace_back(static_cast<dsl::EffectRef::index_type>(index), *std::move(body), usage, mutex, properties);
 			}
 			else
 			{
-				list.emplace_back(id, *std::move(body), usage, std::nullopt, properties);
+				list.emplace_back(static_cast<dsl::EffectRef::index_type>(index), *std::move(body), usage, std::nullopt, properties);
 			}
 		}
 
 		return list;
 	}
 
-	auto Reader::read_effect_body(const nlohmann::json& json, const std::string_view path) noexcept -> std::optional<EffectBody>
+	auto CardReaderJson::read_effect_body(const nlohmann::json& json, const std::string_view path) noexcept -> std::optional<dsl::EffectBody>
 	{
 		if (!json.is_object())
 		{
@@ -2290,7 +2304,7 @@ namespace cg::dsl::json
 				return std::nullopt;
 			}
 
-			return EffectBody{*std::move(body)};
+			return dsl::EffectBody{*std::move(body)};
 		}
 
 		if (type == "static")
@@ -2301,7 +2315,7 @@ namespace cg::dsl::json
 				return std::nullopt;
 			}
 
-			return EffectBody{*std::move(body)};
+			return dsl::EffectBody{*std::move(body)};
 		}
 
 		if (type == "unclassified_special_summon")
@@ -2312,18 +2326,18 @@ namespace cg::dsl::json
 				return std::nullopt;
 			}
 
-			return EffectBody{*std::move(body)};
+			return dsl::EffectBody{*std::move(body)};
 		}
 
 		fail(std::move(type_path), std::format("unknown effect type `{}`", type));
 		return std::nullopt;
 	}
 
-	auto Reader::read_activated_effect_body(const nlohmann::json& json, const std::string_view path) noexcept -> std::optional<ActivatedEffect>
+	auto CardReaderJson::read_activated_effect_body(const nlohmann::json& json, const std::string_view path) noexcept -> std::optional<dsl::ActivatedEffect>
 	{
 		LIBASSERT_DEBUG_ASSERT(json.is_object());
 		LIBASSERT_DEBUG_ASSERT(json.contains("type") && json.at("type").is_string() && json.at("type").get_ref<const nlohmann::json::string_t&>() == "activated");
-		LIBASSERT_DEBUG_ASSERT(types_.get().contains("bool"));
+		LIBASSERT_DEBUG_ASSERT(TypeRegistry::instance().contains("bool"));
 
 		if (!only_specified_keys(json, {"type", "activation", "zones", "condition", "cost", "target", "effect", "usage", "mutex", "properties"}))
 		{
@@ -2378,24 +2392,24 @@ namespace cg::dsl::json
 			}
 		}
 
-		std::optional<Expression> condition;
+		std::optional<dsl::Expression> condition;
 		if (const auto it = json.find("condition");
 			it != json.end())
 		{
 			const auto condition_path = std::format("{}.condition", path);
 
-			condition = read_expression(it.value(), types_.get().find("bool")->id, condition_path);
+			condition = read_expression(it.value(), TypeRegistry::instance().find("bool")->id, condition_path);
 			if (!condition.has_value())
 			{
 				return std::nullopt;
 			}
 		}
 
-		StatementList cost;
-		StatementList target;
-		StatementList effect;
+		dsl::StatementList cost;
+		dsl::StatementList target;
+		dsl::StatementList effect;
 		bool error = false;
-		const auto do_read = [&](const std::string_view name, const Phase phase, StatementList& out) noexcept -> void
+		const auto do_read = [&](const std::string_view name, const dsl::Phase phase, dsl::StatementList& out) noexcept -> void
 		{
 			if (error)
 			{
@@ -2421,9 +2435,9 @@ namespace cg::dsl::json
 
 		// 效果帧作用域(cost/target/effect共享)
 		scopes_.emplace_back();
-		do_read("cost", Phase::COST, cost);
-		do_read("target", Phase::TARGET, target);
-		do_read("effect", Phase::RESOLVE, effect);
+		do_read("cost", dsl::Phase::COST, cost);
+		do_read("target", dsl::Phase::TARGET, target);
+		do_read("effect", dsl::Phase::RESOLVE, effect);
 		scopes_.pop_back();
 
 		if (error)
@@ -2431,7 +2445,7 @@ namespace cg::dsl::json
 			return std::nullopt;
 		}
 
-		return ActivatedEffect
+		return dsl::ActivatedEffect
 		{
 				.activation = *std::move(activation),
 				.activation_zones = activation_zones,
@@ -2442,10 +2456,10 @@ namespace cg::dsl::json
 		};
 	}
 
-	auto Reader::read_activated_effect_activation(
+	auto CardReaderJson::read_activated_effect_activation(
 		const nlohmann::json::const_iterator& activation,
 		const std::string_view path
-	) noexcept -> std::optional<ActivationKind>
+	) noexcept -> std::optional<dsl::ActivationKind>
 	{
 		if (!activation.value().is_object())
 		{
@@ -2481,7 +2495,7 @@ namespace cg::dsl::json
 					return std::nullopt;
 				}
 
-				return ActivationKind{CardActivation{.timing = std::move(spec)}};
+				return dsl::ActivationKind{dsl::CardActivation{.timing = std::move(spec)}};
 			}
 
 			if (activation.value().contains("condition") || activation.value().contains("timing"))
@@ -2490,7 +2504,7 @@ namespace cg::dsl::json
 				return std::nullopt;
 			}
 
-			return ActivationKind{CardActivation{.timing = std::nullopt}};
+			return dsl::ActivationKind{dsl::CardActivation{.timing = std::nullopt}};
 		}
 
 		if (mode == "ignition")
@@ -2501,7 +2515,7 @@ namespace cg::dsl::json
 				return std::nullopt;
 			}
 
-			return ActivationKind{Ignition{}};
+			return dsl::ActivationKind{dsl::Ignition{}};
 		}
 
 		if (mode == "trigger")
@@ -2534,9 +2548,9 @@ namespace cg::dsl::json
 				optional = b;
 			}
 
-			return ActivationKind
+			return dsl::ActivationKind
 			{
-					Trigger
+					dsl::Trigger
 					{
 							.spec = *std::move(spec),
 							.optional = optional,
@@ -2552,17 +2566,17 @@ namespace cg::dsl::json
 				return std::nullopt;
 			}
 
-			return ActivationKind{Quick{}};
+			return dsl::ActivationKind{dsl::Quick{}};
 		}
 
 		fail(std::move(mode_path), std::format("unknown activation mode `{}`", mode));
 		return std::nullopt;
 	}
 
-	auto Reader::read_activated_effect_activation_trigger_spec(const nlohmann::json& json, const std::string_view path) noexcept -> std::optional<TriggerSpec>
+	auto CardReaderJson::read_activated_effect_activation_trigger_spec(const nlohmann::json& json, const std::string_view path) noexcept -> std::optional<dsl::TriggerSpec>
 	{
 		LIBASSERT_DEBUG_ASSERT(json.is_object());
-		LIBASSERT_DEBUG_ASSERT(types_.get().contains("bool"));
+		LIBASSERT_DEBUG_ASSERT(TypeRegistry::instance().contains("bool"));
 
 		auto source_path = std::format("{}.source", path);
 
@@ -2578,20 +2592,20 @@ namespace cg::dsl::json
 			return std::nullopt;
 		}
 
-		std::optional<Expression> condition;
+		std::optional<dsl::Expression> condition;
 		if (const auto it = json.find("condition");
 			it != json.end())
 		{
 			const auto condition_path = std::format("{}.condition", path);
 
-			condition = read_expression(it.value(), types_.get().find("bool")->id, condition_path);
+			condition = read_expression(it.value(), TypeRegistry::instance().find("bool")->id, condition_path);
 			if (!condition.has_value())
 			{
 				return std::nullopt;
 			}
 		}
 
-		auto timing = TriggerTiming::WHEN;
+		auto timing = dsl::TriggerTiming::WHEN;
 		if (const auto it = json.find("timing");
 			it != json.end())
 		{
@@ -2604,7 +2618,7 @@ namespace cg::dsl::json
 			}
 
 			const auto& text = it.value().get_ref<const nlohmann::json::string_t&>();
-			const auto e = utility::from_string<TriggerTiming>(text);
+			const auto e = utility::from_string<dsl::TriggerTiming>(text);
 			if (!e.has_value())
 			{
 				fail(std::move(timing_path), std::format("unknown trigger timing `{}`", text));
@@ -2614,7 +2628,7 @@ namespace cg::dsl::json
 			timing = *e;
 		}
 
-		return TriggerSpec
+		return dsl::TriggerSpec
 		{
 				.sources = *std::move(sources),
 				.condition = std::move(condition),
@@ -2622,7 +2636,7 @@ namespace cg::dsl::json
 		};
 	}
 
-	auto Reader::read_activated_effect_activation_trigger_source_list(const nlohmann::json& json, const std::string_view path) noexcept -> std::optional<TriggerSourceList>
+	auto CardReaderJson::read_activated_effect_activation_trigger_source_list(const nlohmann::json& json, const std::string_view path) noexcept -> std::optional<dsl::TriggerSourceList>
 	{
 		// [{"event":…}, {"phase":…}]
 		if (json.is_array())
@@ -2633,7 +2647,7 @@ namespace cg::dsl::json
 				return std::nullopt;
 			}
 
-			TriggerSourceList sources{};
+			dsl::TriggerSourceList sources{};
 			sources.reserve(json.size());
 
 			for (const auto [index, item]: json | std::views::enumerate)
@@ -2661,7 +2675,7 @@ namespace cg::dsl::json
 				return std::nullopt;
 			}
 
-			TriggerSourceList list{};
+			dsl::TriggerSourceList list{};
 			list.reserve(1);
 			list.push_back(*source);
 
@@ -2672,7 +2686,7 @@ namespace cg::dsl::json
 		return std::nullopt;
 	}
 
-	auto Reader::read_activated_effect_activation_trigger_source(const nlohmann::json& json, const std::string_view path) noexcept -> std::optional<TriggerSource>
+	auto CardReaderJson::read_activated_effect_activation_trigger_source(const nlohmann::json& json, const std::string_view path) noexcept -> std::optional<dsl::TriggerSource>
 	{
 		LIBASSERT_DEBUG_ASSERT(json.is_object());
 
@@ -2688,7 +2702,7 @@ namespace cg::dsl::json
 			return std::nullopt;
 		}
 
-		const auto do_parse = [&]<typename EnumType,typename Result>(const std::string_view name, const nlohmann::json::const_iterator& it) noexcept -> std::optional<TriggerSource>
+		const auto do_parse = [&]<typename EnumType, typename Result>(const std::string_view name, const nlohmann::json::const_iterator& it) noexcept -> std::optional<dsl::TriggerSource>
 		{
 			auto name_path = std::format("{}.{}", path, name);
 
@@ -2706,7 +2720,7 @@ namespace cg::dsl::json
 				return std::nullopt;
 			}
 
-			return TriggerSource{Result{*e}};
+			return dsl::TriggerSource{Result{*e}};
 		};
 
 		if (const auto it = json.find("event");
@@ -2718,30 +2732,30 @@ namespace cg::dsl::json
 		if (const auto it = json.find("phase");
 			it != json.end())
 		{
-			return do_parse.operator()<domain::Phase, PeriodRef>("phase", it);
+			return do_parse.operator()<domain::Phase, dsl::PeriodRef>("phase", it);
 		}
 
 		if (const auto it = json.find("battle_step");
 			it != json.end())
 		{
-			return do_parse.operator()<domain::BattleStep, PeriodRef>("battle_step", it);
+			return do_parse.operator()<domain::BattleStep, dsl::PeriodRef>("battle_step", it);
 		}
 
 		if (const auto it = json.find("damage_step");
 			it != json.end())
 		{
-			return do_parse.operator()<domain::DamageStep, PeriodRef>("damage_step", it);
+			return do_parse.operator()<domain::DamageStep, dsl::PeriodRef>("damage_step", it);
 		}
 
 		fail(path, "trigger source requires one of `event` / `phase` / `battle_step` / `damage_step`");
 		return std::nullopt;
 	}
 
-	auto Reader::read_static_effect_body(const nlohmann::json& json, const std::string_view path) noexcept -> std::optional<StaticEffect>
+	auto CardReaderJson::read_static_effect_body(const nlohmann::json& json, const std::string_view path) noexcept -> std::optional<dsl::StaticEffect>
 	{
 		LIBASSERT_DEBUG_ASSERT(json.is_object());
 		LIBASSERT_DEBUG_ASSERT(json.contains("type") && json.at("type").is_string() && json.at("type").get_ref<const nlohmann::json::string_t&>() == "static");
-		LIBASSERT_DEBUG_ASSERT(types_.get().contains("bool") && types_.get().contains("card"));
+		LIBASSERT_DEBUG_ASSERT(TypeRegistry::instance().contains("bool") && TypeRegistry::instance().contains("card"));
 
 		if (!only_specified_keys(json, {"type", "zones", "apply_to", "condition", "modifiers"}))
 		{
@@ -2749,7 +2763,7 @@ namespace cg::dsl::json
 			return std::nullopt;
 		}
 
-		auto zones = StaticEffect::default_zones;
+		auto zones = dsl::StaticEffect::default_zones;
 		if (const auto it = json.find("zones");
 			it != json.end())
 		{
@@ -2793,27 +2807,27 @@ namespace cg::dsl::json
 			return std::nullopt;
 		}
 
-		auto apply_to = read_expression(apply_to_it.value(), types_.get().find("bool")->id, apply_to_path);
+		auto apply_to = read_expression(apply_to_it.value(), TypeRegistry::instance().find("bool")->id, apply_to_path);
 
 		if (!apply_to.has_value())
 		{
 			return std::nullopt;
 		}
 
-		std::optional<Expression> condition;
+		std::optional<dsl::Expression> condition;
 		if (const auto it = json.find("condition");
 			it != json.end())
 		{
 			const auto condition_path = std::format("{}.condition", path);
 
-			condition = read_expression(it.value(), types_.get().find("bool")->id, condition_path);
+			condition = read_expression(it.value(), TypeRegistry::instance().find("bool")->id, condition_path);
 			if (!condition.has_value())
 			{
 				return std::nullopt;
 			}
 		}
 
-		StaticModifierList modifiers;
+		dsl::StaticModifierList modifiers;
 		if (const auto it = json.find("modifiers");
 			it != json.end())
 		{
@@ -2841,16 +2855,16 @@ namespace cg::dsl::json
 			}
 		}
 
-		return StaticEffect
+		return dsl::StaticEffect
 		{
 				.zones = zones,
-				.apply_to = {.element = types_.get().find("card")->id, .expression = *std::move(apply_to)},
+				.apply_to = {.element = TypeRegistry::instance().find("card")->id, .expression = *std::move(apply_to)},
 				.condition = std::move(condition),
 				.modifiers = std::move(modifiers),
 		};
 	}
 
-	auto Reader::read_static_effect_modifier(const nlohmann::json& json, const std::string_view path) noexcept -> std::optional<StaticModifier>
+	auto CardReaderJson::read_static_effect_modifier(const nlohmann::json& json, const std::string_view path) noexcept -> std::optional<dsl::StaticModifier>
 	{
 		if (!json.is_object())
 		{
@@ -2874,14 +2888,14 @@ namespace cg::dsl::json
 		}
 
 		const auto& call = call_it.value().get_ref<const nlohmann::json::string_t&>();
-		const auto* def = vocabulary_.get().find(call);
+		const auto* def = Vocabulary::instance().find(call);
 		if (def == nullptr)
 		{
 			fail(std::move(call_path), std::format("unknown primitive `{}`", call));
 			return std::nullopt;
 		}
 
-		if (def->kind != PrimitiveKind::STATIC)
+		if (def->kind != dsl::PrimitiveKind::STATIC)
 		{
 			fail(std::move(call_path), std::format("primitive `{}` is not a static modifier", def->name));
 			return std::nullopt;
@@ -2893,14 +2907,14 @@ namespace cg::dsl::json
 			return std::nullopt;
 		}
 
-		return StaticModifier{.primitive = def->id, .args = *std::move(args)};
+		return dsl::StaticModifier{.primitive = def->id, .args = *std::move(args)};
 	}
 
-	auto Reader::read_unclassified_special_summon_body(const nlohmann::json& json, const std::string_view path) noexcept -> std::optional<UnclassifiedSpecialSummon>
+	auto CardReaderJson::read_unclassified_special_summon_body(const nlohmann::json& json, const std::string_view path) noexcept -> std::optional<dsl::UnclassifiedSpecialSummon>
 	{
 		LIBASSERT_DEBUG_ASSERT(json.is_object());
 		LIBASSERT_DEBUG_ASSERT(json.contains("type") && json.at("type").is_string() && json.at("type").get_ref<const nlohmann::json::string_t&>() == "unclassified_special_summon");
-		LIBASSERT_DEBUG_ASSERT(types_.get().contains("bool"));
+		LIBASSERT_DEBUG_ASSERT(TypeRegistry::instance().contains("bool"));
 
 		if (!only_specified_keys(json, {"type", "condition", "cost", "source_zones", "usage", "mutex", "properties"}))
 		{
@@ -2908,8 +2922,8 @@ namespace cg::dsl::json
 			return std::nullopt;
 		}
 
-		std::optional<Expression> condition;
-		StatementList cost;
+		std::optional<dsl::Expression> condition;
+		dsl::StatementList cost;
 		bool error = false;
 
 		scopes_.emplace_back();
@@ -2918,7 +2932,7 @@ namespace cg::dsl::json
 		{
 			const auto condition_path = std::format("{}.condition", path);
 
-			condition = read_expression(it.value(), types_.get().find("bool")->id, condition_path);
+			condition = read_expression(it.value(), TypeRegistry::instance().find("bool")->id, condition_path);
 			if (!condition.has_value())
 			{
 				error = true;
@@ -2931,7 +2945,7 @@ namespace cg::dsl::json
 			{
 				const auto cost_path = std::format("{}.cost", path);
 
-				if (auto c = read_statement_list(it.value(), Phase::COST, cost_path);
+				if (auto c = read_statement_list(it.value(), dsl::Phase::COST, cost_path);
 					!c.has_value())
 				{
 					error = true;
@@ -2986,7 +3000,7 @@ namespace cg::dsl::json
 			source_zones.add_with(*zone);
 		}
 
-		return UnclassifiedSpecialSummon
+		return dsl::UnclassifiedSpecialSummon
 		{
 				.condition = std::move(condition),
 				.cost = std::move(cost),
@@ -2994,10 +3008,10 @@ namespace cg::dsl::json
 		};
 	}
 
-	auto Reader::read_effect_usage_restriction(
+	auto CardReaderJson::read_effect_usage_restriction(
 		const nlohmann::json::const_iterator& usage,
 		const std::string_view path
-	) noexcept -> std::optional<UsageRestriction>
+	) noexcept -> std::optional<dsl::UsageRestriction>
 	{
 		if (!usage.value().is_object())
 		{
@@ -3020,11 +3034,11 @@ namespace cg::dsl::json
 			return std::nullopt;
 		}
 
-		utility::EnumMask<UsageKind> kinds{};
+		utility::EnumMask<dsl::UsageKind> kinds{};
 		if (kind_it.value().is_string())
 		{
 			const auto& kind_text = kind_it.value().get_ref<const nlohmann::json::string_t&>();
-			const auto kind = utility::from_string<UsageKind>(kind_text);
+			const auto kind = utility::from_string<dsl::UsageKind>(kind_text);
 			if (!kind.has_value())
 			{
 				fail(std::move(kind_path), std::format("unknown kind `{}`", kind_text));
@@ -3045,7 +3059,7 @@ namespace cg::dsl::json
 				}
 
 				const auto& kind_text = element.get_ref<const nlohmann::json::string_t&>();
-				const auto kind = utility::from_string<UsageKind>(kind_text);
+				const auto kind = utility::from_string<dsl::UsageKind>(kind_text);
 				if (!kind.has_value())
 				{
 					fail(std::move(element_path), std::format("unknown kind `{}`", kind_text));
@@ -3067,7 +3081,7 @@ namespace cg::dsl::json
 			return std::nullopt;
 		}
 
-		UsageRestriction::size_type count = 1;
+		dsl::UsageRestriction::size_type count = 1;
 		if (const auto it = usage.value().find("count");
 			it != usage.value().end())
 		{
@@ -3080,16 +3094,16 @@ namespace cg::dsl::json
 			}
 
 			const auto v = it.value().get<nlohmann::json::number_unsigned_t>();
-			if (v == 0 || v > std::numeric_limits<UsageRestriction::size_type>::max())
+			if (v == 0 || v > std::numeric_limits<dsl::UsageRestriction::size_type>::max())
 			{
-				fail(std::move(count_path), std::format("must greater than 0 and less than {}", std::numeric_limits<UsageRestriction::size_type>::max()));
+				fail(std::move(count_path), std::format("must greater than 0 and less than {}", std::numeric_limits<dsl::UsageRestriction::size_type>::max()));
 				return std::nullopt;
 			}
 
-			count = static_cast<UsageRestriction::size_type>(v);
+			count = static_cast<dsl::UsageRestriction::size_type>(v);
 		}
 
-		auto verb = RestrictionVerb::USE;
+		auto verb = dsl::RestrictionVerb::USE;
 		if (const auto it = usage.value().find("verb");
 			it != usage.value().end())
 		{
@@ -3102,7 +3116,7 @@ namespace cg::dsl::json
 			}
 
 			const auto& text = it.value().get_ref<const nlohmann::json::string_t&>();
-			const auto e = utility::from_string<RestrictionVerb>(text);
+			const auto e = utility::from_string<dsl::RestrictionVerb>(text);
 			if (!e.has_value())
 			{
 				fail(std::move(verb_path), std::format("unknown verb `{}`", text));
@@ -3112,10 +3126,10 @@ namespace cg::dsl::json
 			verb = *e;
 		}
 
-		return UsageRestriction{.kind = kinds, .count = count, .verb = verb};
+		return dsl::UsageRestriction{.kind = kinds, .count = count, .verb = verb};
 	}
 
-	auto Reader::read_effect_properties(const nlohmann::json& json, const std::string_view path) noexcept -> std::optional<utility::EnumMask<EffectProperty>>
+	auto CardReaderJson::read_effect_properties(const nlohmann::json& json, const std::string_view path) noexcept -> std::optional<utility::EnumMask<dsl::EffectProperty>>
 	{
 		if (!json.is_array())
 		{
@@ -3123,7 +3137,7 @@ namespace cg::dsl::json
 			return std::nullopt;
 		}
 
-		utility::EnumMask<EffectProperty> result{};
+		utility::EnumMask<dsl::EffectProperty> result{};
 		for (const auto [index, item]: json | std::views::enumerate)
 		{
 			auto item_path = std::format("{}[{}]", path, index);
@@ -3135,7 +3149,7 @@ namespace cg::dsl::json
 			}
 
 			const auto& text = item.get_ref<const nlohmann::json::string_t&>();
-			const auto property = utility::from_string<EffectProperty>(text);
+			const auto property = utility::from_string<dsl::EffectProperty>(text);
 			if (!property.has_value())
 			{
 				fail(std::move(item_path), std::format("unknown effect property `{}`", text));
@@ -3148,26 +3162,33 @@ namespace cg::dsl::json
 		return result;
 	}
 
-	Reader::Reader(const TypeRegistry& types, const Vocabulary& vocabulary) noexcept
-		: types_{types},
-		  vocabulary_{vocabulary},
-		  binding_id_{1}
+	CardReaderJson::CardReaderJson() noexcept
+		: binding_id_{1}
 	{
 		// 根作用域
 		scopes_.emplace_back();
 	}
 
-	auto Reader::diagnostics() const noexcept -> const Diagnostics&
+	auto CardReaderJson::instance() noexcept -> CardReaderJson&
+	{
+		// 解析器带状态(诊断/作用域栈/绑定计数),不能全局共享:
+		// 别的线程可能正在解析另一张卡
+		thread_local CardReaderJson instance{};
+
+		return instance;
+	}
+
+	auto CardReaderJson::diagnostics() const noexcept -> const Diagnostics&
 	{
 		return diagnostics_;
 	}
 
-	auto Reader::take_diagnostics() noexcept -> Diagnostics
+	auto CardReaderJson::take_diagnostics() noexcept -> Diagnostics
 	{
 		return std::exchange(diagnostics_, {});
 	}
 
-	auto Reader::read_card_script(const domain::CardCode code, const nlohmann::json& json, const std::string_view path) noexcept -> std::optional<CardScript>
+	auto CardReaderJson::read_card_script(const domain::CardCode code, const nlohmann::json& json, const std::string_view path) noexcept -> std::optional<dsl::CardScript>
 	{
 		if (!json.is_object())
 		{
@@ -3181,7 +3202,7 @@ namespace cg::dsl::json
 			return std::nullopt;
 		}
 
-		auto identity = [&]() noexcept -> std::optional<CardIdentity>
+		auto identity = [&]() noexcept -> std::optional<dsl::CardIdentity>
 		{
 			auto identity_path = std::format("{}.identity", path);
 
@@ -3200,7 +3221,7 @@ namespace cg::dsl::json
 			return std::nullopt;
 		}
 
-		SummonProcedureList summons;
+		dsl::SummonProcedureList summons;
 		if (const auto it = json.find("summons");
 			it != json.end())
 		{
@@ -3215,7 +3236,7 @@ namespace cg::dsl::json
 			summons = *std::move(list);
 		}
 
-		EffectList effects;
+		dsl::EffectList effects;
 		if (const auto it = json.find("effects");
 			it != json.end())
 		{
@@ -3237,7 +3258,7 @@ namespace cg::dsl::json
 		// - 没有效果的怪兽一定带NORMAL(缺失时自动补上)
 		// ================================================================
 
-		const auto is_monster = std::holds_alternative<CardIdentity::Monster>(identity->kind);
+		const auto is_monster = std::holds_alternative<dsl::CardIdentity::Monster>(identity->kind);
 		const auto has_effects = !effects.empty();
 
 		if (!has_effects && !is_monster)
@@ -3264,6 +3285,6 @@ namespace cg::dsl::json
 			identity->subtypes.add_with(has_effects ? domain::CardSubtype::EFFECT : domain::CardSubtype::NORMAL);
 		}
 
-		return CardScript{.identity = *std::move(identity), .summons = std::move(summons), .effects = std::move(effects)};
+		return dsl::CardScript{.identity = *std::move(identity), .summons = std::move(summons), .effects = std::move(effects)};
 	}
 }

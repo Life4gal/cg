@@ -8,7 +8,7 @@
 
 #include <cg/domain/card.hpp>
 
-#include <cg/dsl/id.hpp>
+#include <cg/dsl/archetype.hpp>
 
 namespace cg::dsl
 {

@@ -1,14 +1,19 @@
 #pragma once
 
-#include <array>
-#include <string_view>
 #include <variant>
 #include <vector>
 
-#include <cg/dsl/id.hpp>
+#include <cg/dsl/vocabulary.hpp>
 
 namespace cg::dsl
 {
+	// 效果帧内绑定ID
+	class BindingId : public utility::Opacity<class TagBinding, std::uint32_t, std::numeric_limits<std::uint32_t>::max()>
+	{
+	public:
+		using Opacity::Opacity;
+	};
+
 	class Expression;
 
 	class ExpressionList : public std::vector<Expression> {};
@@ -75,13 +80,6 @@ namespace cg::dsl
 		NOT = 2,
 	};
 
-	constexpr std::array<std::string_view, 3> boolean_operator_names
-	{
-			"and",
-			"or",
-			"not",
-	};
-
 	// 布尔算子
 	class BooleanOperation
 	{
@@ -100,16 +98,6 @@ namespace cg::dsl
 		LESS_EQUAL,
 		GREATER_THAN,
 		GREATER_EQUAL,
-	};
-
-	constexpr std::array<std::string_view, 6> compare_operator_names
-	{
-			"eq",
-			"ne",
-			"lt",
-			"le",
-			"gt",
-			"ge",
 	};
 
 	// 比较算子
@@ -131,16 +119,6 @@ namespace cg::dsl
 		DIV,
 		MIN,
 		MAX,
-	};
-
-	constexpr std::array<std::string_view, 6> arithmetic_operator_names
-	{
-			"add",
-			"sub",
-			"mul",
-			"div",
-			"min",
-			"max",
 	};
 
 	// 算术算子

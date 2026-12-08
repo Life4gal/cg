@@ -1,9 +1,7 @@
 #include <fstream>
 
-#include <cg/dsl/script.hpp>
-#include <cg/dsl/types.hpp>
-#include <cg/dsl/vocabulary.hpp>
-#include <cg/dsl/json/reader.hpp>
+#include <cg/content/vocabulary.hpp>
+#include <cg/content/card_reader_json.hpp>
 
 #include <doctest/doctest.h>
 
@@ -11,15 +9,13 @@ namespace
 {
 	using namespace cg;
 
-	const dsl::TypeRegistry g_types{};
-	const dsl::Vocabulary g_vocabulary{g_types};
-	dsl::json::Reader g_reader{g_types, g_vocabulary};
+	auto& g_reader = content::CardReaderJson::instance();
 
 	class ReadResult
 	{
 	public:
 		std::optional<dsl::CardScript> script;
-		dsl::Diagnostics diagnostics;
+		content::Diagnostics diagnostics;
 	};
 
 	[[nodiscard]] auto read_card(const nlohmann::json& json) -> ReadResult
@@ -32,7 +28,7 @@ namespace
 	[[nodiscard]] auto make_card(const std::string_view condition, const std::string_view effect) -> nlohmann::json
 	{
 		const auto text = std::format(
-			R"({{"identity":{{"spell":{{}},"subtypes":["NORMAL"]}},"effects":[{{"type":"activated","activation":{{"mode":"activation"}},"condition":{},"effect":{}}}]}})",
+			R"({{"identity":{{"spell":{{"tags":["NORMAL"]}}}},"effects":[{{"type":"activated","activation":{{"mode":"activation"}},"condition":{},"effect":{}}}]}})",
 			condition,
 			effect
 		);
@@ -45,11 +41,11 @@ namespace
 		return std::format(R"({{"call":"exists_matching","args":{{"players":["OPPONENT"],"zones":["MONSTER"],"min":1,"filter":{}}}}})", filter);
 	}
 
-	[[nodiscard]] auto contains_message(const dsl::Diagnostics& diagnostics, const std::string_view text) -> bool
+	[[nodiscard]] auto contains_message(const content::Diagnostics& diagnostics, const std::string_view text) -> bool
 	{
 		return std::ranges::any_of(
 			diagnostics,
-			[&](const dsl::Diagnostic& diagnostic) noexcept -> bool
+			[&](const content::Diagnostic& diagnostic) noexcept -> bool
 			{
 				return diagnostic.message.find(text) != std::string::npos;
 			}
@@ -59,13 +55,15 @@ namespace
 	constexpr std::string_view default_effect{R"([{"call":"destroy","args":{"cards":{"call":"find_cards","args":{"players":["OPPONENT"],"zones":["MONSTER"]}},"reason":"EFFECT"}}])"};
 }
 
-TEST_CASE("dsl::Vocabulary is consistent")
+TEST_CASE("content::Vocabulary is consistent")
 {
-	CHECK_FALSE(g_vocabulary.empty());
-	CHECK(g_vocabulary.validate(g_types).empty());
+	const auto& vocabulary = content::Vocabulary::instance();
+
+	CHECK_FALSE(vocabulary.empty());
+	CHECK(vocabulary.validate().empty());
 }
 
-TEST_CASE("dsl::json::Reader reads bundled cards")
+TEST_CASE("content::CardReaderJson reads bundled cards")
 {
 	const std::filesystem::path directory{CG_CARDS_NEW_DIR};
 	REQUIRE(std::filesystem::is_directory(directory));
@@ -101,7 +99,7 @@ TEST_CASE("dsl::json::Reader reads bundled cards")
 	CHECK(count > 0);
 }
 
-TEST_CASE("dsl::json::Reader supports the $ candidate primitive in scoped expressions")
+TEST_CASE("content::CardReaderJson supports the $ candidate primitive in scoped expressions")
 {
 	constexpr std::string_view candidate{R"({"call":"$"})"};
 
@@ -146,7 +144,7 @@ TEST_CASE("dsl::json::Reader supports the $ candidate primitive in scoped expres
 	SUBCASE("$ inside apply_to")
 	{
 		const auto card = nlohmann::json::parse(std::format(
-			R"({{"identity":{{"spell":{{}},"subtypes":["FIELD"]}},"effects":[{{"type":"static","apply_to":{{"call":"is_card_type","args":{{"card":{},"card_type":"MONSTER"}}}},"modifiers":[{{"call":"add_attribute","args":{{"attribute":"DARK"}}}}]}}]}})",
+			R"({{"identity":{{"spell":{{"tags":["FIELD"]}}}},"effects":[{{"type":"static","apply_to":{{"call":"is_card_type","args":{{"card":{},"card_type":"MONSTER"}}}},"modifiers":[{{"call":"add_attribute","args":{{"attribute":"DARK"}}}}]}}]}})",
 			candidate
 		));
 		const auto result = read_card(card);
@@ -155,7 +153,7 @@ TEST_CASE("dsl::json::Reader supports the $ candidate primitive in scoped expres
 	}
 }
 
-TEST_CASE("dsl::json::Reader omits args only for zero-parameter primitives")
+TEST_CASE("content::CardReaderJson omits args only for zero-parameter primitives")
 {
 	SUBCASE("zero-parameter statement may omit args")
 	{
@@ -203,12 +201,12 @@ TEST_CASE("dsl::speed_of matches the official classification")
 	CHECK_FALSE(domain::is_fast_effect(EffectSpeed::NONE));
 }
 
-TEST_CASE("dsl::json::Reader enforces statement phases")
+TEST_CASE("content::CardReaderJson enforces statement phases")
 {
 	const auto make_activated = [](const std::string_view cost, const std::string_view target, const std::string_view effect) noexcept -> nlohmann::json
 	{
 		const auto card = std::format(
-			R"({{"identity":{{"spell":{{}},"subtypes":["NORMAL"]}},"effects":[{{"type":"activated","activation":{{"mode":"activation"}},"cost":{},"target":{},"effect":{}}}]}})",
+			R"({{"identity":{{"spell":{{"tags":["NORMAL"]}}}},"effects":[{{"type":"activated","activation":{{"mode":"activation"}},"cost":{},"target":{},"effect":{}}}]}})",
 			cost,
 			target,
 			effect
@@ -260,7 +258,7 @@ TEST_CASE("dsl::json::Reader enforces statement phases")
 	}
 }
 
-TEST_CASE("dsl::json::Reader reads player scopes")
+TEST_CASE("content::CardReaderJson reads player scopes")
 {
 	SUBCASE("both players' monster zones")
 	{
@@ -282,19 +280,19 @@ TEST_CASE("dsl::json::Reader reads player scopes")
 	SUBCASE("pick_target accepts a scope and a filter")
 	{
 		const auto card =
-				R"({"identity":{"spell":{},"subtypes":["NORMAL"]},"effects":[{"type":"activated","activation":{"mode":"activation"},"target":[{"call":"pick_target","args":{"players":["SELF","OPPONENT"],"zones":["MONSTER"],"min":1,"max":1,"filter":{"call":"is_card_type","args":{"card":{"call":"$"},"card_type":"MONSTER"}}},"bind":"target"}],"effect":[]}]})";
+				R"({"identity":{"spell":{"tags":["NORMAL"]}},"effects":[{"type":"activated","activation":{"mode":"activation"},"target":[{"call":"pick_target","args":{"players":["SELF","OPPONENT"],"zones":["MONSTER"],"min":1,"max":1,"filter":{"call":"is_card_type","args":{"card":{"call":"$"},"card_type":"MONSTER"}}},"bind":"target"}],"effect":[]}]})";
 		const auto result = read_card(nlohmann::json::parse(card));
 
 		CHECK(result.script.has_value());
 	}
 }
 
-TEST_CASE("dsl::json::Reader reads activation timings")
+TEST_CASE("content::CardReaderJson reads activation timings")
 {
 	SUBCASE("timing without source is rejected")
 	{
 		const auto card = nlohmann::json::parse(
-			R"({"identity":{"trap":{},"subtypes":["NORMAL"]},"effects":[{"type":"activated","activation":{"mode":"activation","timing":"WHEN"},"effect":[]}]})"
+			R"({"identity":{"trap":{"tags":["NORMAL"]}},"effects":[{"type":"activated","activation":{"mode":"activation","timing":"WHEN"},"effect":[]}]})"
 		);
 		const auto result = read_card(card);
 
@@ -303,7 +301,7 @@ TEST_CASE("dsl::json::Reader reads activation timings")
 	}
 }
 
-TEST_CASE("dsl::json::Reader 身份必须恰好一种卡")
+TEST_CASE("content::CardReaderJson 身份必须恰好一种卡")
 {
 	SUBCASE("同时给出 monster 与 spell")
 	{
@@ -318,7 +316,7 @@ TEST_CASE("dsl::json::Reader 身份必须恰好一种卡")
 	SUBCASE("一种都不给")
 	{
 		const auto result = read_card(nlohmann::json::parse(
-			R"({"identity":{"subtypes":["NORMAL"]},"effects":[]})"
+			R"({"identity":{},"effects":[]})"
 		));
 
 		CHECK_FALSE(result.script.has_value());
@@ -335,7 +333,7 @@ TEST_CASE("dsl::json::Reader 身份必须恰好一种卡")
 	}
 }
 
-TEST_CASE("dsl::json::Reader 魔法/陷阱块不允许多余字段")
+TEST_CASE("content::CardReaderJson 魔法/陷阱块不允许多余字段")
 {
 	const auto result = read_card(nlohmann::json::parse(
 		R"({"identity":{"spell":{"foo":1}},"effects":[]})"
@@ -343,4 +341,188 @@ TEST_CASE("dsl::json::Reader 魔法/陷阱块不允许多余字段")
 
 	CHECK_FALSE(result.script.has_value());
 	CHECK(contains_message(result.diagnostics, "unknown field"));
+}
+
+TEST_CASE("content::CardReaderJson 灵摆/连接自动带上标签且互斥")
+{
+	SUBCASE("有 pendulum 即自动带 PENDULUM")
+	{
+		const auto result = read_card(nlohmann::json::parse(
+			R"({"identity":{"monster":{"attribute":"DARK","race":"SPELLCASTER","level":4,"attack":1000,"defense":1000,"pendulum":{"left":5,"right":5}}},"effects":[]})"
+		));
+
+		REQUIRE(result.script.has_value());
+		CHECK(result.script->identity.subtypes.contains(domain::CardSubtype::PENDULUM));
+		CHECK(result.script->identity.subtypes.contains(domain::CardSubtype::NORMAL));
+		CHECK_FALSE(result.script->identity.subtypes.contains(domain::CardSubtype::LINK));
+	}
+
+	SUBCASE("有 link_marker 即自动带 LINK")
+	{
+		const auto result = read_card(nlohmann::json::parse(
+			R"({"identity":{"monster":{"attribute":"DARK","race":"CYBERSE","level":2,"attack":1000,"defense":1000,"link_marker":["LEFT","RIGHT"]}},"effects":[{"type":"activated","activation":{"mode":"activation"},"effect":[]}]})"
+		));
+
+		REQUIRE(result.script.has_value());
+		CHECK(result.script->identity.subtypes.contains(domain::CardSubtype::LINK));
+		CHECK_FALSE(result.script->identity.subtypes.contains(domain::CardSubtype::NORMAL));
+	}
+
+	SUBCASE("同时给出 pendulum 与 link_marker")
+	{
+		const auto result = read_card(nlohmann::json::parse(
+			R"({"identity":{"monster":{"attribute":"DARK","race":"CYBERSE","level":2,"attack":1000,"defense":1000,"pendulum":{"left":5,"right":5},"link_marker":["LEFT"]}},"effects":[]})"
+		));
+
+		CHECK_FALSE(result.script.has_value());
+		CHECK(contains_message(result.diagnostics, "mutually exclusive"));
+	}
+}
+
+TEST_CASE("content::CardReaderJson 通常/效果 与 怪兽/魔法/陷阱")
+{
+	SUBCASE("有效果的怪兽带 NORMAL")
+	{
+		const auto result = read_card(nlohmann::json::parse(
+			R"({"identity":{"monster":{"tags":["NORMAL"],"attribute":"DARK","race":"SPELLCASTER","level":4,"attack":1000,"defense":1000}},"effects":[{"type":"activated","activation":{"mode":"activation"},"effect":[]}]})"
+		));
+
+		CHECK_FALSE(result.script.has_value());
+		CHECK(contains_message(result.diagnostics, "must not have `NORMAL` tag"));
+	}
+
+	SUBCASE("有效果的怪兽自动补 EFFECT")
+	{
+		const auto result = read_card(nlohmann::json::parse(
+			R"({"identity":{"monster":{"attribute":"DARK","race":"SPELLCASTER","level":4,"attack":1000,"defense":1000}},"effects":[{"type":"activated","activation":{"mode":"activation"},"effect":[]}]})"
+		));
+
+		REQUIRE(result.script.has_value());
+		CHECK(result.script->identity.subtypes.contains(domain::CardSubtype::EFFECT));
+		CHECK_FALSE(result.script->identity.subtypes.contains(domain::CardSubtype::NORMAL));
+	}
+
+	SUBCASE("没有效果的怪兽带 EFFECT")
+	{
+		const auto result = read_card(nlohmann::json::parse(
+			R"({"identity":{"monster":{"tags":["EFFECT"],"attribute":"DARK","race":"SPELLCASTER","level":4,"attack":1000,"defense":1000}},"effects":[]})"
+		));
+
+		CHECK_FALSE(result.script.has_value());
+		CHECK(contains_message(result.diagnostics, "must not have `EFFECT` tag"));
+	}
+
+	SUBCASE("没有效果的怪兽自动补 NORMAL")
+	{
+		const auto result = read_card(nlohmann::json::parse(
+			R"({"identity":{"monster":{"attribute":"DARK","race":"SPELLCASTER","level":4,"attack":1000,"defense":1000}},"effects":[]})"
+		));
+
+		REQUIRE(result.script.has_value());
+		CHECK(result.script->identity.subtypes.contains(domain::CardSubtype::NORMAL));
+	}
+
+	SUBCASE("没有效果的魔法卡")
+	{
+		const auto result = read_card(nlohmann::json::parse(
+			R"({"identity":{"spell":{"tags":["NORMAL"]}},"effects":[]})"
+		));
+
+		CHECK_FALSE(result.script.has_value());
+		CHECK(contains_message(result.diagnostics, "must be a monster"));
+	}
+
+	SUBCASE("有效果的魔法卡可以带 NORMAL(通常魔法)")
+	{
+		const auto result = read_card(nlohmann::json::parse(
+			R"({"identity":{"spell":{"tags":["NORMAL"]}},"effects":[{"type":"activated","activation":{"mode":"activation"},"effect":[]}]})"
+		));
+
+		CHECK(result.script.has_value());
+	}
+}
+
+TEST_CASE("content::CardReaderJson 标签与事实双向一致")
+{
+	SUBCASE("有 PENDULUM 标签但缺 pendulum 数据")
+	{
+		const auto result = read_card(nlohmann::json::parse(
+			R"({"identity":{"monster":{"tags":["PENDULUM"],"attribute":"DARK","race":"SPELLCASTER","level":4,"attack":1000,"defense":1000}},"effects":[]})"
+		));
+
+		CHECK_FALSE(result.script.has_value());
+		CHECK(contains_message(result.diagnostics, "requires `pendulum` data"));
+	}
+
+	SUBCASE("有 LINK 标签但缺 link_marker 数据")
+	{
+		const auto result = read_card(nlohmann::json::parse(
+			R"({"identity":{"monster":{"tags":["LINK"],"attribute":"DARK","race":"CYBERSE","level":2,"attack":1000,"defense":1000}},"effects":[{"type":"activated","activation":{"mode":"activation"},"effect":[]}]})"
+		));
+
+		CHECK_FALSE(result.script.has_value());
+		CHECK(contains_message(result.diagnostics, "requires `link_marker` data"));
+	}
+
+	SUBCASE("PENDULUM 与 LINK 标签同时出现")
+	{
+		const auto result = read_card(nlohmann::json::parse(
+			R"({"identity":{"monster":{"tags":["PENDULUM","LINK"],"attribute":"DARK","race":"CYBERSE","level":2,"attack":1000,"defense":1000,"pendulum":{"left":5,"right":5},"link_marker":["LEFT"]}},"effects":[]})"
+		));
+
+		CHECK_FALSE(result.script.has_value());
+	}
+}
+
+TEST_CASE("content::CardReaderJson 标签与卡种类是否匹配")
+{
+	SUBCASE("魔法卡带怪兽专属标签(FUSION)")
+	{
+		const auto result = read_card(nlohmann::json::parse(
+			R"({"identity":{"spell":{"tags":["FUSION"]}},"effects":[{"type":"activated","activation":{"mode":"activation"},"effect":[]}]})"
+		));
+
+		CHECK_FALSE(result.script.has_value());
+		CHECK(contains_message(result.diagnostics, "not allowed for this card kind"));
+	}
+
+	SUBCASE("陷阱卡带魔法专属标签(QUICK_PLAY)")
+	{
+		const auto result = read_card(nlohmann::json::parse(
+			R"({"identity":{"trap":{"tags":["QUICK_PLAY"]}},"effects":[{"type":"activated","activation":{"mode":"activation"},"effect":[]}]})"
+		));
+
+		CHECK_FALSE(result.script.has_value());
+		CHECK(contains_message(result.diagnostics, "not allowed for this card kind"));
+	}
+
+	SUBCASE("怪兽卡带魔法/陷阱专属标签(CONTINUOUS)")
+	{
+		const auto result = read_card(nlohmann::json::parse(
+			R"({"identity":{"monster":{"tags":["CONTINUOUS"],"attribute":"DARK","race":"DRAGON","level":4,"attack":1000,"defense":1000}},"effects":[]})"
+		));
+
+		CHECK_FALSE(result.script.has_value());
+		CHECK(contains_message(result.diagnostics, "not allowed for this card kind"));
+	}
+
+	SUBCASE("怪兽卡同时带 NORMAL 与 EFFECT")
+	{
+		const auto result = read_card(nlohmann::json::parse(
+			R"({"identity":{"monster":{"tags":["NORMAL","EFFECT"],"attribute":"DARK","race":"DRAGON","level":4,"attack":1000,"defense":1000}},"effects":[]})"
+		));
+
+		CHECK_FALSE(result.script.has_value());
+		CHECK(contains_message(result.diagnostics, "mutually exclusive"));
+	}
+
+	SUBCASE("魔法卡同时带 NORMAL 与 FIELD")
+	{
+		const auto result = read_card(nlohmann::json::parse(
+			R"({"identity":{"spell":{"tags":["NORMAL","FIELD"]}},"effects":[{"type":"activated","activation":{"mode":"activation"},"effect":[]}]})"
+		));
+
+		CHECK_FALSE(result.script.has_value());
+		CHECK(contains_message(result.diagnostics, "mutually exclusive"));
+	}
 }

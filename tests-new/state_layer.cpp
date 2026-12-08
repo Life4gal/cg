@@ -11,7 +11,7 @@ TEST_CASE("state:: 卡组顺序与移动")
 	state::Query query{world};
 	state::Modify modify{world};
 
-	constexpr auto identity = domain::CardCode{89631139};
+	constexpr domain::CardCode identity{89631139};
 
 	auto& a = world.create_card(domain::Player::FIRST, identity);
 	auto& b = world.create_card(domain::Player::FIRST, identity);
@@ -39,7 +39,7 @@ TEST_CASE("state:: 场上放置/覆盖/取出")
 	state::Query query{world};
 	state::Modify modify{world};
 
-	constexpr auto identity = domain::CardCode{53129443};
+	constexpr domain::CardCode identity{53129443};
 
 	auto& a = world.create_card(domain::Player::FIRST, identity);
 	auto& b = world.create_card(domain::Player::FIRST, identity);
@@ -70,7 +70,7 @@ TEST_CASE("state:: 额外怪兽区共享,归属按控制者")
 	state::Query query{world};
 	state::Modify modify{world};
 
-	constexpr auto identity = domain::CardCode{1861629};
+	constexpr domain::CardCode identity{1861629};
 
 	auto& first = world.create_card(domain::Player::FIRST, identity);
 	auto& second = world.create_card(domain::Player::SECOND, identity);
@@ -109,7 +109,7 @@ TEST_CASE("state:: HiddenCount:对手私有区域只给张数")
 		state::Query query{client};
 		state::Modify modify{client};
 
-		constexpr auto identity = domain::CardCode{81439173};
+		constexpr domain::CardCode identity{81439173};
 
 		// 自己手牌 1 张(实例已知)
 		auto& mine = client.create_card(domain::Player::FIRST, identity);
@@ -143,7 +143,7 @@ TEST_CASE("state:: 袋区归属拥有者,场上归属控制者")
 	state::Query query{world};
 	state::Modify modify{world};
 
-	constexpr auto identity = domain::CardCode{89631139};
+	constexpr domain::CardCode identity{89631139};
 
 	auto& card = world.create_card(domain::Player::FIRST, identity);
 
@@ -161,7 +161,7 @@ TEST_CASE("state:: CardInstance:正规召唤与表侧周期由行为推导")
 	// state::Query query{world};
 	state::Modify modify{world};
 
-	constexpr auto identity = domain::CardCode{89631139};
+	constexpr domain::CardCode identity{89631139};
 
 	auto& card = world.create_card(domain::Player::FIRST, identity);
 
@@ -199,7 +199,7 @@ TEST_CASE("state:: 场上移动保持控制者")
 	state::Query query{world};
 	state::Modify modify{world};
 
-	constexpr auto identity = domain::CardCode{89631139};
+	constexpr domain::CardCode identity{89631139};
 
 	auto& card = world.create_card(domain::Player::FIRST, identity);
 

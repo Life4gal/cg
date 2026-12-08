@@ -8,10 +8,12 @@
 #include <cg/domain/effect.hpp>
 #include <cg/domain/field.hpp>
 
+#include <cg/dsl/effect_ref.hpp>
 #include <cg/dsl/statement.hpp>
 #include <cg/dsl/trigger.hpp>
 
 #include <cg/utility/enum.hpp>
+#include <cg/utility/functional.hpp>
 
 namespace cg::dsl
 {
@@ -55,7 +57,11 @@ namespace cg::dsl
 		[[nodiscard]] auto operator==(const Quick&) const -> bool = default;
 	};
 
-	class ActivationKind : public std::variant<CardActivation, Ignition, Trigger, Quick> {};
+	class ActivationKind : public std::variant<CardActivation, Ignition, Trigger, Quick>
+	{
+	public:
+		using variant::variant;
+	};
 
 	// ===========================================
 	// 咒文速度
@@ -64,7 +70,61 @@ namespace cg::dsl
 	// 由卡类型/子类型与激活窗口推导:
 	// - `CardActivation` = 卡自身的发动(魔法/陷阱),速度由卡类型决定;
 	// - `Ignition` / `Trigger` = 1,`Quick` = 2
-	[[nodiscard]] auto speed_of(domain::CardType type, utility::EnumMask<domain::CardSubtype> subtypes, const ActivationKind& activation) noexcept -> domain::EffectSpeed;
+	[[nodiscard]] constexpr auto speed_of(const domain::CardType type, const utility::EnumMask<domain::CardSubtype> subtypes, const ActivationKind& activation) noexcept -> domain::EffectSpeed
+	{
+		return std::visit(
+			utility::Overloaded
+			{
+					[&]([[maybe_unused]] const CardActivation& kind) noexcept -> domain::EffectSpeed
+					{
+						switch (type)
+						{
+							case domain::CardType::MONSTER:
+							{
+								// 怪兽不使用卡自身的"发动"
+								// 怪兽效果见Ignition/Trigger/Quick
+								return domain::EffectSpeed::NONE;
+							}
+							case domain::CardType::SPELL:
+							{
+								if (subtypes.contains(domain::CardSubtype::QUICK_PLAY))
+								{
+									return domain::EffectSpeed::QUICK;
+								}
+
+								return domain::EffectSpeed::NORMAL;
+							}
+							case domain::CardType::TRAP:
+							{
+								if (subtypes.contains(domain::CardSubtype::COUNTER))
+								{
+									return domain::EffectSpeed::COUNTER;
+								}
+
+								return domain::EffectSpeed::QUICK;
+							}
+							default: // NOLINT(clang-diagnostic-covered-switch-default)
+							{
+								std::unreachable();
+							}
+						}
+					},
+					[]([[maybe_unused]] const Ignition& kind) noexcept -> domain::EffectSpeed
+					{
+						return domain::EffectSpeed::NORMAL;
+					},
+					[]([[maybe_unused]] const Trigger& kind) noexcept -> domain::EffectSpeed
+					{
+						return domain::EffectSpeed::NORMAL;
+					},
+					[]([[maybe_unused]] const Quick& kind) noexcept -> domain::EffectSpeed
+					{
+						return domain::EffectSpeed::QUICK;
+					},
+			},
+			activation
+		);
+	}
 
 	// ===========================================
 	// 使用次数限制
@@ -162,7 +222,11 @@ namespace cg::dsl
 		[[nodiscard]] auto operator==(const StaticModifier&) const -> bool = default;
 	};
 
-	class StaticModifierList : public std::vector<StaticModifier> {};
+	class StaticModifierList : public std::vector<StaticModifier>
+	{
+	public:
+		using vector::vector;
+	};
 
 	class StaticEffect
 	{
@@ -213,24 +277,32 @@ namespace cg::dsl
 	// 效果(稳定标识 + 定义体)
 	// ===========================================
 
-	class EffectBody : public std::variant<ActivatedEffect, StaticEffect, UnclassifiedSpecialSummon> {};
+	class EffectBody : public std::variant<ActivatedEffect, StaticEffect, UnclassifiedSpecialSummon>
+	{
+	public:
+		using variant::variant;
+	};
 
 	class Effect
 	{
 	public:
-		// 卡内稳定标识
-		EffectId id;
+		// 该效果是第几个效果
+		EffectRef::index_type index;
 		// 效果定义体
 		EffectBody body;
 		// 使用次数限制(可选;没有 = 无限制)
 		std::optional<UsageRestriction> usage;
-		// 互斥组代表(按卡名、按回合)
-		std::optional<EffectId> mutex;
+		// 该效果与哪些效果互斥(按卡名、按回合)
+		std::optional<EffectRef::index_type> mutex_indices;
 		// 效果属性(伤害步骤可发动性等)
 		utility::EnumMask<EffectProperty> properties;
 
 		[[nodiscard]] auto operator==(const Effect&) const -> bool = default;
 	};
 
-	class EffectList : public std::vector<Effect> {};
+	class EffectList : public std::vector<Effect>
+	{
+	public:
+		using vector::vector;
+	};
 }

@@ -14,16 +14,23 @@ add_library(
 	src/state/modify.cpp
 
 	# ===================================
-	# DSL
+	# EXECUTION
 	# ===================================
 
-	src/dsl/archetype.cpp
-	src/dsl/types.cpp
-	src/dsl/effect.cpp
-	src/dsl/vocabulary.cpp
-
-	src/dsl/json/reader.cpp
-
+	src/execution/card_state_resolver.cpp
+	src/execution/interpreter.cpp
+	
+	# ===================================
+	# CONTENT
+	# ===================================
+	
+	src/content/archetype.cpp
+	src/content/types.cpp
+	src/content/vocabulary.cpp
+	src/content/card_reader_json.cpp
+	src/content/script_registry.cpp
+	src/content/card_set.cpp
+	src/content/card_library.cpp
 )
 
 target_sources(
@@ -43,6 +50,7 @@ target_sources(
 	include/cg/utility/type_list.hpp
 	include/cg/utility/variant.hpp
 	include/cg/utility/hash.hpp
+	include/cg/utility/inline_vector.hpp
 
 	# ===================================
 	# DOMAIN
@@ -76,20 +84,44 @@ target_sources(
 	# DSL
 	# ===================================
 
-	include/cg/dsl/id.hpp
 	include/cg/dsl/archetype.hpp
 	include/cg/dsl/identity.hpp
 	include/cg/dsl/types.hpp
 	include/cg/dsl/expression.hpp
+	include/cg/dsl/expression_names.hpp
 	include/cg/dsl/statement.hpp
 	include/cg/dsl/trigger.hpp
+	include/cg/dsl/effect_ref.hpp
 	include/cg/dsl/effect.hpp
 	include/cg/dsl/summon_procedure.hpp
 	include/cg/dsl/card_script.hpp
 	include/cg/dsl/vocabulary.hpp
-	include/cg/dsl/script.hpp
 
-	include/cg/dsl/json/reader.hpp
+	# ===================================
+	# EXECUTION
+	# ===================================
+
+	include/cg/execution/value.hpp
+	include/cg/execution/effect.hpp
+	include/cg/execution/event.hpp
+	include/cg/execution/frame.hpp
+	include/cg/execution/decision.hpp
+	include/cg/execution/context.hpp
+	include/cg/execution/chain.hpp
+	include/cg/execution/card_state_resolver.hpp
+	include/cg/execution/interpreter.hpp
+
+	# ===================================
+	# CONTENT
+	# ===================================
+
+	include/cg/content/archetype.hpp
+	include/cg/content/types.hpp
+	include/cg/content/vocabulary.hpp
+	include/cg/content/card_reader_json.hpp
+	include/cg/content/script_registry.hpp
+	include/cg/content/card_set.hpp
+	include/cg/content/card_library.hpp
 )
 
 target_include_directories(

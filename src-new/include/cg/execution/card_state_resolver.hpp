@@ -7,6 +7,8 @@
 #include <cg/domain/card.hpp>
 #include <cg/domain/effect.hpp>
 
+#include <cg/dsl/identity.hpp>
+
 #include <cg/execution/value.hpp>
 
 #include <cg/utility/enum.hpp>
@@ -15,20 +17,23 @@ namespace cg::dsl
 {
 	class Effect;
 	class StaticModifier;
-	class Vocabulary;
 }
 
 namespace cg::state
 {
+	class State;
 	class CardInstance;
-	class Game;
+}
+
+namespace cg::content
+{
+	class CardSet;
 }
 
 namespace cg::execution
 {
 	class Context;
 	class Interpreter;
-	class ScriptRegistry;
 	class Selector;
 
 	// 有效值:印刷值 + 场上持续效果修正
@@ -38,15 +43,12 @@ namespace cg::execution
 		using effect_stack_type = std::vector<const dsl::Effect*>;
 
 	private:
-		// 引用Interpreter的state::Game
-		std::reference_wrapper<state::Game> game_;
-		// 引用Interpreter的dsl::Vocabulary
-		std::reference_wrapper<const dsl::Vocabulary> vocabulary_;
-
 		// 引用Interpreter
 		std::reference_wrapper<Interpreter> interpreter_;
-		// 引用Interpreter的ScriptRegistry
-		std::reference_wrapper<const ScriptRegistry> scripts_;
+		// 引用Interpreter的state::State
+		std::reference_wrapper<state::State> state_;
+		// 引用Interpreter的CardSet
+		std::reference_wrapper<content::CardSet> card_set_;
 
 		// 正在求值 apply_to/condition 的静态效果;递归求值 effective 属性时跳过它们
 		mutable effect_stack_type active_effects_;
@@ -64,12 +66,7 @@ namespace cg::execution
 		[[nodiscard]] auto static_protections(const state::CardInstance& card, Context& context) const noexcept -> utility::EnumMask<domain::Protection>;
 
 	public:
-		CardStateResolver(
-			state::Game& game,
-			const dsl::Vocabulary& vocabulary,
-			Interpreter& interpreter,
-			const ScriptRegistry& scripts
-		) noexcept;
+		CardStateResolver(Interpreter& interpreter, state::State& state, content::CardSet& card_set) noexcept;
 
 		// 获取卡密 = 印刷值 + 静态修饰
 		[[nodiscard]] auto effective_code(const state::CardInstance& card) const noexcept -> domain::CardCode;
@@ -116,6 +113,9 @@ namespace cg::execution
 		// 获取守备力 = 印刷值 + 静态修饰
 		[[nodiscard]] auto defense(const state::CardInstance& card) const noexcept -> std::underlying_type_t<domain::AttackDefense>;
 
+		// 检查是否包含指定系列/字段 = 印刷值 + 静态修饰
+		[[nodiscard]] auto has_archetype(const state::CardInstance& card, dsl::ArchetypeId archetype) const noexcept -> bool;
+
 		// 获取防护能力 = 印刷值 + 静态修饰
 		[[nodiscard]] auto protections(const state::CardInstance& card) const noexcept -> utility::EnumMask<domain::Protection>;
 
@@ -124,5 +124,59 @@ namespace cg::execution
 
 		// 检查是否包含指定防护 = 印刷值 + 静态修饰
 		[[nodiscard]] auto contains_protections(const state::CardInstance& card, utility::EnumMask<domain::Protection> protections) const noexcept -> bool;
+
+		// ================================================================
+		// 印刷值 -- 假定身份已知
+		// ================================================================
+
+		// 卡牌类型
+		[[nodiscard]] auto origin_kind(const state::CardInstance& card) const noexcept -> domain::CardType;
+
+		// 是否是指定卡类型
+		[[nodiscard]] auto origin_is_card_type(const state::CardInstance& card, domain::CardType type) const noexcept -> bool;
+		[[nodiscard]] auto origin_is_monster_card(const state::CardInstance& card) const noexcept -> bool;
+		[[nodiscard]] auto origin_is_spell_card(const state::CardInstance& card) const noexcept -> bool;
+		[[nodiscard]] auto origin_is_trap_card(const state::CardInstance& card) const noexcept -> bool;
+
+		// 卡牌子类型
+		[[nodiscard]] auto origin_card_subtypes(const state::CardInstance& card) const noexcept -> utility::EnumMask<domain::CardSubtype>;
+
+		// 是否是指定卡子类型
+		[[nodiscard]] auto origin_is_card_subtype(const state::CardInstance& card, domain::CardSubtype subtype) const noexcept -> bool;
+		[[nodiscard]] auto origin_is_card_subtypes(const state::CardInstance& card, utility::EnumMask<domain::CardSubtype> subtypes) const noexcept -> bool;
+
+		// 属性 -- 假定是怪兽卡
+		[[nodiscard]] auto origin_attribute(const state::CardInstance& card) const noexcept -> domain::Attribute;
+		[[nodiscard]] auto origin_is_attribute(const state::CardInstance& card, domain::Attribute attribute) const noexcept -> bool;
+
+		// 种族 -- 假定是怪兽卡
+		[[nodiscard]] auto origin_race(const state::CardInstance& card) const noexcept -> domain::Race;
+		[[nodiscard]] auto origin_is_race(const state::CardInstance& card, domain::Race race) const noexcept -> bool;
+
+		// 等级/阶级 -- 假定是怪兽卡
+		[[nodiscard]] auto origin_level(const state::CardInstance& card) const noexcept -> std::underlying_type_t<domain::LevelRank>;
+		[[nodiscard]] auto origin_is_level(const state::CardInstance& card, std::underlying_type_t<domain::LevelRank> level) const noexcept -> bool;
+
+		// 攻击力 -- 假定是怪兽卡
+		[[nodiscard]] auto origin_attack(const state::CardInstance& card) const noexcept -> std::underlying_type_t<domain::AttackDefense>;
+		[[nodiscard]] auto origin_is_attack(const state::CardInstance& card, std::underlying_type_t<domain::AttackDefense> attack) const noexcept -> bool;
+
+		// 守备力 -- 假定是怪兽卡
+		[[nodiscard]] auto origin_defense(const state::CardInstance& card) const noexcept -> std::underlying_type_t<domain::AttackDefense>;
+		[[nodiscard]] auto origin_is_defense(const state::CardInstance& card, std::underlying_type_t<domain::AttackDefense> defense) const noexcept -> bool;
+
+		// 灵摆刻度 -- 假定是灵摆怪兽
+		[[nodiscard]] auto origin_has_pendulum_scale(const state::CardInstance& card) const noexcept -> bool;
+		[[nodiscard]] auto origin_pendulum_scale(const state::CardInstance& card) const noexcept -> dsl::CardIdentity::Monster::PendulumScale;
+		[[nodiscard]] auto origin_is_pendulum_scale(const state::CardInstance& card, domain::PendulumSide side, std::underlying_type_t<domain::PendulumScale> scale) const noexcept -> bool;
+
+		// 连接标记 -- 假定是连接怪兽
+		[[nodiscard]] auto origin_has_link_marker(const state::CardInstance& card) const noexcept -> bool;
+		[[nodiscard]] auto origin_link_marker(const state::CardInstance& card) const noexcept -> utility::EnumMask<domain::LinkMarker>;
+		[[nodiscard]] auto origin_contains_link_marker(const state::CardInstance& card, domain::LinkMarker mark) const noexcept -> bool;
+		[[nodiscard]] auto origin_contains_link_markers(const state::CardInstance& card, utility::EnumMask<domain::LinkMarker> marks) const noexcept -> bool;
+
+		// 是否属于指定系列/字段
+		[[nodiscard]] auto origin_has_archetype(const state::CardInstance& card, dsl::ArchetypeId archetype) const noexcept -> bool;
 	};
 }

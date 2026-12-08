@@ -4,12 +4,13 @@
 #include <ranges>
 
 #include <cg/dsl/effect.hpp>
-#include <cg/dsl/vocabulary.hpp>
+#include <cg/state/query.hpp>
 #include <cg/execution/context.hpp>
 #include <cg/execution/interpreter.hpp>
-#include <cg/execution/script_registry.hpp>
-#include <cg/state/card.hpp>
-#include <cg/state/game.hpp>
+#include <cg/content/vocabulary.hpp>
+#include <cg/content/card_set.hpp>
+
+#include <libassert/assert.hpp>
 
 namespace cg::execution
 {
@@ -38,21 +39,26 @@ namespace cg::execution
 			std::vector<const dsl::Effect*>& stack_;
 		};
 
-		const auto& game = game_.get();
+		const state::Query query{state_};
 		auto& interpreter = interpreter_.get();
 
 		std::vector<std::reference_wrapper<const dsl::StaticModifier>> result{};
-		for (const auto& instance: game.instances())
+		for (const auto instance: query.instances())
 		{
-			const auto zone = game.zone_of(instance.id());
+			const auto code = instance.get().code();
+			if (!code.has_value())
+			{
+				continue;
+			}
 
-			const auto* script = scripts_.get().find(instance.origin_code());
+			const auto* script = card_set_.get().find_script(*code);
 			if (script == nullptr)
 			{
 				continue;
 			}
 
-			for (const auto& effect: script->effects)
+			for (const auto zone = state::zone_of(instance);
+			     const auto& effect: script->effects)
 			{
 				const auto* static_effect = std::get_if<dsl::StaticEffect>(&effect.body);
 				if (
@@ -67,9 +73,9 @@ namespace cg::execution
 				const auto applies = [&]() noexcept -> bool
 				{
 					const ActiveEffectGuard guard{active_effects_, &effect};
-					Context static_context{instance.controller(), instance.id()};
+					Context static_context{instance.get().controller(), instance};
 
-					const auto value = interpreter.evaluate_scoped(static_effect->apply_to.expression, card.id(), static_context);
+					const auto value = interpreter.evaluate_scoped(static_effect->apply_to.expression, card, static_context);
 					if (!value.has_value())
 					{
 						return false;
@@ -86,7 +92,7 @@ namespace cg::execution
 						return true;
 					}
 
-					const auto condition = interpreter.evaluate_scoped(*static_effect->condition, card.id(), static_context);
+					const auto condition = interpreter.evaluate_scoped(*static_effect->condition, card, static_context);
 					if (!condition.has_value())
 					{
 						return false;
@@ -113,7 +119,7 @@ namespace cg::execution
 
 	auto CardStateResolver::static_code(const state::CardInstance& card, Context& context) const noexcept -> std::optional<domain::CardCode>
 	{
-		const auto& vocabulary = vocabulary_.get();
+		const auto& vocabulary = content::Vocabulary::instance();
 		auto& interpreter = interpreter_.get();
 
 		for (const auto& modifier: collect_static_modifiers(card) | std::views::transform(&std::reference_wrapper<const dsl::StaticModifier>::get))
@@ -160,13 +166,7 @@ namespace cg::execution
 				continue;
 			}
 
-			const auto* instance = game_.get().find_instance(*value);
-			if (instance == nullptr)
-			{
-				continue;
-			}
-
-			return instance->origin_code();
+			return static_cast<const state::CardInstance&>(*value).code();
 		}
 
 		return std::nullopt;
@@ -174,7 +174,7 @@ namespace cg::execution
 
 	auto CardStateResolver::static_card_types(const state::CardInstance& card, Context& context) const noexcept -> utility::EnumMask<domain::CardType>
 	{
-		const auto& vocabulary = vocabulary_.get();
+		const auto& vocabulary = content::Vocabulary::instance();
 		auto& interpreter = interpreter_.get();
 
 		utility::EnumMask<domain::CardType> result{};
@@ -205,7 +205,7 @@ namespace cg::execution
 
 	auto CardStateResolver::static_card_subtypes(const state::CardInstance& card, Context& context) const noexcept -> utility::EnumMask<domain::CardSubtype>
 	{
-		const auto& vocabulary = vocabulary_.get();
+		const auto& vocabulary = content::Vocabulary::instance();
 		auto& interpreter = interpreter_.get();
 
 		utility::EnumMask<domain::CardSubtype> result{};
@@ -236,7 +236,7 @@ namespace cg::execution
 
 	auto CardStateResolver::static_removed_card_subtypes(const state::CardInstance& card, Context& context) const noexcept -> utility::EnumMask<domain::CardSubtype>
 	{
-		const auto& vocabulary = vocabulary_.get();
+		const auto& vocabulary = content::Vocabulary::instance();
 		auto& interpreter = interpreter_.get();
 
 		utility::EnumMask<domain::CardSubtype> result{};
@@ -267,7 +267,7 @@ namespace cg::execution
 
 	auto CardStateResolver::static_attributes(const state::CardInstance& card, Context& context) const noexcept -> utility::EnumMask<domain::Attribute>
 	{
-		const auto& vocabulary = vocabulary_.get();
+		const auto& vocabulary = content::Vocabulary::instance();
 		auto& interpreter = interpreter_.get();
 
 		utility::EnumMask<domain::Attribute> result{};
@@ -298,7 +298,7 @@ namespace cg::execution
 
 	auto CardStateResolver::static_level_bonus(const state::CardInstance& card, Context& context) const noexcept -> Integer::value_type
 	{
-		const auto& vocabulary = vocabulary_.get();
+		const auto& vocabulary = content::Vocabulary::instance();
 		auto& interpreter = interpreter_.get();
 
 		Integer::value_type total = 0;
@@ -332,7 +332,7 @@ namespace cg::execution
 		Context& context
 	) const noexcept -> Integer::value_type
 	{
-		const auto& vocabulary = vocabulary_.get();
+		const auto& vocabulary = content::Vocabulary::instance();
 		auto& interpreter = interpreter_.get();
 
 		Integer::value_type total = 0;
@@ -369,7 +369,7 @@ namespace cg::execution
 
 	auto CardStateResolver::static_protections(const state::CardInstance& card, Context& context) const noexcept -> utility::EnumMask<domain::Protection>
 	{
-		const auto& vocabulary = vocabulary_.get();
+		const auto& vocabulary = content::Vocabulary::instance();
 		auto& interpreter = interpreter_.get();
 
 		utility::EnumMask<domain::Protection> result{};
@@ -398,23 +398,30 @@ namespace cg::execution
 		return result;
 	}
 
-	CardStateResolver::CardStateResolver(
-		state::Game& game,
-		const dsl::Vocabulary& vocabulary,
-		Interpreter& interpreter,
-		const ScriptRegistry& scripts
-	) noexcept
-		: game_{game},
-		  vocabulary_{vocabulary},
-		  interpreter_{interpreter},
-		  scripts_{scripts} {}
+	CardStateResolver::CardStateResolver(Interpreter& interpreter, state::State& state, content::CardSet& card_set) noexcept
+		: interpreter_{interpreter},
+		  state_{state},
+		  card_set_{card_set} {}
 
 	auto CardStateResolver::effective_code(const state::CardInstance& card) const noexcept -> domain::CardCode
 	{
-		Context context{card.controller(), card.id()};
+		Context context{card.controller(), card};
 
-		const auto code = static_code(card, context);
-		return code.value_or(card.origin_code());
+		if (const auto code = static_code(card, context);
+			code.has_value())
+		{
+			return *code;
+		}
+
+		const auto origin_code = card.code();
+		LIBASSERT_DEBUG_ASSERT(origin_code.has_value());
+		if (!origin_code.has_value())
+		{
+			// 里侧?
+			return {};
+		}
+
+		return *origin_code;
 	}
 
 	auto CardStateResolver::has_code(const state::CardInstance& card, const domain::CardCode code) const noexcept -> bool
@@ -424,16 +431,24 @@ namespace cg::execution
 			return true;
 		}
 
-		const auto* script = scripts_.get().find(card.origin_code());
+		const auto origin_code = card.code();
+		LIBASSERT_DEBUG_ASSERT(origin_code.has_value());
+		if (!origin_code.has_value())
+		{
+			// 里侧?
+			return false;
+		}
+
+		const auto* script = card_set_.get().find_script(*origin_code);
 		return script != nullptr && std::ranges::contains(script->identity.code_list, code);
 	}
 
 	auto CardStateResolver::card_types(const state::CardInstance& card) const noexcept -> utility::EnumMask<domain::CardType>
 	{
-		Context context{card.controller(), card.id()};
+		Context context{card.controller(), card};
 
 		auto result = static_card_types(card, context);
-		result.add_with(card.origin_kind());
+		result.add_with(origin_kind(card));
 
 		return result;
 	}
@@ -452,10 +467,10 @@ namespace cg::execution
 
 	auto CardStateResolver::card_subtypes(const state::CardInstance& card) const noexcept -> utility::EnumMask<domain::CardSubtype>
 	{
-		Context context{card.controller(), card.id()};
+		Context context{card.controller(), card};
 
 		auto result = static_card_subtypes(card, context);
-		result.unite_with(card.origin_card_subtypes());
+		result.unite_with(origin_card_subtypes(card));
 		result.subtract_with(static_removed_card_subtypes(card, context));
 
 		return result;
@@ -475,10 +490,10 @@ namespace cg::execution
 
 	auto CardStateResolver::attributes(const state::CardInstance& card) const noexcept -> utility::EnumMask<domain::Attribute>
 	{
-		Context context{card.controller(), card.id()};
+		Context context{card.controller(), card};
 
 		auto result = static_attributes(card, context);
-		result.add_with(card.origin_attribute());
+		result.add_with(origin_attribute(card));
 
 		return result;
 	}
@@ -491,45 +506,50 @@ namespace cg::execution
 
 	auto CardStateResolver::race(const state::CardInstance& card) const noexcept -> domain::Race
 	{
-		std::ignore = this;
-
-		return card.origin_race();
+		return origin_race(card);
 	}
 
 	auto CardStateResolver::is_race(const state::CardInstance& card, const domain::Race race) const noexcept -> bool
 	{
-		std::ignore = this;
-
-		return card.origin_is_race(race);
+		return this->race(card) == race;
 	}
 
 	auto CardStateResolver::level(const state::CardInstance& card) const noexcept -> std::underlying_type_t<domain::LevelRank>
 	{
-		Context context{card.controller(), card.id()};
+		Context context{card.controller(), card};
 
 		const auto bonus = static_level_bonus(card, context);
-		return static_cast<std::underlying_type_t<domain::LevelRank>>(card.origin_level() + bonus);
+		const auto origin = origin_level(card);
+		return static_cast<std::underlying_type_t<domain::LevelRank>>(origin + bonus);
 	}
 
 	auto CardStateResolver::attack(const state::CardInstance& card) const noexcept -> std::underlying_type_t<domain::AttackDefense>
 	{
-		Context context{card.controller(), card.id()};
+		Context context{card.controller(), card};
 
 		const auto bonus = static_numeric_bonus(card, domain::NumericProperty::ATTACK, context);
-		return static_cast<std::underlying_type_t<domain::AttackDefense>>(card.origin_attack() + bonus);
+		const auto origin = origin_attack(card);
+		return static_cast<std::underlying_type_t<domain::AttackDefense>>(origin + bonus);
 	}
 
 	auto CardStateResolver::defense(const state::CardInstance& card) const noexcept -> std::underlying_type_t<domain::AttackDefense>
 	{
-		Context context{card.controller(), card.id()};
+		Context context{card.controller(), card};
 
 		const auto bonus = static_numeric_bonus(card, domain::NumericProperty::DEFENSE, context);
-		return static_cast<std::underlying_type_t<domain::AttackDefense>>(card.origin_defense() + bonus);
+		const auto origin = origin_defense(card);
+		return static_cast<std::underlying_type_t<domain::AttackDefense>>(origin + bonus);
+	}
+
+	auto CardStateResolver::has_archetype(const state::CardInstance& card, const dsl::ArchetypeId archetype) const noexcept -> bool
+	{
+		// TODO
+		return origin_has_archetype(card, archetype);
 	}
 
 	auto CardStateResolver::protections(const state::CardInstance& card) const noexcept -> utility::EnumMask<domain::Protection>
 	{
-		Context context{card.controller(), card.id()};
+		Context context{card.controller(), card};
 
 		return static_protections(card, context);
 	}
@@ -544,5 +564,408 @@ namespace cg::execution
 	{
 		const auto result = this->protections(card);
 		return !result.intersect(protections).empty();
+	}
+
+	auto CardStateResolver::origin_kind(const state::CardInstance& card) const noexcept -> domain::CardType
+	{
+		const auto origin_code = card.code();
+		LIBASSERT_DEBUG_ASSERT(!origin_code.has_value(), "卡牌卡密未知,要么里侧表示,要么是BUG");
+		if (!origin_code.has_value())
+		{
+			return domain::CardType::MONSTER;
+		}
+
+		const auto identity = card_set_.get().find_script_identity(*origin_code);
+		LIBASSERT_DEBUG_ASSERT(identity != nullptr, "卡牌身份未知,要么卡牌未加载,要么是BUG");
+		if (identity == nullptr)
+		{
+			return domain::CardType::MONSTER;
+		}
+
+		if (std::holds_alternative<dsl::CardIdentity::Monster>(identity->kind))
+		{
+			return domain::CardType::MONSTER;
+		}
+
+		if (std::holds_alternative<dsl::CardIdentity::Spell>(identity->kind))
+		{
+			return domain::CardType::SPELL;
+		}
+
+		return domain::CardType::TRAP;
+	}
+
+	auto CardStateResolver::origin_is_card_type(const state::CardInstance& card, const domain::CardType type) const noexcept -> bool
+	{
+		return origin_kind(card) == type;
+	}
+
+	auto CardStateResolver::origin_is_monster_card(const state::CardInstance& card) const noexcept -> bool
+	{
+		return origin_is_card_type(card, domain::CardType::MONSTER);
+	}
+
+	auto CardStateResolver::origin_is_spell_card(const state::CardInstance& card) const noexcept -> bool
+	{
+		return origin_is_card_type(card, domain::CardType::SPELL);
+	}
+
+	auto CardStateResolver::origin_is_trap_card(const state::CardInstance& card) const noexcept -> bool
+	{
+		return origin_is_card_type(card, domain::CardType::TRAP);
+	}
+
+	auto CardStateResolver::origin_card_subtypes(const state::CardInstance& card) const noexcept -> utility::EnumMask<domain::CardSubtype>
+	{
+		const auto origin_code = card.code();
+		LIBASSERT_DEBUG_ASSERT(!origin_code.has_value(), "卡牌卡密未知,要么里侧表示,要么是BUG");
+		if (!origin_code.has_value())
+		{
+			return {};
+		}
+
+		const auto identity = card_set_.get().find_script_identity(*origin_code);
+		LIBASSERT_DEBUG_ASSERT(identity != nullptr, "卡牌身份未知,要么卡牌未加载,要么是BUG");
+		if (identity == nullptr)
+		{
+			return {};
+		}
+
+		return identity->subtypes;
+	}
+
+	auto CardStateResolver::origin_is_card_subtype(const state::CardInstance& card, const domain::CardSubtype subtype) const noexcept -> bool
+	{
+		return origin_card_subtypes(card).contains(subtype);
+	}
+
+	auto CardStateResolver::origin_is_card_subtypes(const state::CardInstance& card, const utility::EnumMask<domain::CardSubtype> subtypes) const noexcept -> bool
+	{
+		return !origin_card_subtypes(card).intersect(subtypes).empty();
+	}
+
+	auto CardStateResolver::origin_attribute(const state::CardInstance& card) const noexcept -> domain::Attribute
+	{
+		const auto origin_code = card.code();
+		LIBASSERT_DEBUG_ASSERT(!origin_code.has_value(), "卡牌卡密未知,要么里侧表示,要么是BUG");
+		if (!origin_code.has_value())
+		{
+			return domain::Attribute::EARTH;
+		}
+
+		const auto identity = card_set_.get().find_script_identity(*origin_code);
+		LIBASSERT_DEBUG_ASSERT(identity != nullptr, "卡牌身份未知,要么卡牌未加载,要么是BUG");
+		if (identity == nullptr)
+		{
+			return domain::Attribute::EARTH;
+		}
+
+		const auto* monster = std::get_if<dsl::CardIdentity::Monster>(&identity->kind);
+		LIBASSERT_DEBUG_ASSERT(monster != nullptr, "卡牌身份未知或不是怪兽卡");
+		if (monster == nullptr)
+		{
+			return domain::Attribute::EARTH;
+		}
+
+		return monster->attribute;
+	}
+
+	auto CardStateResolver::origin_is_attribute(const state::CardInstance& card, const domain::Attribute attribute) const noexcept -> bool
+	{
+		return origin_attribute(card) == attribute;
+	}
+
+	auto CardStateResolver::origin_race(const state::CardInstance& card) const noexcept -> domain::Race
+	{
+		const auto origin_code = card.code();
+		LIBASSERT_DEBUG_ASSERT(!origin_code.has_value(), "卡牌卡密未知,要么里侧表示,要么是BUG");
+		if (!origin_code.has_value())
+		{
+			return domain::Race::WARRIOR;
+		}
+
+		const auto identity = card_set_.get().find_script_identity(*origin_code);
+		LIBASSERT_DEBUG_ASSERT(identity != nullptr, "卡牌身份未知,要么卡牌未加载,要么是BUG");
+		if (identity == nullptr)
+		{
+			return domain::Race::WARRIOR;
+		}
+
+		const auto* monster = std::get_if<dsl::CardIdentity::Monster>(&identity->kind);
+		LIBASSERT_DEBUG_ASSERT(monster != nullptr, "卡牌身份未知或不是怪兽卡");
+		if (monster == nullptr)
+		{
+			return domain::Race::WARRIOR;
+		}
+
+		return monster->race;
+	}
+
+	auto CardStateResolver::origin_is_race(const state::CardInstance& card, const domain::Race race) const noexcept -> bool
+	{
+		return origin_race(card) == race;
+	}
+
+	auto CardStateResolver::origin_level(const state::CardInstance& card) const noexcept -> std::underlying_type_t<domain::LevelRank>
+	{
+		const auto origin_code = card.code();
+		LIBASSERT_DEBUG_ASSERT(!origin_code.has_value(), "卡牌卡密未知,要么里侧表示,要么是BUG");
+		if (!origin_code.has_value())
+		{
+			return {};
+		}
+
+		const auto identity = card_set_.get().find_script_identity(*origin_code);
+		LIBASSERT_DEBUG_ASSERT(identity != nullptr, "卡牌身份未知,要么卡牌未加载,要么是BUG");
+		if (identity == nullptr)
+		{
+			return {};
+		}
+
+		const auto* monster = std::get_if<dsl::CardIdentity::Monster>(&identity->kind);
+		LIBASSERT_DEBUG_ASSERT(monster != nullptr, "卡牌身份未知或不是怪兽卡");
+		if (monster == nullptr)
+		{
+			return {};
+		}
+
+		return std::to_underlying(monster->level);
+	}
+
+	auto CardStateResolver::origin_is_level(const state::CardInstance& card, const std::underlying_type_t<domain::LevelRank> level) const noexcept -> bool
+	{
+		return origin_level(card) == level;
+	}
+
+	auto CardStateResolver::origin_attack(const state::CardInstance& card) const noexcept -> std::underlying_type_t<domain::AttackDefense>
+	{
+		const auto origin_code = card.code();
+		LIBASSERT_DEBUG_ASSERT(!origin_code.has_value(), "卡牌卡密未知,要么里侧表示,要么是BUG");
+		if (!origin_code.has_value())
+		{
+			return {};
+		}
+
+		const auto identity = card_set_.get().find_script_identity(*origin_code);
+		LIBASSERT_DEBUG_ASSERT(identity != nullptr, "卡牌身份未知,要么卡牌未加载,要么是BUG");
+		if (identity == nullptr)
+		{
+			return {};
+		}
+
+		const auto* monster = std::get_if<dsl::CardIdentity::Monster>(&identity->kind);
+		LIBASSERT_DEBUG_ASSERT(monster != nullptr, "卡牌身份未知或不是怪兽卡");
+		if (monster == nullptr)
+		{
+			return {};
+		}
+
+		return std::to_underlying(monster->attack);
+	}
+
+	auto CardStateResolver::origin_is_attack(const state::CardInstance& card, const std::underlying_type_t<domain::AttackDefense> attack) const noexcept -> bool
+	{
+		return origin_attack(card) == attack;
+	}
+
+	auto CardStateResolver::origin_defense(const state::CardInstance& card) const noexcept -> std::underlying_type_t<domain::AttackDefense>
+	{
+		const auto origin_code = card.code();
+		LIBASSERT_DEBUG_ASSERT(!origin_code.has_value(), "卡牌卡密未知,要么里侧表示,要么是BUG");
+		if (!origin_code.has_value())
+		{
+			return {};
+		}
+
+		const auto identity = card_set_.get().find_script_identity(*origin_code);
+		LIBASSERT_DEBUG_ASSERT(identity != nullptr, "卡牌身份未知,要么卡牌未加载,要么是BUG");
+		if (identity == nullptr)
+		{
+			return {};
+		}
+
+		const auto* monster = std::get_if<dsl::CardIdentity::Monster>(&identity->kind);
+		LIBASSERT_DEBUG_ASSERT(monster != nullptr, "卡牌身份未知或不是怪兽卡");
+		if (monster == nullptr)
+		{
+			return {};
+		}
+
+		return std::to_underlying(monster->defense);
+	}
+
+	auto CardStateResolver::origin_is_defense(const state::CardInstance& card, const std::underlying_type_t<domain::AttackDefense> defense) const noexcept -> bool
+	{
+		return origin_defense(card) == defense;
+	}
+
+	auto CardStateResolver::origin_has_pendulum_scale(const state::CardInstance& card) const noexcept -> bool
+	{
+		const auto origin_code = card.code();
+		LIBASSERT_DEBUG_ASSERT(!origin_code.has_value(), "卡牌卡密未知,要么里侧表示,要么是BUG");
+		if (!origin_code.has_value())
+		{
+			return false;
+		}
+
+		const auto identity = card_set_.get().find_script_identity(*origin_code);
+		LIBASSERT_DEBUG_ASSERT(identity != nullptr, "卡牌身份未知,要么卡牌未加载,要么是BUG");
+		if (identity == nullptr)
+		{
+			return false;
+		}
+
+		const auto* monster = std::get_if<dsl::CardIdentity::Monster>(&identity->kind);
+		LIBASSERT_DEBUG_ASSERT(monster != nullptr, "卡牌身份未知或不是怪兽卡");
+		if (monster == nullptr)
+		{
+			return false;
+		}
+
+		return monster->pendulum_scale.has_value();
+	}
+
+	auto CardStateResolver::origin_pendulum_scale(const state::CardInstance& card) const noexcept -> dsl::CardIdentity::Monster::PendulumScale
+	{
+		const auto origin_code = card.code();
+		LIBASSERT_DEBUG_ASSERT(!origin_code.has_value(), "卡牌卡密未知,要么里侧表示,要么是BUG");
+		if (!origin_code.has_value())
+		{
+			return {};
+		}
+
+		const auto identity = card_set_.get().find_script_identity(*origin_code);
+		LIBASSERT_DEBUG_ASSERT(identity != nullptr, "卡牌身份未知,要么卡牌未加载,要么是BUG");
+		if (identity == nullptr)
+		{
+			return {};
+		}
+
+		const auto* monster = std::get_if<dsl::CardIdentity::Monster>(&identity->kind);
+		LIBASSERT_DEBUG_ASSERT(monster != nullptr, "卡牌身份未知或不是怪兽卡");
+		if (monster == nullptr)
+		{
+			return {};
+		}
+
+		LIBASSERT_DEBUG_ASSERT(monster->pendulum_scale.has_value(), "卡牌没有灵摆刻度");
+		if (!monster->pendulum_scale.has_value())
+		{
+			return {};
+		}
+
+		return *monster->pendulum_scale;
+	}
+
+	auto CardStateResolver::origin_is_pendulum_scale(const state::CardInstance& card, const domain::PendulumSide side, const std::underlying_type_t<domain::PendulumScale> scale) const noexcept -> bool
+	{
+		if (!origin_has_pendulum_scale(card))
+		{
+			return false;
+		}
+
+		const auto value = origin_pendulum_scale(card);
+
+		const auto current = side == domain::PendulumSide::LEFT ? value.left : value.right;
+
+		return static_cast<std::underlying_type_t<domain::PendulumScale>>(current) == scale;
+	}
+
+	auto CardStateResolver::origin_has_link_marker(const state::CardInstance& card) const noexcept -> bool
+	{
+		const auto origin_code = card.code();
+		LIBASSERT_DEBUG_ASSERT(!origin_code.has_value(), "卡牌卡密未知,要么里侧表示,要么是BUG");
+		if (!origin_code.has_value())
+		{
+			return false;
+		}
+
+		const auto identity = card_set_.get().find_script_identity(*origin_code);
+		LIBASSERT_DEBUG_ASSERT(identity != nullptr, "卡牌身份未知,要么卡牌未加载,要么是BUG");
+		if (identity == nullptr)
+		{
+			return false;
+		}
+
+		const auto* monster = std::get_if<dsl::CardIdentity::Monster>(&identity->kind);
+		LIBASSERT_DEBUG_ASSERT(monster != nullptr, "卡牌身份未知或不是怪兽卡");
+		if (monster == nullptr)
+		{
+			return false;
+		}
+
+		LIBASSERT_DEBUG_ASSERT(monster->link_marker.has_value(), "卡牌没有连接箭头");
+		if (!monster->link_marker.has_value())
+		{
+			return false;
+		}
+
+		return monster->link_marker.has_value();
+	}
+
+	auto CardStateResolver::origin_link_marker(const state::CardInstance& card) const noexcept -> utility::EnumMask<domain::LinkMarker>
+	{
+		const auto origin_code = card.code();
+		LIBASSERT_DEBUG_ASSERT(!origin_code.has_value(), "卡牌卡密未知,要么里侧表示,要么是BUG");
+		if (!origin_code.has_value())
+		{
+			return {};
+		}
+
+		const auto identity = card_set_.get().find_script_identity(*origin_code);
+		LIBASSERT_DEBUG_ASSERT(identity != nullptr, "卡牌身份未知,要么卡牌未加载,要么是BUG");
+		if (identity == nullptr)
+		{
+			return {};
+		}
+
+		const auto* monster = std::get_if<dsl::CardIdentity::Monster>(&identity->kind);
+		LIBASSERT_DEBUG_ASSERT(monster != nullptr, "卡牌身份未知或不是怪兽卡");
+		if (monster == nullptr)
+		{
+			return {};
+		}
+
+		LIBASSERT_DEBUG_ASSERT(monster->link_marker.has_value(), "卡牌没有连接箭头");
+		if (!monster->link_marker.has_value())
+		{
+			return {};
+		}
+
+		return *monster->link_marker;
+	}
+
+	auto CardStateResolver::origin_contains_link_marker(const state::CardInstance& card, const domain::LinkMarker mark) const noexcept -> bool
+	{
+		return origin_contains_link_markers(card, {mark});
+	}
+
+	auto CardStateResolver::origin_contains_link_markers(const state::CardInstance& card, const utility::EnumMask<domain::LinkMarker> marks) const noexcept -> bool
+	{
+		if (!origin_has_link_marker(card))
+		{
+			return false;
+		}
+
+		return !origin_link_marker(card).intersect(marks).empty();
+	}
+
+	auto CardStateResolver::origin_has_archetype(const state::CardInstance& card, const dsl::ArchetypeId archetype) const noexcept -> bool
+	{
+		const auto origin_code = card.code();
+		LIBASSERT_DEBUG_ASSERT(!origin_code.has_value(), "卡牌卡密未知,要么里侧表示,要么是BUG");
+		if (!origin_code.has_value())
+		{
+			return {};
+		}
+
+		const auto identity = card_set_.get().find_script_identity(*origin_code);
+		LIBASSERT_DEBUG_ASSERT(identity != nullptr, "卡牌身份未知,要么卡牌未加载,要么是BUG");
+		if (identity == nullptr)
+		{
+			return {};
+		}
+
+		return std::ranges::contains(identity->archetypes, archetype);
 	}
 }

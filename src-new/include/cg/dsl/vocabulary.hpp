@@ -4,13 +4,18 @@
 #include <vector>
 #include <variant>
 
-#include <cg/dsl/id.hpp>
+#include <cg/dsl/types.hpp>
 
 #include <cg/utility/enum.hpp>
 
 namespace cg::dsl
 {
-	class TypeRegistry;
+	// 词汇表原语ID
+	class PrimitiveId : public utility::Opacity<class TagPrimitive, std::uint32_t, std::numeric_limits<std::uint32_t>::max()>
+	{
+	public:
+		using Opacity::Opacity;
+	};
 
 	enum class Phase : std::uint8_t
 	{
@@ -42,7 +47,7 @@ namespace cg::dsl
 		STATIC,
 	};
 
-	class ParamDef
+	class ParamDefinition
 	{
 	public:
 		// 普通值参数:一个表达式
@@ -76,10 +81,10 @@ namespace cg::dsl
 		// 是否必须提供
 		bool required;
 
-		[[nodiscard]] constexpr auto operator==(const ParamDef&) const -> bool = default;
+		[[nodiscard]] constexpr auto operator==(const ParamDefinition&) const -> bool = default;
 	};
 
-	class PrimitiveDef
+	class PrimitiveDefinition
 	{
 	public:
 		PrimitiveId id;
@@ -89,48 +94,19 @@ namespace cg::dsl
 		// 允许出现的阶段
 		utility::EnumMask<Phase> phases;
 		// 参数定义
-		std::vector<ParamDef> params;
+		std::vector<ParamDefinition> params;
 		// 返回值类型(无返回值 = ValueClass::VOID类型id)
 		TypeId returns;
 
 		// 说明(自由文本)
 		std::string doc;
 
-		[[nodiscard]] auto operator==(const PrimitiveDef&) const -> bool = default;
+		[[nodiscard]] constexpr auto operator==(const PrimitiveDefinition&) const -> bool = default;
 	};
 
-	// 词汇表 = 有序条目集合;构建期校验 name/id 唯一性与签名一致性。
-	class Vocabulary
+	class PrimitiveDefinitions : public std::vector<PrimitiveDefinition>
 	{
 	public:
-		using primitives_type = std::vector<PrimitiveDef>;
-		using size_type = primitives_type::size_type;
-
-	private:
-		primitives_type primitives_;
-
-		[[nodiscard]] auto generate_id() const noexcept -> PrimitiveId;
-
-		auto do_register(
-			std::string name,
-			PrimitiveKind kind,
-			utility::EnumMask<Phase> phases,
-			std::vector<ParamDef> params,
-			TypeId returns,
-			std::string doc
-		) noexcept -> void;
-
-	public:
-		explicit Vocabulary(const TypeRegistry& types) noexcept;
-
-		// 词表校验:name/id 唯一、类型已注册
-		// 返回错误列表(空 = 通过)。
-		[[nodiscard]] auto validate(const TypeRegistry& types) const noexcept -> std::vector<std::string>;
-
-		[[nodiscard]] auto find(PrimitiveId id) const noexcept -> const PrimitiveDef*;
-		[[nodiscard]] auto find(std::string_view name) const noexcept -> const PrimitiveDef*;
-
-		[[nodiscard]] auto empty() const noexcept -> bool;
-		[[nodiscard]] auto size() const noexcept -> size_type;
+		using vector::vector;
 	};
 }
