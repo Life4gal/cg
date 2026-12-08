@@ -1,0 +1,128 @@
+#pragma once
+
+#include <functional>
+#include <optional>
+#include <vector>
+
+#include <cg/domain/card.hpp>
+#include <cg/domain/effect.hpp>
+
+#include <cg/execution/value.hpp>
+
+#include <cg/utility/enum.hpp>
+
+namespace cg::dsl
+{
+	class Effect;
+	class StaticModifier;
+	class Vocabulary;
+}
+
+namespace cg::state
+{
+	class CardInstance;
+	class Game;
+}
+
+namespace cg::execution
+{
+	class Context;
+	class Interpreter;
+	class ScriptRegistry;
+	class Selector;
+
+	// 有效值:印刷值 + 场上持续效果修正
+	class CardStateResolver
+	{
+	public:
+		using effect_stack_type = std::vector<const dsl::Effect*>;
+
+	private:
+		// 引用Interpreter的state::Game
+		std::reference_wrapper<state::Game> game_;
+		// 引用Interpreter的dsl::Vocabulary
+		std::reference_wrapper<const dsl::Vocabulary> vocabulary_;
+
+		// 引用Interpreter
+		std::reference_wrapper<Interpreter> interpreter_;
+		// 引用Interpreter的ScriptRegistry
+		std::reference_wrapper<const ScriptRegistry> scripts_;
+
+		// 正在求值 apply_to/condition 的静态效果;递归求值 effective 属性时跳过它们
+		mutable effect_stack_type active_effects_;
+
+		// 收集作用于目标卡的静态修饰(已通过 apply_to / condition 筛选)
+		[[nodiscard]] auto collect_static_modifiers(const state::CardInstance& card) const noexcept -> std::vector<std::reference_wrapper<const dsl::StaticModifier>>;
+
+		[[nodiscard]] auto static_code(const state::CardInstance& card, Context& context) const noexcept -> std::optional<domain::CardCode>;
+		[[nodiscard]] auto static_card_types(const state::CardInstance& card, Context& context) const noexcept -> utility::EnumMask<domain::CardType>;
+		[[nodiscard]] auto static_card_subtypes(const state::CardInstance& card, Context& context) const noexcept -> utility::EnumMask<domain::CardSubtype>;
+		[[nodiscard]] auto static_removed_card_subtypes(const state::CardInstance& card, Context& context) const noexcept -> utility::EnumMask<domain::CardSubtype>;
+		[[nodiscard]] auto static_attributes(const state::CardInstance& card, Context& context) const noexcept -> utility::EnumMask<domain::Attribute>;
+		[[nodiscard]] auto static_level_bonus(const state::CardInstance& card, Context& context) const noexcept -> Integer::value_type;
+		[[nodiscard]] auto static_numeric_bonus(const state::CardInstance& card, domain::NumericProperty property, Context& context) const noexcept -> Integer::value_type;
+		[[nodiscard]] auto static_protections(const state::CardInstance& card, Context& context) const noexcept -> utility::EnumMask<domain::Protection>;
+
+	public:
+		CardStateResolver(
+			state::Game& game,
+			const dsl::Vocabulary& vocabulary,
+			Interpreter& interpreter,
+			const ScriptRegistry& scripts
+		) noexcept;
+
+		// 获取卡密 = 印刷值 + 静态修饰
+		[[nodiscard]] auto effective_code(const state::CardInstance& card) const noexcept -> domain::CardCode;
+
+		// 检查包含卡密 = 印刷值 + 静态修饰
+		[[nodiscard]] auto has_code(const state::CardInstance& card, domain::CardCode code) const noexcept -> bool;
+
+		// 获取类型 = 印刷值 + 静态修饰
+		[[nodiscard]] auto card_types(const state::CardInstance& card) const noexcept -> utility::EnumMask<domain::CardType>;
+
+		// 检查是否包含指定类型 = 印刷值 + 静态修饰
+		[[nodiscard]] auto contains_card_type(const state::CardInstance& card, domain::CardType type) const noexcept -> bool;
+
+		// 检查是否包含指定类型 = 印刷值 + 静态修饰
+		[[nodiscard]] auto contains_card_types(const state::CardInstance& card, utility::EnumMask<domain::CardType> types) const noexcept -> bool;
+
+		// 获取子类型 = 印刷值 + 静态修饰
+		[[nodiscard]] auto card_subtypes(const state::CardInstance& card) const noexcept -> utility::EnumMask<domain::CardSubtype>;
+
+		// 检查是否包含指定子类型 = 印刷值 + 静态修饰
+		[[nodiscard]] auto contains_card_subtype(const state::CardInstance& card, domain::CardSubtype subtype) const noexcept -> bool;
+
+		// 检查是否包含指定子类型 = 印刷值 + 静态修饰
+		[[nodiscard]] auto contains_card_subtypes(const state::CardInstance& card, utility::EnumMask<domain::CardSubtype> subtypes) const noexcept -> bool;
+
+		// 获取属性 = 印刷值 + 静态修饰
+		[[nodiscard]] auto attributes(const state::CardInstance& card) const noexcept -> utility::EnumMask<domain::Attribute>;
+
+		// 检查是否包含指定属性 = 印刷值 + 静态修饰
+		[[nodiscard]] auto contains_attribute(const state::CardInstance& card, domain::Attribute attribute) const noexcept -> bool;
+
+		// 获取种族
+		[[nodiscard]] auto race(const state::CardInstance& card) const noexcept -> domain::Race;
+
+		// 检查是否是指定种族
+		[[nodiscard]] auto is_race(const state::CardInstance& card, domain::Race race) const noexcept -> bool;
+
+		// 获取等级/阶级 = 印刷值 + 静态修饰
+		[[nodiscard]] auto level(const state::CardInstance& card) const noexcept -> std::underlying_type_t<domain::LevelRank>;
+
+		// 获取攻击力 = 印刷值 + 静态修饰
+		[[nodiscard]] auto attack(const state::CardInstance& card) const noexcept -> std::underlying_type_t<domain::AttackDefense>;
+
+		// 获取守备力 = 印刷值 + 静态修饰
+		[[nodiscard]] auto defense(const state::CardInstance& card) const noexcept -> std::underlying_type_t<domain::AttackDefense>;
+
+		// 获取防护能力 = 印刷值 + 静态修饰
+		[[nodiscard]] auto protections(const state::CardInstance& card) const noexcept -> utility::EnumMask<domain::Protection>;
+
+		// 检查是否包含指定防护 = 印刷值 + 静态修饰
+		[[nodiscard]] auto contains_protection(const state::CardInstance& card, domain::Protection protection) const noexcept -> bool;
+
+		// 检查是否包含指定防护 = 印刷值 + 静态修饰
+		[[nodiscard]] auto contains_protections(const state::CardInstance& card, utility::EnumMask<domain::Protection> protections) const noexcept -> bool;
+	};
+}

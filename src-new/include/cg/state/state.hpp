@@ -48,6 +48,15 @@ namespace cg::state
 
 		private:
 			explicit QueryData(const State& state) noexcept;
+
+		public:
+			// 没有道理保存QueryData,删除这些功能可以一定程度缓解问题(增加出问题难度)
+			QueryData(const QueryData&) noexcept = delete;
+			auto operator=(const QueryData&) noexcept -> QueryData& = delete;
+			QueryData(QueryData&&) noexcept = delete;
+			auto operator=(QueryData&&) noexcept -> QueryData& = delete;
+
+			~QueryData() noexcept = default;
 		};
 
 		class ModifyData
@@ -62,6 +71,15 @@ namespace cg::state
 
 		private:
 			explicit ModifyData(State& state) noexcept;
+
+		public:
+			// 没有道理保存ModifyData,删除这些功能可以一定程度缓解问题(增加出问题难度)
+			ModifyData(const ModifyData&) noexcept = delete;
+			auto operator=(const ModifyData&) noexcept -> ModifyData& = delete;
+			ModifyData(ModifyData&&) noexcept = delete;
+			auto operator=(ModifyData&&) noexcept -> ModifyData& = delete;
+
+			~ModifyData() noexcept = default;
 		};
 
 	private:
