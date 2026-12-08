@@ -13,6 +13,75 @@ namespace cg::dsl::json
 {
 	namespace
 	{
+		// 只对怪兽有意义的标签
+		constexpr utility::EnumMask monster_only_tags
+		{
+				domain::CardSubtype::FLIP,
+				domain::CardSubtype::SPECIAL_SUMMON,
+				domain::CardSubtype::EFFECT,
+				domain::CardSubtype::FUSION,
+				domain::CardSubtype::SYNCHRO,
+				domain::CardSubtype::XYZ,
+				domain::CardSubtype::PENDULUM,
+				domain::CardSubtype::LINK,
+				domain::CardSubtype::TRAP_MONSTER,
+				domain::CardSubtype::TOKEN_MONSTER,
+				domain::CardSubtype::SPIRIT,
+				domain::CardSubtype::UNION,
+				domain::CardSubtype::GEMINI,
+				domain::CardSubtype::TUNER,
+				domain::CardSubtype::TOON,
+		};
+
+		// 只对魔法有意义的标签(RITUAL/NORMAL魔法怪兽都可以用)
+		constexpr utility::EnumMask spell_only_tags
+		{
+				domain::CardSubtype::QUICK_PLAY,
+				domain::CardSubtype::EQUIP,
+				domain::CardSubtype::FIELD,
+		};
+
+		// 只对陷阱有意义的标签
+		constexpr utility::EnumMask trap_only_tags
+		{
+				domain::CardSubtype::COUNTER,
+		};
+
+		// 怪兽不能带的标签(魔法/陷阱专属 + 永续)
+		constexpr utility::EnumMask monster_forbidden_tags
+		{
+				domain::CardSubtype::CONTINUOUS,
+				domain::CardSubtype::QUICK_PLAY,
+				domain::CardSubtype::EQUIP,
+				domain::CardSubtype::FIELD,
+				domain::CardSubtype::COUNTER,
+		};
+
+		// 魔法卡的"类别"标签互斥
+		constexpr utility::EnumMask spell_exclusive_tags
+		{
+				domain::CardSubtype::NORMAL,
+				domain::CardSubtype::CONTINUOUS,
+				domain::CardSubtype::QUICK_PLAY,
+				domain::CardSubtype::EQUIP,
+				domain::CardSubtype::FIELD,
+				domain::CardSubtype::RITUAL,
+		};
+
+		// 陷阱不能带的标签
+		constexpr utility::EnumMask trap_forbidden_tags
+		{
+				domain::CardSubtype::RITUAL,
+		};
+
+		// 陷阱卡的"类别"标签互斥
+		constexpr utility::EnumMask trap_exclusive_tags
+		{
+				domain::CardSubtype::NORMAL,
+				domain::CardSubtype::CONTINUOUS,
+				domain::CardSubtype::COUNTER,
+		};
+
 		// 检查json中的key都在keys列表中
 		[[nodiscard]] auto only_specified_keys(const nlohmann::json& json, const std::initializer_list<std::string_view> keys) noexcept -> bool
 		{
@@ -918,7 +987,51 @@ namespace cg::dsl::json
 		return list;
 	}
 
-	auto Reader::read_identity(const nlohmann::json::const_iterator& identity, const std::string_view path) noexcept -> std::optional<CardIdentity>
+	auto Reader::reject_tags(const utility::EnumMask<domain::CardSubtype> tags, const utility::EnumMask<domain::CardSubtype> forbidden, const std::string_view path) noexcept -> bool
+	{
+		return std::ranges::all_of(
+			forbidden,
+			[this, tags, path](const domain::CardSubtype tag) noexcept -> bool
+			{
+				if (tags.contains(tag))
+				{
+					fail(path, std::format("tag `{}` is not allowed for this card kind", utility::to_string(tag)));
+					return false;
+				}
+
+				return true;
+			}
+		);
+	}
+
+	auto Reader::reject_multiple_tags(const utility::EnumMask<domain::CardSubtype> tags, const utility::EnumMask<domain::CardSubtype> exclusive, const std::string_view path) noexcept -> bool
+	{
+		std::size_t count = 0;
+		domain::CardSubtype first{};
+
+		for (const auto tag: exclusive)
+		{
+			if (tags.contains(tag))
+			{
+				if (count == 0)
+				{
+					first = tag;
+				}
+
+				++count;
+			}
+		}
+
+		if (count > 1)
+		{
+			fail(path, std::format("tags `{}` and others are mutually exclusive", utility::to_string(first)));
+			return false;
+		}
+
+		return true;
+	}
+
+	auto Reader::read_identity(domain::CardCode code, const nlohmann::json::const_iterator& identity, const std::string_view path) noexcept -> std::optional<CardIdentity>
 	{
 		if (!identity.value().is_object())
 		{
@@ -926,7 +1039,7 @@ namespace cg::dsl::json
 			return std::nullopt;
 		}
 
-		if (!only_specified_keys(identity.value(), {"monster", "spell", "trap", "subtypes", "archetypes", "code_list"}))
+		if (!only_specified_keys(identity.value(), {"monster", "spell", "trap", "archetypes", "code_list"}))
 		{
 			fail(path, "identity has unknown field");
 			return std::nullopt;
@@ -949,10 +1062,13 @@ namespace cg::dsl::json
 			return std::nullopt;
 		}
 
+		// 子类型在各自的种类块内声明(monster/spell/trap.tags)
+		utility::EnumMask<domain::CardSubtype> subtypes;
+
 		CardIdentity::Kind kind{};
 		if (monster_it != identity.value().end())
 		{
-			auto monster = read_identity_monster(monster_it, path);
+			auto monster = read_identity_monster(monster_it, path, subtypes);
 			if (!monster.has_value())
 			{
 				return std::nullopt;
@@ -962,7 +1078,7 @@ namespace cg::dsl::json
 		}
 		else if (spell_it != identity.value().end())
 		{
-			auto spell = read_identity_spell(spell_it, path);
+			auto spell = read_identity_spell(spell_it, path, subtypes);
 			if (!spell.has_value())
 			{
 				return std::nullopt;
@@ -970,9 +1086,9 @@ namespace cg::dsl::json
 
 			kind = *spell;
 		}
-		else
+		else if (trap_it != identity.value().end())
 		{
-			auto trap = read_identity_trap(trap_it, path);
+			auto trap = read_identity_trap(trap_it, path, subtypes);
 			if (!trap.has_value())
 			{
 				return std::nullopt;
@@ -980,18 +1096,9 @@ namespace cg::dsl::json
 
 			kind = *trap;
 		}
-
-		utility::EnumMask<domain::CardSubtype> subtypes;
-		if (const auto it = identity.value().find("subtypes");
-			it != identity.value().end())
+		else
 		{
-			const auto result = read_identity_subtypes(it, path);
-			if (!result.has_value())
-			{
-				return std::nullopt;
-			}
-
-			subtypes = *result;
+			std::unreachable();
 		}
 
 		std::vector<ArchetypeId> archetypes;
@@ -1022,7 +1129,7 @@ namespace cg::dsl::json
 
 		return CardIdentity
 		{
-				domain::CardCode{},
+				code,
 				kind,
 				subtypes,
 				std::move(archetypes),
@@ -1030,13 +1137,15 @@ namespace cg::dsl::json
 		};
 	}
 
-
 	auto Reader::read_identity_monster(
 		const nlohmann::json::const_iterator& monster,
-		const std::string_view path
+		const std::string_view path,
+		utility::EnumMask<domain::CardSubtype>& out_subtypes
 	) noexcept -> std::optional<CardIdentity::Monster>
 	{
 		auto monster_path = std::format("{}.monster", path);
+
+		auto tags_path = std::format("{}.tags", monster_path);
 		auto attribute_path = std::format("{}.attribute", monster_path);
 		auto race_path = std::format("{}.race", monster_path);
 		auto level_path = std::format("{}.level", monster_path);
@@ -1051,10 +1160,22 @@ namespace cg::dsl::json
 			return std::nullopt;
 		}
 
-		if (!only_specified_keys(monster.value(), {"attribute", "race", "level", "attack", "defense", "pendulum", "link_marker"}))
+		if (!only_specified_keys(monster.value(), {"tags", "attribute", "race", "level", "attack", "defense", "pendulum", "link_marker"}))
 		{
 			fail(std::move(monster_path), "invalid monster block");
 			return std::nullopt;
+		}
+
+		if (const auto it = monster.value().find("tags");
+			it != monster.value().end())
+		{
+			const auto result = read_identity_subtypes(it, tags_path);
+			if (!result.has_value())
+			{
+				return std::nullopt;
+			}
+
+			out_subtypes = *result;
 		}
 
 		const auto attribute_it = monster.value().find("attribute");
@@ -1146,6 +1267,58 @@ namespace cg::dsl::json
 			{
 				return std::nullopt;
 			}
+		}
+
+		// 怪兽不能带魔法/陷阱专属标签
+		if (!reject_tags(out_subtypes, monster_forbidden_tags, tags_path))
+		{
+			return std::nullopt;
+		}
+
+		// NORMAL(通常怪兽)与EFFECT(效果怪兽)互斥
+		if (!reject_multiple_tags(out_subtypes, {domain::CardSubtype::NORMAL, domain::CardSubtype::EFFECT}, tags_path))
+		{
+			return std::nullopt;
+		}
+
+		// 灵摆与连接互斥
+		const auto has_pendulum_tag = out_subtypes.contains(domain::CardSubtype::PENDULUM);
+		const auto has_link_tag = out_subtypes.contains(domain::CardSubtype::LINK);
+
+		if (has_pendulum_tag && has_link_tag)
+		{
+			fail(std::move(tags_path), "`PENDULUM` and `LINK` tags are mutually exclusive");
+			return std::nullopt;
+		}
+
+		if (pendulum_scale.has_value() && link_marker.has_value())
+		{
+			fail(std::move(monster_path), "`pendulum` and `link_marker` are mutually exclusive");
+			return std::nullopt;
+		}
+
+		// 有标签必须有事实
+		if (has_pendulum_tag && !pendulum_scale.has_value())
+		{
+			fail(std::move(tags_path), "tag `PENDULUM` requires `pendulum` data");
+			return std::nullopt;
+		}
+		// 有标签必须有事实
+		if (has_link_tag && !link_marker.has_value())
+		{
+			fail(std::move(tags_path), "tag `LINK` requires `link_marker` data");
+			return std::nullopt;
+		}
+
+		// 有事实自动补标签
+		if (pendulum_scale.has_value())
+		{
+			out_subtypes.add_with(domain::CardSubtype::PENDULUM);
+		}
+		// 有事实自动补标签
+		if (link_marker.has_value())
+		{
+			out_subtypes.add_with(domain::CardSubtype::LINK);
 		}
 
 		return CardIdentity::Monster
@@ -1252,10 +1425,13 @@ namespace cg::dsl::json
 
 	auto Reader::read_identity_spell(
 		const nlohmann::json::const_iterator& spell,
-		const std::string_view path
+		const std::string_view path,
+		utility::EnumMask<domain::CardSubtype>& out_subtypes
 	) noexcept -> std::optional<CardIdentity::Spell>
 	{
 		auto spell_path = std::format("{}.spell", path);
+
+		const auto tags_path = std::format("{}.tags", spell_path);
 
 		if (!spell.value().is_object())
 		{
@@ -1263,10 +1439,31 @@ namespace cg::dsl::json
 			return std::nullopt;
 		}
 
-		// 目前魔法/陷阱没有额外数据;写了别的键就是笔误
-		if (!only_specified_keys(spell.value(), {}))
+		if (!only_specified_keys(spell.value(), {"tags"}))
 		{
 			fail(std::move(spell_path), "has unknown field");
+			return std::nullopt;
+		}
+
+		if (const auto it = spell.value().find("tags");
+			it != spell.value().end())
+		{
+			const auto result = read_identity_subtypes(it, tags_path);
+			if (!result.has_value())
+			{
+				return std::nullopt;
+			}
+
+			out_subtypes = *result;
+		}
+
+		// 魔法不能带怪兽/陷阱专属标签;类别标签互斥
+		if (
+			!reject_tags(out_subtypes, monster_only_tags, tags_path) ||
+			!reject_tags(out_subtypes, trap_only_tags, tags_path) ||
+			!reject_multiple_tags(out_subtypes, spell_exclusive_tags, tags_path)
+		)
+		{
 			return std::nullopt;
 		}
 
@@ -1275,10 +1472,13 @@ namespace cg::dsl::json
 
 	auto Reader::read_identity_trap(
 		const nlohmann::json::const_iterator& trap,
-		const std::string_view path
+		const std::string_view path,
+		utility::EnumMask<domain::CardSubtype>& out_subtypes
 	) noexcept -> std::optional<CardIdentity::Trap>
 	{
 		auto trap_path = std::format("{}.trap", path);
+
+		const auto tags_path = std::format("{}.tags", trap_path);
 
 		if (!trap.value().is_object())
 		{
@@ -1286,10 +1486,32 @@ namespace cg::dsl::json
 			return std::nullopt;
 		}
 
-		// 目前魔法/陷阱没有额外数据;写了别的键就是笔误
-		if (!only_specified_keys(trap.value(), {}))
+		if (!only_specified_keys(trap.value(), {"tags"}))
 		{
 			fail(std::move(trap_path), "has unknown field");
+			return std::nullopt;
+		}
+
+		if (const auto it = trap.value().find("tags");
+			it != trap.value().end())
+		{
+			const auto result = read_identity_subtypes(it, tags_path);
+			if (!result.has_value())
+			{
+				return std::nullopt;
+			}
+
+			out_subtypes = *result;
+		}
+
+		// 陷阱不能带怪兽/魔法专属标签;类别标签互斥
+		if (
+			!reject_tags(out_subtypes, monster_only_tags, tags_path) ||
+			!reject_tags(out_subtypes, spell_only_tags, tags_path) ||
+			!reject_tags(out_subtypes, trap_forbidden_tags, tags_path) ||
+			!reject_multiple_tags(out_subtypes, trap_exclusive_tags, tags_path)
+		)
+		{
 			return std::nullopt;
 		}
 
@@ -1301,18 +1523,16 @@ namespace cg::dsl::json
 		const std::string_view path
 	) noexcept -> std::optional<utility::EnumMask<domain::CardSubtype>>
 	{
-		auto subtypes_path = std::format("{}.subtypes", path);
-
 		if (!subtypes.value().is_array())
 		{
-			fail(std::move(subtypes_path), "must be an array");
+			fail(path, "must be an array");
 			return std::nullopt;
 		}
 
 		utility::EnumMask<domain::CardSubtype> result{};
 		for (const auto [index, item]: subtypes.value() | std::views::enumerate)
 		{
-			auto subtype_item_path = std::format("{}[{}]", subtypes_path, index);
+			auto subtype_item_path = std::format("{}[{}]", path, index);
 
 			if (!item.is_string())
 			{
@@ -2972,13 +3192,7 @@ namespace cg::dsl::json
 				return std::nullopt;
 			}
 
-			auto result = read_identity(it, identity_path);
-			if (result.has_value())
-			{
-				result->code = code;
-			}
-
-			return result;
+			return read_identity(code, it, identity_path);
 		}();
 
 		if (!identity.has_value())
@@ -3014,6 +3228,40 @@ namespace cg::dsl::json
 			}
 
 			effects = *std::move(list);
+		}
+
+		// ================================================================
+		// 整卡校验:通常/效果 与 怪兽/魔法/陷阱 的关系
+		// - 没效果的魔法/陷阱没有意义
+		// - 有效果的怪兽不能带NORMAL(通常怪兽没有效果)
+		// - 没有效果的怪兽一定带NORMAL(缺失时自动补上)
+		// ================================================================
+
+		const auto is_monster = std::holds_alternative<CardIdentity::Monster>(identity->kind);
+		const auto has_effects = !effects.empty();
+
+		if (!has_effects && !is_monster)
+		{
+			fail(path, "card without effects must be a monster");
+			return std::nullopt;
+		}
+
+		if (is_monster && has_effects && identity->subtypes.contains(domain::CardSubtype::NORMAL))
+		{
+			fail(path, "monster with effects must not have `NORMAL` tag");
+			return std::nullopt;
+		}
+
+		if (!has_effects && identity->subtypes.contains(domain::CardSubtype::EFFECT))
+		{
+			fail(path, "monster without effects must not have `EFFECT` tag");
+			return std::nullopt;
+		}
+
+		// 怪兽的印刷标签:有效果 = EFFECT,没有效果 = NORMAL(缺哪个补哪个)
+		if (is_monster)
+		{
+			identity->subtypes.add_with(has_effects ? domain::CardSubtype::EFFECT : domain::CardSubtype::NORMAL);
 		}
 
 		return CardScript{.identity = *std::move(identity), .summons = std::move(summons), .effects = std::move(effects)};

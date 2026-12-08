@@ -1,7 +1,7 @@
 {
 	"identity": {
-		"subtypes": ["FUSION"],
 		"monster": {
+			"tags": ["FUSION"],
 			"attribute": "LIGHT",
 			"race": "DRAGON",
 			"level": 12,

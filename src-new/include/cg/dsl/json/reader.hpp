@@ -76,13 +76,30 @@ namespace cg::dsl::json
 		// dsl::CardScript::identity
 		// =====================================================================================
 
-		[[nodiscard]] auto read_identity(const nlohmann::json::const_iterator& identity, std::string_view path) noexcept -> std::optional<CardIdentity>;
+		// 标签与该类卡是否匹配:出现不合适的标签即报错
+		[[nodiscard]] auto reject_tags(utility::EnumMask<domain::CardSubtype> tags, utility::EnumMask<domain::CardSubtype> forbidden, std::string_view path) noexcept -> bool;
+		// 一组互斥标签里最多出现一个
+		[[nodiscard]] auto reject_multiple_tags(utility::EnumMask<domain::CardSubtype> tags, utility::EnumMask<domain::CardSubtype> exclusive, std::string_view path) noexcept -> bool;
 
-		[[nodiscard]] auto read_identity_monster(const nlohmann::json::const_iterator& monster, std::string_view path) noexcept -> std::optional<CardIdentity::Monster>;
+		[[nodiscard]] auto read_identity(domain::CardCode code, const nlohmann::json::const_iterator& identity, std::string_view path) noexcept -> std::optional<CardIdentity>;
+
+		[[nodiscard]] auto read_identity_monster(
+			const nlohmann::json::const_iterator& monster,
+			std::string_view path,
+			utility::EnumMask<domain::CardSubtype>& out_subtypes
+		) noexcept -> std::optional<CardIdentity::Monster>;
 		[[nodiscard]] auto read_identity_monster_pendulum(const nlohmann::json::const_iterator& pendulum, std::string_view path) noexcept -> std::optional<CardIdentity::Monster::PendulumScale>;
 		[[nodiscard]] auto read_identity_monster_link_marker(const nlohmann::json::const_iterator& link_marker, std::string_view path) noexcept -> std::optional<utility::EnumMask<domain::LinkMarker>>;
-		[[nodiscard]] auto read_identity_spell(const nlohmann::json::const_iterator& spell, std::string_view path) noexcept -> std::optional<CardIdentity::Spell>;
-		[[nodiscard]] auto read_identity_trap(const nlohmann::json::const_iterator& trap, std::string_view path) noexcept -> std::optional<CardIdentity::Trap>;
+		[[nodiscard]] auto read_identity_spell(
+			const nlohmann::json::const_iterator& spell,
+			std::string_view path,
+			utility::EnumMask<domain::CardSubtype>& out_subtypes
+		) noexcept -> std::optional<CardIdentity::Spell>;
+		[[nodiscard]] auto read_identity_trap(
+			const nlohmann::json::const_iterator& trap,
+			std::string_view path,
+			utility::EnumMask<domain::CardSubtype>& out_subtypes
+		) noexcept -> std::optional<CardIdentity::Trap>;
 		[[nodiscard]] auto read_identity_subtypes(const nlohmann::json::const_iterator& subtypes, std::string_view path) noexcept -> std::optional<utility::EnumMask<domain::CardSubtype>>;
 		[[nodiscard]] auto read_identity_archetypes(const nlohmann::json::const_iterator& archetypes, std::string_view path) noexcept -> std::optional<std::vector<ArchetypeId>>;
 		[[nodiscard]] auto read_identity_code_list(const nlohmann::json::const_iterator& code_list, std::string_view path) noexcept -> std::optional<std::vector<domain::CardCode>>;

@@ -1,7 +1,6 @@
 {
 	"identity": {
-		"spell": {},
-		"subtypes": ["NORMAL"],
+		"spell": {"tags": ["NORMAL"]},
 		"archetypes": ["HARPIE"]
 	},
 	"effects": [

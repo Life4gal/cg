@@ -1,7 +1,6 @@
 {
 	"identity": {
-		"trap": {},
-		"subtypes": ["COUNTER"]
+		"trap": {"tags": ["COUNTER"]}
 	},
 	"effects": [
 		{

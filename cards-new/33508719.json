@@ -1,7 +1,7 @@
 {
 	"identity": {
-		"subtypes": ["FLIP", "EFFECT"],
 		"monster": {
+			"tags": ["FLIP", "EFFECT"],
 			"attribute": "EARTH",
 			"race": "ROCK",
 			"level": 2,

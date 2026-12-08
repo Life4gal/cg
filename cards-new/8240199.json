@@ -1,7 +1,7 @@
 {
 	"identity": {
-		"subtypes": ["EFFECT", "TUNER"],
 		"monster": {
+			"tags": ["EFFECT", "TUNER"],
 			"attribute": "LIGHT",
 			"race": "SPELLCASTER",
 			"level": 1,

@@ -1,7 +1,6 @@
 {
 	"identity": {
-		"spell": {},
-		"subtypes": ["QUICK_PLAY"]
+		"spell": {"tags": ["QUICK_PLAY"]}
 	},
 	"effects": [
 		{

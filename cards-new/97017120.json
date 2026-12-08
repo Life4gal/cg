@@ -1,7 +1,7 @@
 {
 	"identity": {
-		"subtypes": ["EFFECT"],
 		"monster": {
+			"tags": ["EFFECT"],
 			"attribute": "EARTH",
 			"race": "BEAST",
 			"level": 4,

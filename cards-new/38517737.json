@@ -1,7 +1,7 @@
 {
 	"identity": {
-		"subtypes": ["EFFECT", "SPECIAL_SUMMON"],
 		"monster": {
+			"tags": ["EFFECT", "SPECIAL_SUMMON"],
 			"attribute": "LIGHT",
 			"race": "DRAGON",
 			"level": 8,

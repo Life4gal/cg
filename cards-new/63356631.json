@@ -1,7 +1,6 @@
 {
 	"identity": {
-		"trap": {},
-		"subtypes": ["NORMAL"]
+		"trap": {"tags": ["NORMAL"]}
 	},
 	"effects": [
 		{
