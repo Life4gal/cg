@@ -110,6 +110,10 @@ namespace cg::flow
 		[[nodiscard]] auto normal_summon_checks(state::reference_slot_type card, domain::MonsterPlacement placement) const noexcept -> result_type<>;
 		// 祭品落在哪个来源类别(自己场上/对方场上/手牌/墓地)
 		[[nodiscard]] auto tribute_source_of(state::reference_slot_type card) const noexcept -> std::optional<domain::SummonMaterialSource>;
+		// 手牌魔法发动时的落点(场地魔法区/第一个空魔陷列);没有空位返回空
+		[[nodiscard]] auto spell_activation_placement(state::reference_slot_type card) const noexcept -> std::optional<domain::Placement>;
+		// 结算后是否送墓(通常魔法/速攻魔法;永续/装备/场地留场)
+		[[nodiscard]] auto spell_resolves_to_graveyard(state::reference_slot_type card) const noexcept -> bool;
 		// 结算一次攻击的战斗伤害与破坏(破坏产生的事件并入同一时点)
 		auto resolve_battle(state::reference_slot_type attacker, std::optional<state::reference_slot_type> target) noexcept -> result_type<>;
 

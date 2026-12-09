@@ -28,6 +28,8 @@ namespace
 	constexpr domain::CardCode zone_locked_monster{70500007};
 	constexpr domain::CardCode no_tribute_monster{70500008};
 	constexpr domain::CardCode external_tribute_monster{70500009};
+	constexpr domain::CardCode plain_trap{70500010};
+	constexpr domain::CardCode plain_field_spell{70500011};
 
 	constexpr auto plain_monster_script = R"({"identity":{"monster":{"tags":["NORMAL"],"attribute":"EARTH","race":"DRAGON","level":4,"attack":1000,"defense":1000}}})";
 
@@ -52,6 +54,14 @@ namespace
 	// 7星,可以用对方场上的怪兽作为祭品:效果的静态修饰追加了祭品来源
 	constexpr auto external_tribute_monster_script =
 			R"({"identity":{"monster":{"tags":["EFFECT"],"attribute":"EARTH","race":"DRAGON","level":7,"attack":3000,"defense":2500}},"effects":[{"type":"normal_summon_permission","sources":["OPPONENT_FIELD"]}]})";
+
+	// 场地魔法:发动后留在场地魔法区
+	constexpr auto plain_field_spell_script =
+			R"({"identity":{"spell":{"tags":["FIELD"]}},"effects":[{"type":"activated","activation":{"mode":"activation"},"effect":[{"call":"draw","args":{"players":["SELF"],"count":1}}]}]})";
+
+	// 普通陷阱:必须先盖放,不能直接从手牌发动
+	constexpr auto plain_trap_script =
+			R"({"identity":{"trap":{"tags":["NORMAL"]}},"effects":[{"type":"activated","activation":{"mode":"activation"},"effect":[{"call":"draw","args":{"players":["SELF"],"count":1}}]}]})";
 
 	// 7星:需要2只祭品才能上级召唤
 	constexpr auto tribute_monster_script =
@@ -140,12 +150,15 @@ namespace
 			write_script(directory_.path(), "70500007.json", zone_locked_monster_script);
 			write_script(directory_.path(), "70500008.json", no_tribute_monster_script);
 			write_script(directory_.path(), "70500009.json", external_tribute_monster_script);
+			write_script(directory_.path(), "70500010.json", plain_trap_script);
+			write_script(directory_.path(), "70500011.json", plain_field_spell_script);
 		}
 
 		[[nodiscard]] auto cards() const -> content::CardSet
 		{
 			const auto built = content::CardLibrary::instance().build(
-				std::array{plain_monster, ignition_monster, trigger_monster, plain_spell, self_loop_monster, tribute_monster, zone_locked_monster, no_tribute_monster, external_tribute_monster}
+				std::array{plain_monster, ignition_monster, trigger_monster, plain_spell, self_loop_monster, tribute_monster, zone_locked_monster, no_tribute_monster, external_tribute_monster,
+				           plain_trap, plain_field_spell}
 			);
 			REQUIRE(built.has_value());
 
@@ -514,14 +527,14 @@ TEST_CASE("flow::Duel 发动怪兽效果")
 	CHECK(zone_count(duel, domain::Player::FIRST, domain::Zone::DECK) == 34);
 }
 
-TEST_CASE("flow::Duel 手牌魔法不能发动")
+TEST_CASE("flow::Duel 手牌魔法可以发动")
 {
 	const Fixture fixture{};
 	TestSelector selector{};
 
 	flow::DuelConfig config{};
-	config.decks[0] = {plain_spell};
-	config.decks[1] = {plain_spell};
+	config.decks[0] = {plain_spell, plain_spell};
+	config.decks[1] = {plain_spell, plain_spell};
 	config.hand_size = 1;
 	config.seed = 19;
 
@@ -532,9 +545,73 @@ TEST_CASE("flow::Duel 手牌魔法不能发动")
 	const auto source = hand_of(duel, domain::Player::FIRST).front();
 	const dsl::EffectRef effect{.code = plain_spell, .index = 0};
 
+	// 目录里给出这条候选且可用
+	const auto activations = duel.expand(flow::CatalogAction::ACTIVATE);
+	REQUIRE(activations.size() == 1);
+	CHECK(activations.front().available);
+	CHECK(std::get<flow::ActivateAction>(activations.front().action).card == *duel.handles().handle_of(source));
+
+	// 手牌魔法:落场 → 发动 → 结算 → 送墓
+	REQUIRE(duel.can_activate(source, effect).has_value());
+	REQUIRE(duel.activate(source, effect).has_value());
+
+	CHECK(state::zone_of(source.get()) == domain::Zone::GRAVEYARD);
+	CHECK(zone_count(duel, domain::Player::FIRST, domain::Zone::SPELL_TRAP) == 0);
+	CHECK(zone_count(duel, domain::Player::FIRST, domain::Zone::GRAVEYARD) == 1);
+
+	// 效果抽1:手牌仍是1张,卡组少1张
+	CHECK(hand_of(duel, domain::Player::FIRST).size() == 1);
+	CHECK(zone_count(duel, domain::Player::FIRST, domain::Zone::DECK) == 0);
+}
+
+TEST_CASE("flow::Duel 手牌陷阱不能直接发动")
+{
+	const Fixture fixture{};
+	TestSelector selector{};
+
+	flow::DuelConfig config{};
+	config.decks[0] = {plain_trap, plain_trap};
+	config.decks[1] = {plain_trap, plain_trap};
+	config.hand_size = 1;
+	config.seed = 23;
+
+	flow::Duel duel{fixture.cards(), selector, config};
+	REQUIRE(duel.initialize().has_value());
+	advance_to(duel, domain::Phase::MAIN_1);
+
+	const auto source = hand_of(duel, domain::Player::FIRST).front();
+	const dsl::EffectRef effect{.code = plain_trap, .index = 0};
+
 	CHECK(duel.can_activate(source, effect).error().reason == domain::RejectReason::INVALID_TARGET);
 	CHECK_FALSE(duel.activate(source, effect).has_value());
 	CHECK(state::zone_of(source.get()) == domain::Zone::HAND);
+	CHECK(duel.expand(flow::CatalogAction::ACTIVATE).empty());
+}
+
+TEST_CASE("flow::Duel 手牌场地魔法发动后留场")
+{
+	const Fixture fixture{};
+	TestSelector selector{};
+
+	flow::DuelConfig config{};
+	config.decks[0] = {plain_field_spell, plain_field_spell};
+	config.decks[1] = {plain_field_spell, plain_field_spell};
+	config.hand_size = 1;
+	config.seed = 29;
+
+	flow::Duel duel{fixture.cards(), selector, config};
+	REQUIRE(duel.initialize().has_value());
+	advance_to(duel, domain::Phase::MAIN_1);
+
+	const auto source = hand_of(duel, domain::Player::FIRST).front();
+	const dsl::EffectRef effect{.code = plain_field_spell, .index = 0};
+
+	REQUIRE(duel.activate(source, effect).has_value());
+
+	// 场地魔法留在场地魔法区,不进墓
+	CHECK(state::zone_of(source.get()) == domain::Zone::FIELD_SPELL);
+	CHECK(zone_count(duel, domain::Player::FIRST, domain::Zone::GRAVEYARD) == 0);
+	CHECK(zone_count(duel, domain::Player::FIRST, domain::Zone::SPELL_TRAP) == 0);
 }
 
 TEST_CASE("flow::Duel 召唤成功时点触发")

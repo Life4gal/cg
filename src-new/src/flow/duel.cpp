@@ -50,7 +50,7 @@ namespace cg::flow
 			}
 
 			std::vector mask(cards.size(), false);
-			std::ranges::fill_n(mask.begin(), k, true);
+			std::ranges::fill_n(mask.begin(), static_cast<std::ptrdiff_t>(k), true);
 
 			do
 			{
@@ -268,6 +268,53 @@ namespace cg::flow
 		}
 
 		return std::nullopt;
+	}
+
+	auto Duel::spell_activation_placement(const state::reference_slot_type card) const noexcept -> std::optional<domain::Placement>
+	{
+		const state::Query query{state_};
+
+		const auto& resolver = interpreter_.state_resolver();
+		const auto player = turn_.turn_player();
+
+		// 场地魔法:进场地魔法区(被占用时的顶替规则暂未实现)
+		if (resolver.card_subtypes(card).contains(domain::CardSubtype::FIELD))
+		{
+			if (query.count_zone_card(player, domain::Zone::FIELD_SPELL) != 0)
+			{
+				return std::nullopt;
+			}
+
+			return domain::Placement{domain::FieldSpellPlacement{.position = domain::Position::FACE_UP_ATTACK}};
+		}
+
+		// 其它魔法:第一个空的魔陷列
+		// 列由引擎挑第一个空位,玩家选列等有卡真的依赖列时再做
+		const auto empty = query.collect_spell_trap_empty_zone(player);
+		if (empty.empty())
+		{
+			return std::nullopt;
+		}
+
+		return domain::Placement{domain::SpellTrapPlacement{.column = empty.front().column, .position = domain::Position::FACE_UP_ATTACK}};
+	}
+
+	auto Duel::spell_resolves_to_graveyard(const state::reference_slot_type card) const noexcept -> bool
+	{
+		const auto& resolver = interpreter_.state_resolver();
+
+		if (!resolver.origin_is_spell_card(card))
+		{
+			return false;
+		}
+
+		constexpr auto one_shot = utility::EnumMask
+		{
+				domain::CardSubtype::NORMAL,
+				domain::CardSubtype::QUICK_PLAY,
+		};
+
+		return !resolver.card_subtypes(card).intersect(one_shot).empty();
 	}
 
 	auto Duel::resolve_battle(const state::reference_slot_type attacker, const std::optional<state::reference_slot_type> target) noexcept -> result_type<>
@@ -810,10 +857,21 @@ namespace cg::flow
 		}
 
 		const auto zone = state::zone_of(source);
-		if (zone != domain::Zone::MONSTER && zone != domain::Zone::EXTRA_MONSTER &&
-		    zone != domain::Zone::SPELL_TRAP && zone != domain::Zone::FIELD_SPELL)
+
+		// 来源:自己场上四区,或手牌里的魔法卡(卡的发动)
+		constexpr auto on_field_zones = utility::EnumMask
 		{
-			return fail(domain::RejectReason::INVALID_TARGET, "effect source must be on field");
+				domain::Zone::MONSTER,
+				domain::Zone::EXTRA_MONSTER,
+				domain::Zone::SPELL_TRAP,
+				domain::Zone::FIELD_SPELL,
+		};
+
+		const auto from_hand = zone == domain::Zone::HAND;
+
+		if (!on_field_zones.contains(zone) && !from_hand)
+		{
+			return fail(domain::RejectReason::INVALID_TARGET, "effect source must be on field or in hand");
 		}
 
 		const auto* definition = interpreter_.card_set().find_effect(effect);
@@ -832,6 +890,25 @@ namespace cg::flow
 		if (!activated->activation_zones.empty() && !activated->activation_zones.contains(zone))
 		{
 			return fail(domain::RejectReason::CANNOT_ACTIVATE, "effect cannot be activated in this zone");
+		}
+
+		// 手牌发动:只有魔法卡的"卡的发动"
+		if (from_hand)
+		{
+			if (!interpreter_.state_resolver().origin_is_spell_card(source))
+			{
+				return fail(domain::RejectReason::INVALID_TARGET, "only spells can be activated from hand (set traps first)");
+			}
+
+			if (!std::holds_alternative<dsl::CardActivation>(activated->activation))
+			{
+				return fail(domain::RejectReason::INVALID_TARGET, "hand card requires a card activation");
+			}
+
+			if (!spell_activation_placement(source).has_value())
+			{
+				return fail(domain::RejectReason::ZONE_OCCUPIED, "no zone for spell activation");
+			}
 		}
 
 		// 最小切片只允许主阶段发动(完整时点/速度判定还没实现)
@@ -989,6 +1066,19 @@ namespace cg::flow
 
 		const auto& activated = std::get<dsl::ActivatedEffect>(definition->body);
 
+		// 手牌发动的魔法:先落场(场地魔法区/魔陷列),再发动
+		if (state::zone_of(source) == domain::Zone::HAND)
+		{
+			const auto placement = spell_activation_placement(source);
+			if (!placement.has_value())
+			{
+				return fail(domain::RejectReason::ZONE_OCCUPIED, "no zone for spell activation");
+			}
+
+			state::Modify modify{state_};
+			modify.place(modify.acquire(source), *placement);
+		}
+
 		// 激活并结算(condition → cost → target → 效果处理)
 		execution::Context context{turn_.turn_player(), source};
 		if (!interpreter_.execute(activated, context))
@@ -1002,15 +1092,16 @@ namespace cg::flow
 		}
 
 		// 结算产生的事件并入同一时点
-		const auto windows =
-				context.pending_events |
-				// std::views::transform(
-				// 	[](const execution::PendingEvent& event) noexcept -> execution::EventWindow
-				// 	{
-				// 		return execution::EventWindow{event.code, event.card};
-				// 	}
-				// ) |
-				std::ranges::to<std::vector<execution::EventWindow>>();
+		auto windows = context.pending_events | std::ranges::to<std::vector<execution::EventWindow>>();
+
+		// 通常魔法/速攻魔法使用后送墓;永续/装备/场地留场
+		if (spell_resolves_to_graveyard(source) && state::zone_of(source) != domain::Zone::GRAVEYARD)
+		{
+			state::Modify modify{state_};
+			modify.move_to_graveyard(modify.acquire(source), {domain::Reason::RULE});
+
+			windows.emplace_back(domain::EventCode::SENT_TO_GRAVEYARD, source);
+		}
 
 		return open_timing(windows);
 	}
@@ -1287,24 +1378,24 @@ namespace cg::flow
 						domain::Zone::FIELD_SPELL,
 				};
 
-				for (const auto card: query.collect_zones_card(turn_.turn_player(), zones))
+				const auto append = [&](const state::reference_slot_type card) noexcept -> void
 				{
 					const auto code = card.get().code();
 					if (!code.has_value())
 					{
-						continue;
+						return;
 					}
 
 					const auto* script = interpreter_.card_set().find_script(*code);
 					if (script == nullptr)
 					{
-						continue;
+						return;
 					}
 
 					const auto handle = handle_of(card);
 					if (!handle.has_value())
 					{
-						continue;
+						return;
 					}
 
 					for (const auto& effect: script->effects)
@@ -1352,6 +1443,23 @@ namespace cg::flow
 						record(entry, can_activate(card, ref));
 
 						entries.push_back(std::move(entry));
+					}
+				};
+
+				// 场上四区
+				for (const auto card: query.collect_zones_card(turn_.turn_player(), zones))
+				{
+					append(card);
+				}
+
+				// 手牌里的魔法也可以直接发动
+				const auto& resolver = interpreter_.state_resolver();
+
+				for (const auto card: query.collect_zone_card(turn_.turn_player(), domain::Zone::HAND))
+				{
+					if (resolver.origin_is_spell_card(card))
+					{
+						append(card);
 					}
 				}
 
