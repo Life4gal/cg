@@ -336,7 +336,7 @@ namespace cg::execution
 		}
 
 		// 干跑:判定不消耗玩家决策,直接取候选前 min 个(只用于可行性判断)
-		if (invoke_mode_ == InvokeMode::DRY_RUN)
+		if (context.mode == InvokeMode::DRY_RUN)
 		{
 			return Group{candidates.begin(), candidates.begin() + static_cast<std::ptrdiff_t>(min)};
 		}
@@ -363,7 +363,7 @@ namespace cg::execution
 		return result;
 	}
 
-	auto Interpreter::evaluate_arguments(const dsl::PrimitiveDefinition& definition, const dsl::PrimitiveCall& call, Context& context) noexcept -> std::optional<argument_list_type>
+	auto Interpreter::evaluate_arguments(const dsl::PrimitiveDefinition& definition, const dsl::PrimitiveCall& call, Context& context) const noexcept -> std::optional<argument_list_type>
 	{
 		argument_list_type values{};
 		values.reserve(call.args.size());
@@ -389,7 +389,7 @@ namespace cg::execution
 		return values;
 	}
 
-	auto Interpreter::invoke(const dsl::PrimitiveCall& call, Context& context) noexcept -> std::optional<Value>
+	auto Interpreter::invoke(const dsl::PrimitiveCall& call, Context& context) const noexcept -> std::optional<Value>
 	{
 		const auto* definition = content::Vocabulary::instance().find(call.primitive);
 		if (definition == nullptr)
@@ -407,26 +407,15 @@ namespace cg::execution
 		if (handler == nullptr)
 		{
 			// 该原语没有实现:交给调用方按"未实现"处理
-			// - 注意要放在干跑分支之前:未实现的原语在判定与执行里必须同样失败,
-			//   否则判定会说"可行"而真实执行失败
+			// - 判定与执行必须同样失败,否则判定会说"可行"而真实执行失败
 			return std::nullopt;
 		}
 
-		// 干跑:实参照样求值(绑定/选择必须成立),但不执行副作用
-		if (invoke_mode_ == InvokeMode::DRY_RUN && definition->mutating)
-		{
-			if (!evaluate_arguments(*definition, call, context).has_value())
-			{
-				return std::nullopt;
-			}
-
-			return Void{};
-		}
-
+		// 干跑由原语自己处理:先做完整校验,再在写状态前提前返回
 		return (this->*handler)(*definition, call, context);
 	}
 
-	auto Interpreter::execute_action(const dsl::ActionCall& call, Context& context) noexcept -> bool
+	auto Interpreter::execute_action(const dsl::ActionCall& call, Context& context) const noexcept -> bool
 	{
 		const dsl::PrimitiveCall primitive{.primitive = call.primitive, .args = call.args};
 		auto value = invoke(primitive, context);
@@ -443,7 +432,7 @@ namespace cg::execution
 		return true;
 	}
 
-	auto Interpreter::execute_statements(const dsl::StatementList& statements, Context& context) noexcept -> bool
+	auto Interpreter::execute_statements(const dsl::StatementList& statements, Context& context) const noexcept -> bool
 	{
 		for (const auto& statement: statements)
 		{
@@ -536,12 +525,12 @@ namespace cg::execution
 		return true;
 	}
 
-	auto Interpreter::resolve(const dsl::ActivatedEffect& effect, Context& context) noexcept -> bool
+	auto Interpreter::resolve(const dsl::ActivatedEffect& effect, Context& context) const noexcept -> bool
 	{
 		return execute_statements(effect.effect, context);
 	}
 
-	auto Interpreter::activate_unchecked(const dsl::ActivatedEffect& effect, Context& context) noexcept -> bool
+	auto Interpreter::activate_unchecked(const dsl::ActivatedEffect& effect, Context& context) const noexcept -> bool
 	{
 		if (effect.condition.has_value())
 		{
@@ -566,7 +555,7 @@ namespace cg::execution
 		return execute_statements(effect.target, context);
 	}
 
-	auto Interpreter::find_cards(const dsl::PrimitiveDefinition& definition, const dsl::PrimitiveCall& call, Context& context) noexcept -> std::optional<Value>
+	auto Interpreter::find_cards(const dsl::PrimitiveDefinition& definition, const dsl::PrimitiveCall& call, Context& context) const noexcept -> std::optional<Value>
 	{
 		const auto args = evaluate_arguments(definition, call, context);
 		if (!args.has_value())
@@ -599,7 +588,7 @@ namespace cg::execution
 		return Group{std::move(candidates)};
 	}
 
-	auto Interpreter::exists_matching(const dsl::PrimitiveDefinition& definition, const dsl::PrimitiveCall& call, Context& context) noexcept -> std::optional<Value>
+	auto Interpreter::exists_matching(const dsl::PrimitiveDefinition& definition, const dsl::PrimitiveCall& call, Context& context) const noexcept -> std::optional<Value>
 	{
 		const auto args = evaluate_arguments(definition, call, context);
 		if (!args.has_value())
@@ -633,7 +622,7 @@ namespace cg::execution
 		return Boolean{std::cmp_greater_equal(candidates.size(), static_cast<Group::size_type>(*min))};
 	}
 
-	auto Interpreter::pick(const dsl::PrimitiveDefinition& definition, const dsl::PrimitiveCall& call, Context& context) noexcept -> std::optional<Value>
+	auto Interpreter::pick(const dsl::PrimitiveDefinition& definition, const dsl::PrimitiveCall& call, Context& context) const noexcept -> std::optional<Value>
 	{
 		const auto args = evaluate_arguments(definition, call, context);
 		if (!args.has_value())
@@ -680,10 +669,10 @@ namespace cg::execution
 			return std::nullopt;
 		}
 
-		return Group{std::move(*selected)};
+		return *std::move(selected);
 	}
 
-	auto Interpreter::destroy(const dsl::PrimitiveDefinition& definition, const dsl::PrimitiveCall& call, Context& context) noexcept -> std::optional<Value>
+	auto Interpreter::destroy(const dsl::PrimitiveDefinition& definition, const dsl::PrimitiveCall& call, Context& context) const noexcept -> std::optional<Value>
 	{
 		state::Modify modify{state_};
 
@@ -700,20 +689,26 @@ namespace cg::execution
 			return std::nullopt;
 		}
 
+		// 干跑:校验已过,不落地副作用
+		if (context.mode == InvokeMode::DRY_RUN)
+		{
+			return Void{};
+		}
+
 		for (const utility::EnumMask reasons{static_cast<domain::Reason>(static_cast<std::underlying_type_t<domain::Reason>>(*reason))};
 		     const auto card: *cards)
 		{
 			modify.move_to_graveyard(modify.acquire(card), reasons);
 
-			pending_events_.emplace_back(domain::EventCode::DESTROYED, card);
-			pending_events_.emplace_back(domain::EventCode::EFFECT_DESTROYED, card);
-			pending_events_.emplace_back(domain::EventCode::SENT_TO_GRAVEYARD, card);
+			context.pending_events.emplace_back(domain::EventCode::DESTROYED, card);
+			context.pending_events.emplace_back(domain::EventCode::EFFECT_DESTROYED, card);
+			context.pending_events.emplace_back(domain::EventCode::SENT_TO_GRAVEYARD, card);
 		}
 
 		return Void{};
 	}
 
-	auto Interpreter::discard(const dsl::PrimitiveDefinition& definition, const dsl::PrimitiveCall& call, Context& context) noexcept -> std::optional<Value>
+	auto Interpreter::discard(const dsl::PrimitiveDefinition& definition, const dsl::PrimitiveCall& call, Context& context) const noexcept -> std::optional<Value>
 	{
 		state::Modify modify{state_};
 
@@ -729,18 +724,24 @@ namespace cg::execution
 			return std::nullopt;
 		}
 
+		// 干跑:校验已过,不落地副作用
+		if (context.mode == InvokeMode::DRY_RUN)
+		{
+			return Void{};
+		}
+
 		for (const auto card: *cards)
 		{
 			modify.move_to_graveyard(modify.acquire(card), {domain::Reason::DISCARD});
 
-			pending_events_.emplace_back(domain::EventCode::DISCARDED, card);
-			pending_events_.emplace_back(domain::EventCode::SENT_TO_GRAVEYARD, card);
+			context.pending_events.emplace_back(domain::EventCode::DISCARDED, card);
+			context.pending_events.emplace_back(domain::EventCode::SENT_TO_GRAVEYARD, card);
 		}
 
 		return Void{};
 	}
 
-	auto Interpreter::reveal(const dsl::PrimitiveDefinition& definition, const dsl::PrimitiveCall& call, Context& context) noexcept -> std::optional<Value>
+	auto Interpreter::reveal(const dsl::PrimitiveDefinition& definition, const dsl::PrimitiveCall& call, Context& context) const noexcept -> std::optional<Value>
 	{
 		const auto args = evaluate_arguments(definition, call, context);
 		if (!args.has_value())
@@ -759,7 +760,7 @@ namespace cg::execution
 		return Void{};
 	}
 
-	auto Interpreter::send_to_graveyard(const dsl::PrimitiveDefinition& definition, const dsl::PrimitiveCall& call, Context& context) noexcept -> std::optional<Value>
+	auto Interpreter::send_to_graveyard(const dsl::PrimitiveDefinition& definition, const dsl::PrimitiveCall& call, Context& context) const noexcept -> std::optional<Value>
 	{
 		state::Modify modify{state_};
 
@@ -775,17 +776,23 @@ namespace cg::execution
 			return std::nullopt;
 		}
 
+		// 干跑:校验已过,不落地副作用
+		if (context.mode == InvokeMode::DRY_RUN)
+		{
+			return Void{};
+		}
+
 		for (const auto card: *cards)
 		{
 			modify.move_to_graveyard(modify.acquire(card), {domain::Reason::EFFECT});
 
-			pending_events_.emplace_back(domain::EventCode::SENT_TO_GRAVEYARD, card);
+			context.pending_events.emplace_back(domain::EventCode::SENT_TO_GRAVEYARD, card);
 		}
 
 		return Void{};
 	}
 
-	auto Interpreter::return_to_deck(const dsl::PrimitiveDefinition& definition, const dsl::PrimitiveCall& call, Context& context) noexcept -> std::optional<Value>
+	auto Interpreter::return_to_deck(const dsl::PrimitiveDefinition& definition, const dsl::PrimitiveCall& call, Context& context) const noexcept -> std::optional<Value>
 	{
 		state::Modify modify{state_};
 
@@ -815,6 +822,12 @@ namespace cg::execution
 			top = static_cast<bool>(*value);
 		}
 
+		// 干跑:校验已过,不落地副作用
+		if (context.mode == InvokeMode::DRY_RUN)
+		{
+			return Void{};
+		}
+
 		std::vector<domain::Player> owners{};
 		for (const auto card: *cards)
 		{
@@ -834,7 +847,7 @@ namespace cg::execution
 				modify.move_to_deck(modify.acquire(card), {domain::Reason::EFFECT});
 			}
 
-			pending_events_.emplace_back(domain::EventCode::RETURNED_TO_DECK, card);
+			context.pending_events.emplace_back(domain::EventCode::RETURNED_TO_DECK, card);
 
 			if (!std::ranges::contains(owners, owner))
 			{
@@ -853,7 +866,7 @@ namespace cg::execution
 		return Void{};
 	}
 
-	auto Interpreter::release(const dsl::PrimitiveDefinition& definition, const dsl::PrimitiveCall& call, Context& context) noexcept -> std::optional<Value>
+	auto Interpreter::release(const dsl::PrimitiveDefinition& definition, const dsl::PrimitiveCall& call, Context& context) const noexcept -> std::optional<Value>
 	{
 		state::Modify modify{state_};
 
@@ -869,18 +882,24 @@ namespace cg::execution
 			return std::nullopt;
 		}
 
+		// 干跑:校验已过,不落地副作用
+		if (context.mode == InvokeMode::DRY_RUN)
+		{
+			return Void{};
+		}
+
 		for (const auto card: *cards)
 		{
 			modify.move_to_graveyard(modify.acquire(card), {domain::Reason::RELEASE});
 
-			pending_events_.emplace_back(domain::EventCode::RELEASED, card);
-			pending_events_.emplace_back(domain::EventCode::SENT_TO_GRAVEYARD, card);
+			context.pending_events.emplace_back(domain::EventCode::RELEASED, card);
+			context.pending_events.emplace_back(domain::EventCode::SENT_TO_GRAVEYARD, card);
 		}
 
 		return Void{};
 	}
 
-	auto Interpreter::is_code(const dsl::PrimitiveDefinition& definition, const dsl::PrimitiveCall& call, Context& context) noexcept -> std::optional<Value>
+	auto Interpreter::is_code(const dsl::PrimitiveDefinition& definition, const dsl::PrimitiveCall& call, Context& context) const noexcept -> std::optional<Value>
 	{
 		const auto args = evaluate_arguments(definition, call, context);
 		if (!args.has_value())
@@ -901,7 +920,7 @@ namespace cg::execution
 		return Boolean{state_resolver_.has_code(*card, expected)};
 	}
 
-	auto Interpreter::is_card_type(const dsl::PrimitiveDefinition& definition, const dsl::PrimitiveCall& call, Context& context) noexcept -> std::optional<Value>
+	auto Interpreter::is_card_type(const dsl::PrimitiveDefinition& definition, const dsl::PrimitiveCall& call, Context& context) const noexcept -> std::optional<Value>
 	{
 		const auto args = evaluate_arguments(definition, call, context);
 		if (!args.has_value())
@@ -921,7 +940,7 @@ namespace cg::execution
 		return Boolean{result};
 	}
 
-	auto Interpreter::is_card_subtype(const dsl::PrimitiveDefinition& definition, const dsl::PrimitiveCall& call, Context& context) noexcept -> std::optional<Value>
+	auto Interpreter::is_card_subtype(const dsl::PrimitiveDefinition& definition, const dsl::PrimitiveCall& call, Context& context) const noexcept -> std::optional<Value>
 	{
 		const auto args = evaluate_arguments(definition, call, context);
 		if (!args.has_value())
@@ -941,7 +960,7 @@ namespace cg::execution
 		return Boolean{result};
 	}
 
-	auto Interpreter::is_attribute(const dsl::PrimitiveDefinition& definition, const dsl::PrimitiveCall& call, Context& context) noexcept -> std::optional<Value>
+	auto Interpreter::is_attribute(const dsl::PrimitiveDefinition& definition, const dsl::PrimitiveCall& call, Context& context) const noexcept -> std::optional<Value>
 	{
 		const auto args = evaluate_arguments(definition, call, context);
 		if (!args.has_value())
@@ -966,7 +985,7 @@ namespace cg::execution
 		return Boolean{result};
 	}
 
-	auto Interpreter::is_race(const dsl::PrimitiveDefinition& definition, const dsl::PrimitiveCall& call, Context& context) noexcept -> std::optional<Value>
+	auto Interpreter::is_race(const dsl::PrimitiveDefinition& definition, const dsl::PrimitiveCall& call, Context& context) const noexcept -> std::optional<Value>
 	{
 		const auto args = evaluate_arguments(definition, call, context);
 		if (!args.has_value())
@@ -991,7 +1010,7 @@ namespace cg::execution
 		return Boolean{result};
 	}
 
-	auto Interpreter::is_archetype(const dsl::PrimitiveDefinition& definition, const dsl::PrimitiveCall& call, Context& context) noexcept -> std::optional<Value>
+	auto Interpreter::is_archetype(const dsl::PrimitiveDefinition& definition, const dsl::PrimitiveCall& call, Context& context) const noexcept -> std::optional<Value>
 	{
 		const auto args = evaluate_arguments(definition, call, context);
 		if (!args.has_value())
@@ -1010,7 +1029,7 @@ namespace cg::execution
 		return Boolean{state_resolver_.has_archetype(*card, id)};
 	}
 
-	auto Interpreter::is_level(const dsl::PrimitiveDefinition& definition, const dsl::PrimitiveCall& call, Context& context) noexcept -> std::optional<Value>
+	auto Interpreter::is_level(const dsl::PrimitiveDefinition& definition, const dsl::PrimitiveCall& call, Context& context) const noexcept -> std::optional<Value>
 	{
 		const auto args = evaluate_arguments(definition, call, context);
 		if (!args.has_value())
@@ -1038,7 +1057,7 @@ namespace cg::execution
 		const dsl::PrimitiveDefinition& definition,
 		const dsl::PrimitiveCall& call,
 		Context& context
-	) noexcept -> std::optional<Value>
+	) const noexcept -> std::optional<Value>
 	{
 		const auto args = evaluate_arguments(definition, call, context);
 		if (!args.has_value())
@@ -1074,7 +1093,7 @@ namespace cg::execution
 		return Value{Boolean{true}};
 	}
 
-	auto Interpreter::is_in_zone(const dsl::PrimitiveDefinition& definition, const dsl::PrimitiveCall& call, Context& context) noexcept -> std::optional<Value>
+	auto Interpreter::is_in_zone(const dsl::PrimitiveDefinition& definition, const dsl::PrimitiveCall& call, Context& context) const noexcept -> std::optional<Value>
 	{
 		const auto args = evaluate_arguments(definition, call, context);
 		if (!args.has_value())
@@ -1095,7 +1114,7 @@ namespace cg::execution
 		return Boolean{zones_mask.contains(zone)};
 	}
 
-	auto Interpreter::is_face_up(const dsl::PrimitiveDefinition& definition, const dsl::PrimitiveCall& call, Context& context) noexcept -> std::optional<Value>
+	auto Interpreter::is_face_up(const dsl::PrimitiveDefinition& definition, const dsl::PrimitiveCall& call, Context& context) const noexcept -> std::optional<Value>
 	{
 		const auto args = evaluate_arguments(definition, call, context);
 		if (!args.has_value())
@@ -1121,7 +1140,7 @@ namespace cg::execution
 		return Boolean{std::holds_alternative<domain::GraveyardPlacement>(placement)};
 	}
 
-	auto Interpreter::sent_to_graveyard_this_turn(const dsl::PrimitiveDefinition& definition, const dsl::PrimitiveCall& call, Context& context) noexcept -> std::optional<Value>
+	auto Interpreter::sent_to_graveyard_this_turn(const dsl::PrimitiveDefinition& definition, const dsl::PrimitiveCall& call, Context& context) const noexcept -> std::optional<Value>
 	{
 		const state::Query query{state_};
 
@@ -1145,7 +1164,7 @@ namespace cg::execution
 		return Boolean{static_cast<const state::CardInstance&>(*card).move_provenance().turn_id == query.turn_id()};
 	}
 
-	auto Interpreter::summoned_from_hand(const dsl::PrimitiveDefinition& definition, const dsl::PrimitiveCall& call, Context& context) noexcept -> std::optional<Value>
+	auto Interpreter::summoned_from_hand(const dsl::PrimitiveDefinition& definition, const dsl::PrimitiveCall& call, Context& context) const noexcept -> std::optional<Value>
 	{
 		const auto args = evaluate_arguments(definition, call, context);
 		if (!args.has_value())
@@ -1162,7 +1181,7 @@ namespace cg::execution
 		return Boolean{domain::zone_of(static_cast<const state::CardInstance&>(*card).summon_record().from) == domain::Zone::HAND};
 	}
 
-	auto Interpreter::level(const dsl::PrimitiveDefinition& definition, const dsl::PrimitiveCall& call, Context& context) noexcept -> std::optional<Value>
+	auto Interpreter::level(const dsl::PrimitiveDefinition& definition, const dsl::PrimitiveCall& call, Context& context) const noexcept -> std::optional<Value>
 	{
 		const auto args = evaluate_arguments(definition, call, context);
 		if (!args.has_value())
@@ -1184,7 +1203,7 @@ namespace cg::execution
 		return Integer{state_resolver_.level(*card)};
 	}
 
-	auto Interpreter::attack(const dsl::PrimitiveDefinition& definition, const dsl::PrimitiveCall& call, Context& context) noexcept -> std::optional<Value>
+	auto Interpreter::attack(const dsl::PrimitiveDefinition& definition, const dsl::PrimitiveCall& call, Context& context) const noexcept -> std::optional<Value>
 	{
 		const auto args = evaluate_arguments(definition, call, context);
 		if (!args.has_value())
@@ -1206,7 +1225,7 @@ namespace cg::execution
 		return Integer{state_resolver_.attack(*card)};
 	}
 
-	auto Interpreter::defense(const dsl::PrimitiveDefinition& definition, const dsl::PrimitiveCall& call, Context& context) noexcept -> std::optional<Value>
+	auto Interpreter::defense(const dsl::PrimitiveDefinition& definition, const dsl::PrimitiveCall& call, Context& context) const noexcept -> std::optional<Value>
 	{
 		const auto args = evaluate_arguments(definition, call, context);
 		if (!args.has_value())
@@ -1228,7 +1247,7 @@ namespace cg::execution
 		return Integer{state_resolver_.defense(*card)};
 	}
 
-	auto Interpreter::this_card(const dsl::PrimitiveDefinition& definition, const dsl::PrimitiveCall& call, Context& context) noexcept -> std::optional<Value>
+	auto Interpreter::this_card(const dsl::PrimitiveDefinition& definition, const dsl::PrimitiveCall& call, Context& context) const noexcept -> std::optional<Value>
 	{
 		if (const auto args = evaluate_arguments(definition, call, context);
 			!args.has_value())
@@ -1239,7 +1258,7 @@ namespace cg::execution
 		return Card{context.source};
 	}
 
-	auto Interpreter::candidate_card(const dsl::PrimitiveDefinition& definition, const dsl::PrimitiveCall& call, Context& context) noexcept -> std::optional<Value>
+	auto Interpreter::candidate_card(const dsl::PrimitiveDefinition& definition, const dsl::PrimitiveCall& call, Context& context) const noexcept -> std::optional<Value>
 	{
 		if (const auto args = evaluate_arguments(definition, call, context);
 			!args.has_value())
@@ -1255,7 +1274,7 @@ namespace cg::execution
 		return Card{context.frame.element_scopes.back()};
 	}
 
-	auto Interpreter::chain_exists(const dsl::PrimitiveDefinition& definition, const dsl::PrimitiveCall& call, Context& context) noexcept -> std::optional<Value>
+	auto Interpreter::chain_exists(const dsl::PrimitiveDefinition& definition, const dsl::PrimitiveCall& call, Context& context) const noexcept -> std::optional<Value>
 	{
 		if (const auto args = evaluate_arguments(definition, call, context);
 			!args.has_value())
@@ -1271,7 +1290,7 @@ namespace cg::execution
 		return Boolean{!context.chain->chain.get().empty()};
 	}
 
-	auto Interpreter::event_card(const dsl::PrimitiveDefinition& definition, const dsl::PrimitiveCall& call, Context& context) noexcept -> std::optional<Value>
+	auto Interpreter::event_card(const dsl::PrimitiveDefinition& definition, const dsl::PrimitiveCall& call, Context& context) const noexcept -> std::optional<Value>
 	{
 		if (const auto args = evaluate_arguments(definition, call, context);
 			!args.has_value())
@@ -1287,7 +1306,7 @@ namespace cg::execution
 		return Card{*context.event->card};
 	}
 
-	auto Interpreter::event_amount(const dsl::PrimitiveDefinition& definition, const dsl::PrimitiveCall& call, Context& context) noexcept -> std::optional<Value>
+	auto Interpreter::event_amount(const dsl::PrimitiveDefinition& definition, const dsl::PrimitiveCall& call, Context& context) const noexcept -> std::optional<Value>
 	{
 		if (const auto args = evaluate_arguments(definition, call, context);
 			!args.has_value())
@@ -1303,7 +1322,7 @@ namespace cg::execution
 		return Integer{*context.event->amount};
 	}
 
-	auto Interpreter::event_player(const dsl::PrimitiveDefinition& definition, const dsl::PrimitiveCall& call, Context& context) noexcept -> std::optional<Value>
+	auto Interpreter::event_player(const dsl::PrimitiveDefinition& definition, const dsl::PrimitiveCall& call, Context& context) const noexcept -> std::optional<Value>
 	{
 		if (const auto args = evaluate_arguments(definition, call, context);
 			!args.has_value())
@@ -1320,7 +1339,7 @@ namespace cg::execution
 		return Integer{relative};
 	}
 
-	auto Interpreter::sole_card(const dsl::PrimitiveDefinition& definition, const dsl::PrimitiveCall& call, Context& context) noexcept -> std::optional<Value>
+	auto Interpreter::sole_card(const dsl::PrimitiveDefinition& definition, const dsl::PrimitiveCall& call, Context& context) const noexcept -> std::optional<Value>
 	{
 		const auto args = evaluate_arguments(definition, call, context);
 		if (!args.has_value())
@@ -1337,7 +1356,7 @@ namespace cg::execution
 		return Card{*group->begin()};
 	}
 
-	auto Interpreter::draw(const dsl::PrimitiveDefinition& definition, const dsl::PrimitiveCall& call, Context& context) noexcept -> std::optional<Value>
+	auto Interpreter::draw(const dsl::PrimitiveDefinition& definition, const dsl::PrimitiveCall& call, Context& context) const noexcept -> std::optional<Value>
 	{
 		const state::Query query{state_};
 		state::Modify modify{state_};
@@ -1353,6 +1372,12 @@ namespace cg::execution
 		if (players_mask == nullptr || count == nullptr)
 		{
 			return std::nullopt;
+		}
+
+		// 干跑:校验已过,不落地副作用
+		if (context.mode == InvokeMode::DRY_RUN)
+		{
+			return Void{};
 		}
 
 		for (const auto players = players_of(context, *players_mask);
@@ -1373,7 +1398,7 @@ namespace cg::execution
 		return Void{};
 	}
 
-	auto Interpreter::add_to_hand(const dsl::PrimitiveDefinition& definition, const dsl::PrimitiveCall& call, Context& context) noexcept -> std::optional<Value>
+	auto Interpreter::add_to_hand(const dsl::PrimitiveDefinition& definition, const dsl::PrimitiveCall& call, Context& context) const noexcept -> std::optional<Value>
 	{
 		state::Modify modify{state_};
 
@@ -1389,6 +1414,12 @@ namespace cg::execution
 			return std::nullopt;
 		}
 
+		// 干跑:校验已过,不落地副作用
+		if (context.mode == InvokeMode::DRY_RUN)
+		{
+			return Void{};
+		}
+
 		for (const auto card: *cards)
 		{
 			modify.move_to_hand(modify.acquire(card), {domain::Reason::EFFECT}, domain::Position::FACE_DOWN_DEFENSE);
@@ -1397,7 +1428,7 @@ namespace cg::execution
 		return Void{};
 	}
 
-	auto Interpreter::banish(const dsl::PrimitiveDefinition& definition, const dsl::PrimitiveCall& call, Context& context) noexcept -> std::optional<Value>
+	auto Interpreter::banish(const dsl::PrimitiveDefinition& definition, const dsl::PrimitiveCall& call, Context& context) const noexcept -> std::optional<Value>
 	{
 		state::Modify modify{state_};
 
@@ -1416,6 +1447,12 @@ namespace cg::execution
 
 		const auto position = *face_down ? domain::Position::FACE_DOWN_DEFENSE : domain::Position::FACE_UP_ATTACK;
 
+		// 干跑:校验已过,不落地副作用
+		if (context.mode == InvokeMode::DRY_RUN)
+		{
+			return Void{};
+		}
+
 		for (const auto card: *cards)
 		{
 			modify.move_to_banished(modify.acquire(card), {domain::Reason::EFFECT}, position);
@@ -1424,7 +1461,7 @@ namespace cg::execution
 		return Void{};
 	}
 
-	auto Interpreter::effect_damage(const dsl::PrimitiveDefinition& definition, const dsl::PrimitiveCall& call, Context& context) noexcept -> std::optional<Value>
+	auto Interpreter::effect_damage(const dsl::PrimitiveDefinition& definition, const dsl::PrimitiveCall& call, Context& context) const noexcept -> std::optional<Value>
 	{
 		state::Modify modify{state_};
 
@@ -1443,6 +1480,12 @@ namespace cg::execution
 
 		const auto players = players_of(context, *players_mask);
 		const auto value = static_cast<std::underlying_type_t<domain::AttackDefense>>(*amount);
+
+		// 干跑:校验已过,不落地副作用
+		if (context.mode == InvokeMode::DRY_RUN)
+		{
+			return Void{};
+		}
 
 		for (const auto player: players)
 		{
@@ -1452,7 +1495,7 @@ namespace cg::execution
 		return Void{};
 	}
 
-	auto Interpreter::recover_life(const dsl::PrimitiveDefinition& definition, const dsl::PrimitiveCall& call, Context& context) noexcept -> std::optional<Value>
+	auto Interpreter::recover_life(const dsl::PrimitiveDefinition& definition, const dsl::PrimitiveCall& call, Context& context) const noexcept -> std::optional<Value>
 	{
 		state::Modify modify{state_};
 
@@ -1472,6 +1515,12 @@ namespace cg::execution
 		const auto players = players_of(context, *players_mask);
 		const auto value = static_cast<std::underlying_type_t<domain::AttackDefense>>(*amount);
 
+		// 干跑:校验已过,不落地副作用
+		if (context.mode == InvokeMode::DRY_RUN)
+		{
+			return Void{};
+		}
+
 		for (const auto player: players)
 		{
 			modify.change_life_points(player, value);
@@ -1480,7 +1529,7 @@ namespace cg::execution
 		return Void{};
 	}
 
-	auto Interpreter::pay_life(const dsl::PrimitiveDefinition& definition, const dsl::PrimitiveCall& call, Context& context) noexcept -> std::optional<Value>
+	auto Interpreter::pay_life(const dsl::PrimitiveDefinition& definition, const dsl::PrimitiveCall& call, Context& context) const noexcept -> std::optional<Value>
 	{
 		const state::Query query{state_};
 		state::Modify modify{state_};
@@ -1503,11 +1552,17 @@ namespace cg::execution
 			return std::nullopt;
 		}
 
+		// 干跑:校验已过,不落地副作用
+		if (context.mode == InvokeMode::DRY_RUN)
+		{
+			return Void{};
+		}
+
 		modify.change_life_points(context.controller, -value);
 		return Void{};
 	}
 
-	auto Interpreter::pay_half_life(const dsl::PrimitiveDefinition& definition, const dsl::PrimitiveCall& call, Context& context) noexcept -> std::optional<Value>
+	auto Interpreter::pay_half_life(const dsl::PrimitiveDefinition& definition, const dsl::PrimitiveCall& call, Context& context) const noexcept -> std::optional<Value>
 	{
 		const state::Query query{state_};
 		state::Modify modify{state_};
@@ -1521,12 +1576,18 @@ namespace cg::execution
 		const auto life = query.life_points(context.controller);
 		// 规则:一半生命值,出现小数时向上取整
 		const auto amount = (life + 1) / 2;
+		// 干跑:校验已过,不落地副作用
+		if (context.mode == InvokeMode::DRY_RUN)
+		{
+			return Void{};
+		}
+
 		modify.change_life_points(context.controller, -amount);
 
 		return Void{};
 	}
 
-	auto Interpreter::change_position(const dsl::PrimitiveDefinition& definition, const dsl::PrimitiveCall& call, Context& context) noexcept -> std::optional<Value>
+	auto Interpreter::change_position(const dsl::PrimitiveDefinition& definition, const dsl::PrimitiveCall& call, Context& context) const noexcept -> std::optional<Value>
 	{
 		state::Modify modify{state_};
 
@@ -1578,12 +1639,18 @@ namespace cg::execution
 			return std::nullopt;
 		}
 
+		// 干跑:校验已过,不落地副作用
+		if (context.mode == InvokeMode::DRY_RUN)
+		{
+			return Void{};
+		}
+
 		modify.place(modify.acquire(*card), *updated);
 
 		return Void{};
 	}
 
-	auto Interpreter::prevent_attack_this_turn(const dsl::PrimitiveDefinition& definition, const dsl::PrimitiveCall& call, Context& context) noexcept -> std::optional<Value>
+	auto Interpreter::prevent_attack_this_turn(const dsl::PrimitiveDefinition& definition, const dsl::PrimitiveCall& call, Context& context) const noexcept -> std::optional<Value>
 	{
 		const state::Query query{state_};
 		state::Modify modify{state_};
@@ -1611,12 +1678,18 @@ namespace cg::execution
 			return std::nullopt;
 		}
 
+		// 干跑:校验已过,不落地副作用
+		if (context.mode == InvokeMode::DRY_RUN)
+		{
+			return Void{};
+		}
+
 		modify.prevent_attack(modify.acquire(*card));
 
 		return Void{};
 	}
 
-	auto Interpreter::special_summon(const dsl::PrimitiveDefinition& definition, const dsl::PrimitiveCall& call, Context& context) noexcept -> std::optional<Value>
+	auto Interpreter::special_summon(const dsl::PrimitiveDefinition& definition, const dsl::PrimitiveCall& call, Context& context) const noexcept -> std::optional<Value>
 	{
 		const state::Query query{state_};
 		state::Modify modify{state_};
@@ -1675,6 +1748,17 @@ namespace cg::execution
 
 		auto candidates = query.collect_monster_empty_zone(context.controller);
 
+		// 干跑:有落点即可行,不消耗落点决策
+		if (context.mode == InvokeMode::DRY_RUN)
+		{
+			if (candidates.empty())
+			{
+				return std::nullopt;
+			}
+
+			return Void{};
+		}
+
 		const auto location = selector_.get().select_monster_location(context.controller, *card, candidates);
 		if (!location.has_value() || !std::ranges::contains(candidates, *location))
 		{
@@ -1684,12 +1768,12 @@ namespace cg::execution
 		modify.move_to_monster(modify.acquire(*card), context.controller, {domain::Reason::EFFECT}, domain::MonsterPlacement{.column = location->column, .position = value});
 		modify.set_summon_record(modify.acquire(*card), state_resolver_.card_subtypes(*card), context.controller, method_value, from, {});
 
-		pending_events_.emplace_back(domain::EventCode::SPECIAL_SUMMON_SUCCESS, *card);
+		context.pending_events.emplace_back(domain::EventCode::SPECIAL_SUMMON_SUCCESS, *card);
 
 		return Void{};
 	}
 
-	auto Interpreter::ritual_summon(const dsl::PrimitiveDefinition& definition, const dsl::PrimitiveCall& call, Context& context) noexcept -> std::optional<Value>
+	auto Interpreter::ritual_summon(const dsl::PrimitiveDefinition& definition, const dsl::PrimitiveCall& call, Context& context) const noexcept -> std::optional<Value>
 	{
 		const state::Query query{state_};
 		state::Modify modify{state_};
@@ -1873,6 +1957,17 @@ namespace cg::execution
 
 		auto candidates = query.collect_monster_empty_zone(context.controller);
 
+		// 干跑:有落点即可行,不消耗落点决策
+		if (context.mode == InvokeMode::DRY_RUN)
+		{
+			if (candidates.empty())
+			{
+				return std::nullopt;
+			}
+
+			return Void{};
+		}
+
 		const auto location = selector_.get().select_monster_location(context.controller, monster, candidates);
 		if (!location.has_value() || !std::ranges::contains(candidates, *location))
 		{
@@ -1885,7 +1980,7 @@ namespace cg::execution
 			auto* material_instance = &modify.acquire(material);
 
 			modify.move_to_graveyard(*material_instance, {domain::Reason::RITUAL});
-			pending_events_.emplace_back(domain::EventCode::SENT_TO_GRAVEYARD, material);
+			context.pending_events.emplace_back(domain::EventCode::SENT_TO_GRAVEYARD, material);
 		}
 
 		modify.move_to_monster(
@@ -1902,12 +1997,12 @@ namespace cg::execution
 			{selected_materials->begin(), selected_materials->end()}
 		);
 
-		pending_events_.emplace_back(domain::EventCode::SPECIAL_SUMMON_SUCCESS, monster);
+		context.pending_events.emplace_back(domain::EventCode::SPECIAL_SUMMON_SUCCESS, monster);
 
 		return Void{};
 	}
 
-	auto Interpreter::negate_activation(const dsl::PrimitiveDefinition& definition, const dsl::PrimitiveCall& call, Context& context) noexcept -> std::optional<Value>
+	auto Interpreter::negate_activation(const dsl::PrimitiveDefinition& definition, const dsl::PrimitiveCall& call, Context& context) const noexcept -> std::optional<Value>
 	{
 		const auto args = evaluate_arguments(definition, call, context);
 		if (!args.has_value())
@@ -1922,6 +2017,12 @@ namespace cg::execution
 		}
 
 		auto& chain = context.chain->chain.get();
+		// 干跑:校验已过,不落地副作用
+		if (context.mode == InvokeMode::DRY_RUN)
+		{
+			return Void{};
+		}
+
 		auto& link = chain[context.chain->link_index - 1];
 
 		link.negate_activation();
@@ -1929,7 +2030,7 @@ namespace cg::execution
 		return Void{};
 	}
 
-	auto Interpreter::negate_activation_and_destroy(const dsl::PrimitiveDefinition& definition, const dsl::PrimitiveCall& call, Context& context) noexcept -> std::optional<Value>
+	auto Interpreter::negate_activation_and_destroy(const dsl::PrimitiveDefinition& definition, const dsl::PrimitiveCall& call, Context& context) const noexcept -> std::optional<Value>
 	{
 		state::Modify modify{state_};
 
@@ -1946,19 +2047,25 @@ namespace cg::execution
 
 		auto& chain = context.chain->chain.get();
 		auto& link = chain[context.chain->link_index - 1];
+		// 干跑:校验已过,不落地副作用
+		if (context.mode == InvokeMode::DRY_RUN)
+		{
+			return Void{};
+		}
+
 		const auto source = link.source();
 
 		link.negate_activation();
 
 		modify.move_to_graveyard(modify.acquire(source), {domain::Reason::EFFECT, domain::Reason::DESTROY});
 
-		pending_events_.emplace_back(domain::EventCode::DESTROYED, source);
-		pending_events_.emplace_back(domain::EventCode::EFFECT_DESTROYED, source);
+		context.pending_events.emplace_back(domain::EventCode::DESTROYED, source);
+		context.pending_events.emplace_back(domain::EventCode::EFFECT_DESTROYED, source);
 
 		return Void{};
 	}
 
-	auto Interpreter::negate_effect(const dsl::PrimitiveDefinition& definition, const dsl::PrimitiveCall& call, Context& context) noexcept -> std::optional<Value>
+	auto Interpreter::negate_effect(const dsl::PrimitiveDefinition& definition, const dsl::PrimitiveCall& call, Context& context) const noexcept -> std::optional<Value>
 	{
 		const auto args = evaluate_arguments(definition, call, context);
 		if (!args.has_value())
@@ -1974,6 +2081,12 @@ namespace cg::execution
 		auto& chain = context.chain->chain.get();
 		auto& link = chain[context.chain->link_index - 1];
 
+		// 干跑:校验已过,不落地副作用
+		if (context.mode == InvokeMode::DRY_RUN)
+		{
+			return Void{};
+		}
+
 		link.negate_effect();
 
 		return Void{};
@@ -1984,7 +2097,6 @@ namespace cg::execution
 		  random_{random},
 		  selector_{selector},
 		  invoke_handlers_{make_invoke_handlers()},
-		  invoke_mode_{InvokeMode::EXECUTE},
 		  card_set_{},
 		  state_resolver_{*this, state_, card_set_} {}
 
@@ -2003,12 +2115,7 @@ namespace cg::execution
 		return state_resolver_;
 	}
 
-	auto Interpreter::take_events() noexcept -> PendingEventList
-	{
-		return std::exchange(pending_events_, {});
-	}
-
-	auto Interpreter::evaluate_list(const dsl::ExpressionList& expressions, Context& context) noexcept -> std::optional<std::vector<Value>>
+	auto Interpreter::evaluate_list(const dsl::ExpressionList& expressions, Context& context) const noexcept -> std::optional<std::vector<Value>>
 	{
 		std::vector<Value> values{};
 		values.reserve(expressions.size());
@@ -2027,7 +2134,7 @@ namespace cg::execution
 		return values;
 	}
 
-	auto Interpreter::evaluate(const dsl::Expression& expression, Context& context) noexcept -> std::optional<Value>
+	auto Interpreter::evaluate(const dsl::Expression& expression, Context& context) const noexcept -> std::optional<Value>
 	{
 		return std::visit(
 			utility::Overloaded
@@ -2240,7 +2347,7 @@ namespace cg::execution
 		);
 	}
 
-	auto Interpreter::evaluate_scoped(const dsl::Expression& expression, const state::reference_slot_type element, Context& context) noexcept -> std::optional<Value>
+	auto Interpreter::evaluate_scoped(const dsl::Expression& expression, const state::reference_slot_type element, Context& context) const noexcept -> std::optional<Value>
 	{
 		context.frame.element_scopes.push_back(element);
 
@@ -2251,12 +2358,12 @@ namespace cg::execution
 		return value;
 	}
 
-	auto Interpreter::execute(const dsl::StatementList& statements, Context& context) noexcept -> bool
+	auto Interpreter::execute(const dsl::StatementList& statements, Context& context) const noexcept -> bool
 	{
 		return execute_statements(statements, context);
 	}
 
-	auto Interpreter::filter(const dsl::Expression& predicate, const Group& candidates, Context& context) noexcept -> std::optional<Group>
+	auto Interpreter::filter(const dsl::Expression& predicate, const Group& candidates, Context& context) const noexcept -> std::optional<Group>
 	{
 		Group result{};
 		result.reserve(candidates.size());
@@ -2284,7 +2391,7 @@ namespace cg::execution
 		return result;
 	}
 
-	auto Interpreter::matches(const dsl::Trigger& trigger, Context& context) noexcept -> bool
+	auto Interpreter::matches(const dsl::Trigger& trigger, Context& context) const noexcept -> bool
 	{
 		if (!context.event.has_value())
 		{
@@ -2314,7 +2421,7 @@ namespace cg::execution
 		return true;
 	}
 
-	auto Interpreter::collect_triggered(const std::span<const EventWindow> windows, const domain::Player turn_player) noexcept -> TriggeredEffectList
+	auto Interpreter::collect_triggered(const std::span<const EventWindow> windows, const domain::Player turn_player) const noexcept -> TriggeredEffectList
 	{
 		const state::Query query{state_};
 
@@ -2403,18 +2510,16 @@ namespace cg::execution
 		return result;
 	}
 
-	auto Interpreter::collect_triggered(const EventWindow& window, const domain::Player turn_player) noexcept -> TriggeredEffectList
+	auto Interpreter::collect_triggered(const EventWindow& window, const domain::Player turn_player) const noexcept -> TriggeredEffectList
 	{
 		return collect_triggered({&window, 1}, turn_player);
 	}
 
-	auto Interpreter::can_activate(const dsl::ActivatedEffect& effect, const Context& context) noexcept -> ActivationCheck
+	auto Interpreter::can_activate(const dsl::ActivatedEffect& effect, const Context& context) const noexcept -> ActivationCheck
 	{
 		// 判定在副本上进行:干跑写下的绑定不得留在调用方上下文里
 		auto scratch = context;
-
-		const auto previous = invoke_mode_;
-		invoke_mode_ = InvokeMode::DRY_RUN;
+		scratch.mode = InvokeMode::DRY_RUN;
 
 		const auto check = [&]() noexcept -> ActivationCheck
 		{
@@ -2452,12 +2557,10 @@ namespace cg::execution
 			return {.verdict = Feasibility::FEASIBLE, .reason = std::nullopt};
 		}();
 
-		invoke_mode_ = previous;
-
 		return check;
 	}
 
-	auto Interpreter::activate(const dsl::ActivatedEffect& effect, Context& context) noexcept -> bool
+	auto Interpreter::activate(const dsl::ActivatedEffect& effect, Context& context) const noexcept -> bool
 	{
 		// 先做只读判定:确定不可行就拒绝
 		if (const auto check = can_activate(effect, context);
@@ -2470,7 +2573,7 @@ namespace cg::execution
 		return activate_unchecked(effect, context);
 	}
 
-	auto Interpreter::resolve(Chain& chain) noexcept -> bool
+	auto Interpreter::resolve(Chain& chain) const noexcept -> bool
 	{
 		auto resolved = true;
 
@@ -2500,7 +2603,7 @@ namespace cg::execution
 		return resolved;
 	}
 
-	auto Interpreter::make_link(const TriggeredEffect& entry) noexcept -> std::optional<ChainLink>
+	auto Interpreter::make_link(const TriggeredEffect& entry) const noexcept -> std::optional<ChainLink>
 	{
 		Context link_context{entry.controller, entry.instance, entry.window};
 
@@ -2528,7 +2631,7 @@ namespace cg::execution
 		};
 	}
 
-	auto Interpreter::build_chain(const TriggeredEffectList& triggered) noexcept -> Chain
+	auto Interpreter::build_chain(const TriggeredEffectList& triggered) const noexcept -> Chain
 	{
 		Chain chain{};
 
@@ -2546,7 +2649,7 @@ namespace cg::execution
 		return chain;
 	}
 
-	auto Interpreter::execute(const dsl::ActivatedEffect& effect, Context& context) noexcept -> bool
+	auto Interpreter::execute(const dsl::ActivatedEffect& effect, Context& context) const noexcept -> bool
 	{
 		if (!activate(effect, context))
 		{

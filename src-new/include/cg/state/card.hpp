@@ -196,10 +196,4 @@ namespace cg::state
 			auto set_summon_record(SummonRecord record, utility::EnumMask<domain::CardSubtype> subtypes) noexcept -> void;
 		};
 	};
-
-	// https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2024/p2944r3.html
-	[[nodiscard]] inline auto operator==(const CardInstance& lhs, const CardInstance& rhs) noexcept -> bool
-	{
-		return &lhs == &rhs;
-	}
 }

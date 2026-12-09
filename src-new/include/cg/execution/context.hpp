@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cstdint>
 #include <functional>
 #include <optional>
 
@@ -11,6 +12,15 @@
 namespace cg::execution
 {
 	class Chain;
+
+	// 求值模式
+	enum class InvokeMode : std::uint8_t
+	{
+		// 真实执行:会修改状态
+		EXECUTE,
+		// 干跑:只校验可行性,不修改状态;选择类原语不消耗外部决策
+		DRY_RUN,
+	};
 
 	// 一个效果发动/结算(连锁link)的执行帧
 	// - 基础帧:controller / source
@@ -30,6 +40,9 @@ namespace cg::execution
 			std::size_t link_index;
 		};
 
+		// 求值模式;判定时在上下文副本上置为 DRY_RUN
+		InvokeMode mode;
+
 		// 效果控制者
 		domain::Player controller;
 		// 效果来源卡
@@ -44,11 +57,15 @@ namespace cg::execution
 		// 连锁位置;Duel在激活前设置,Interpreter::resolve在结算时覆盖为真实下标
 		std::optional<ChainCursor> chain;
 
+		// 本次执行产生的事件,流程层在结算后统一开时点
+		PendingEventList pending_events;
+
 		Context(
 			const domain::Player controller,
 			const state::reference_slot_type source
 		) noexcept
-			: controller{controller},
+			: mode{InvokeMode::EXECUTE},
+			  controller{controller},
 			  source{source},
 			  event{std::nullopt},
 			  chain{std::nullopt} {}
@@ -58,7 +75,8 @@ namespace cg::execution
 			const state::reference_slot_type source,
 			const EventWindow& event
 		) noexcept
-			: controller{controller},
+			: mode{InvokeMode::EXECUTE},
+			  controller{controller},
 			  source{source},
 			  event{event},
 			  chain{std::nullopt} {}
@@ -68,7 +86,8 @@ namespace cg::execution
 			const state::reference_slot_type source,
 			const ChainCursor& chain
 		) noexcept
-			: controller{controller},
+			: mode{InvokeMode::EXECUTE},
+			  controller{controller},
 			  source{source},
 			  event{std::nullopt},
 			  chain{chain} {}

@@ -51,6 +51,9 @@ namespace cg::execution
 		std::reference_wrapper<content::CardSet> card_set_;
 
 		// 正在求值 apply_to/condition 的静态效果;递归求值 effective 属性时跳过它们
+		// 单实例共享的递归守卫(靠 RAII 作用域配对),没有对外输出;
+		// 求值期间再发起一次求值(投影执行/嵌套判定)会共用同一个栈。
+		// 将来若出现并发求值,改成随 Context 传递的栈。
 		mutable effect_stack_type active_effects_;
 
 		// 收集作用于目标卡的静态修饰(已通过 apply_to / condition 筛选)

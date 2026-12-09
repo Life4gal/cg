@@ -1,0 +1,173 @@
+#pragma once
+
+#include <optional>
+#include <random>
+#include <span>
+#include <vector>
+
+#include <cg/domain/field.hpp>
+#include <cg/domain/player.hpp>
+#include <cg/domain/win.hpp>
+
+#include <cg/state/state.hpp>
+
+#include <cg/content/card_set.hpp>
+
+#include <cg/execution/interpreter.hpp>
+
+#include <cg/flow/duel_config.hpp>
+#include <cg/flow/handle.hpp>
+#include <cg/flow/observation.hpp>
+#include <cg/flow/rejection.hpp>
+#include <cg/flow/snapshot.hpp>
+#include <cg/flow/timing.hpp>
+#include <cg/flow/turn.hpp>
+
+namespace cg::flow
+{
+	// 最小决斗驱动:状态 + 回合/阶段/战斗 + 核心动作 + 卡脚本执行
+	// - 引擎内部一律用state::reference_slot_type;Handle只在边界(投影/快照)
+	// - 动作入口"先判后做":判定通过后执行段不会失败,失败不留副作用
+	class Duel
+	{
+	public:
+		// 胜负
+		class Outcome
+		{
+		public:
+			domain::Player winner;
+			domain::WinReason reason;
+		};
+
+	private:
+		// 回合内状态(每回合开始时重置)
+		class TurnState
+		{
+		public:
+			// 抽卡阶段是否已抽卡
+			bool drew_in_draw_phase = false;
+			// 是否已进行通常召唤
+			bool normal_summoned = false;
+			// 本回合是否已进入过战斗阶段
+			bool entered_battle_phase = false;
+			// 本回合已攻击过的怪兽
+			std::vector<state::reference_slot_type> attacked_monsters;
+		};
+
+		DuelConfig config_;
+
+		state::State state_;
+		std::mt19937_64 random_;
+		std::reference_wrapper<execution::Selector> selector_;
+
+		execution::Interpreter interpreter_;
+
+		HandleTable handles_;
+
+		Turn turn_;
+		Timing timing_;
+		TurnState turn_state_;
+		std::optional<Outcome> outcome_;
+
+		bool initialized_;
+
+		// ================================================================
+		// ---- 初始化/回合辅助 ----
+		// ================================================================
+
+		// 建立双方卡组(实例 + 登记句柄 + 洗切)
+		auto build_decks() noexcept -> void;
+		// 抽初始手牌
+		auto draw_initial_hands() noexcept -> void;
+		// 回合边界:同步回合信息、重置回合内状态、处理抽卡阶段
+		auto begin_turn() noexcept -> result_type<>;
+		// 抽卡阶段入场:抽 1(先手第一回合不抽);卡组耗尽判负
+		auto enter_draw_phase() noexcept -> result_type<>;
+
+		// ================================================================
+		// ---- 判定/结算辅助 ----
+		// ================================================================
+
+		// 攻击是否已用过(本回合)
+		[[nodiscard]] auto has_attacked(state::reference_slot_type card) const noexcept -> bool;
+		// 对方的场上的怪兽
+		[[nodiscard]] auto field_monsters(domain::Player player) const noexcept -> state::reference_slots_type;
+		// 结算一次攻击的战斗伤害与破坏(破坏产生的事件并入同一时点)
+		auto resolve_battle(state::reference_slot_type attacker, std::optional<state::reference_slot_type> target) noexcept -> result_type<>;
+
+		// ================================================================
+		// ---- 事件/胜负辅助 ----
+		// ================================================================
+
+		// 打开时点并处理到底
+		auto open_timing(std::span<const execution::EventWindow> windows) const noexcept -> result_type<>;
+		// LP归零判定
+		auto settle_life_points() noexcept -> bool;
+		// 记录胜负
+		auto set_winner(domain::Player winner, domain::WinReason reason) noexcept -> void;
+
+	public:
+		explicit Duel(content::CardSet cards, execution::Selector& selector, DuelConfig config);
+
+		Duel(const Duel&) = delete;
+		auto operator=(const Duel&) -> Duel& = delete;
+		Duel(Duel&&) = delete;
+		auto operator=(Duel&&) -> Duel& = delete;
+
+		~Duel() noexcept = default;
+
+		// ================================================================
+		// 初始化
+		// ================================================================
+
+		// 双方卡组入区并洗切、各抽初始手牌、设置生命值、确定先手与首个阶段
+		auto initialize() noexcept -> result_type<>;
+
+		[[nodiscard]] auto initialized() const noexcept -> bool;
+
+		// ================================================================
+		// 查询
+		// ================================================================
+
+		[[nodiscard]] auto state() const noexcept -> const state::State&;
+		[[nodiscard]] auto handles() const noexcept -> const HandleTable&;
+		[[nodiscard]] auto turn() const noexcept -> const Turn&;
+		// 胜负(进行中为空)
+		[[nodiscard]] auto outcome() const noexcept -> const std::optional<Outcome>&;
+		// 公共投影(含hash,供失步检测/差分)
+		[[nodiscard]] auto projection(domain::Player viewer) const noexcept -> Projection;
+
+		// ================================================================
+		// 判定(只读)
+		// ================================================================
+
+		// 能否推进阶段
+		[[nodiscard]] auto can_advance_phase() const noexcept -> result_type<>;
+
+		// 能否通常召唤:自己回合的主阶段、在自己手牌、是可通常召唤的怪兽、目标怪兽区为空、本回合尚未通常召唤
+		[[nodiscard]] auto can_normal_summon(state::reference_slot_type card, domain::MonsterPlacement placement) const noexcept -> result_type<>;
+
+		// 能否宣言攻击:战斗阶段、自己场上的表侧攻击怪兽、本回合未攻击过、目标为空 = 直接攻击(对方场上无怪兽)
+		[[nodiscard]] auto can_declare_attack(state::reference_slot_type attacker, std::optional<state::reference_slot_type> target) const noexcept -> result_type<>;
+
+		// 能否发动效果:脚本里的效果存在、在自己的场上、是自己回合的主阶段、且execution层的干跑判定通过
+		[[nodiscard]] auto can_activate(state::reference_slot_type source, dsl::EffectRef effect) const noexcept -> result_type<>;
+
+		// ================================================================
+		// 动作(先判后做;失败不留副作用)
+		// ================================================================
+
+		auto advance_phase() noexcept -> result_type<>;
+		auto normal_summon(state::reference_slot_type card, domain::MonsterPlacement placement) noexcept -> result_type<>;
+		auto declare_attack(state::reference_slot_type attacker, std::optional<state::reference_slot_type> target) noexcept -> result_type<>;
+		auto activate(state::reference_slot_type source, dsl::EffectRef effect) noexcept -> result_type<>;
+
+		// ================================================================
+		// 快照
+		// ================================================================
+
+		[[nodiscard]] auto snapshot() const noexcept -> Snapshot;
+		// 就地恢复(Duel/State/HandleTable/Turn 都是同一对象,内容被重置并重填)
+		auto restore(const Snapshot& snapshot) noexcept -> result_type<>;
+	};
+}

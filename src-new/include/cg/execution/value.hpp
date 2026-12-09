@@ -27,10 +27,7 @@ namespace cg::execution
 			return value_;
 		}
 
-		[[nodiscard]] constexpr auto operator==(const Boolean& other) const noexcept -> bool
-		{
-			return value_ == other.value_;
-		}
+		[[nodiscard]] constexpr auto operator==(const Boolean&) const noexcept -> bool = default;
 	};
 
 	class Integer
@@ -52,10 +49,7 @@ namespace cg::execution
 			return value_;
 		}
 
-		[[nodiscard]] constexpr auto operator==(const Integer& other) const noexcept -> bool
-		{
-			return value_ == other.value_;
-		}
+		[[nodiscard]] constexpr auto operator==(const Integer&) const noexcept -> bool = default;
 	};
 
 	class Card
@@ -169,10 +163,7 @@ namespace cg::execution
 			return value_;
 		}
 
-		[[nodiscard]] constexpr auto operator==(const Group& other) const noexcept -> bool
-		{
-			return value_ == other.value_;
-		}
+		[[nodiscard]] constexpr auto operator==(const Group&) const noexcept -> bool = default;
 	};
 
 	class EnumMask
@@ -193,10 +184,7 @@ namespace cg::execution
 			return value_;
 		}
 
-		[[nodiscard]] constexpr auto operator==(const EnumMask& other) const noexcept -> bool
-		{
-			return value_ == other.value_;
-		}
+		[[nodiscard]] constexpr auto operator==(const EnumMask&) const noexcept -> bool = default;
 	};
 
 	// 表达式求值结果

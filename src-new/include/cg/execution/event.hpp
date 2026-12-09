@@ -35,6 +35,21 @@ namespace cg::execution
 		std::optional<domain::Player> player;
 		// 事件数值(如 BATTLE_DAMAGE 的伤害)
 		std::optional<std::int32_t> amount;
+
+		EventWindow(
+			const dsl::TriggerSource source,
+			const std::optional<state::reference_slot_type> card,
+			const std::optional<domain::Player> player = std::nullopt,
+			const std::optional<std::int32_t> amount = std::nullopt
+		) noexcept
+			: source{source},
+			  card{card},
+			  player{player},
+			  amount{amount} {}
+
+		// `ranges::to`需要支持PendingEvent可以隐式转换为EventWindow,所以必须`explicit(false)`
+		explicit(false) EventWindow(const PendingEvent& event) noexcept
+			: EventWindow{event.code, event.card} {}
 	};
 
 	class EventWindowList : public std::vector<EventWindow> {};

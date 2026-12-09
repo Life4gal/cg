@@ -53,15 +53,6 @@ namespace cg::execution
 	class Interpreter
 	{
 	public:
-		// 求值模式
-		enum class InvokeMode : std::uint8_t
-		{
-			// 真实执行:会修改状态
-			EXECUTE,
-			// 干跑:只校验可行性,不修改状态;选择类原语不消耗外部决策
-			DRY_RUN,
-		};
-
 		// 原语实参(位置参数)
 		// - 小容量内联,避免每次原语调用一次堆分配
 		using argument_list_type = utility::InlineVector<std::optional<Value>, 6>;
@@ -71,7 +62,7 @@ namespace cg::execution
 		class InvokeEntry
 		{
 		public:
-			using primitive_handler_type = auto (Interpreter::*)(const dsl::PrimitiveDefinition&, const dsl::PrimitiveCall&, Context&) noexcept -> std::optional<Value>;
+			using primitive_handler_type = auto (Interpreter::*)(const dsl::PrimitiveDefinition&, const dsl::PrimitiveCall&, Context&) const noexcept -> std::optional<Value>;
 
 			std::string_view name;
 			primitive_handler_type handler;
@@ -89,90 +80,87 @@ namespace cg::execution
 
 		// 原语分发表
 		std::vector<InvokeEntry::primitive_handler_type> invoke_handlers_;
-		// 求值模式
-		InvokeMode invoke_mode_;
 
 		// 当前用到的所有脚本
 		content::CardSet card_set_;
+
 		// 卡牌状态解析器
 		CardStateResolver state_resolver_;
-
-		PendingEventList pending_events_;
 
 		[[nodiscard]] auto players_of(const Context& context, EnumMask mask) const noexcept -> std::vector<domain::Player>;
 		[[nodiscard]] auto collect(std::span<const domain::Player> players, utility::EnumMask<domain::Zone> zones) const noexcept -> Group;
 		[[nodiscard]] auto select(const Context& context, const Group& candidates, std::size_t min, std::size_t max) const noexcept -> std::optional<Group>;
 
-		[[nodiscard]] auto evaluate_arguments(const dsl::PrimitiveDefinition& definition, const dsl::PrimitiveCall& call, Context& context) noexcept -> std::optional<argument_list_type>;
-		[[nodiscard]] auto invoke(const dsl::PrimitiveCall& call, Context& context) noexcept -> std::optional<Value>;
+		[[nodiscard]] auto evaluate_arguments(const dsl::PrimitiveDefinition& definition, const dsl::PrimitiveCall& call, Context& context) const noexcept -> std::optional<argument_list_type>;
+		[[nodiscard]] auto invoke(const dsl::PrimitiveCall& call, Context& context) const noexcept -> std::optional<Value>;
 
-		[[nodiscard]] auto execute_action(const dsl::ActionCall& call, Context& context) noexcept -> bool;
-		[[nodiscard]] auto execute_statements(const dsl::StatementList& statements, Context& context) noexcept -> bool;
+		[[nodiscard]] auto execute_action(const dsl::ActionCall& call, Context& context) const noexcept -> bool;
+		[[nodiscard]] auto execute_statements(const dsl::StatementList& statements, Context& context) const noexcept -> bool;
 
 		// 结算(仅效果处理段);由 resolve(Chain&) / execute 内部使用
-		[[nodiscard]] auto resolve(const dsl::ActivatedEffect& effect, Context& context) noexcept -> bool;
+		[[nodiscard]] auto resolve(const dsl::ActivatedEffect& effect, Context& context) const noexcept -> bool;
 
 		// 真实执行三段,不做可行性检查
-		[[nodiscard]] auto activate_unchecked(const dsl::ActivatedEffect& effect, Context& context) noexcept -> bool;
+		[[nodiscard]] auto activate_unchecked(const dsl::ActivatedEffect& effect, Context& context) const noexcept -> bool;
 
 		// ===========================================================
 		// 原语
 		// ===========================================================
 
-		[[nodiscard]] auto find_cards(const dsl::PrimitiveDefinition& definition, const dsl::PrimitiveCall& call, Context& context) noexcept -> std::optional<Value>;
-		[[nodiscard]] auto exists_matching(const dsl::PrimitiveDefinition& definition, const dsl::PrimitiveCall& call, Context& context) noexcept -> std::optional<Value>;
+		[[nodiscard]] auto find_cards(const dsl::PrimitiveDefinition& definition, const dsl::PrimitiveCall& call, Context& context) const noexcept -> std::optional<Value>;
+		[[nodiscard]] auto exists_matching(const dsl::PrimitiveDefinition& definition, const dsl::PrimitiveCall& call, Context& context) const noexcept -> std::optional<Value>;
 		// pick_cost / pick_target / pick_resolution 共用
-		[[nodiscard]] auto pick(const dsl::PrimitiveDefinition& definition, const dsl::PrimitiveCall& call, Context& context) noexcept -> std::optional<Value>;
-		[[nodiscard]] auto destroy(const dsl::PrimitiveDefinition& definition, const dsl::PrimitiveCall& call, Context& context) noexcept -> std::optional<Value>;
-		[[nodiscard]] auto discard(const dsl::PrimitiveDefinition& definition, const dsl::PrimitiveCall& call, Context& context) noexcept -> std::optional<Value>;
-		[[nodiscard]] auto reveal(const dsl::PrimitiveDefinition& definition, const dsl::PrimitiveCall& call, Context& context) noexcept -> std::optional<Value>;
-		[[nodiscard]] auto send_to_graveyard(const dsl::PrimitiveDefinition& definition, const dsl::PrimitiveCall& call, Context& context) noexcept -> std::optional<Value>;
-		[[nodiscard]] auto return_to_deck(const dsl::PrimitiveDefinition& definition, const dsl::PrimitiveCall& call, Context& context) noexcept -> std::optional<Value>;
-		[[nodiscard]] auto release(const dsl::PrimitiveDefinition& definition, const dsl::PrimitiveCall& call, Context& context) noexcept -> std::optional<Value>;
+		[[nodiscard]] auto pick(const dsl::PrimitiveDefinition& definition, const dsl::PrimitiveCall& call, Context& context) const noexcept -> std::optional<Value>;
+		[[nodiscard]] auto destroy(const dsl::PrimitiveDefinition& definition, const dsl::PrimitiveCall& call, Context& context) const noexcept -> std::optional<Value>;
+		[[nodiscard]] auto discard(const dsl::PrimitiveDefinition& definition, const dsl::PrimitiveCall& call, Context& context) const noexcept -> std::optional<Value>;
+		[[nodiscard]] auto reveal(const dsl::PrimitiveDefinition& definition, const dsl::PrimitiveCall& call, Context& context) const noexcept -> std::optional<Value>;
+		[[nodiscard]] auto send_to_graveyard(const dsl::PrimitiveDefinition& definition, const dsl::PrimitiveCall& call, Context& context) const noexcept -> std::optional<Value>;
+		[[nodiscard]] auto return_to_deck(const dsl::PrimitiveDefinition& definition, const dsl::PrimitiveCall& call, Context& context) const noexcept -> std::optional<Value>;
+		[[nodiscard]] auto release(const dsl::PrimitiveDefinition& definition, const dsl::PrimitiveCall& call, Context& context) const noexcept -> std::optional<Value>;
 
 		// 谓词
-		[[nodiscard]] auto is_code(const dsl::PrimitiveDefinition& definition, const dsl::PrimitiveCall& call, Context& context) noexcept -> std::optional<Value>;
-		[[nodiscard]] auto is_card_type(const dsl::PrimitiveDefinition& definition, const dsl::PrimitiveCall& call, Context& context) noexcept -> std::optional<Value>;
-		[[nodiscard]] auto is_card_subtype(const dsl::PrimitiveDefinition& definition, const dsl::PrimitiveCall& call, Context& context) noexcept -> std::optional<Value>;
-		[[nodiscard]] auto is_attribute(const dsl::PrimitiveDefinition& definition, const dsl::PrimitiveCall& call, Context& context) noexcept -> std::optional<Value>;
-		[[nodiscard]] auto is_race(const dsl::PrimitiveDefinition& definition, const dsl::PrimitiveCall& call, Context& context) noexcept -> std::optional<Value>;
-		[[nodiscard]] auto is_archetype(const dsl::PrimitiveDefinition& definition, const dsl::PrimitiveCall& call, Context& context) noexcept -> std::optional<Value>;
-		[[nodiscard]] auto is_level(const dsl::PrimitiveDefinition& definition, const dsl::PrimitiveCall& call, Context& context) noexcept -> std::optional<Value>;
-		[[nodiscard]] auto can_change_to_face_down(const dsl::PrimitiveDefinition& definition, const dsl::PrimitiveCall& call, Context& context) noexcept -> std::optional<Value>;
-		[[nodiscard]] auto is_in_zone(const dsl::PrimitiveDefinition& definition, const dsl::PrimitiveCall& call, Context& context) noexcept -> std::optional<Value>;
-		[[nodiscard]] auto is_face_up(const dsl::PrimitiveDefinition& definition, const dsl::PrimitiveCall& call, Context& context) noexcept -> std::optional<Value>;
-		[[nodiscard]] auto sent_to_graveyard_this_turn(const dsl::PrimitiveDefinition& definition, const dsl::PrimitiveCall& call, Context& context) noexcept -> std::optional<Value>;
-		[[nodiscard]] auto summoned_from_hand(const dsl::PrimitiveDefinition& definition, const dsl::PrimitiveCall& call, Context& context) noexcept -> std::optional<Value>;
+		[[nodiscard]] auto is_code(const dsl::PrimitiveDefinition& definition, const dsl::PrimitiveCall& call, Context& context) const noexcept -> std::optional<Value>;
+		[[nodiscard]] auto is_card_type(const dsl::PrimitiveDefinition& definition, const dsl::PrimitiveCall& call, Context& context) const noexcept -> std::optional<Value>;
+		[[nodiscard]] auto is_card_subtype(const dsl::PrimitiveDefinition& definition, const dsl::PrimitiveCall& call, Context& context) const noexcept -> std::optional<Value>;
+		[[nodiscard]] auto is_attribute(const dsl::PrimitiveDefinition& definition, const dsl::PrimitiveCall& call, Context& context) const noexcept -> std::optional<Value>;
+		[[nodiscard]] auto is_race(const dsl::PrimitiveDefinition& definition, const dsl::PrimitiveCall& call, Context& context) const noexcept -> std::optional<Value>;
+		[[nodiscard]] auto is_archetype(const dsl::PrimitiveDefinition& definition, const dsl::PrimitiveCall& call, Context& context) const noexcept -> std::optional<Value>;
+		[[nodiscard]] auto is_level(const dsl::PrimitiveDefinition& definition, const dsl::PrimitiveCall& call, Context& context) const noexcept -> std::optional<Value>;
+		[[nodiscard]] auto can_change_to_face_down(const dsl::PrimitiveDefinition& definition, const dsl::PrimitiveCall& call, Context& context) const noexcept -> std::optional<Value>;
+		[[nodiscard]] auto is_in_zone(const dsl::PrimitiveDefinition& definition, const dsl::PrimitiveCall& call, Context& context) const noexcept -> std::optional<Value>;
+		[[nodiscard]] auto is_face_up(const dsl::PrimitiveDefinition& definition, const dsl::PrimitiveCall& call, Context& context) const noexcept -> std::optional<Value>;
+		[[nodiscard]] auto sent_to_graveyard_this_turn(const dsl::PrimitiveDefinition& definition, const dsl::PrimitiveCall& call, Context& context) const noexcept -> std::optional<Value>;
+		[[nodiscard]] auto summoned_from_hand(const dsl::PrimitiveDefinition& definition, const dsl::PrimitiveCall& call, Context& context) const noexcept -> std::optional<Value>;
 
 		// 查询
-		[[nodiscard]] auto level(const dsl::PrimitiveDefinition& definition, const dsl::PrimitiveCall& call, Context& context) noexcept -> std::optional<Value>;
-		[[nodiscard]] auto attack(const dsl::PrimitiveDefinition& definition, const dsl::PrimitiveCall& call, Context& context) noexcept -> std::optional<Value>;
-		[[nodiscard]] auto defense(const dsl::PrimitiveDefinition& definition, const dsl::PrimitiveCall& call, Context& context) noexcept -> std::optional<Value>;
-		[[nodiscard]] auto this_card(const dsl::PrimitiveDefinition& definition, const dsl::PrimitiveCall& call, Context& context) noexcept -> std::optional<Value>;
-		[[nodiscard]] auto candidate_card(const dsl::PrimitiveDefinition& definition, const dsl::PrimitiveCall& call, Context& context) noexcept -> std::optional<Value>;
-		[[nodiscard]] auto chain_exists(const dsl::PrimitiveDefinition& definition, const dsl::PrimitiveCall& call, Context& context) noexcept -> std::optional<Value>;
-		[[nodiscard]] auto event_card(const dsl::PrimitiveDefinition& definition, const dsl::PrimitiveCall& call, Context& context) noexcept -> std::optional<Value>;
-		[[nodiscard]] auto event_amount(const dsl::PrimitiveDefinition& definition, const dsl::PrimitiveCall& call, Context& context) noexcept -> std::optional<Value>;
-		[[nodiscard]] auto event_player(const dsl::PrimitiveDefinition& definition, const dsl::PrimitiveCall& call, Context& context) noexcept -> std::optional<Value>;
-		[[nodiscard]] auto sole_card(const dsl::PrimitiveDefinition& definition, const dsl::PrimitiveCall& call, Context& context) noexcept -> std::optional<Value>;
+		[[nodiscard]] auto level(const dsl::PrimitiveDefinition& definition, const dsl::PrimitiveCall& call, Context& context) const noexcept -> std::optional<Value>;
+		[[nodiscard]] auto attack(const dsl::PrimitiveDefinition& definition, const dsl::PrimitiveCall& call, Context& context) const noexcept -> std::optional<Value>;
+		[[nodiscard]] auto defense(const dsl::PrimitiveDefinition& definition, const dsl::PrimitiveCall& call, Context& context) const noexcept -> std::optional<Value>;
+		[[nodiscard]] auto this_card(const dsl::PrimitiveDefinition& definition, const dsl::PrimitiveCall& call, Context& context) const noexcept -> std::optional<Value>;
+		[[nodiscard]] auto candidate_card(const dsl::PrimitiveDefinition& definition, const dsl::PrimitiveCall& call, Context& context) const noexcept -> std::optional<Value>;
+		[[nodiscard]] auto chain_exists(const dsl::PrimitiveDefinition& definition, const dsl::PrimitiveCall& call, Context& context) const noexcept -> std::optional<Value>;
+		[[nodiscard]] auto event_card(const dsl::PrimitiveDefinition& definition, const dsl::PrimitiveCall& call, Context& context) const noexcept -> std::optional<Value>;
+		[[nodiscard]] auto event_amount(const dsl::PrimitiveDefinition& definition, const dsl::PrimitiveCall& call, Context& context) const noexcept -> std::optional<Value>;
+		[[nodiscard]] auto event_player(const dsl::PrimitiveDefinition& definition, const dsl::PrimitiveCall& call, Context& context) const noexcept -> std::optional<Value>;
+		[[nodiscard]] auto sole_card(const dsl::PrimitiveDefinition& definition, const dsl::PrimitiveCall& call, Context& context) const noexcept -> std::optional<Value>;
 
 		// 动作
-		[[nodiscard]] auto draw(const dsl::PrimitiveDefinition& definition, const dsl::PrimitiveCall& call, Context& context) noexcept -> std::optional<Value>;
-		[[nodiscard]] auto add_to_hand(const dsl::PrimitiveDefinition& definition, const dsl::PrimitiveCall& call, Context& context) noexcept -> std::optional<Value>;
-		[[nodiscard]] auto banish(const dsl::PrimitiveDefinition& definition, const dsl::PrimitiveCall& call, Context& context) noexcept -> std::optional<Value>;
-		[[nodiscard]] auto effect_damage(const dsl::PrimitiveDefinition& definition, const dsl::PrimitiveCall& call, Context& context) noexcept -> std::optional<Value>;
-		[[nodiscard]] auto recover_life(const dsl::PrimitiveDefinition& definition, const dsl::PrimitiveCall& call, Context& context) noexcept -> std::optional<Value>;
-		[[nodiscard]] auto pay_life(const dsl::PrimitiveDefinition& definition, const dsl::PrimitiveCall& call, Context& context) noexcept -> std::optional<Value>;
-		[[nodiscard]] auto pay_half_life(const dsl::PrimitiveDefinition& definition, const dsl::PrimitiveCall& call, Context& context) noexcept -> std::optional<Value>;
-		[[nodiscard]] auto change_position(const dsl::PrimitiveDefinition& definition, const dsl::PrimitiveCall& call, Context& context) noexcept -> std::optional<Value>;
-		[[nodiscard]] auto prevent_attack_this_turn(const dsl::PrimitiveDefinition& definition, const dsl::PrimitiveCall& call, Context& context) noexcept -> std::optional<Value>;
-		[[nodiscard]] auto special_summon(const dsl::PrimitiveDefinition& definition, const dsl::PrimitiveCall& call, Context& context) noexcept -> std::optional<Value>;
-		[[nodiscard]] auto ritual_summon(const dsl::PrimitiveDefinition& definition, const dsl::PrimitiveCall& call, Context& context) noexcept -> std::optional<Value>;
+		[[nodiscard]] auto draw(const dsl::PrimitiveDefinition& definition, const dsl::PrimitiveCall& call, Context& context) const noexcept -> std::optional<Value>;
+		[[nodiscard]] auto add_to_hand(const dsl::PrimitiveDefinition& definition, const dsl::PrimitiveCall& call, Context& context) const noexcept -> std::optional<Value>;
+		[[nodiscard]] auto banish(const dsl::PrimitiveDefinition& definition, const dsl::PrimitiveCall& call, Context& context) const noexcept -> std::optional<Value>;
+		[[nodiscard]] auto effect_damage(const dsl::PrimitiveDefinition& definition, const dsl::PrimitiveCall& call, Context& context) const noexcept -> std::optional<Value>;
+		[[nodiscard]] auto recover_life(const dsl::PrimitiveDefinition& definition, const dsl::PrimitiveCall& call, Context& context) const noexcept -> std::optional<Value>;
+		[[nodiscard]] auto pay_life(const dsl::PrimitiveDefinition& definition, const dsl::PrimitiveCall& call, Context& context) const noexcept -> std::optional<Value>;
+		[[nodiscard]] auto pay_half_life(const dsl::PrimitiveDefinition& definition, const dsl::PrimitiveCall& call, Context& context) const noexcept -> std::optional<Value>;
+		[[nodiscard]] auto change_position(const dsl::PrimitiveDefinition& definition, const dsl::PrimitiveCall& call, Context& context) const noexcept -> std::optional<Value>;
+		[[nodiscard]] auto prevent_attack_this_turn(const dsl::PrimitiveDefinition& definition, const dsl::PrimitiveCall& call, Context& context) const noexcept -> std::optional<Value>;
+		[[nodiscard]] auto special_summon(const dsl::PrimitiveDefinition& definition, const dsl::PrimitiveCall& call, Context& context) const noexcept -> std::optional<Value>;
+		[[nodiscard]] auto ritual_summon(const dsl::PrimitiveDefinition& definition, const dsl::PrimitiveCall& call, Context& context) const noexcept -> std::optional<Value>;
 
 		// 无效化:作用于当前 link 的前一环(它直接响应的那一环)
-		[[nodiscard]] auto negate_activation(const dsl::PrimitiveDefinition& definition, const dsl::PrimitiveCall& call, Context& context) noexcept -> std::optional<Value>;
-		[[nodiscard]] auto negate_activation_and_destroy(const dsl::PrimitiveDefinition& definition, const dsl::PrimitiveCall& call, Context& context) noexcept -> std::optional<Value>;
-		[[nodiscard]] auto negate_effect(const dsl::PrimitiveDefinition& definition, const dsl::PrimitiveCall& call, Context& context) noexcept -> std::optional<Value>;
+		[[nodiscard]] auto negate_activation(const dsl::PrimitiveDefinition& definition, const dsl::PrimitiveCall& call, Context& context) const noexcept -> std::optional<Value>;
+		[[nodiscard]] auto negate_activation_and_destroy(const dsl::PrimitiveDefinition& definition, const dsl::PrimitiveCall& call, Context& context) const noexcept -> std::optional<Value>;
+		[[nodiscard]] auto negate_effect(const dsl::PrimitiveDefinition& definition, const dsl::PrimitiveCall& call, Context& context) const noexcept -> std::optional<Value>;
 
 	public:
 		explicit Interpreter(state::State& state, std::mt19937_64& random, Selector& selector) noexcept;
@@ -198,40 +186,37 @@ namespace cg::execution
 		// 有效值(印刷值 + 静态修饰)解析器
 		[[nodiscard]] auto state_resolver() const noexcept -> const CardStateResolver&;
 
-		// 取出并清空结算过程中产生的事件(由 flow 层统一开时点)
-		[[nodiscard]] auto take_events() noexcept -> PendingEventList;
-
 		// ============================
 		// 求值(供 flow 层读取脚本中的表达式/语句)
 		// ============================
 
-		[[nodiscard]] auto evaluate_list(const dsl::ExpressionList& expressions, Context& context) noexcept -> std::optional<std::vector<Value>>;
+		[[nodiscard]] auto evaluate_list(const dsl::ExpressionList& expressions, Context& context) const noexcept -> std::optional<std::vector<Value>>;
 
 		// flow 侧读取 procedure 的标量条件(如仪式等级)
-		[[nodiscard]] auto evaluate(const dsl::Expression& expression, Context& context) noexcept -> std::optional<Value>;
+		[[nodiscard]] auto evaluate(const dsl::Expression& expression, Context& context) const noexcept -> std::optional<Value>;
 
-		[[nodiscard]] auto evaluate_scoped(const dsl::Expression& expression, state::reference_slot_type element, Context& context) noexcept -> std::optional<Value>;
+		[[nodiscard]] auto evaluate_scoped(const dsl::Expression& expression, state::reference_slot_type element, Context& context) const noexcept -> std::optional<Value>;
 
 		// flow 侧执行 procedure 的 cost/条件语句
-		[[nodiscard]] auto execute(const dsl::StatementList& statements, Context& context) noexcept -> bool;
+		[[nodiscard]] auto execute(const dsl::StatementList& statements, Context& context) const noexcept -> bool;
 
 		// 用当前上下文筛选候选卡;`$` 绑定候选(召唤素材等)
-		[[nodiscard]] auto filter(const dsl::Expression& predicate, const Group& candidates, Context& context) noexcept -> std::optional<Group>;
+		[[nodiscard]] auto filter(const dsl::Expression& predicate, const Group& candidates, Context& context) const noexcept -> std::optional<Group>;
 
 		// ============================
 		// 触发与时点
 		// ============================
 
 		// 触发效果是否匹配当前事件(触发源 + 触发时条件)
-		[[nodiscard]] auto matches(const dsl::Trigger& trigger, Context& context) noexcept -> bool;
+		[[nodiscard]] auto matches(const dsl::Trigger& trigger, Context& context) const noexcept -> bool;
 
 		// 收集同一时点多个事件触发的全部效果
 		// - 同一效果被多个事件命中只取首个;不同效果可以进入同一连锁
 		// [[nodiscard]] auto collect_triggered(const EventWindowList& windows, domain::Player turn_player) noexcept -> TriggeredEffectList;
-		[[nodiscard]] auto collect_triggered(std::span<const EventWindow> windows, domain::Player turn_player) noexcept -> TriggeredEffectList;
+		[[nodiscard]] auto collect_triggered(std::span<const EventWindow> windows, domain::Player turn_player) const noexcept -> TriggeredEffectList;
 
 		// 单窗口便捷重载:使用 context.event;flow 使用 span 版本
-		[[nodiscard]] auto collect_triggered(const EventWindow& window, domain::Player turn_player) noexcept -> TriggeredEffectList;
+		[[nodiscard]] auto collect_triggered(const EventWindow& window, domain::Player turn_player) const noexcept -> TriggeredEffectList;
 
 		// ============================
 		// 判定(只读,不改状态)
@@ -240,7 +225,7 @@ namespace cg::execution
 		// 能否发动:条件成立 + 代价可支付 + 对象可选定
 		// - 在 Context 副本上以干跑模式执行三段,不消耗 Selector、不留下绑定
 		// - INFEASIBLE 时给出拒绝理由;UNKNOWN 表示需要本地未知信息(投影执行)
-		[[nodiscard]] auto can_activate(const dsl::ActivatedEffect& effect, const Context& context) noexcept -> ActivationCheck;
+		[[nodiscard]] auto can_activate(const dsl::ActivatedEffect& effect, const Context& context) const noexcept -> ActivationCheck;
 
 		// ============================
 		// 执行与连锁
@@ -248,18 +233,18 @@ namespace cg::execution
 
 		// 激活(condition → cost → target);不执行效果处理
 		// - 先做只读判定:确定不可行时直接拒绝,不在代价段留下副作用
-		[[nodiscard]] auto activate(const dsl::ActivatedEffect& effect, Context& context) noexcept -> bool;
+		[[nodiscard]] auto activate(const dsl::ActivatedEffect& effect, Context& context) const noexcept -> bool;
 
 		// 逆序结算整条连锁
-		[[nodiscard]] auto resolve(Chain& chain) noexcept -> bool;
+		[[nodiscard]] auto resolve(Chain& chain) const noexcept -> bool;
 
 		// 执行一张发动类效果:condition → cost → target → resolve
-		[[nodiscard]] auto execute(const dsl::ActivatedEffect& effect, Context& context) noexcept -> bool;
+		[[nodiscard]] auto execute(const dsl::ActivatedEffect& effect, Context& context) const noexcept -> bool;
 
 		// 构造单个连锁环(激活 + Context);SEGOC/选择/usage 由 Duel 负责
-		[[nodiscard]] auto make_link(const TriggeredEffect& entry) noexcept -> std::optional<ChainLink>;
+		[[nodiscard]] auto make_link(const TriggeredEffect& entry) const noexcept -> std::optional<ChainLink>;
 
 		// 由触发列表逐条 make_link 构建连锁
-		[[nodiscard]] auto build_chain(const TriggeredEffectList& triggered) noexcept -> Chain;
+		[[nodiscard]] auto build_chain(const TriggeredEffectList& triggered) const noexcept -> Chain;
 	};
 }

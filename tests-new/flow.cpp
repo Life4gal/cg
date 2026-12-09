@@ -1,0 +1,608 @@
+#include <algorithm>
+#include <array>
+#include <random>
+#include <vector>
+#include <ranges>
+
+#include <cg/domain/field.hpp>
+#include <cg/state/modify.hpp>
+#include <cg/state/query.hpp>
+#include <cg/content/card_library.hpp>
+#include <cg/flow/duel.hpp>
+
+#include "support.hpp"
+
+#include <doctest/doctest.h>
+
+namespace
+{
+	using namespace cg;
+	using namespace cg::test;
+
+	constexpr domain::CardCode plain_monster{70500001};
+	constexpr domain::CardCode ignition_monster{70500002};
+	constexpr domain::CardCode trigger_monster{70500003};
+	constexpr domain::CardCode plain_spell{70500004};
+	constexpr domain::CardCode self_loop_monster{70500005};
+
+	constexpr auto plain_monster_script = R"({"identity":{"monster":{"tags":["NORMAL"],"attribute":"EARTH","race":"DRAGON","level":4,"attack":1000,"defense":1000}}})";
+
+	constexpr auto ignition_monster_script =
+			R"({"identity":{"monster":{"tags":["EFFECT"],"attribute":"EARTH","race":"DRAGON","level":4,"attack":1000,"defense":1000}},"effects":[{"type":"activated","activation":{"mode":"ignition"},"effect":[{"call":"draw","args":{"players":["SELF"],"count":1}}]}]})";
+
+	// 召唤成功时抽 1(以自身为事件卡)
+	constexpr auto trigger_monster_script =
+			R"({"identity":{"monster":{"tags":["EFFECT"],"attribute":"EARTH","race":"DRAGON","level":4,"attack":1000,"defense":1000}},"effects":[{"type":"activated","activation":{"mode":"trigger","source":[{"event":"NORMAL_SUMMON_SUCCESS"}],"condition":{"eq":[{"call":"event_card","args":{}},{"call":"this_card","args":{}}]},"optional":false},"effect":[{"call":"draw","args":{"players":["SELF"],"count":1}}]}]})";
+
+	constexpr auto plain_spell_script =
+			R"({"identity":{"spell":{"tags":["NORMAL"]}},"effects":[{"type":"activated","activation":{"mode":"activation"},"effect":[{"call":"draw","args":{"players":["SELF"],"count":1}}]}]})";
+
+	// 链路:启动效果破坏自身 → 送墓触发特招回场 → 特招成功触发回复(两轮时点)
+	constexpr auto self_loop_monster_script =
+			R"({"identity":{"monster":{"tags":["EFFECT"],"attribute":"EARTH","race":"DRAGON","level":4,"attack":1000,"defense":1000}},"effects":[
+				{"type":"activated","activation":{"mode":"ignition"},"effect":[{"call":"destroy","args":{"cards":{"call":"find_cards","args":{"players":["SELF"],"zones":["MONSTER"],"filter":{"call":"is_code","args":{"card":{"call":"$"},"code":70500005}}}},"reason":"EFFECT"}}]},
+				{"type":"activated","activation":{"mode":"trigger","source":[{"event":"SENT_TO_GRAVEYARD"}],"condition":{"eq":[{"call":"event_card","args":{}},{"call":"this_card","args":{}}]},"optional":false},"effect":[{"call":"special_summon","args":{"card":{"call":"this_card","args":{}},"method":"EFFECT_SPECIAL","position":"FACE_UP_ATTACK"}}]},
+				{"type":"activated","activation":{"mode":"trigger","source":[{"event":"SPECIAL_SUMMON_SUCCESS"}],"condition":{"eq":[{"call":"event_card","args":{}},{"call":"this_card","args":{}}]},"optional":false},"effect":[{"call":"recover_life","args":{"players":["SELF"],"amount":1000}}]}
+			]})";
+
+	[[nodiscard]] auto make_deck(const std::size_t count, const domain::CardCode code) -> std::vector<domain::CardCode>
+	{
+		return std::vector<domain::CardCode>(count, code);
+	}
+
+	// 测试选择器:取候选前 min 个;触发组全选
+	class TestSelector final : public execution::Selector
+	{
+	public:
+		[[nodiscard]] auto select_cards(
+			domain::Player,
+			const execution::Group& candidates,
+			const std::size_t min,
+			[[maybe_unused]] const std::size_t max
+		) noexcept -> execution::Group override
+		{
+			const auto count = std::min(min, candidates.size());
+			return {candidates.begin(), candidates.begin() + static_cast<std::ptrdiff_t>(count)};
+		}
+
+		[[nodiscard]] auto select_monster_location(
+			domain::Player,
+			state::reference_slot_type,
+			const std::span<const domain::MonsterLocation> candidates
+		) noexcept -> std::optional<domain::MonsterLocation> override
+		{
+			return candidates.empty() ? std::nullopt : std::optional{candidates.front()};
+		}
+
+		[[nodiscard]] auto select_spell_trap_location(
+			domain::Player,
+			state::reference_slot_type,
+			const std::span<const domain::SpellTrapLocation> candidates
+		) noexcept -> std::optional<domain::SpellTrapLocation> override
+		{
+			return candidates.empty() ? std::nullopt : std::optional{candidates.front()};
+		}
+
+		[[nodiscard]] auto choose_triggers(const execution::TriggerDecision& decision) noexcept -> std::vector<std::size_t> override
+		{
+			return
+					decision.candidates |
+					std::views::enumerate |
+					std::views::keys |
+					std::views::transform(
+						[](const auto index) noexcept -> std::size_t
+						{
+							return index;
+						}
+					) |
+					std::ranges::to<std::vector<std::size_t>>();
+		}
+	};
+
+	// 临时脚本目录 + 卡集
+	class Fixture
+	{
+	private:
+		TempDirectory directory_;
+		RootsGuard guard_;
+
+	public:
+		Fixture()
+			: directory_{"cg-flow-cards"},
+			  guard_{std::array{directory_.path()}}
+		{
+			write_script(directory_.path(), "70500001.json", plain_monster_script);
+			write_script(directory_.path(), "70500002.json", ignition_monster_script);
+			write_script(directory_.path(), "70500003.json", trigger_monster_script);
+			write_script(directory_.path(), "70500004.json", plain_spell_script);
+			write_script(directory_.path(), "70500005.json", self_loop_monster_script);
+		}
+
+		[[nodiscard]] auto cards() const -> content::CardSet
+		{
+			const auto built = content::CardLibrary::instance().build(
+				std::array{plain_monster, ignition_monster, trigger_monster, plain_spell, self_loop_monster}
+			);
+			REQUIRE(built.has_value());
+
+			return *built;
+		}
+	};
+
+	[[nodiscard]] auto hand_of(const flow::Duel& duel, const domain::Player player) -> state::reference_slots_type
+	{
+		const state::Query query{duel.state()};
+
+		return query.collect_zone_card(player, domain::Zone::HAND);
+	}
+
+	[[nodiscard]] auto zone_count(const flow::Duel& duel, const domain::Player player, const domain::Zone zone) -> std::size_t
+	{
+		const state::Query query{duel.state()};
+
+		return query.count_zone_card(player, zone);
+	}
+
+	[[nodiscard]] auto life_of(const flow::Duel& duel, const domain::Player player) -> std::int32_t
+	{
+		const state::Query query{duel.state()};
+
+		return query.life_points(player);
+	}
+
+	[[nodiscard]] constexpr auto main_phase_placement() noexcept -> domain::MonsterPlacement
+	{
+		return domain::MonsterPlacement{.column = domain::FieldColumn::C1, .position = domain::Position::FACE_UP_ATTACK};
+	}
+
+	// 把对局推进到指定阶段(不超过一圈)
+	auto advance_to(flow::Duel& duel, const domain::Phase target) -> void
+	{
+		for (auto guard = 0; guard < 16; ++guard)
+		{
+			if (duel.turn().phase() == target)
+			{
+				return;
+			}
+
+			REQUIRE(duel.advance_phase().has_value());
+		}
+
+		FAIL("cannot reach the target phase");
+	}
+}
+
+TEST_CASE("flow::Duel 初始化")
+{
+	const Fixture fixture{};
+	TestSelector selector{};
+
+	flow::DuelConfig config{};
+	config.decks[0] = make_deck(40, plain_monster);
+	config.decks[1] = make_deck(40, plain_monster);
+	config.seed = 1234;
+
+	flow::Duel duel{fixture.cards(), selector, config};
+
+	REQUIRE(duel.initialize().has_value());
+	CHECK(duel.initialized());
+	CHECK_FALSE(duel.outcome().has_value());
+
+	CHECK(duel.turn().turn_player() == domain::Player::FIRST);
+	CHECK(duel.turn().phase() == domain::Phase::DRAW);
+	CHECK(duel.turn().is_first_turn());
+
+	for (const auto player: {domain::Player::FIRST, domain::Player::SECOND})
+	{
+		CHECK(hand_of(duel, player).size() == 5);
+		CHECK(zone_count(duel, player, domain::Zone::DECK) == 35);
+		CHECK(life_of(duel, player) == 8000);
+	}
+
+	CHECK(duel.handles().size() == 80);
+
+	// 重复初始化被拒绝
+	CHECK(duel.initialize().error().reason == domain::RejectReason::ALREADY_PERFORMED);
+}
+
+TEST_CASE("flow::HandleTable 边界转换")
+{
+	const Fixture fixture{};
+	TestSelector selector{};
+
+	flow::DuelConfig config{};
+	config.decks[0] = make_deck(10, plain_monster);
+	config.decks[1] = make_deck(10, plain_monster);
+	config.seed = 42;
+
+	flow::Duel duel{fixture.cards(), selector, config};
+	REQUIRE(duel.initialize().has_value());
+
+	const auto hand = hand_of(duel, domain::Player::FIRST);
+	REQUIRE(!hand.empty());
+
+	const auto card = hand.front();
+	const auto handle = duel.handles().handle_of(card);
+	REQUIRE(handle.has_value());
+
+	const auto resolved = duel.handles().resolve(*handle);
+	REQUIRE(resolved.has_value());
+	CHECK(&resolved->get() == &card.get());
+
+	CHECK_FALSE(duel.handles().resolve(flow::Handle{flow::Handle::invalid}).has_value());
+	CHECK_FALSE(duel.handles().resolve(flow::Handle{10000}).has_value());
+}
+
+TEST_CASE("flow::Duel 通常召唤")
+{
+	const Fixture fixture{};
+	TestSelector selector{};
+
+	flow::DuelConfig config{};
+	config.decks[0] = make_deck(40, plain_monster);
+	config.decks[1] = make_deck(40, plain_monster);
+	config.seed = 7;
+
+	flow::Duel duel{fixture.cards(), selector, config};
+	REQUIRE(duel.initialize().has_value());
+
+	const auto first_hand = hand_of(duel, domain::Player::FIRST);
+	REQUIRE(!first_hand.empty());
+	const auto beast = first_hand.front();
+
+	// 抽卡阶段不能通常召唤
+	CHECK(duel.can_normal_summon(beast, main_phase_placement()).error().reason == domain::RejectReason::WRONG_PHASE);
+	CHECK_FALSE(duel.normal_summon(beast, main_phase_placement()).has_value());
+	CHECK(hand_of(duel, domain::Player::FIRST).size() == 5);
+	CHECK(zone_count(duel, domain::Player::FIRST, domain::Zone::MONSTER) == 0);
+
+	advance_to(duel, domain::Phase::MAIN_1);
+
+	REQUIRE(duel.can_normal_summon(beast, main_phase_placement()).has_value());
+	REQUIRE(duel.normal_summon(beast, main_phase_placement()).has_value());
+
+	CHECK(state::zone_of(beast.get()) == domain::Zone::MONSTER);
+	CHECK(zone_count(duel, domain::Player::FIRST, domain::Zone::MONSTER) == 1);
+	CHECK(hand_of(duel, domain::Player::FIRST).size() == 4);
+
+	const auto& record = beast.get().summon_record();
+	CHECK(record.controller == domain::Player::FIRST);
+	CHECK(record.method == domain::SummonMethod::NORMAL);
+	CHECK(record.turn_id == duel.turn().turn_id());
+
+	// 本回合第二次通常召唤被拒绝
+	const auto second = hand_of(duel, domain::Player::FIRST).front();
+	const domain::MonsterPlacement other{.column = domain::FieldColumn::C2, .position = domain::Position::FACE_UP_ATTACK};
+	CHECK(duel.can_normal_summon(second, other).error().reason == domain::RejectReason::ALREADY_PERFORMED);
+	CHECK_FALSE(duel.normal_summon(second, other).has_value());
+	CHECK(zone_count(duel, domain::Player::FIRST, domain::Zone::MONSTER) == 1);
+}
+
+TEST_CASE("flow::Duel 非法召唤不留副作用")
+{
+	const Fixture fixture{};
+	TestSelector selector{};
+
+	// 手牌只有魔法
+	flow::DuelConfig config{};
+	config.decks[0] = {plain_spell};
+	config.decks[1] = {plain_spell};
+	config.hand_size = 1;
+	config.seed = 3;
+
+	flow::Duel duel{fixture.cards(), selector, config};
+	REQUIRE(duel.initialize().has_value());
+	advance_to(duel, domain::Phase::MAIN_1);
+
+	const auto first_hand = hand_of(duel, domain::Player::FIRST);
+	REQUIRE(!first_hand.empty());
+	const auto spell = first_hand.front();
+
+	CHECK(duel.can_normal_summon(spell, main_phase_placement()).error().reason == domain::RejectReason::INVALID_TARGET);
+	CHECK_FALSE(duel.normal_summon(spell, main_phase_placement()).has_value());
+	CHECK(state::zone_of(spell.get()) == domain::Zone::HAND);
+	CHECK(zone_count(duel, domain::Player::FIRST, domain::Zone::MONSTER) == 0);
+
+	const auto opponent_hand = hand_of(duel, domain::Player::SECOND);
+	REQUIRE(!opponent_hand.empty());
+	CHECK(duel.can_normal_summon(opponent_hand.front(), main_phase_placement()).error().reason == domain::RejectReason::NOT_YOUR_TURN);
+}
+
+TEST_CASE("flow::Turn 第一回合阶段顺序与回合切换")
+{
+	flow::Turn turn{domain::Player::FIRST};
+
+	REQUIRE(turn.is_first_turn());
+	CHECK(turn.turn_player() == domain::Player::FIRST);
+	CHECK(turn.phase() == domain::Phase::DRAW);
+
+	// 第一回合:抽卡 → 准备 → 主要1 → 结束(无战斗阶段)
+	const auto first_order = turn.available_phase_order();
+	REQUIRE(first_order.size() == 4);
+	CHECK(first_order[2] == domain::Phase::MAIN_1);
+	CHECK(first_order[3] == domain::Phase::END);
+
+	REQUIRE(turn.advance_phase());
+	REQUIRE(turn.advance_phase());
+	REQUIRE(turn.advance_phase());
+	CHECK(turn.phase() == domain::Phase::END);
+	CHECK_FALSE(turn.advance_phase());
+
+	REQUIRE(turn.end_turn());
+	CHECK(turn.turn_player() == domain::Player::SECOND);
+	CHECK_FALSE(turn.is_first_turn());
+	CHECK(turn.phase() == domain::Phase::DRAW);
+	CHECK(turn.available_phase_order().size() == 6);
+}
+
+TEST_CASE("flow::Duel 抽卡阶段与卡组耗尽")
+{
+	const Fixture fixture{};
+	TestSelector selector{};
+
+	flow::DuelConfig config{};
+	config.decks[0] = make_deck(40, plain_monster);
+	config.decks[1] = make_deck(40, plain_monster);
+	config.seed = 5;
+
+	flow::Duel duel{fixture.cards(), selector, config};
+	REQUIRE(duel.initialize().has_value());
+
+	// 先手第一回合不抽卡
+	CHECK(hand_of(duel, domain::Player::FIRST).size() == 5);
+	CHECK(zone_count(duel, domain::Player::FIRST, domain::Zone::DECK) == 35);
+
+	// 结束先手回合 → 后手回合入场抽 1
+	advance_to(duel, domain::Phase::END);
+	REQUIRE(duel.advance_phase().has_value());
+	CHECK(duel.turn().turn_player() == domain::Player::SECOND);
+	CHECK(hand_of(duel, domain::Player::SECOND).size() == 6);
+	CHECK(zone_count(duel, domain::Player::SECOND, domain::Zone::DECK) == 34);
+
+	// 卡组耗尽:手牌抽完后卡组为空,再进入抽卡阶段即判负
+	flow::DuelConfig exhausted{};
+	exhausted.decks[0] = {plain_monster};
+	exhausted.decks[1] = {plain_monster};
+	exhausted.hand_size = 1;
+	exhausted.seed = 11;
+
+	flow::Duel short_duel{fixture.cards(), selector, exhausted};
+	REQUIRE(short_duel.initialize().has_value());
+	CHECK(zone_count(short_duel, domain::Player::FIRST, domain::Zone::DECK) == 0);
+
+	// 先手结束 → 后手抽卡阶段:卡组为空 → 先手胜
+	advance_to(short_duel, domain::Phase::END);
+	REQUIRE(short_duel.advance_phase().has_value());
+	REQUIRE(short_duel.outcome().has_value());
+	CHECK(short_duel.outcome()->winner == domain::Player::FIRST);
+	CHECK(short_duel.outcome()->reason == domain::WinReason::DECK_OUT);
+}
+
+TEST_CASE("flow::Duel 直接攻击造成伤害")
+{
+	const Fixture fixture{};
+	TestSelector selector{};
+
+	flow::DuelConfig config{};
+	config.decks[0] = make_deck(40, plain_monster);
+	config.decks[1] = make_deck(40, plain_monster);
+	config.seed = 9;
+
+	flow::Duel duel{fixture.cards(), selector, config};
+	REQUIRE(duel.initialize().has_value());
+
+	// 先手:召唤 → 结束回合
+	advance_to(duel, domain::Phase::MAIN_1);
+	const auto attacker_card = hand_of(duel, domain::Player::FIRST).front();
+	REQUIRE(duel.normal_summon(attacker_card, main_phase_placement()).has_value());
+	advance_to(duel, domain::Phase::END);
+	REQUIRE(duel.advance_phase().has_value());
+
+	// 后手:直接结束回合(不召唤)
+	advance_to(duel, domain::Phase::END);
+	REQUIRE(duel.advance_phase().has_value());
+	CHECK(duel.turn().turn_player() == domain::Player::FIRST);
+
+	// 先手进入战斗阶段:直接攻击
+	advance_to(duel, domain::Phase::BATTLE);
+	REQUIRE(duel.can_declare_attack(attacker_card, std::nullopt).has_value());
+	REQUIRE(duel.declare_attack(attacker_card, std::nullopt).has_value());
+
+	CHECK(life_of(duel, domain::Player::SECOND) == 7000);
+	CHECK(life_of(duel, domain::Player::FIRST) == 8000);
+
+	// 同一怪兽本回合不能再次攻击
+	CHECK(duel.can_declare_attack(attacker_card, std::nullopt).error().reason == domain::RejectReason::ALREADY_PERFORMED);
+}
+
+TEST_CASE("flow::Duel 怪兽互攻同归于尽")
+{
+	const Fixture fixture{};
+	TestSelector selector{};
+
+	flow::DuelConfig config{};
+	config.decks[0] = make_deck(40, plain_monster);
+	config.decks[1] = make_deck(40, plain_monster);
+	config.seed = 13;
+
+	flow::Duel duel{fixture.cards(), selector, config};
+	REQUIRE(duel.initialize().has_value());
+
+	// 先手召唤
+	advance_to(duel, domain::Phase::MAIN_1);
+	const auto attacker = hand_of(duel, domain::Player::FIRST).front();
+	REQUIRE(duel.normal_summon(attacker, main_phase_placement()).has_value());
+	advance_to(duel, domain::Phase::END);
+	REQUIRE(duel.advance_phase().has_value());
+
+	// 后手召唤
+	advance_to(duel, domain::Phase::MAIN_1);
+	const auto defender = hand_of(duel, domain::Player::SECOND).front();
+	REQUIRE(duel.normal_summon(defender, main_phase_placement()).has_value());
+	advance_to(duel, domain::Phase::END);
+	REQUIRE(duel.advance_phase().has_value());
+
+	// 先手战斗阶段:攻击后手怪兽(双方1000/1000 → 互相破坏,无伤害)
+	advance_to(duel, domain::Phase::BATTLE);
+	REQUIRE(duel.declare_attack(attacker, defender).has_value());
+
+	CHECK(state::zone_of(attacker.get()) == domain::Zone::GRAVEYARD);
+	CHECK(state::zone_of(defender.get()) == domain::Zone::GRAVEYARD);
+	CHECK(life_of(duel, domain::Player::FIRST) == 8000);
+	CHECK(life_of(duel, domain::Player::SECOND) == 8000);
+}
+
+TEST_CASE("flow::Duel 发动怪兽效果")
+{
+	const Fixture fixture{};
+	TestSelector selector{};
+
+	flow::DuelConfig config{};
+	config.decks[0] = make_deck(40, ignition_monster);
+	config.decks[1] = make_deck(40, plain_monster);
+	config.seed = 17;
+
+	flow::Duel duel{fixture.cards(), selector, config};
+	REQUIRE(duel.initialize().has_value());
+
+	advance_to(duel, domain::Phase::MAIN_1);
+	const auto source = hand_of(duel, domain::Player::FIRST).front();
+	REQUIRE(duel.normal_summon(source, main_phase_placement()).has_value());
+
+	CHECK(hand_of(duel, domain::Player::FIRST).size() == 4);
+	CHECK(zone_count(duel, domain::Player::FIRST, domain::Zone::DECK) == 35);
+
+	const dsl::EffectRef effect{.code = ignition_monster, .index = 0};
+	REQUIRE(duel.can_activate(source, effect).has_value());
+	REQUIRE(duel.activate(source, effect).has_value());
+
+	// 效果抽1
+	CHECK(hand_of(duel, domain::Player::FIRST).size() == 5);
+	CHECK(zone_count(duel, domain::Player::FIRST, domain::Zone::DECK) == 34);
+}
+
+TEST_CASE("flow::Duel 手牌魔法不能发动")
+{
+	const Fixture fixture{};
+	TestSelector selector{};
+
+	flow::DuelConfig config{};
+	config.decks[0] = {plain_spell};
+	config.decks[1] = {plain_spell};
+	config.hand_size = 1;
+	config.seed = 19;
+
+	flow::Duel duel{fixture.cards(), selector, config};
+	REQUIRE(duel.initialize().has_value());
+	advance_to(duel, domain::Phase::MAIN_1);
+
+	const auto source = hand_of(duel, domain::Player::FIRST).front();
+	const dsl::EffectRef effect{.code = plain_spell, .index = 0};
+
+	CHECK(duel.can_activate(source, effect).error().reason == domain::RejectReason::INVALID_TARGET);
+	CHECK_FALSE(duel.activate(source, effect).has_value());
+	CHECK(state::zone_of(source.get()) == domain::Zone::HAND);
+}
+
+TEST_CASE("flow::Duel 召唤成功时点触发")
+{
+	const Fixture fixture{};
+	TestSelector selector{};
+
+	flow::DuelConfig config{};
+	config.decks[0] = make_deck(40, trigger_monster);
+	config.decks[1] = make_deck(40, trigger_monster);
+	config.seed = 23;
+
+	flow::Duel duel{fixture.cards(), selector, config};
+	REQUIRE(duel.initialize().has_value());
+
+	advance_to(duel, domain::Phase::MAIN_1);
+
+	const auto summoned = hand_of(duel, domain::Player::FIRST).front();
+	REQUIRE(duel.normal_summon(summoned, main_phase_placement()).has_value());
+
+	// 召唤成功 → 触发 → 结算 → 抽 1
+	CHECK(hand_of(duel, domain::Player::FIRST).size() == 5);
+	CHECK(zone_count(duel, domain::Player::FIRST, domain::Zone::DECK) == 34);
+}
+
+TEST_CASE("flow::Duel 结算产生的事件开启下一轮时点")
+{
+	const Fixture fixture{};
+	TestSelector selector{};
+
+	flow::DuelConfig config{};
+	config.decks[0] = make_deck(40, self_loop_monster);
+	config.decks[1] = make_deck(40, plain_monster);
+	config.seed = 31;
+
+	flow::Duel duel{fixture.cards(), selector, config};
+	REQUIRE(duel.initialize().has_value());
+
+	advance_to(duel, domain::Phase::MAIN_1);
+
+	const auto source = hand_of(duel, domain::Player::FIRST).front();
+	REQUIRE(duel.normal_summon(source, main_phase_placement()).has_value());
+	CHECK(life_of(duel, domain::Player::FIRST) == 8000);
+
+	// 第一轮:效果破坏自身 -> 送墓触发特招回场(产生新事件)
+	// 第二轮:特招成功触发 -> 回复1000
+	const dsl::EffectRef effect{.code = self_loop_monster, .index = 0};
+	REQUIRE(duel.can_activate(source, effect).has_value());
+	REQUIRE(duel.activate(source, effect).has_value());
+
+	CHECK(life_of(duel, domain::Player::FIRST) == 9000);
+	CHECK(zone_count(duel, domain::Player::FIRST, domain::Zone::MONSTER) == 1);
+	CHECK(zone_count(duel, domain::Player::FIRST, domain::Zone::GRAVEYARD) == 0);
+}
+
+TEST_CASE("flow::Duel 快照与恢复")
+{
+	const Fixture fixture{};
+	TestSelector selector{};
+
+	flow::DuelConfig config{};
+	config.decks[0] = make_deck(40, plain_monster);
+	config.decks[1] = make_deck(40, plain_monster);
+	config.seed = 29;
+
+	flow::Duel duel{fixture.cards(), selector, config};
+	REQUIRE(duel.initialize().has_value());
+	advance_to(duel, domain::Phase::MAIN_1);
+
+	const auto summoned = hand_of(duel, domain::Player::FIRST).front();
+	REQUIRE(duel.normal_summon(summoned, main_phase_placement()).has_value());
+
+	const auto snapshot = duel.snapshot();
+	const auto before = duel.projection(domain::Player::FIRST);
+
+	// 恢复会重建实例:跨恢复必须用handle,不能持有旧引用
+	const auto summoned_handle = duel.handles().handle_of(summoned);
+	REQUIRE(summoned_handle.has_value());
+
+	// 继续推进到下一回合,再恢复
+	advance_to(duel, domain::Phase::END);
+	REQUIRE(duel.advance_phase().has_value());
+	CHECK(duel.turn().turn_player() == domain::Player::SECOND);
+
+	REQUIRE(duel.restore(snapshot).has_value());
+
+	const auto after = duel.projection(domain::Player::FIRST);
+	CHECK(after.hash == before.hash);
+	CHECK(after.turn_player == before.turn_player);
+	CHECK(after.phase == before.phase);
+
+	// 状态也回来了
+	CHECK(duel.turn().turn_player() == domain::Player::FIRST);
+	CHECK(duel.turn().phase() == domain::Phase::MAIN_1);
+	CHECK(hand_of(duel, domain::Player::FIRST).size() == 4);
+	CHECK(zone_count(duel, domain::Player::FIRST, domain::Zone::DECK) == 35);
+	CHECK(life_of(duel, domain::Player::FIRST) == 8000);
+
+	// 旧引用已失效,handle仍然有效且指向同一张(重建后的)实例
+	const auto restored = duel.handles().resolve(*summoned_handle);
+	REQUIRE(restored.has_value());
+	CHECK(state::zone_of(restored->get()) == domain::Zone::MONSTER);
+	CHECK(restored->get().code() == plain_monster);
+}

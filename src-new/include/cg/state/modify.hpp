@@ -147,6 +147,7 @@ namespace cg::state
 		// ==================================================================================
 
 		// 记录卡牌实例召唤信息
+		// 记录召唤(回合ID取当前回合)
 		auto set_summon_record(
 			CardInstance& card,
 			utility::EnumMask<domain::CardSubtype> subtypes,
@@ -156,11 +157,25 @@ namespace cg::state
 			reference_slots_type materials
 		) noexcept -> void;
 
+		// 记录召唤(显式回合ID;快照恢复用)
+		auto set_summon_record(
+			CardInstance& card,
+			utility::EnumMask<domain::CardSubtype> subtypes,
+			domain::Player controller,
+			domain::SummonMethod method,
+			domain::TurnId turn_id,
+			domain::Placement from,
+			reference_slots_type materials
+		) noexcept -> void;
+
 		// 禁止该卡牌实例在当前回合攻击(离场或重新召唤时清除)
 		auto prevent_attack(CardInstance& card) noexcept -> void;
 
 		// 记录该卡牌实例已在当前回合宣言攻击
 		auto mark_attacked(CardInstance& card) noexcept -> void;
+
+		// 标记该卡牌实例在指定回合已宣言攻击(快照恢复用)
+		auto mark_attacked(CardInstance& card, domain::TurnId turn_id) noexcept -> void;
 
 		// 添加卡牌实例的超量素材
 		auto add_overlay(CardInstance& card, const CardInstance& material) noexcept -> void;

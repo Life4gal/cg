@@ -21,6 +21,12 @@ namespace cg::domain
 		INVALID_TARGET,
 		// 无法发动
 		CANNOT_ACTIVATE,
+		// 本回合已执行过同类动作(如已通常召唤)
+		ALREADY_PERFORMED,
+		// 对局尚未初始化
+		NOT_INITIALIZED,
+		// 对局已结束(已有胜负)
+		DUEL_FINISHED,
 		// 被取消
 		CANCELLED,
 		// 超时

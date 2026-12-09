@@ -436,7 +436,7 @@ TEST_CASE("execution::Interpreter 按 SEGOC 顺序收集触发并结算连锁")
 	execution::Interpreter interpreter{world, random, selector};
 	interpreter.set_card_set(std::move(*built));
 
-	const execution::EventWindow window{.source = dsl::TriggerSource{domain::EventCode::SPECIAL_SUMMON_SUCCESS}};
+	const execution::EventWindow window{dsl::TriggerSource{domain::EventCode::SPECIAL_SUMMON_SUCCESS}, std::nullopt};
 	const auto triggered = interpreter.collect_triggered(std::span{&window, 1}, domain::Player::FIRST);
 
 	REQUIRE(triggered.size() == 3);
@@ -601,7 +601,7 @@ TEST_CASE("execution::Interpreter 收集翻转触发")
 	);
 
 	const RootsGuard guard{std::array{directory.path()}};
-	const auto built = content::CardLibrary::instance().build(std::array{flip_code, filler_code});
+	auto built = content::CardLibrary::instance().build(std::array{flip_code, filler_code});
 	REQUIRE(built.has_value());
 
 	state::State world{};
@@ -617,15 +617,9 @@ TEST_CASE("execution::Interpreter 收集翻转触发")
 	modify.move_to_deck_top(deck_card, {domain::Reason::RULE});
 
 	execution::Interpreter interpreter{world, random, selector};
-	interpreter.set_card_set(std::move(*built));
+	interpreter.set_card_set(*std::move(built));
 
-	const execution::EventWindow window
-	{
-			.source = dsl::TriggerSource{domain::EventCode::FLIP},
-			.card = flip,
-			.player = std::nullopt,
-			.amount = std::nullopt,
-	};
+	const execution::EventWindow window{dsl::TriggerSource{domain::EventCode::FLIP}, flip};
 	const auto triggered = interpreter.collect_triggered(std::span{&window, 1}, domain::Player::FIRST);
 
 	REQUIRE(triggered.size() == 1);
@@ -765,13 +759,7 @@ TEST_CASE("execution::Interpreter 按事件玩家/触发玩家选取对象")
 	REQUIRE(activated != nullptr);
 
 	// 事件玩家 = 事件窗口记录的玩家(SECOND)
-	const execution::EventWindow window
-	{
-			.source = dsl::TriggerSource{domain::EventCode::SPECIAL_SUMMON_SUCCESS},
-			.card = opponent_monster,
-			.player = domain::Player::SECOND,
-			.amount = std::nullopt,
-	};
+	const execution::EventWindow window{dsl::TriggerSource{domain::EventCode::SPECIAL_SUMMON_SUCCESS}, opponent_monster, domain::Player::SECOND,};
 	execution::Context context{domain::Player::FIRST, source, window};
 
 	CHECK(interpreter.execute(*activated, context));
@@ -925,6 +913,58 @@ TEST_CASE("execution::Interpreter 后续代价付不出时前面的代价不落�
 	CHECK(interpreter.execute(*activated, context) == false);
 	CHECK(state::zone_of(fodder) == domain::Zone::HAND);
 	CHECK(query.count_zone_card(domain::Player::FIRST, domain::Zone::GRAVEYARD) == 0);
+}
+
+TEST_CASE("execution::Interpreter 判定能识别付不出的代价")
+{
+	constexpr domain::CardCode source_code{70300030};
+	constexpr domain::CardCode filler_code{70300031};
+
+	// 代价是8000生命值:干跑必须真的看生命值,而不是"反正不执行"就放过
+	constexpr auto text = R"({
+		"identity": {"spell": {"tags": ["NORMAL"]}},
+		"effects": [{
+			"type": "activated",
+			"activation": {"mode": "activation"},
+			"cost": [{"call": "pay_life", "args": {"amount": 8000}}],
+			"effect": [{"call": "draw", "args": {"players": ["SELF"], "count": 1}}]
+		}]
+	})";
+
+	const auto script = read_inline_script(source_code, text);
+	REQUIRE(script.has_value());
+	const auto* activated = first_activated(*script);
+	REQUIRE(activated != nullptr);
+
+	state::State world{};
+	state::Modify modify{world};
+	state::Query query{world};
+	TestSelector selector{};
+	std::mt19937_64 random{1234};
+
+	auto& source = world.create_card(domain::Player::FIRST, source_code);
+	auto& deck_card = world.create_card(domain::Player::FIRST, filler_code);
+
+	modify.move_to_hand(source, {domain::Reason::RULE});
+	modify.move_to_deck_top(deck_card, {domain::Reason::RULE});
+
+	execution::Interpreter interpreter{world, random, selector};
+	execution::Context context{domain::Player::FIRST, source};
+
+	// 付不出:否决,且不动生命值
+	modify.set_life_points(domain::Player::FIRST, 3000);
+
+	const auto rejected = interpreter.can_activate(*activated, context);
+	CHECK(rejected.rejected());
+	CHECK(rejected.reason == domain::RejectReason::CANNOT_ACTIVATE);
+	CHECK(query.life_points(domain::Player::FIRST) == 3000);
+
+	// 付得出:可行,且判定本身不扣血
+	modify.set_life_points(domain::Player::FIRST, 8000);
+
+	CHECK(interpreter.can_activate(*activated, context).feasible());
+	CHECK(query.life_points(domain::Player::FIRST) == 8000);
+	CHECK(query.count_zone_card(domain::Player::FIRST, domain::Zone::HAND) == 1);
 }
 
 TEST_CASE("execution::Interpreter 对象选不出来时不支付代价")

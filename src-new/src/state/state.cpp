@@ -27,6 +27,25 @@ namespace cg::state
 				  .opponent_banished = 0,
 		  } {}
 
+	auto State::reset() noexcept -> void
+	{
+		// 移除所有实例
+		instances_.clear();
+		// viewer无需重置
+		// 重置回合
+		turn_id_ = domain::TurnId{0};
+		// 重置游戏场地
+		field_.reset();
+		// 重置隐藏数据
+		hidden_data_ =
+		{
+				.opponent_deck = 0,
+				.opponent_extra_deck = 0,
+				.opponent_hand = 0,
+				.opponent_banished = 0,
+		};
+	}
+
 	auto State::create_card(const domain::Player owner, const std::optional<domain::CardCode> code) noexcept -> CardInstance&
 	{
 		return instances_.emplace_back(owner, code);

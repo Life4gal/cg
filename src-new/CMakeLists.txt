@@ -14,13 +14,6 @@ add_library(
 	src/state/modify.cpp
 
 	# ===================================
-	# EXECUTION
-	# ===================================
-
-	src/execution/card_state_resolver.cpp
-	src/execution/interpreter.cpp
-	
-	# ===================================
 	# CONTENT
 	# ===================================
 	
@@ -31,6 +24,22 @@ add_library(
 	src/content/script_registry.cpp
 	src/content/card_set.cpp
 	src/content/card_library.cpp
+
+	# ===================================
+	# EXECUTION
+	# ===================================
+
+	src/execution/card_state_resolver.cpp
+	src/execution/interpreter.cpp
+	
+	# ===================================
+	# FLOW
+	# ===================================
+
+	src/flow/handle.cpp
+	src/flow/turn.cpp
+	src/flow/timing.cpp
+	src/flow/duel.cpp
 )
 
 target_sources(
@@ -98,6 +107,18 @@ target_sources(
 	include/cg/dsl/vocabulary.hpp
 
 	# ===================================
+	# CONTENT
+	# ===================================
+
+	include/cg/content/archetype.hpp
+	include/cg/content/types.hpp
+	include/cg/content/vocabulary.hpp
+	include/cg/content/card_reader_json.hpp
+	include/cg/content/script_registry.hpp
+	include/cg/content/card_set.hpp
+	include/cg/content/card_library.hpp
+
+	# ===================================
 	# EXECUTION
 	# ===================================
 
@@ -112,16 +133,17 @@ target_sources(
 	include/cg/execution/interpreter.hpp
 
 	# ===================================
-	# CONTENT
+	# FLOW
 	# ===================================
 
-	include/cg/content/archetype.hpp
-	include/cg/content/types.hpp
-	include/cg/content/vocabulary.hpp
-	include/cg/content/card_reader_json.hpp
-	include/cg/content/script_registry.hpp
-	include/cg/content/card_set.hpp
-	include/cg/content/card_library.hpp
+	include/cg/flow/rejection.hpp
+	include/cg/flow/handle.hpp
+	include/cg/flow/turn.hpp
+	include/cg/flow/timing.hpp
+	include/cg/flow/snapshot.hpp
+	include/cg/flow/observation.hpp
+	include/cg/flow/duel_config.hpp
+	include/cg/flow/duel.hpp
 )
 
 target_include_directories(

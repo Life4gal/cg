@@ -175,6 +175,11 @@ namespace cg::state
 		return select_all_optional(list_);
 	}
 
+	auto MonsterZone::clear() noexcept -> void
+	{
+		list_.fill(nullptr);
+	}
+
 	// ============================================================================
 	// SpellTrapZone
 	// ============================================================================
@@ -245,6 +250,11 @@ namespace cg::state
 		return select_all_optional(list_);
 	}
 
+	auto SpellTrapZone::clear() noexcept -> void
+	{
+		list_.fill(nullptr);
+	}
+
 	// ============================================================================
 	// FieldSpellZone
 	// ============================================================================
@@ -279,6 +289,11 @@ namespace cg::state
 	auto FieldSpellZone::exchange(const optional_slot_type card) noexcept -> optional_slot_type
 	{
 		return std::exchange(list_.front(), card);
+	}
+
+	auto FieldSpellZone::clear() noexcept -> void
+	{
+		list_.fill(nullptr);
 	}
 
 	// ============================================================================
@@ -360,6 +375,11 @@ namespace cg::state
 		std::ranges::shuffle(list_, random);
 	}
 
+	auto DeckZone::clear() noexcept -> void
+	{
+		list_.clear();
+	}
+
 	// ============================================================================
 	// ExtraDeckZone
 	// ============================================================================
@@ -412,6 +432,11 @@ namespace cg::state
 	auto ExtraDeckZone::remove(const reference_slot_type card) noexcept -> bool
 	{
 		return std::erase(list_, card) != 0;
+	}
+
+	auto ExtraDeckZone::clear() noexcept -> void
+	{
+		list_.clear();
 	}
 
 	// ============================================================================
@@ -468,6 +493,11 @@ namespace cg::state
 		return std::erase(list_, card) != 0;
 	}
 
+	auto HandZone::clear() noexcept -> void
+	{
+		list_.clear();
+	}
+
 	// ============================================================================
 	// GraveyardZone
 	// ============================================================================
@@ -522,6 +552,11 @@ namespace cg::state
 		return std::erase(list_, card) != 0;
 	}
 
+	auto GraveyardZone::clear() noexcept -> void
+	{
+		list_.clear();
+	}
+
 	// ============================================================================
 	// BanishedZone
 	// ============================================================================
@@ -574,6 +609,11 @@ namespace cg::state
 	auto BanishedZone::remove(const reference_slot_type card) noexcept -> bool
 	{
 		return std::erase(list_, card) != 0;
+	}
+
+	auto BanishedZone::clear() noexcept -> void
+	{
+		list_.clear();
 	}
 
 	// ============================================================================
@@ -824,11 +864,40 @@ namespace cg::state
 		return result;
 	}
 
+	auto ExtraMonsterZone::clear() noexcept -> void
+	{
+		list_.fill(nullptr);
+	}
+
+	// ============================================================================
+	// PlayerBoard
+	// ============================================================================
+
+	auto PlayerBoard::reset() noexcept -> void
+	{
+		life_points = 0;
+		monster_zones.clear();
+		spell_trap_zones.clear();
+		field_spell_zone.clear();
+		deck_zones.clear();
+		extra_deck_zones.clear();
+		hand_zones.clear();
+		graveyard_zones.clear();
+		banished_zones.clear();
+	}
+
 	// ============================================================================
 	// Field
 	// ============================================================================
 
 	Field::Field() noexcept = default;
+
+	auto Field::reset() noexcept -> void
+	{
+		std::ranges::for_each(player_boards_, &PlayerBoard::reset);
+
+		shared_zone_.clear();
+	}
 
 	auto Field::select_board(const domain::Player player) const noexcept -> const PlayerBoard&
 	{

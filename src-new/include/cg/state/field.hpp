@@ -61,6 +61,9 @@ namespace cg::state
 		[[nodiscard]] auto exchange(domain::FieldColumn column, optional_slot_type card) noexcept -> optional_slot_type;
 		// 获取区域内所有卡牌实例
 		[[nodiscard]] auto select_all() const noexcept -> reference_slots_type;
+
+		// 清空(恢复快照/重置对局用)
+		auto clear() noexcept -> void;
 	};
 
 	// 魔陷区域
@@ -96,6 +99,9 @@ namespace cg::state
 		[[nodiscard]] auto exchange(domain::FieldColumn column, optional_slot_type card) noexcept -> optional_slot_type;
 		// 获取区域内所有卡牌实例
 		[[nodiscard]] auto select_all() const noexcept -> reference_slots_type;
+
+		// 清空(恢复快照/重置对局用)
+		auto clear() noexcept -> void;
 	};
 
 	// 场地魔法区域
@@ -124,6 +130,9 @@ namespace cg::state
 		[[nodiscard]] auto select() const noexcept -> optional_slot_type;
 		// 与指定区域的卡牌实例交换,返回原卡牌
 		[[nodiscard]] auto exchange(optional_slot_type card) noexcept -> optional_slot_type;
+
+		// 清空(恢复快照/重置对局用)
+		auto clear() noexcept -> void;
 	};
 
 	// 卡组区域(有序):列表末尾 = 卡组顶部,列表开头 = 卡组底部
@@ -168,6 +177,9 @@ namespace cg::state
 		// 切洗卡组
 		// TODO: 自定义random
 		auto shuffle(std::mt19937_64& random) noexcept -> void;
+
+		// 清空(恢复快照/重置对局用)
+		auto clear() noexcept -> void;
 	};
 
 	// 额外卡组区域
@@ -201,6 +213,9 @@ namespace cg::state
 		auto add(reference_slot_type card) noexcept -> void;
 		// 从额外卡组中移除指定卡牌实例,返回是否成功
 		auto remove(reference_slot_type card) noexcept -> bool;
+
+		// 清空(恢复快照/重置对局用)
+		auto clear() noexcept -> void;
 	};
 
 	class HandZone
@@ -233,6 +248,9 @@ namespace cg::state
 		auto add(reference_slot_type card) noexcept -> void;
 		// 从手牌中移除指定卡牌实例,返回是否成功
 		auto remove(reference_slot_type card) noexcept -> bool;
+
+		// 清空(恢复快照/重置对局用)
+		auto clear() noexcept -> void;
 	};
 
 	class GraveyardZone
@@ -265,6 +283,9 @@ namespace cg::state
 		auto add(reference_slot_type card) noexcept -> void;
 		// 从墓地中移除指定卡牌实例,返回是否成功
 		auto remove(reference_slot_type card) noexcept -> bool;
+
+		// 清空(恢复快照/重置对局用)
+		auto clear() noexcept -> void;
 	};
 
 	class BanishedZone
@@ -297,6 +318,9 @@ namespace cg::state
 		auto add(reference_slot_type card) noexcept -> void;
 		// 从除外区中移除指定卡牌实例,返回是否成功
 		auto remove(reference_slot_type card) noexcept -> bool;
+
+		// 清空(恢复快照/重置对局用)
+		auto clear() noexcept -> void;
 	};
 
 	// 额外怪兽区(双方共享):5格数组,只有 EX1/EX2 有效
@@ -350,6 +374,9 @@ namespace cg::state
 		[[nodiscard]] auto select_all() const noexcept -> reference_slots_type;
 		// 获取区域内指定玩家的所有卡牌实例
 		[[nodiscard]] auto select_all(domain::Player player) const noexcept -> reference_slots_type;
+
+		// 清空(恢复快照/重置对局用)
+		auto clear() noexcept -> void;
 	};
 
 	// 玩家面板(不含额外怪兽区)
@@ -357,23 +384,26 @@ namespace cg::state
 	{
 	public:
 		// 生命值
-		std::underlying_type_t<domain::AttackDefense> life_points;
+		std::underlying_type_t<domain::AttackDefense> life_points{0};
 		// 主要怪兽区
-		MonsterZone monster_zones;
+		MonsterZone monster_zones{};
 		// 魔陷区
-		SpellTrapZone spell_trap_zones;
+		SpellTrapZone spell_trap_zones{};
 		// 场地魔法区
-		FieldSpellZone field_spell_zone;
+		FieldSpellZone field_spell_zone{};
 		// 卡组
-		DeckZone deck_zones;
+		DeckZone deck_zones{};
 		// 额外卡组
-		ExtraDeckZone extra_deck_zones;
+		ExtraDeckZone extra_deck_zones{};
 		// 手牌
-		HandZone hand_zones;
+		HandZone hand_zones{};
 		// 墓地
-		GraveyardZone graveyard_zones;
+		GraveyardZone graveyard_zones{};
 		// 除外区
-		BanishedZone banished_zones;
+		BanishedZone banished_zones{};
+
+		// 清空全部区域与生命值(恢复快照/重置对局用)
+		auto reset() noexcept -> void;
 	};
 
 	// 游戏场地
@@ -392,6 +422,9 @@ namespace cg::state
 
 	public:
 		Field() noexcept;
+
+		// 清空全部区域与生命值(恢复快照/重置对局用)
+		auto reset() noexcept -> void;
 
 		// ==================================================================================
 		// 场地

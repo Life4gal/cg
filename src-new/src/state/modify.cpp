@@ -260,6 +260,21 @@ namespace cg::state
 		const auto data = get_data();
 		const auto turn_id = data.turn_id.get();
 
+		set_summon_record(card, subtypes, controller, method, turn_id, from, std::move(materials));
+	}
+
+	auto Modify::set_summon_record(
+		CardInstance& card,
+		const utility::EnumMask<domain::CardSubtype> subtypes,
+		const domain::Player controller,
+		const domain::SummonMethod method,
+		const domain::TurnId turn_id,
+		const domain::Placement from,
+		reference_slots_type materials
+	) noexcept -> void
+	{
+		std::ignore = this;
+
 		CardInstance::ModifyData card_data{card};
 
 		card_data.set_summon_record(
@@ -288,6 +303,13 @@ namespace cg::state
 	{
 		const auto data = get_data();
 		const auto turn_id = data.turn_id.get();
+
+		mark_attacked(card, turn_id);
+	}
+
+	auto Modify::mark_attacked(CardInstance& card, const domain::TurnId turn_id) noexcept -> void
+	{
+		std::ignore = this;
 
 		CardInstance::ModifyData card_data{card};
 

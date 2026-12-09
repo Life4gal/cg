@@ -25,4 +25,22 @@ namespace cg::state
 
 	// 卡牌引用列表
 	using reference_slots_type = std::vector<reference_slot_type>;
+
+	// https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2024/p2944r3.html
+	// 光定义CardInstance::operator==不够 :(
+
+	[[nodiscard]] constexpr auto operator==(const CardInstance& lhs, const CardInstance& rhs) noexcept -> bool
+	{
+		return &lhs == &rhs;
+	}
+
+	[[nodiscard]] constexpr auto operator==(const reference_slot_type& lhs, const reference_slot_type& rhs) noexcept -> bool
+	{
+		return lhs.get() == rhs.get();
+	}
+
+	[[nodiscard]] constexpr auto operator==(const CardInstance& lhs, const reference_slot_type& rhs) noexcept -> bool
+	{
+		return lhs == rhs.get();
+	}
 }

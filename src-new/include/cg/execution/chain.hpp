@@ -82,9 +82,11 @@ namespace cg::execution
 			return effect_;
 		}
 
-		[[nodiscard]] auto context() noexcept -> Context&
+		template<typename Self>
+		[[nodiscard]] auto context(this Self&& self) noexcept -> decltype(auto)
 		{
-			return context_;
+			// 要推导出返回引用类型,必须加`()`
+			return (std::forward<Self>(self).context_);
 		}
 
 		auto set_chain_position(Chain& chain, const std::size_t link_index) noexcept -> void
