@@ -71,6 +71,29 @@ namespace cg::flow
 			return result;
 		}
 
+		// 把魔陷落点改成表侧(发动时翻面)
+		[[nodiscard]] auto face_up(const domain::Placement& placement) noexcept -> domain::Placement
+		{
+			return std::visit(
+				utility::Overloaded
+				{
+						[](const domain::SpellTrapPlacement& p) noexcept -> domain::Placement
+						{
+							return domain::SpellTrapPlacement{.column = p.column, .position = domain::Position::FACE_UP_ATTACK};
+						},
+						[](const domain::FieldSpellPlacement&) noexcept -> domain::Placement
+						{
+							return domain::FieldSpellPlacement{.position = domain::Position::FACE_UP_ATTACK};
+						},
+						[](const auto& p) noexcept -> domain::Placement
+						{
+							return p;
+						},
+				},
+				placement
+			);
+		}
+
 		// FNV-1a
 		[[nodiscard]] constexpr auto mix(std::uint64_t hash, const std::uint64_t value) noexcept -> std::uint64_t
 		{
@@ -299,22 +322,30 @@ namespace cg::flow
 		return domain::Placement{domain::SpellTrapPlacement{.column = empty.front().column, .position = domain::Position::FACE_UP_ATTACK}};
 	}
 
-	auto Duel::spell_resolves_to_graveyard(const state::reference_slot_type card) const noexcept -> bool
+	auto Duel::resolves_to_graveyard(const state::reference_slot_type card) const noexcept -> bool
 	{
 		const auto& resolver = interpreter_.state_resolver();
+		const auto subtypes = resolver.card_subtypes(card);
 
-		if (!resolver.origin_is_spell_card(card))
+		// 通常魔法/速攻魔法:使用后送墓;永续/装备/场地留场
+		if (resolver.origin_is_spell_card(card))
 		{
-			return false;
+			constexpr auto one_shot = utility::EnumMask
+			{
+					domain::CardSubtype::NORMAL,
+					domain::CardSubtype::QUICK_PLAY,
+			};
+
+			return !subtypes.intersect(one_shot).empty();
 		}
 
-		constexpr auto one_shot = utility::EnumMask
+		// 陷阱:永续以外的(通常/反击)送墓
+		if (resolver.origin_is_trap_card(card))
 		{
-				domain::CardSubtype::NORMAL,
-				domain::CardSubtype::QUICK_PLAY,
-		};
+			return !subtypes.contains(domain::CardSubtype::CONTINUOUS);
+		}
 
-		return !resolver.card_subtypes(card).intersect(one_shot).empty();
+		return false;
 	}
 
 	auto Duel::resolve_battle(const state::reference_slot_type attacker, const std::optional<state::reference_slot_type> target) noexcept -> result_type<>
@@ -911,6 +942,17 @@ namespace cg::flow
 			}
 		}
 
+		// 盖放的魔陷:盖放的当回合不能发动(读移动来源,不额外存状态)
+		if (!from_hand && (zone == domain::Zone::SPELL_TRAP || zone == domain::Zone::FIELD_SPELL) && state::is_face_down(source))
+		{
+			const auto& move = source.get().move_provenance();
+
+			if (move.reason.contains(domain::Reason::SET) && move.turn_id == turn_.turn_id())
+			{
+				return fail(domain::RejectReason::CANNOT_ACTIVATE, "spell/trap set this turn cannot be activated");
+			}
+		}
+
 		// 最小切片只允许主阶段发动(完整时点/速度判定还没实现)
 		if (!is_main_phase(turn_.phase()))
 		{
@@ -925,6 +967,82 @@ namespace cg::flow
 		}
 
 		return {};
+	}
+
+	auto Duel::can_set_spell_trap(const state::reference_slot_type card, const domain::Placement placement) const noexcept -> result_type<>
+	{
+		if (!initialized_)
+		{
+			return fail(domain::RejectReason::NOT_INITIALIZED, "duel not initialized");
+		}
+
+		if (outcome_.has_value())
+		{
+			return fail(domain::RejectReason::DUEL_FINISHED, "duel already finished");
+		}
+
+		if (!is_main_phase(turn_.phase()))
+		{
+			return fail(domain::RejectReason::WRONG_PHASE, "set requires main phase");
+		}
+
+		if (card.get().controller() != turn_.turn_player())
+		{
+			return fail(domain::RejectReason::NOT_YOUR_TURN, "not your card");
+		}
+
+		if (state::zone_of(card) != domain::Zone::HAND)
+		{
+			return fail(domain::RejectReason::INVALID_TARGET, "set requires a card in hand");
+		}
+
+		const auto& resolver = interpreter_.state_resolver();
+
+		const auto is_spell = resolver.origin_is_spell_card(card);
+		const auto is_trap = resolver.origin_is_trap_card(card);
+
+		if (!is_spell && !is_trap)
+		{
+			return fail(domain::RejectReason::INVALID_TARGET, "only spells/traps can be set");
+		}
+
+		const state::Query query{state_};
+
+		const auto* field_spell = std::get_if<domain::FieldSpellPlacement>(&placement);
+		const auto* spell_trap = std::get_if<domain::SpellTrapPlacement>(&placement);
+
+		if (field_spell != nullptr)
+		{
+			// 场地魔法只能盖在场地魔法区
+			if (!resolver.card_subtypes(card).contains(domain::CardSubtype::FIELD))
+			{
+				return fail(domain::RejectReason::INVALID_TARGET, "only field spells can be set in the field spell zone");
+			}
+
+			if (query.count_zone_card(turn_.turn_player(), domain::Zone::FIELD_SPELL) != 0)
+			{
+				return fail(domain::RejectReason::ZONE_OCCUPIED, "field spell zone occupied");
+			}
+
+			return {};
+		}
+
+		if (spell_trap != nullptr)
+		{
+			if (resolver.card_subtypes(card).contains(domain::CardSubtype::FIELD))
+			{
+				return fail(domain::RejectReason::INVALID_TARGET, "field spell must be set in the field spell zone");
+			}
+
+			if (!query.is_location_empty(turn_.turn_player(), domain::SpellTrapLocation{.column = spell_trap->column}))
+			{
+				return fail(domain::RejectReason::ZONE_OCCUPIED, "spell/trap zone occupied");
+			}
+
+			return {};
+		}
+
+		return fail(domain::RejectReason::INVALID_TARGET, "invalid placement for set");
 	}
 
 	// ================================================================
@@ -1066,8 +1184,18 @@ namespace cg::flow
 
 		const auto& activated = std::get<dsl::ActivatedEffect>(definition->body);
 
+		// 里侧盖放的魔陷:发动时先翻到表侧
+		const auto zone = state::zone_of(source);
+
+		if ((zone == domain::Zone::SPELL_TRAP || zone == domain::Zone::FIELD_SPELL) && state::is_face_down(source))
+		{
+			state::Modify modify{state_};
+
+			modify.place(modify.acquire(source), face_up(source.get().placement()));
+		}
+
 		// 手牌发动的魔法:先落场(场地魔法区/魔陷列),再发动
-		if (state::zone_of(source) == domain::Zone::HAND)
+		if (zone == domain::Zone::HAND)
 		{
 			const auto placement = spell_activation_placement(source);
 			if (!placement.has_value())
@@ -1095,7 +1223,7 @@ namespace cg::flow
 		auto windows = context.pending_events | std::ranges::to<std::vector<execution::EventWindow>>();
 
 		// 通常魔法/速攻魔法使用后送墓;永续/装备/场地留场
-		if (spell_resolves_to_graveyard(source) && state::zone_of(source) != domain::Zone::GRAVEYARD)
+		if (resolves_to_graveyard(source) && state::zone_of(source) != domain::Zone::GRAVEYARD)
 		{
 			state::Modify modify{state_};
 			modify.move_to_graveyard(modify.acquire(source), {domain::Reason::RULE});
@@ -1104,6 +1232,36 @@ namespace cg::flow
 		}
 
 		return open_timing(windows);
+	}
+
+	auto Duel::set_spell_trap(const state::reference_slot_type card, const domain::Placement placement) noexcept -> result_type<>
+	{
+		if (auto check = can_set_spell_trap(card, placement);
+			!check)
+		{
+			return check;
+		}
+
+		state::Modify modify{state_};
+
+		// 盖放也是一次移动:MoveProvenance记下回合与移动前位置(手牌)
+		std::visit(
+			utility::Overloaded
+			{
+					[&](const domain::SpellTrapPlacement p) noexcept -> void
+					{
+						modify.move_to_spell_trap(modify.acquire(card), {domain::Reason::SET}, p);
+					},
+					[&](const domain::FieldSpellPlacement p) noexcept -> void
+					{
+						modify.move_to_field_spell(modify.acquire(card), {domain::Reason::SET}, p);
+					},
+					[](const auto&) noexcept -> void {},
+			},
+			placement
+		);
+
+		return {};
 	}
 
 	// ================================================================
@@ -1124,9 +1282,10 @@ namespace cg::flow
 
 		if (is_main_phase(turn_.phase()))
 		{
-			// 主要阶段可以通常召唤/发动效果
+			// 主要阶段可以通常召唤/发动效果/盖放魔陷
 			actions.push_back(CatalogAction::NORMAL_SUMMON);
 			actions.push_back(CatalogAction::ACTIVATE);
+			actions.push_back(CatalogAction::SET_SPELL_TRAP);
 		}
 
 		if (turn_.phase() == domain::Phase::BATTLE)
@@ -1229,15 +1388,16 @@ namespace cg::flow
 							pool.append_range(enemy_monsters);
 						}
 
-						// ponytail: 手牌/墓地的祭品暂不枚举(规则少见),需要时再把对应区域加入候选池
+						// 手牌/墓地的祭品暂不枚举(规则少见),需要时再把对应区域加入候选池
 						if (requirement.tributes > pool.size())
 						{
 							continue;
 						}
 
-						const auto material_sets = requirement.tributes == 0
-							                           ? std::vector<state::reference_slots_type>{state::reference_slots_type{}}
-							                           : combinations(pool, requirement.tributes);
+						const auto material_sets =
+								requirement.tributes == 0
+									? std::vector<state::reference_slots_type>{state::reference_slots_type{}}
+									: combinations(pool, requirement.tributes);
 
 						for (const auto& materials: material_sets)
 						{
@@ -1460,6 +1620,62 @@ namespace cg::flow
 					if (resolver.origin_is_spell_card(card))
 					{
 						append(card);
+					}
+				}
+
+				break;
+			}
+
+			case CatalogAction::SET_SPELL_TRAP:
+			{
+				const auto& resolver = interpreter_.state_resolver();
+				const auto empty_columns = query.collect_spell_trap_empty_zone(turn_.turn_player());
+				const auto field_zone_empty = query.count_zone_card(turn_.turn_player(), domain::Zone::FIELD_SPELL) == 0;
+
+				const auto append = [&](const state::reference_slot_type card, const domain::Placement placement) noexcept -> void
+				{
+					const auto handle = handle_of(card);
+					if (!handle.has_value())
+					{
+						return;
+					}
+
+					CatalogEntry entry
+					{
+							.action = SetSpellTrapAction{.card = *handle, .placement = placement},
+							.available = false,
+							.reason = std::nullopt,
+					};
+
+					record(entry, can_set_spell_trap(card, placement));
+
+					entries.push_back(std::move(entry));
+				};
+
+				for (const auto card: query.collect_zone_card(turn_.turn_player(), domain::Zone::HAND))
+				{
+					const auto is_spell = resolver.origin_is_spell_card(card);
+					const auto is_trap = resolver.origin_is_trap_card(card);
+
+					if (!is_spell && !is_trap)
+					{
+						continue;
+					}
+
+					// 场地魔法盖在场地魔法区,其余盖在魔陷列
+					if (resolver.card_subtypes(card).contains(domain::CardSubtype::FIELD))
+					{
+						if (field_zone_empty)
+						{
+							append(card, domain::FieldSpellPlacement{.position = domain::Position::FACE_DOWN_DEFENSE});
+						}
+
+						continue;
+					}
+
+					for (const auto column: empty_columns)
+					{
+						append(card, domain::SpellTrapPlacement{.column = column.column, .position = domain::Position::FACE_DOWN_DEFENSE});
 					}
 				}
 

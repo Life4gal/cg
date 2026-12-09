@@ -588,6 +588,85 @@ TEST_CASE("flow::Duel 手牌陷阱不能直接发动")
 	CHECK(duel.expand(flow::CatalogAction::ACTIVATE).empty());
 }
 
+TEST_CASE("flow::Duel 盖放魔陷:当回合不能发动,下回合可以")
+{
+	const Fixture fixture{};
+	TestSelector selector{};
+
+	flow::DuelConfig config{};
+	config.decks[0] = {plain_trap, plain_trap, plain_trap};
+	config.decks[1] = {plain_monster, plain_monster, plain_monster};
+	config.hand_size = 1;
+	config.seed = 31;
+
+	flow::Duel duel{fixture.cards(), selector, config};
+	REQUIRE(duel.initialize().has_value());
+	advance_to(duel, domain::Phase::MAIN_1);
+
+	const auto trap = hand_of(duel, domain::Player::FIRST).front();
+	constexpr dsl::EffectRef effect{.code = plain_trap, .index = 0};
+
+	// 目录给出盖放候选(魔陷列 × 空列数)
+	const auto set_entries = duel.expand(flow::CatalogAction::SET_SPELL_TRAP);
+	REQUIRE(set_entries.size() == 5);
+	CHECK(std::ranges::all_of(set_entries, [](const flow::CatalogEntry& entry) noexcept -> bool { return entry.available; }));
+
+	constexpr domain::Placement placement{domain::SpellTrapPlacement{.column = domain::FieldColumn::C1, .position = domain::Position::FACE_DOWN_DEFENSE}};
+	REQUIRE(duel.set_spell_trap(trap, placement).has_value());
+
+	// 里侧在魔陷区
+	CHECK(state::zone_of(trap.get()) == domain::Zone::SPELL_TRAP);
+	CHECK(state::is_face_down(trap.get()));
+
+	// 当回合不能发动
+	CHECK(duel.can_activate(trap, effect).error().reason == domain::RejectReason::CANNOT_ACTIVATE);
+	CHECK_FALSE(duel.activate(trap, effect).has_value());
+
+	// 过一手回来:可以发动,翻到表侧,结算后进墓
+	advance_to(duel, domain::Phase::END);
+	REQUIRE(duel.advance_phase().has_value());
+	advance_to(duel, domain::Phase::END);
+	REQUIRE(duel.advance_phase().has_value());
+	advance_to(duel, domain::Phase::MAIN_1);
+	CHECK(duel.turn().turn_player() == domain::Player::FIRST);
+
+	REQUIRE(duel.can_activate(trap, effect).has_value());
+	REQUIRE(duel.activate(trap, effect).has_value());
+
+	CHECK(state::zone_of(trap.get()) == domain::Zone::GRAVEYARD);
+	CHECK(zone_count(duel, domain::Player::FIRST, domain::Zone::SPELL_TRAP) == 0);
+}
+
+TEST_CASE("flow::Duel 盖放落点受卡种限制")
+{
+	const Fixture fixture{};
+	TestSelector selector{};
+
+	flow::DuelConfig config{};
+	config.decks[0] = {plain_field_spell, plain_field_spell};
+	config.decks[1] = {plain_monster, plain_monster};
+	config.hand_size = 1;
+	config.seed = 37;
+
+	flow::Duel duel{fixture.cards(), selector, config};
+	REQUIRE(duel.initialize().has_value());
+	advance_to(duel, domain::Phase::MAIN_1);
+
+	const auto field_spell = hand_of(duel, domain::Player::FIRST).front();
+
+	// 场地魔法盖在魔陷列:拒绝;盖在场地魔法区:可以
+	constexpr domain::Placement column{domain::SpellTrapPlacement{.column = domain::FieldColumn::C1, .position = domain::Position::FACE_DOWN_DEFENSE}};
+	constexpr domain::Placement field_zone{domain::FieldSpellPlacement{.position = domain::Position::FACE_DOWN_DEFENSE}};
+
+	CHECK(duel.can_set_spell_trap(field_spell, column).error().reason == domain::RejectReason::INVALID_TARGET);
+	REQUIRE(duel.can_set_spell_trap(field_spell, field_zone).has_value());
+
+	// 目录里也只给场地魔法区那一条
+	const auto set_entries = duel.expand(flow::CatalogAction::SET_SPELL_TRAP);
+	REQUIRE(set_entries.size() == 1);
+	CHECK(std::get<flow::SetSpellTrapAction>(set_entries.front().action).placement.index() == field_zone.index());
+}
+
 TEST_CASE("flow::Duel 手牌场地魔法发动后留场")
 {
 	const Fixture fixture{};
@@ -604,7 +683,7 @@ TEST_CASE("flow::Duel 手牌场地魔法发动后留场")
 	advance_to(duel, domain::Phase::MAIN_1);
 
 	const auto source = hand_of(duel, domain::Player::FIRST).front();
-	const dsl::EffectRef effect{.code = plain_field_spell, .index = 0};
+	constexpr dsl::EffectRef effect{.code = plain_field_spell, .index = 0};
 
 	REQUIRE(duel.activate(source, effect).has_value());
 
@@ -658,7 +737,7 @@ TEST_CASE("flow::Duel 结算产生的事件开启下一轮时点")
 
 	// 第一轮:效果破坏自身 -> 送墓触发特招回场(产生新事件)
 	// 第二轮:特招成功触发 -> 回复1000
-	const dsl::EffectRef effect{.code = self_loop_monster, .index = 0};
+	constexpr dsl::EffectRef effect{.code = self_loop_monster, .index = 0};
 	REQUIRE(duel.can_activate(source, effect).has_value());
 	REQUIRE(duel.activate(source, effect).has_value());
 
@@ -717,7 +796,7 @@ TEST_CASE("flow::Duel 上级召唤:祭品数量与解放")
 	CHECK(duel.can_tribute_summon(high, main_phase_placement(), tributes).error().reason == domain::RejectReason::INVALID_TARGET);
 
 	// 第1回合:召唤第1只祭品
-	const auto place_c1 = domain::MonsterPlacement{.column = domain::FieldColumn::C1, .position = domain::Position::FACE_UP_ATTACK};
+	constexpr domain::MonsterPlacement place_c1{.column = domain::FieldColumn::C1, .position = domain::Position::FACE_UP_ATTACK};
 	REQUIRE(duel.normal_summon(lows[0], place_c1).has_value());
 
 	// 过一手回到自己回合,召唤第2只祭品(每回合只有一次召唤权)
@@ -728,7 +807,7 @@ TEST_CASE("flow::Duel 上级召唤:祭品数量与解放")
 	CHECK(duel.turn().turn_player() == domain::Player::FIRST);
 
 	advance_to(duel, domain::Phase::MAIN_1);
-	const auto place_c2 = domain::MonsterPlacement{.column = domain::FieldColumn::C2, .position = domain::Position::FACE_UP_ATTACK};
+	const domain::MonsterPlacement place_c2{.column = domain::FieldColumn::C2, .position = domain::Position::FACE_UP_ATTACK};
 	REQUIRE(duel.normal_summon(lows[1], place_c2).has_value());
 
 	// 再过一手:祭品已就位,召唤权也是新的
@@ -742,7 +821,7 @@ TEST_CASE("flow::Duel 上级召唤:祭品数量与解放")
 	CHECK(zone_count(duel, domain::Player::FIRST, domain::Zone::MONSTER) == 2);
 
 	// 祭品数量与重复都要拦住
-	const auto free_placement = domain::MonsterPlacement{.column = domain::FieldColumn::C3, .position = domain::Position::FACE_UP_ATTACK};
+	const domain::MonsterPlacement free_placement{.column = domain::FieldColumn::C3, .position = domain::Position::FACE_UP_ATTACK};
 
 	const std::array<state::reference_slot_type, 1> one_tribute{lows[0]};
 	const std::array<state::reference_slot_type, 2> duplicated{lows[0], lows[0]};
@@ -869,7 +948,7 @@ TEST_CASE("flow::Duel 召唤形式:原本等级与脚本例外")
 
 	CHECK(zone_count(duel, domain::Player::FIRST, domain::Zone::MONSTER) == 1);
 
-	const auto free_placement = domain::MonsterPlacement{.column = domain::FieldColumn::C3, .position = domain::Position::FACE_UP_ATTACK};
+	constexpr domain::MonsterPlacement free_placement{.column = domain::FieldColumn::C3, .position = domain::Position::FACE_UP_ATTACK};
 	CHECK(duel.can_normal_summon(hand[1], free_placement).error().reason == domain::RejectReason::INVALID_TARGET);
 }
 
@@ -910,7 +989,7 @@ TEST_CASE("flow::Duel 召唤形式:对方场上的祭品")
 	REQUIRE(own_highs.size() >= 1);
 
 	// 自己回合1:召唤1只普通怪兽
-	const auto place_c1 = domain::MonsterPlacement{.column = domain::FieldColumn::C1, .position = domain::Position::FACE_UP_ATTACK};
+	constexpr domain::MonsterPlacement place_c1{.column = domain::FieldColumn::C1, .position = domain::Position::FACE_UP_ATTACK};
 	REQUIRE(duel.normal_summon(own_lows.front(), place_c1).has_value());
 
 	// 对手回合:也召唤1只
@@ -950,7 +1029,7 @@ TEST_CASE("flow::Duel 召唤形式:对方场上的祭品")
 	}
 
 	// 自己1只 + 对方1只:只有声明了对方场景的形式能接受
-	const auto free_placement = domain::MonsterPlacement{.column = domain::FieldColumn::C3, .position = domain::Position::FACE_UP_ATTACK};
+	constexpr domain::MonsterPlacement free_placement{.column = domain::FieldColumn::C3, .position = domain::Position::FACE_UP_ATTACK};
 	const std::array<state::reference_slot_type, 2> mixed{own_monster, enemy_monster};
 
 	REQUIRE(duel.can_tribute_summon(high, free_placement, std::span{mixed}).has_value());
@@ -986,7 +1065,7 @@ TEST_CASE("flow::Duel 发动区域受脚本限制")
 	REQUIRE(duel.normal_summon(source, main_phase_placement()).has_value());
 
 	// 效果只能在魔陷区发动,现在是怪兽区
-	const dsl::EffectRef effect{.code = zone_locked_monster, .index = 0};
+	constexpr dsl::EffectRef effect{.code = zone_locked_monster, .index = 0};
 	CHECK(duel.can_activate(source, effect).error().reason == domain::RejectReason::CANNOT_ACTIVATE);
 	CHECK_FALSE(duel.activate(source, effect).has_value());
 
@@ -1021,12 +1100,13 @@ TEST_CASE("flow::Duel 合法动作目录与判定一致")
 
 	advance_to(duel, domain::Phase::MAIN_1);
 
-	// 主阶段:推进 + 通常召唤 + 发动
+	// 主阶段:推进 + 通常召唤 + 发动 + 盖放魔陷
 	{
 		const auto actions = duel.catalog();
-		REQUIRE(actions.size() == 3);
+		REQUIRE(actions.size() == 4);
 		CHECK(actions[1] == flow::CatalogAction::NORMAL_SUMMON);
 		CHECK(actions[2] == flow::CatalogAction::ACTIVATE);
+		CHECK(actions[3] == flow::CatalogAction::SET_SPELL_TRAP);
 	}
 
 	// 通常召唤:5张手牌 × 5列 × 2表示,空场全部可用

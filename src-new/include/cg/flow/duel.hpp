@@ -113,7 +113,7 @@ namespace cg::flow
 		// 手牌魔法发动时的落点(场地魔法区/第一个空魔陷列);没有空位返回空
 		[[nodiscard]] auto spell_activation_placement(state::reference_slot_type card) const noexcept -> std::optional<domain::Placement>;
 		// 结算后是否送墓(通常魔法/速攻魔法;永续/装备/场地留场)
-		[[nodiscard]] auto spell_resolves_to_graveyard(state::reference_slot_type card) const noexcept -> bool;
+		[[nodiscard]] auto resolves_to_graveyard(state::reference_slot_type card) const noexcept -> bool;
 		// 结算一次攻击的战斗伤害与破坏(破坏产生的事件并入同一时点)
 		auto resolve_battle(state::reference_slot_type attacker, std::optional<state::reference_slot_type> target) noexcept -> result_type<>;
 
@@ -184,8 +184,12 @@ namespace cg::flow
 		// 能否宣言攻击:战斗阶段、自己场上的表侧攻击怪兽、本回合未攻击过、目标为空 = 直接攻击(对方场上无怪兽)
 		[[nodiscard]] auto can_declare_attack(state::reference_slot_type attacker, std::optional<state::reference_slot_type> target) const noexcept -> result_type<>;
 
-		// 能否发动效果:脚本里的效果存在、在自己的场上、是自己回合的主阶段、且execution层的干跑判定通过
+		// 能否发动效果:脚本里的效果存在、来源在自己场上或手牌(魔法)、是自己回合的主阶段、且execution层的干跑判定通过
+		// - 盖放的魔陷:当回合盖放的不能发动
 		[[nodiscard]] auto can_activate(state::reference_slot_type source, dsl::EffectRef effect) const noexcept -> result_type<>;
+
+		// 能否盖放魔法/陷阱:主阶段、自己手牌、魔法或陷阱、落点可用(魔陷列/场地魔法区)
+		[[nodiscard]] auto can_set_spell_trap(state::reference_slot_type card, domain::Placement placement) const noexcept -> result_type<>;
 
 		// ================================================================
 		// 动作(先判后做;失败不留副作用)
@@ -197,6 +201,8 @@ namespace cg::flow
 		auto tribute_summon(state::reference_slot_type card, domain::MonsterPlacement placement, std::span<const state::reference_slot_type> tributes) noexcept -> result_type<>;
 		auto declare_attack(state::reference_slot_type attacker, std::optional<state::reference_slot_type> target) noexcept -> result_type<>;
 		auto activate(state::reference_slot_type source, dsl::EffectRef effect) noexcept -> result_type<>;
+		// 盖放魔法/陷阱(里侧);当回合不能发动
+		auto set_spell_trap(state::reference_slot_type card, domain::Placement placement) noexcept -> result_type<>;
 
 		// ================================================================
 		// 合法动作目录(操作端用)

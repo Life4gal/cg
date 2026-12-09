@@ -61,12 +61,25 @@ namespace cg::flow
 		[[nodiscard]] constexpr auto operator==(const ActivateAction&) const noexcept -> bool = default;
 	};
 
+	// 盖放魔法/陷阱
+	class SetSpellTrapAction
+	{
+	public:
+		// 要盖放的卡
+		Handle card;
+		// 落点(魔陷列/场地魔法区)
+		domain::Placement placement;
+
+		[[nodiscard]] auto operator==(const SetSpellTrapAction&) const noexcept -> bool = default;
+	};
+
 	// 动作参数:每个种类只有自己用得到的字段,互斥关系由 variant 保证
 	class CatalogActionPayload : public std::variant<
 				AdvancePhaseAction,
 				NormalSummonAction,
 				DeclareAttackAction,
-				ActivateAction
+				ActivateAction,
+				SetSpellTrapAction
 			>
 	{
 	public:
@@ -84,6 +97,8 @@ namespace cg::flow
 		DECLARE_ATTACK = utility::variant_index_v<DeclareAttackAction, CatalogActionPayload>,
 		// 发动卡/效果
 		ACTIVATE = utility::variant_index_v<ActivateAction, CatalogActionPayload>,
+		// 盖放魔法/陷阱
+		SET_SPELL_TRAP = utility::variant_index_v<SetSpellTrapAction, CatalogActionPayload>,
 	};
 
 	// 一条具体候选:通过判定就是可直接提交的动作
