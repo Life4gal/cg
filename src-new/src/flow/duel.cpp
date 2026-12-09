@@ -348,6 +348,164 @@ namespace cg::flow
 		return false;
 	}
 
+	auto Duel::activatable_effects(const domain::Player player) const noexcept -> std::vector<execution::ChainChoice>
+	{
+		constexpr utility::EnumMask zones
+		{
+				domain::Zone::MONSTER,
+				domain::Zone::EXTRA_MONSTER,
+				domain::Zone::SPELL_TRAP,
+				domain::Zone::FIELD_SPELL,
+		};
+
+		const state::Query query{state_};
+
+		const auto& resolver = interpreter_.state_resolver();
+
+		std::vector<execution::ChainChoice> choices{};
+
+		const auto append = [&](const state::reference_slot_type card) noexcept -> void
+		{
+			const auto code = card.get().code();
+			if (!code.has_value())
+			{
+				return;
+			}
+
+			const auto* script = interpreter_.card_set().find_script(*code);
+			if (script == nullptr)
+			{
+				return;
+			}
+
+			for (const auto& effect: script->effects)
+			{
+				const auto* activated = std::get_if<dsl::ActivatedEffect>(&effect.body);
+				if (activated == nullptr)
+				{
+					continue;
+				}
+
+				// 主动发动:卡的发动/启动效果/诱发即时(Quick)
+				const auto proactive = std::visit(
+					utility::Overloaded
+					{
+							[](const dsl::CardActivation&) noexcept -> bool
+							{
+								return true;
+							},
+							[](const dsl::Ignition&) noexcept -> bool
+							{
+								return true;
+							},
+							[](const dsl::Quick&) noexcept -> bool
+							{
+								return true;
+							},
+							[](const auto&) noexcept -> bool
+							{
+								return false;
+							},
+					},
+					activated->activation
+				);
+
+				if (!proactive)
+				{
+					continue;
+				}
+
+				const auto ref = dsl::EffectRef{.code = *code, .index = effect.index};
+
+				choices.push_back(
+					execution::ChainChoice
+					{
+							.source = card,
+							.effect = ref,
+							.speed = effect_speed(card, ref),
+					}
+				);
+			}
+		};
+
+		for (const auto card: query.collect_zones_card(player, zones))
+		{
+			append(card);
+		}
+
+		// 手牌里的魔法(卡的发动)
+		for (const auto card: query.collect_zone_card(player, domain::Zone::HAND))
+		{
+			if (resolver.origin_is_spell_card(card))
+			{
+				append(card);
+			}
+		}
+
+		return choices;
+	}
+
+	auto Duel::chain_candidates(const domain::Player player) const noexcept -> std::vector<execution::ChainChoice>
+	{
+		const auto effects = activatable_effects(player);
+		return
+				effects |
+				std::views::filter(
+					[this](const execution::ChainChoice& choice) noexcept -> bool
+					{
+						return can_activate(choice.source, choice.effect).has_value();
+					}
+				) |
+				std::ranges::to<std::vector<execution::ChainChoice>>();
+	}
+
+	auto Duel::append_chain_link(const state::reference_slot_type source, const dsl::EffectRef effect) noexcept -> result_type<>
+	{
+		const auto* definition = interpreter_.card_set().find_effect(effect);
+		if (definition == nullptr)
+		{
+			return fail(domain::RejectReason::INVALID_TARGET, "effect not found");
+		}
+
+		const auto* activated = std::get_if<dsl::ActivatedEffect>(&definition->body);
+		if (activated == nullptr)
+		{
+			return fail(domain::RejectReason::INVALID_TARGET, "effect cannot be activated");
+		}
+
+		// 手牌发动的魔法:先落场
+		if (state::zone_of(source) == domain::Zone::HAND)
+		{
+			const auto placement = spell_activation_placement(source);
+			if (!placement.has_value())
+			{
+				return fail(domain::RejectReason::ZONE_OCCUPIED, "no zone for spell activation");
+			}
+
+			state::Modify modify{state_};
+			modify.place(modify.acquire(source), *placement);
+		}
+
+		execution::Context context{turn_.turn_player(), source};
+		if (!interpreter_.activate(*activated, context))
+		{
+			return fail(domain::RejectReason::CANNOT_ACTIVATE, "activation failed");
+		}
+
+		chain_.push_back(
+			execution::ChainLink
+			{
+					source.get().controller(),
+					effect_speed(source, effect),
+					source,
+					effect,
+					std::move(context),
+			}
+		);
+
+		return {};
+	}
+
 	auto Duel::resolve_battle(const state::reference_slot_type attacker, const std::optional<state::reference_slot_type> target) noexcept -> result_type<>
 	{
 		state::Modify modify{state_};
@@ -622,6 +780,32 @@ namespace cg::flow
 		return projection;
 	}
 
+	auto Duel::effect_speed(const state::reference_slot_type source, const dsl::EffectRef effect) const noexcept -> domain::EffectSpeed
+	{
+		const auto* definition = interpreter_.card_set().find_effect(effect);
+		if (definition == nullptr)
+		{
+			return domain::EffectSpeed::NONE;
+		}
+
+		const auto* activated = std::get_if<dsl::ActivatedEffect>(&definition->body);
+		if (activated == nullptr)
+		{
+			return domain::EffectSpeed::NONE;
+		}
+
+		const auto& resolver = interpreter_.state_resolver();
+		const auto origin_kind = resolver.origin_kind(source);
+		const auto subtypes = resolver.card_subtypes(source);
+
+		return dsl::speed_of(origin_kind, subtypes, activated->activation);
+	}
+
+	auto Duel::chain() const noexcept -> const execution::Chain&
+	{
+		return chain_;
+	}
+
 	// ================================================================
 	// 判定
 	// ================================================================
@@ -882,7 +1066,10 @@ namespace cg::flow
 			return fail(domain::RejectReason::DUEL_FINISHED, "duel already finished");
 		}
 
-		if (source.get().controller() != turn_.turn_player())
+		// 现在轮到谁发动:连锁窗口里由优先权决定,否则是回合玩家
+		const auto actor = chain_priority_.value_or(turn_.turn_player());
+
+		if (source.get().controller() != actor)
 		{
 			return fail(domain::RejectReason::NOT_YOUR_TURN, "not your card");
 		}
@@ -953,10 +1140,22 @@ namespace cg::flow
 			}
 		}
 
-		// 最小切片只允许主阶段发动(完整时点/速度判定还没实现)
-		if (!is_main_phase(turn_.phase()))
+		// 非连锁中(主动发动)只允许主阶段;连锁窗口不限阶段
+		if (chain_.empty() && !is_main_phase(turn_.phase()))
 		{
 			return fail(domain::RejectReason::WRONG_PHASE, "activation requires main phase");
+		}
+
+		// 咒文速度:连锁中必须不低于最后一环,且至少 2 速(1速不能连锁)
+		if (!chain_.empty())
+		{
+			const auto speed = std::to_underlying(effect_speed(source, effect));
+			const auto last = std::to_underlying(chain_.back().speed());
+
+			if (speed < last || speed < std::to_underlying(domain::EffectSpeed::QUICK))
+			{
+				return fail(domain::RejectReason::CANNOT_ACTIVATE, "spell speed too low to chain");
+			}
 		}
 
 		const execution::Context context{turn_.turn_player(), source};
@@ -1176,59 +1375,105 @@ namespace cg::flow
 			return check;
 		}
 
-		const auto* definition = interpreter_.card_set().find_effect(effect);
-		if (definition == nullptr)
+		// 第一环
+		chain_.clear();
+
+		if (auto opened = append_chain_link(source, effect);
+			!opened)
 		{
-			return fail(domain::RejectReason::INVALID_TARGET, "effect not found");
+			return opened;
 		}
 
-		const auto& activated = std::get<dsl::ActivatedEffect>(definition->body);
+		// 连锁窗口:对手先获得优先权,双方连续放过则关闭
+		const auto turn_player = turn_.turn_player();
+		const auto opponent = domain::opponent_of(turn_player);
 
-		// 里侧盖放的魔陷:发动时先翻到表侧
-		const auto zone = state::zone_of(source);
+		auto passes = 0;
 
-		if ((zone == domain::Zone::SPELL_TRAP || zone == domain::Zone::FIELD_SPELL) && state::is_face_down(source))
+		while (passes < 2 && chain_.size() < execution::ChainDecision::max_length)
 		{
-			state::Modify modify{state_};
+			const auto player = chain_.size() % 2 == 1 ? opponent : turn_player;
 
-			modify.place(modify.acquire(source), face_up(source.get().placement()));
-		}
+			chain_priority_ = player;
 
-		// 手牌发动的魔法:先落场(场地魔法区/魔陷列),再发动
-		if (zone == domain::Zone::HAND)
-		{
-			const auto placement = spell_activation_placement(source);
-			if (!placement.has_value())
+			auto candidates = chain_candidates(player);
+
+			const auto chosen = selector_.get().choose_chain(
+				execution::ChainDecision
+				{
+						.player = player,
+						.length = static_cast<execution::ChainDecision::size_type>(chain_.size() - 1),
+						.speed = chain_.back().speed(),
+						.candidates = candidates,
+				}
+			);
+
+			if (!chosen.has_value() || *chosen >= candidates.size())
 			{
-				return fail(domain::RejectReason::ZONE_OCCUPIED, "no zone for spell activation");
+				passes += 1;
+				continue;
+			}
+
+			passes = 0;
+
+			if (auto opened = append_chain_link(candidates[*chosen].source, candidates[*chosen].effect);
+				!opened)
+			{
+				chain_priority_ = std::nullopt;
+				chain_.clear();
+
+				return opened;
+			}
+		}
+
+		chain_priority_ = std::nullopt;
+
+		// 逆序结算整条连锁
+		std::ignore = interpreter_.resolve(chain_);
+
+		// 事件:各链环结算产生的事件
+		auto windows =
+				// 遍历整个链环
+				chain_ |
+				// 拿到链的上下文的pending_events
+				std::views::transform(
+					[](const execution::ChainLink& link) noexcept -> const execution::PendingEventList&
+					{
+						return link.context().pending_events;
+					}
+				) |
+				// 平摊: vector<execution::PendingEventList> -> vector<execution::PendingEvent>
+				std::views::join |
+				// // execution::PendingEvent -> execution::EventWindow
+				// std::views::transform(
+				// 	[](const execution::PendingEvent& event) noexcept -> execution::EventWindow
+				// 	{
+				// 		return execution::EventWindow{event.code, event.card};
+				// 	}
+				// ) |
+				std::ranges::to<std::vector<execution::EventWindow>>();
+
+		// 使用后的魔陷送墓(永续/装备/场地留场)
+		for (const auto& link: chain_)
+		{
+			const auto card = link.source();
+
+			if (!resolves_to_graveyard(card) || state::zone_of(card) == domain::Zone::GRAVEYARD)
+			{
+				continue;
 			}
 
 			state::Modify modify{state_};
-			modify.place(modify.acquire(source), *placement);
+			modify.move_to_graveyard(modify.acquire(card), {domain::Reason::RULE});
+
+			windows.emplace_back(domain::EventCode::SENT_TO_GRAVEYARD, card);
 		}
 
-		// 激活并结算(condition → cost → target → 效果处理)
-		execution::Context context{turn_.turn_player(), source};
-		if (!interpreter_.execute(activated, context))
-		{
-			return fail(domain::RejectReason::CANNOT_ACTIVATE, "activation failed");
-		}
+		chain_.clear();
 
 		if (settle_life_points())
 		{
 			return {};
-		}
-
-		// 结算产生的事件并入同一时点
-		auto windows = context.pending_events | std::ranges::to<std::vector<execution::EventWindow>>();
-
-		// 通常魔法/速攻魔法使用后送墓;永续/装备/场地留场
-		if (resolves_to_graveyard(source) && state::zone_of(source) != domain::Zone::GRAVEYARD)
-		{
-			state::Modify modify{state_};
-			modify.move_to_graveyard(modify.acquire(source), {domain::Reason::RULE});
-
-			windows.emplace_back(domain::EventCode::SENT_TO_GRAVEYARD, source);
 		}
 
 		return open_timing(windows);
@@ -1276,6 +1521,12 @@ namespace cg::flow
 		}
 
 		std::vector<CatalogAction> actions{};
+
+		// 连锁窗口里只能"发动"或放过
+		if (chain_priority_.has_value())
+		{
+			return {CatalogAction::ACTIVATE};
+		}
 
 		// 总是可以推进阶段
 		actions.push_back(CatalogAction::ADVANCE_PHASE);
@@ -1530,6 +1781,9 @@ namespace cg::flow
 
 			case CatalogAction::ACTIVATE:
 			{
+				// 连锁窗口里由优先权决定谁在发动,否则是回合玩家
+				const auto actor = chain_priority_.value_or(turn_.turn_player());
+
 				constexpr auto zones = utility::EnumMask
 				{
 						domain::Zone::MONSTER,
@@ -1607,7 +1861,7 @@ namespace cg::flow
 				};
 
 				// 场上四区
-				for (const auto card: query.collect_zones_card(turn_.turn_player(), zones))
+				for (const auto card: query.collect_zones_card(actor, zones))
 				{
 					append(card);
 				}
@@ -1615,7 +1869,7 @@ namespace cg::flow
 				// 手牌里的魔法也可以直接发动
 				const auto& resolver = interpreter_.state_resolver();
 
-				for (const auto card: query.collect_zone_card(turn_.turn_player(), domain::Zone::HAND))
+				for (const auto card: query.collect_zone_card(actor, domain::Zone::HAND))
 				{
 					if (resolver.origin_is_spell_card(card))
 					{

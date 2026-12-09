@@ -13,6 +13,7 @@
 
 #include <cg/content/card_set.hpp>
 
+#include <cg/execution/chain.hpp>
 #include <cg/execution/interpreter.hpp>
 
 #include <cg/flow/catalog.hpp>
@@ -83,6 +84,11 @@ namespace cg::flow
 		TurnState turn_state_;
 		std::optional<Outcome> outcome_;
 
+		// 正在构筑的连锁(结算完即清空)
+		execution::Chain chain_;
+		// 连锁窗口里当前持有优先权的玩家(空 = 不在连锁窗口)
+		std::optional<domain::Player> chain_priority_;
+
 		bool initialized_;
 
 		// ================================================================
@@ -114,6 +120,12 @@ namespace cg::flow
 		[[nodiscard]] auto spell_activation_placement(state::reference_slot_type card) const noexcept -> std::optional<domain::Placement>;
 		// 结算后是否送墓(通常魔法/速攻魔法;永续/装备/场地留场)
 		[[nodiscard]] auto resolves_to_graveyard(state::reference_slot_type card) const noexcept -> bool;
+		// 某玩家当前所有"主动可发动"的效果(未过滤速度与判定)
+		[[nodiscard]] auto activatable_effects(domain::Player player) const noexcept -> std::vector<execution::ChainChoice>;
+		// 连锁窗口的候选(已按速度与判定过滤)
+		[[nodiscard]] auto chain_candidates(domain::Player player) const noexcept -> std::vector<execution::ChainChoice>;
+		// 把一环加入连锁(执行 condition → cost → target,不结算)
+		auto append_chain_link(state::reference_slot_type source, dsl::EffectRef effect) noexcept -> result_type<>;
 		// 结算一次攻击的战斗伤害与破坏(破坏产生的事件并入同一时点)
 		auto resolve_battle(state::reference_slot_type attacker, std::optional<state::reference_slot_type> target) noexcept -> result_type<>;
 
@@ -159,6 +171,12 @@ namespace cg::flow
 		// 公共投影(含hash,供失步检测/差分)
 		[[nodiscard]] auto projection(domain::Player viewer) const noexcept -> Projection;
 
+		// 效果的咒文速度(依据卡类型/子类型与发动方式)
+		[[nodiscard]] auto effect_speed(state::reference_slot_type source, dsl::EffectRef effect) const noexcept -> domain::EffectSpeed;
+
+		// 正在构筑的连锁(结算后为空)
+		[[nodiscard]] auto chain() const noexcept -> const execution::Chain&;
+
 		// 这张卡当前可用的通常召唤要求
 		// - 基线按"原本等级"算(手牌里的怪兽等同里侧,不受静态效果影响)
 		// - 再叠加该卡脚本里 normal_summon_permission 效果给出的要求(条件成立才生效)
@@ -184,7 +202,11 @@ namespace cg::flow
 		// 能否宣言攻击:战斗阶段、自己场上的表侧攻击怪兽、本回合未攻击过、目标为空 = 直接攻击(对方场上无怪兽)
 		[[nodiscard]] auto can_declare_attack(state::reference_slot_type attacker, std::optional<state::reference_slot_type> target) const noexcept -> result_type<>;
 
-		// 能否发动效果:脚本里的效果存在、来源在自己场上或手牌(魔法)、是自己回合的主阶段、且execution层的干跑判定通过
+		// 能否发动效果
+		// - 来源:自己场上四区,或手牌里的魔法卡
+		// - 优先权:连锁窗口内由 chain_priority_ 决定,否则是回合玩家
+		// - 速度:连锁中必须 >= 最后一环且 >= 2 速;首环不限
+		// - 阶段:非连锁中只允许主阶段
 		// - 盖放的魔陷:当回合盖放的不能发动
 		[[nodiscard]] auto can_activate(state::reference_slot_type source, dsl::EffectRef effect) const noexcept -> result_type<>;
 

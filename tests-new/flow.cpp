@@ -30,6 +30,7 @@ namespace
 	constexpr domain::CardCode external_tribute_monster{70500009};
 	constexpr domain::CardCode plain_trap{70500010};
 	constexpr domain::CardCode plain_field_spell{70500011};
+	constexpr domain::CardCode counter_trap{70500012};
 
 	constexpr auto plain_monster_script = R"({"identity":{"monster":{"tags":["NORMAL"],"attribute":"EARTH","race":"DRAGON","level":4,"attack":1000,"defense":1000}}})";
 
@@ -54,6 +55,10 @@ namespace
 	// 7星,可以用对方场上的怪兽作为祭品:效果的静态修饰追加了祭品来源
 	constexpr auto external_tribute_monster_script =
 			R"({"identity":{"monster":{"tags":["EFFECT"],"attribute":"EARTH","race":"DRAGON","level":7,"attack":3000,"defense":2500}},"effects":[{"type":"normal_summon_permission","sources":["OPPONENT_FIELD"]}]})";
+
+	// 反击陷阱:使上一环的发动无效并破坏
+	constexpr auto counter_trap_script =
+			R"({"identity":{"trap":{"tags":["COUNTER"]}},"effects":[{"type":"activated","activation":{"mode":"activation"},"effect":[{"call":"negate_activation_and_destroy","args":{}}]}]})";
 
 	// 场地魔法:发动后留在场地魔法区
 	constexpr auto plain_field_spell_script =
@@ -113,6 +118,24 @@ namespace
 			return candidates.empty() ? std::nullopt : std::optional{candidates.front()};
 		}
 
+		// 连锁窗口:默认放过;测试可以设置"接受几次"与记录候选
+		std::size_t chain_accepts{0};
+		std::vector<std::vector<execution::ChainChoice>> chain_windows{};
+
+		[[nodiscard]] auto choose_chain(const execution::ChainDecision& decision) noexcept -> std::optional<std::size_t> override
+		{
+			chain_windows.emplace_back(decision.candidates.begin(), decision.candidates.end());
+
+			if (chain_windows.back().empty() || chain_accepts == 0)
+			{
+				return std::nullopt;
+			}
+
+			chain_accepts -= 1;
+
+			return 0;
+		}
+
 		[[nodiscard]] auto choose_triggers(const execution::TriggerDecision& decision) noexcept -> std::vector<std::size_t> override
 		{
 			return
@@ -152,13 +175,14 @@ namespace
 			write_script(directory_.path(), "70500009.json", external_tribute_monster_script);
 			write_script(directory_.path(), "70500010.json", plain_trap_script);
 			write_script(directory_.path(), "70500011.json", plain_field_spell_script);
+			write_script(directory_.path(), "70500012.json", counter_trap_script);
 		}
 
 		[[nodiscard]] auto cards() const -> content::CardSet
 		{
 			const auto built = content::CardLibrary::instance().build(
 				std::array{plain_monster, ignition_monster, trigger_monster, plain_spell, self_loop_monster, tribute_monster, zone_locked_monster, no_tribute_monster, external_tribute_monster,
-				           plain_trap, plain_field_spell}
+				           plain_trap, plain_field_spell, counter_trap}
 			);
 			REQUIRE(built.has_value());
 
@@ -1173,6 +1197,104 @@ TEST_CASE("flow::Duel 合法动作目录与判定一致")
 		const auto& attack = std::get<flow::DeclareAttackAction>(attacks.front().action);
 		CHECK_FALSE(attack.target.has_value());
 	}
+}
+
+TEST_CASE("flow::Duel 连锁:对手用反击陷阱无效发动")
+{
+	const Fixture fixture{};
+	TestSelector selector{};
+
+	flow::DuelConfig config{};
+	config.decks[0] = {counter_trap, counter_trap, counter_trap};
+	config.decks[1] = {ignition_monster, ignition_monster, ignition_monster};
+	config.hand_size = 1;
+	config.seed = 41;
+
+	flow::Duel duel{fixture.cards(), selector, config};
+	REQUIRE(duel.initialize().has_value());
+
+	// 先手:盖一张反击陷阱,结束回合
+	advance_to(duel, domain::Phase::MAIN_1);
+
+	const auto trap = hand_of(duel, domain::Player::FIRST).front();
+	const auto set_placement = domain::Placement{domain::SpellTrapPlacement{.column = domain::FieldColumn::C1, .position = domain::Position::FACE_DOWN_DEFENSE}};
+	REQUIRE(duel.set_spell_trap(trap, set_placement).has_value());
+
+	advance_to(duel, domain::Phase::END);
+	REQUIRE(duel.advance_phase().has_value());
+	CHECK(duel.turn().turn_player() == domain::Player::SECOND);
+
+	// 后手:召唤怪兽并发动启动效果(1速)
+	advance_to(duel, domain::Phase::MAIN_1);
+
+	const auto monster = hand_of(duel, domain::Player::SECOND).front();
+	REQUIRE(duel.normal_summon(monster, main_phase_placement()).has_value());
+
+	const auto hand_before = hand_of(duel, domain::Player::SECOND).size();
+
+	// 对手(先手)选择用反击陷阱连锁
+	selector.chain_accepts = 1;
+
+	constexpr dsl::EffectRef effect{.code = ignition_monster, .index = 0};
+	REQUIRE(duel.activate(monster, effect).has_value());
+
+	// 连锁窗口:先给对手(先手),候选里只有那张反击陷阱
+	REQUIRE(!selector.chain_windows.empty());
+	REQUIRE(selector.chain_windows.front().size() == 1);
+
+	// 逆序结算:反击陷阱先把启动效果的发动无效并破坏,抽卡不生效
+	CHECK(state::zone_of(monster.get()) == domain::Zone::GRAVEYARD);
+	CHECK(hand_of(duel, domain::Player::SECOND).size() == hand_before);
+	CHECK(state::zone_of(trap.get()) == domain::Zone::GRAVEYARD);
+	CHECK(duel.chain().empty());
+}
+
+TEST_CASE("flow::Duel 连锁:1速效果不能响应")
+{
+	const Fixture fixture{};
+	TestSelector selector{};
+
+	flow::DuelConfig config{};
+	config.decks[0] = make_deck(20, ignition_monster);
+	config.decks[1] = make_deck(20, ignition_monster);
+	config.seed = 43;
+
+	flow::Duel duel{fixture.cards(), selector, config};
+	REQUIRE(duel.initialize().has_value());
+
+	// 先手第1回合直接结束
+	advance_to(duel, domain::Phase::END);
+	REQUIRE(duel.advance_phase().has_value());
+	CHECK(duel.turn().turn_player() == domain::Player::SECOND);
+
+	// 后手召唤一只1速启动效果的怪兽
+	advance_to(duel, domain::Phase::MAIN_1);
+
+	const auto opponent_monster = hand_of(duel, domain::Player::SECOND).front();
+	REQUIRE(duel.normal_summon(opponent_monster, main_phase_placement()).has_value());
+
+	advance_to(duel, domain::Phase::END);
+	REQUIRE(duel.advance_phase().has_value());
+	CHECK(duel.turn().turn_player() == domain::Player::FIRST);
+
+	// 先手召唤并发动1速启动效果
+	advance_to(duel, domain::Phase::MAIN_1);
+
+	const auto my_monster = hand_of(duel, domain::Player::FIRST).front();
+	REQUIRE(duel.normal_summon(my_monster, main_phase_placement()).has_value());
+
+	const auto hand_before = hand_of(duel, domain::Player::FIRST).size();
+
+	constexpr dsl::EffectRef effect{.code = ignition_monster, .index = 0};
+	REQUIRE(duel.activate(my_monster, effect).has_value());
+
+	// 双方的窗口都没有候选:1速不能连锁 1速
+	REQUIRE(selector.chain_windows.size() == 2);
+	CHECK(selector.chain_windows[0].empty());
+	CHECK(selector.chain_windows[1].empty());
+
+	// 连锁只有这一环,正常结算(抽 1)
+	CHECK(hand_of(duel, domain::Player::FIRST).size() == hand_before + 1);
 }
 
 TEST_CASE("flow::Duel 快照与恢复")

@@ -3,9 +3,14 @@
 #include <optional>
 #include <span>
 
+#include <cg/domain/effect.hpp>
 #include <cg/domain/field.hpp>
 #include <cg/domain/player.hpp>
 #include <cg/domain/reject_reason.hpp>
+
+#include <cg/state/slot.hpp>
+
+#include <cg/dsl/effect_ref.hpp>
 
 #include <cg/execution/effect_source.hpp>
 #include <cg/execution/event.hpp>
@@ -70,6 +75,37 @@ namespace cg::execution
 		std::span<const TriggerChoice> candidates;
 	};
 
+	// 一个可以追加到连锁上的候选效果
+	class ChainChoice
+	{
+	public:
+		// 效果来源卡
+		state::reference_slot_type source;
+		// 效果引用
+		dsl::EffectRef effect;
+		// 该效果的咒文速度
+		domain::EffectSpeed speed;
+	};
+
+	// 连锁窗口:持有优先权的玩家可以追加一环,也可以放过
+	class ChainDecision
+	{
+	public:
+		// FIXME: 定义在合适的位置
+		using size_type = std::uint16_t;
+		constexpr static size_type max_length = 64;
+
+		// 持有优先权的玩家
+		domain::Player player;
+		// 当前已成立的环数(0 = 还没有任何环)
+		size_type length;
+		// 新环必须达到的速度下限(已有环时为最后一环的速度;否则NONE)
+		domain::EffectSpeed speed;
+		// 候选;驱动返回的下标指向此列表,返回空 = 放过
+		// - 仅在本次回调期间有效,驱动不得保存 span
+		std::span<const ChainChoice> candidates;
+	};
+
 	class Selector
 	{
 	public:
@@ -100,5 +136,8 @@ namespace cg::execution
 
 		// 必发组必须返回全部索引;选发组可返回空
 		[[nodiscard]] virtual auto choose_triggers(const TriggerDecision& decision) noexcept -> std::vector<std::size_t> = 0;
+
+		// 连锁窗口:返回要追加的候选下标;返回空 = 放过本次优先权
+		[[nodiscard]] virtual auto choose_chain(const ChainDecision& decision) noexcept -> std::optional<std::size_t> = 0;
 	};
 }

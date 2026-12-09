@@ -72,6 +72,12 @@ namespace
 			return candidates.empty() ? std::nullopt : std::optional{candidates.front()};
 		}
 
+		[[nodiscard]] auto choose_chain(const execution::ChainDecision&) noexcept -> std::optional<std::size_t> override
+		{
+			// 解释器用例不测连锁:一律放过
+			return std::nullopt;
+		}
+
 		[[nodiscard]] auto choose_triggers(const execution::TriggerDecision& decision) noexcept -> std::vector<std::size_t> override
 		{
 			return
