@@ -139,6 +139,7 @@ target_sources(
 	include/cg/flow/rejection.hpp
 	include/cg/flow/handle.hpp
 	include/cg/flow/turn.hpp
+	include/cg/flow/catalog.hpp
 	include/cg/flow/timing.hpp
 	include/cg/flow/snapshot.hpp
 	include/cg/flow/observation.hpp

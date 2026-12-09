@@ -557,6 +557,105 @@ TEST_CASE("flow::Duel 结算产生的事件开启下一轮时点")
 	CHECK(zone_count(duel, domain::Player::FIRST, domain::Zone::GRAVEYARD) == 0);
 }
 
+TEST_CASE("flow::Duel 合法动作目录与判定一致")
+{
+	const Fixture fixture{};
+	TestSelector selector{};
+
+	flow::DuelConfig config{};
+	config.decks[0] = make_deck(40, plain_monster);
+	config.decks[1] = make_deck(40, plain_monster);
+	config.seed = 37;
+
+	flow::Duel duel{fixture.cards(), selector, config};
+	REQUIRE(duel.initialize().has_value());
+
+	// 抽卡阶段:只能推进
+	{
+		const auto actions = duel.catalog();
+		REQUIRE(actions.size() == 1);
+		CHECK(actions.front() == flow::CatalogAction::ADVANCE_PHASE);
+
+		const auto phases = duel.expand(flow::CatalogAction::ADVANCE_PHASE);
+		REQUIRE(phases.size() == 1);
+		CHECK(phases.front().available);
+	}
+
+	advance_to(duel, domain::Phase::MAIN_1);
+
+	// 主阶段:推进 + 通常召唤 + 发动
+	{
+		const auto actions = duel.catalog();
+		REQUIRE(actions.size() == 3);
+		CHECK(actions[1] == flow::CatalogAction::NORMAL_SUMMON);
+		CHECK(actions[2] == flow::CatalogAction::ACTIVATE);
+	}
+
+	// 通常召唤:5张手牌 × 5列 × 2表示,空场全部可用
+	{
+		const auto summons = duel.expand(flow::CatalogAction::NORMAL_SUMMON);
+		REQUIRE(summons.size() == 50);
+
+		auto available = 0uz;
+		for (const auto& entry: summons)
+		{
+			REQUIRE(entry.card.has_value());
+			REQUIRE(entry.placement.has_value());
+
+			const auto card = duel.handles().resolve(*entry.card);
+			REQUIRE(card.has_value());
+
+			const auto check = duel.can_normal_summon(*card, *entry.placement);
+			CHECK(check.has_value() == entry.available);
+
+			if (entry.available)
+			{
+				available += 1;
+			}
+			else
+			{
+				REQUIRE(entry.reason.has_value());
+				CHECK(entry.reason == check.error().reason);
+			}
+		}
+
+		CHECK(available == 50);
+	}
+
+	// 手牌里的怪兽没有可主动发动的效果
+	CHECK(duel.expand(flow::CatalogAction::ACTIVATE).empty());
+
+	// 召唤之后:同一批候选全部变成"已通常召唤"
+	{
+		const auto summoned = hand_of(duel, domain::Player::FIRST).front();
+		REQUIRE(duel.normal_summon(summoned, main_phase_placement()).has_value());
+
+		const auto after = duel.expand(flow::CatalogAction::NORMAL_SUMMON);
+		REQUIRE(after.size() == 40);
+		CHECK(std::ranges::none_of(after, [](const flow::CatalogEntry& entry) noexcept -> bool { return entry.available; }));
+	}
+
+	// 战斗阶段:只有直接攻击(对方空场)
+	// - 先手第1回合没有战斗阶段,过两手再回到自己回合
+	{
+		advance_to(duel, domain::Phase::END);
+		REQUIRE(duel.advance_phase().has_value());
+		advance_to(duel, domain::Phase::END);
+		REQUIRE(duel.advance_phase().has_value());
+		CHECK(duel.turn().turn_player() == domain::Player::FIRST);
+
+		advance_to(duel, domain::Phase::BATTLE);
+
+		const auto actions = duel.catalog();
+		CHECK(std::ranges::find(actions, flow::CatalogAction::DECLARE_ATTACK) != actions.end());
+
+		const auto attacks = duel.expand(flow::CatalogAction::DECLARE_ATTACK);
+		REQUIRE(attacks.size() == 1);
+		CHECK(attacks.front().available);
+		CHECK_FALSE(attacks.front().target.has_value());
+	}
+}
+
 TEST_CASE("flow::Duel 快照与恢复")
 {
 	const Fixture fixture{};

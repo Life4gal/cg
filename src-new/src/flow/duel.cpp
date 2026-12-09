@@ -1,6 +1,7 @@
 #include <cg/flow/duel.hpp>
 
 #include <algorithm>
+#include <array>
 #include <ranges>
 #include <set>
 
@@ -8,6 +9,7 @@
 #include <cg/state/query.hpp>
 
 #include <cg/utility/enum.hpp>
+#include <cg/utility/functional.hpp>
 
 #include <libassert/assert.hpp>
 
@@ -730,6 +732,277 @@ namespace cg::flow
 				std::ranges::to<std::vector<execution::EventWindow>>();
 
 		return open_timing(windows);
+	}
+
+	// ================================================================
+	// 合法动作目录
+	// ================================================================
+
+	auto Duel::catalog() const noexcept -> std::vector<CatalogAction>
+	{
+		if (!initialized_ || outcome_.has_value())
+		{
+			return {};
+		}
+
+		std::vector<CatalogAction> actions{};
+
+		// 总是可以推进阶段
+		actions.push_back(CatalogAction::ADVANCE_PHASE);
+
+		if (is_main_phase(turn_.phase()))
+		{
+			// 主要阶段可以通常召唤/发动效果
+			actions.push_back(CatalogAction::NORMAL_SUMMON);
+			actions.push_back(CatalogAction::ACTIVATE);
+		}
+
+		if (turn_.phase() == domain::Phase::BATTLE)
+		{
+			// 战斗阶段可以攻击宣言
+			actions.push_back(CatalogAction::DECLARE_ATTACK);
+		}
+
+		return actions;
+	}
+
+	auto Duel::expand(const CatalogAction action) const noexcept -> std::vector<CatalogEntry>
+	{
+		if (!initialized_ || outcome_.has_value())
+		{
+			return {};
+		}
+
+		const auto make_entry = [action]() noexcept -> CatalogEntry
+		{
+			return CatalogEntry
+			{
+					.action = action,
+					.available = false,
+					.reason = std::nullopt,
+					.card = std::nullopt,
+					.target = std::nullopt,
+					.placement = std::nullopt,
+					.effect = std::nullopt,
+			};
+		};
+
+		const auto record = [](CatalogEntry& entry, const result_type<>& check) noexcept -> void
+		{
+			entry.available = check.has_value();
+
+			if (!check.has_value())
+			{
+				entry.reason = check.error().reason;
+			}
+		};
+
+		const auto handle_of = [this](const state::reference_slot_type card) noexcept -> std::optional<Handle>
+		{
+			const auto handle = handles_.handle_of(card);
+			LIBASSERT_DEBUG_ASSERT(handle.has_value());
+
+			return handle;
+		};
+
+		const state::Query query{state_};
+
+		std::vector<CatalogEntry> entries{};
+		switch (action)
+		{
+			case CatalogAction::ADVANCE_PHASE:
+			{
+				auto entry = make_entry();
+				record(entry, can_advance_phase());
+
+				entries.push_back(entry);
+				break;
+			}
+			case CatalogAction::NORMAL_SUMMON:
+			{
+				constexpr auto columns = std::array
+				{
+						domain::FieldColumn::C1,
+						domain::FieldColumn::C2,
+						domain::FieldColumn::C3,
+						domain::FieldColumn::C4,
+						domain::FieldColumn::C5,
+				};
+
+				// 召唤 = 表侧攻击;盖放 = 里侧守备
+				constexpr auto positions = std::array
+				{
+						domain::Position::FACE_UP_ATTACK,
+						domain::Position::FACE_DOWN_DEFENSE,
+				};
+
+				const auto& resolver = interpreter_.state_resolver();
+
+				for (const auto card: query.collect_zone_card(turn_.turn_player(), domain::Zone::HAND))
+				{
+					// 非怪兽手牌没有落点可枚举
+					if (!resolver.origin_is_monster_card(card))
+					{
+						continue;
+					}
+
+					const auto handle = handle_of(card);
+					if (!handle.has_value())
+					{
+						continue;
+					}
+
+					for (const auto column: columns)
+					{
+						for (const auto position: positions)
+						{
+							const auto placement = domain::MonsterPlacement{.column = column, .position = position};
+
+							auto entry = make_entry();
+							entry.card = handle;
+							entry.placement = placement;
+
+							record(entry, can_normal_summon(card, placement));
+
+							entries.push_back(entry);
+						}
+					}
+				}
+
+				break;
+			}
+			case CatalogAction::DECLARE_ATTACK:
+			{
+				const auto targets = field_monsters(domain::opponent_of(turn_.turn_player()));
+
+				for (const auto attacker: field_monsters(turn_.turn_player()))
+				{
+					// 表侧攻击以外不能宣言攻击
+					if (!state::is_face_up_attack(attacker))
+					{
+						continue;
+					}
+
+					const auto handle = handle_of(attacker);
+					if (!handle.has_value())
+					{
+						continue;
+					}
+
+					// 直接攻击(对方场上无怪兽才可行,由判定给理由)
+					{
+						auto entry = make_entry();
+						entry.card = handle;
+
+						record(entry, can_declare_attack(attacker, std::nullopt));
+
+						entries.push_back(entry);
+					}
+
+					for (const auto target: targets)
+					{
+						const auto target_handle = handle_of(target);
+						if (!target_handle.has_value())
+						{
+							continue;
+						}
+
+						auto entry = make_entry();
+						entry.card = handle;
+						entry.target = target_handle;
+
+						record(entry, can_declare_attack(attacker, target));
+
+						entries.push_back(entry);
+					}
+				}
+
+				break;
+			}
+			case CatalogAction::ACTIVATE:
+			{
+				constexpr auto zones = utility::EnumMask
+				{
+						domain::Zone::MONSTER,
+						domain::Zone::EXTRA_MONSTER,
+						domain::Zone::SPELL_TRAP,
+						domain::Zone::FIELD_SPELL,
+				};
+
+				for (const auto card: query.collect_zones_card(turn_.turn_player(), zones))
+				{
+					const auto code = card.get().code();
+					if (!code.has_value())
+					{
+						continue;
+					}
+
+					const auto* script = interpreter_.card_set().find_script(*code);
+					if (script == nullptr)
+					{
+						continue;
+					}
+
+					const auto handle = handle_of(card);
+					if (!handle.has_value())
+					{
+						continue;
+					}
+
+					for (const auto& effect: script->effects)
+					{
+						const auto* activated = std::get_if<dsl::ActivatedEffect>(&effect.body);
+						if (activated == nullptr)
+						{
+							continue;
+						}
+
+						// 只有主动发动(卡的发动/启动效果)进目录;诱发效果等时点
+						const auto proactive = std::visit(
+							utility::Overloaded
+							{
+									[](const dsl::CardActivation&) noexcept -> bool
+									{
+										return true;
+									},
+									[](const dsl::Ignition&) noexcept -> bool
+									{
+										return true;
+									},
+									[](const auto&) noexcept -> bool
+									{
+										return false;
+									},
+							},
+							activated->activation
+						);
+
+						if (!proactive)
+						{
+							continue;
+						}
+
+						const dsl::EffectRef ref{.code = *code, .index = effect.index};
+
+						auto entry = make_entry();
+						entry.card = handle;
+						entry.effect = ref;
+
+						record(entry, can_activate(card, ref));
+
+						entries.push_back(entry);
+					}
+				}
+
+				break;
+			}
+			default: // NOLINT(clang-diagnostic-covered-switch-default)
+			{
+				std::unreachable();
+			}
+		}
+
+		return entries;
 	}
 
 	// ================================================================

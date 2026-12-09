@@ -15,6 +15,7 @@
 
 #include <cg/execution/interpreter.hpp>
 
+#include <cg/flow/catalog.hpp>
 #include <cg/flow/duel_config.hpp>
 #include <cg/flow/handle.hpp>
 #include <cg/flow/observation.hpp>
@@ -161,6 +162,18 @@ namespace cg::flow
 		auto normal_summon(state::reference_slot_type card, domain::MonsterPlacement placement) noexcept -> result_type<>;
 		auto declare_attack(state::reference_slot_type attacker, std::optional<state::reference_slot_type> target) noexcept -> result_type<>;
 		auto activate(state::reference_slot_type source, dsl::EffectRef effect) noexcept -> result_type<>;
+
+		// ================================================================
+		// 合法动作目录(操作端用)
+		// - 引擎不替你枚举:这里把 can_* 的判定组织成"按需展开"的候选表
+		// - 先给种类,再展开具体候选;不预计算整棵树
+		// ================================================================
+
+		// 当前窗口值得展开的动作种类(按初始化和阶段粗筛)
+		[[nodiscard]] auto catalog() const noexcept -> std::vector<CatalogAction>;
+
+		// 展开某一类的全部候选(每条都带可用性与拒绝理由)
+		[[nodiscard]] auto expand(CatalogAction action) const noexcept -> std::vector<CatalogEntry>;
 
 		// ================================================================
 		// 快照
