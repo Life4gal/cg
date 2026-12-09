@@ -90,7 +90,10 @@ namespace cg::dsl
 		PrimitiveId id;
 		// 规范名(表示层按此名解析;如"destroy")
 		std::string name;
+		// 类型
 		PrimitiveKind kind;
+		// 是否改变状态
+		bool mutating;
 		// 允许出现的阶段
 		utility::EnumMask<Phase> phases;
 		// 参数定义

@@ -504,14 +504,15 @@ namespace cg::execution
 		return result.contains(attribute);
 	}
 
-	auto CardStateResolver::race(const state::CardInstance& card) const noexcept -> domain::Race
+	auto CardStateResolver::races(const state::CardInstance& card) const noexcept -> utility::EnumMask<domain::Race>
 	{
-		return origin_race(card);
+		return {origin_race(card)};
 	}
 
-	auto CardStateResolver::is_race(const state::CardInstance& card, const domain::Race race) const noexcept -> bool
+	auto CardStateResolver::contains_race(const state::CardInstance& card, const domain::Race race) const noexcept -> bool
 	{
-		return this->race(card) == race;
+		const auto result = races(card);
+		return result.contains(race);
 	}
 
 	auto CardStateResolver::level(const state::CardInstance& card) const noexcept -> std::underlying_type_t<domain::LevelRank>

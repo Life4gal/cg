@@ -335,6 +335,12 @@ namespace cg::execution
 			return std::nullopt;
 		}
 
+		// 干跑:判定不消耗玩家决策,直接取候选前 min 个(只用于可行性判断)
+		if (invoke_mode_ == InvokeMode::DRY_RUN)
+		{
+			return Group{candidates.begin(), candidates.begin() + static_cast<std::ptrdiff_t>(min)};
+		}
+
 		// 引擎不自动决策:必须由外部提供选择
 		auto selected = selector_.get().select_cards(context.controller, candidates, min, max);
 		if (selected.size() < min || selected.size() > max)
@@ -401,7 +407,20 @@ namespace cg::execution
 		if (handler == nullptr)
 		{
 			// 该原语没有实现:交给调用方按"未实现"处理
+			// - 注意要放在干跑分支之前:未实现的原语在判定与执行里必须同样失败,
+			//   否则判定会说"可行"而真实执行失败
 			return std::nullopt;
+		}
+
+		// 干跑:实参照样求值(绑定/选择必须成立),但不执行副作用
+		if (invoke_mode_ == InvokeMode::DRY_RUN && definition->mutating)
+		{
+			if (!evaluate_arguments(*definition, call, context).has_value())
+			{
+				return std::nullopt;
+			}
+
+			return Void{};
 		}
 
 		return (this->*handler)(*definition, call, context);
@@ -520,6 +539,31 @@ namespace cg::execution
 	auto Interpreter::resolve(const dsl::ActivatedEffect& effect, Context& context) noexcept -> bool
 	{
 		return execute_statements(effect.effect, context);
+	}
+
+	auto Interpreter::activate_unchecked(const dsl::ActivatedEffect& effect, Context& context) noexcept -> bool
+	{
+		if (effect.condition.has_value())
+		{
+			const auto value = evaluate(*effect.condition, context);
+			if (!value.has_value())
+			{
+				return false;
+			}
+
+			if (const auto condition = as<dsl::ValueClass::BOOL>(*value);
+				condition == nullptr || !*condition)
+			{
+				return false;
+			}
+		}
+
+		if (!execute_statements(effect.cost, context))
+		{
+			return false;
+		}
+
+		return execute_statements(effect.target, context);
 	}
 
 	auto Interpreter::find_cards(const dsl::PrimitiveDefinition& definition, const dsl::PrimitiveCall& call, Context& context) noexcept -> std::optional<Value>
@@ -836,26 +880,6 @@ namespace cg::execution
 		return Void{};
 	}
 
-	auto Interpreter::is_card_type(const dsl::PrimitiveDefinition& definition, const dsl::PrimitiveCall& call, Context& context) noexcept -> std::optional<Value>
-	{
-		const auto args = evaluate_arguments(definition, call, context);
-		if (!args.has_value())
-		{
-			return std::nullopt;
-		}
-
-		const auto* card = as_argument<dsl::ValueClass::CARD>(*args, 0);
-		const auto* kind = as_argument<dsl::ValueClass::INT>(*args, 1);
-		if (card == nullptr || kind == nullptr)
-		{
-			return std::nullopt;
-		}
-
-		const auto value = static_cast<domain::CardType>(static_cast<std::underlying_type_t<domain::CardType>>(*kind));
-		const auto result = state_resolver_.contains_card_type(*card, value);
-		return Boolean{result};
-	}
-
 	auto Interpreter::is_code(const dsl::PrimitiveDefinition& definition, const dsl::PrimitiveCall& call, Context& context) noexcept -> std::optional<Value>
 	{
 		const auto args = evaluate_arguments(definition, call, context);
@@ -875,6 +899,26 @@ namespace cg::execution
 			static_cast<std::underlying_type_t<domain::CardCode>>(*code)
 		);
 		return Boolean{state_resolver_.has_code(*card, expected)};
+	}
+
+	auto Interpreter::is_card_type(const dsl::PrimitiveDefinition& definition, const dsl::PrimitiveCall& call, Context& context) noexcept -> std::optional<Value>
+	{
+		const auto args = evaluate_arguments(definition, call, context);
+		if (!args.has_value())
+		{
+			return std::nullopt;
+		}
+
+		const auto* card = as_argument<dsl::ValueClass::CARD>(*args, 0);
+		const auto* kind = as_argument<dsl::ValueClass::INT>(*args, 1);
+		if (card == nullptr || kind == nullptr)
+		{
+			return std::nullopt;
+		}
+
+		const auto value = static_cast<domain::CardType>(static_cast<std::underlying_type_t<domain::CardType>>(*kind));
+		const auto result = state_resolver_.contains_card_type(*card, value);
+		return Boolean{result};
 	}
 
 	auto Interpreter::is_card_subtype(const dsl::PrimitiveDefinition& definition, const dsl::PrimitiveCall& call, Context& context) noexcept -> std::optional<Value>
@@ -943,7 +987,7 @@ namespace cg::execution
 		}
 
 		const auto value = static_cast<domain::Race>(static_cast<std::underlying_type_t<domain::Race>>(*race));
-		const auto result = state_resolver_.is_race(*card, value);
+		const auto result = state_resolver_.contains_race(*card, value);
 		return Boolean{result};
 	}
 
@@ -1940,6 +1984,7 @@ namespace cg::execution
 		  random_{random},
 		  selector_{selector},
 		  invoke_handlers_{make_invoke_handlers()},
+		  invoke_mode_{InvokeMode::EXECUTE},
 		  card_set_{},
 		  state_resolver_{*this, state_, card_set_} {}
 
@@ -2358,29 +2403,71 @@ namespace cg::execution
 		return result;
 	}
 
+	auto Interpreter::collect_triggered(const EventWindow& window, const domain::Player turn_player) noexcept -> TriggeredEffectList
+	{
+		return collect_triggered({&window, 1}, turn_player);
+	}
+
+	auto Interpreter::can_activate(const dsl::ActivatedEffect& effect, const Context& context) noexcept -> ActivationCheck
+	{
+		// 判定在副本上进行:干跑写下的绑定不得留在调用方上下文里
+		auto scratch = context;
+
+		const auto previous = invoke_mode_;
+		invoke_mode_ = InvokeMode::DRY_RUN;
+
+		const auto check = [&]() noexcept -> ActivationCheck
+		{
+			if (effect.condition.has_value())
+			{
+				const auto value = evaluate(*effect.condition, scratch);
+				if (!value.has_value())
+				{
+					// 条件求不出来(而不是求值为 false):投影执行,交权威方
+					return {.verdict = Feasibility::UNKNOWN, .reason = std::nullopt};
+				}
+
+				const auto condition = as<dsl::ValueClass::BOOL>(*value);
+				if (condition == nullptr)
+				{
+					return {.verdict = Feasibility::UNKNOWN, .reason = std::nullopt};
+				}
+
+				if (!*condition)
+				{
+					return {.verdict = Feasibility::INFEASIBLE, .reason = domain::RejectReason::CANNOT_ACTIVATE};
+				}
+			}
+
+			if (!execute_statements(effect.cost, scratch))
+			{
+				return {.verdict = Feasibility::INFEASIBLE, .reason = domain::RejectReason::CANNOT_ACTIVATE};
+			}
+
+			if (!execute_statements(effect.target, scratch))
+			{
+				return {.verdict = Feasibility::INFEASIBLE, .reason = domain::RejectReason::INVALID_TARGET};
+			}
+
+			return {.verdict = Feasibility::FEASIBLE, .reason = std::nullopt};
+		}();
+
+		invoke_mode_ = previous;
+
+		return check;
+	}
+
 	auto Interpreter::activate(const dsl::ActivatedEffect& effect, Context& context) noexcept -> bool
 	{
-		if (effect.condition.has_value())
-		{
-			const auto value = evaluate(*effect.condition, context);
-			if (!value.has_value())
-			{
-				return false;
-			}
-
-			if (const auto condition = as<dsl::ValueClass::BOOL>(*value);
-				condition == nullptr || !*condition)
-			{
-				return false;
-			}
-		}
-
-		if (!execute_statements(effect.cost, context))
+		// 先做只读判定:确定不可行就拒绝
+		if (const auto check = can_activate(effect, context);
+			check.rejected())
 		{
 			return false;
 		}
 
-		return execute_statements(effect.target, context);
+		// FEASIBLE:照常执行;UNKNOWN:只能试运行,失败由流程层回滚兜底
+		return activate_unchecked(effect, context);
 	}
 
 	auto Interpreter::resolve(Chain& chain) noexcept -> bool
@@ -2439,11 +2526,6 @@ namespace cg::execution
 				dsl::EffectRef{.code = *code, .index = entry.effect.get().index},
 				std::move(link_context),
 		};
-	}
-
-	auto Interpreter::collect_triggered(const EventWindow& window, const domain::Player turn_player) noexcept -> TriggeredEffectList
-	{
-		return collect_triggered({&window, 1}, turn_player);
 	}
 
 	auto Interpreter::build_chain(const TriggeredEffectList& triggered) noexcept -> Chain

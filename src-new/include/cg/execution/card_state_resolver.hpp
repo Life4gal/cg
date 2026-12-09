@@ -68,6 +68,12 @@ namespace cg::execution
 	public:
 		CardStateResolver(Interpreter& interpreter, state::State& state, content::CardSet& card_set) noexcept;
 
+		// ================================================================
+		// 有效值 -- 印刷值 + 场上静态修饰
+		// - 所有接口都先取印刷值,再叠加 StaticEffect 的修饰
+		// - 身份未知(里侧/未加载)时按印刷值缺省处理,见各接口注释
+		// ================================================================
+
 		// 获取卡密 = 印刷值 + 静态修饰
 		[[nodiscard]] auto effective_code(const state::CardInstance& card) const noexcept -> domain::CardCode;
 
@@ -83,6 +89,10 @@ namespace cg::execution
 		// 检查是否包含指定类型 = 印刷值 + 静态修饰
 		[[nodiscard]] auto contains_card_types(const state::CardInstance& card, utility::EnumMask<domain::CardType> types) const noexcept -> bool;
 
+		// =======================
+		// ---- 子类型 ----
+		// =======================
+
 		// 获取子类型 = 印刷值 + 静态修饰
 		[[nodiscard]] auto card_subtypes(const state::CardInstance& card) const noexcept -> utility::EnumMask<domain::CardSubtype>;
 
@@ -92,6 +102,10 @@ namespace cg::execution
 		// 检查是否包含指定子类型 = 印刷值 + 静态修饰
 		[[nodiscard]] auto contains_card_subtypes(const state::CardInstance& card, utility::EnumMask<domain::CardSubtype> subtypes) const noexcept -> bool;
 
+		// =======================
+		// ---- 属性 / 种族 ----
+		// =======================
+
 		// 获取属性 = 印刷值 + 静态修饰
 		[[nodiscard]] auto attributes(const state::CardInstance& card) const noexcept -> utility::EnumMask<domain::Attribute>;
 
@@ -99,10 +113,15 @@ namespace cg::execution
 		[[nodiscard]] auto contains_attribute(const state::CardInstance& card, domain::Attribute attribute) const noexcept -> bool;
 
 		// 获取种族
-		[[nodiscard]] auto race(const state::CardInstance& card) const noexcept -> domain::Race;
+		// 目前没有多种族的情况,不过加上也无所谓(保持格式一致)
+		[[nodiscard]] auto races(const state::CardInstance& card) const noexcept -> utility::EnumMask<domain::Race>;
 
 		// 检查是否是指定种族
-		[[nodiscard]] auto is_race(const state::CardInstance& card, domain::Race race) const noexcept -> bool;
+		[[nodiscard]] auto contains_race(const state::CardInstance& card, domain::Race race) const noexcept -> bool;
+
+		// =======================
+		// ---- 等级 / 攻守 ----
+		// =======================
 
 		// 获取等级/阶级 = 印刷值 + 静态修饰
 		[[nodiscard]] auto level(const state::CardInstance& card) const noexcept -> std::underlying_type_t<domain::LevelRank>;
@@ -112,6 +131,10 @@ namespace cg::execution
 
 		// 获取守备力 = 印刷值 + 静态修饰
 		[[nodiscard]] auto defense(const state::CardInstance& card) const noexcept -> std::underlying_type_t<domain::AttackDefense>;
+
+		// =======================
+		// ---- 系列 / 防护 ----
+		// =======================
 
 		// 检查是否包含指定系列/字段 = 印刷值 + 静态修饰
 		[[nodiscard]] auto has_archetype(const state::CardInstance& card, dsl::ArchetypeId archetype) const noexcept -> bool;

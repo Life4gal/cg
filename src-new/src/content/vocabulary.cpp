@@ -17,6 +17,7 @@ namespace cg::content
 	auto Vocabulary::do_register(
 		std::string name,
 		const dsl::PrimitiveKind kind,
+		const bool mutating,
 		const utility::EnumMask<dsl::Phase> phases,
 		std::vector<dsl::ParamDefinition> params,
 		const dsl::TypeId returns,
@@ -24,7 +25,19 @@ namespace cg::content
 	) noexcept -> void
 	{
 		const auto id = generate_id();
-		definitions_.emplace_back(id, std::move(name), kind, phases, std::move(params), returns, std::move(doc));
+		definitions_.emplace_back(id, std::move(name), kind, mutating, phases, std::move(params), returns, std::move(doc));
+	}
+
+	auto Vocabulary::do_register(
+		std::string name,
+		const dsl::PrimitiveKind kind,
+		const utility::EnumMask<dsl::Phase> phases,
+		std::vector<dsl::ParamDefinition> params,
+		const dsl::TypeId returns,
+		std::string doc
+	) noexcept -> void
+	{
+		do_register(std::move(name), kind, kind == dsl::PrimitiveKind::ACTION, phases, std::move(params), returns, std::move(doc));
 	}
 
 	auto Vocabulary::do_register_all() noexcept -> void
@@ -682,6 +695,43 @@ namespace cg::content
 		return instance;
 	}
 
+	auto Vocabulary::definitions() const noexcept -> const dsl::PrimitiveDefinitions&
+	{
+		return definitions_;
+	}
+
+	auto Vocabulary::find(const dsl::PrimitiveId id) const noexcept -> const dsl::PrimitiveDefinition*
+	{
+		const auto it = std::ranges::find(definitions_, id, &dsl::PrimitiveDefinition::id);
+		if (it == definitions_.end())
+		{
+			return nullptr;
+		}
+
+		return &*it;
+	}
+
+	auto Vocabulary::find(const std::string_view name) const noexcept -> const dsl::PrimitiveDefinition*
+	{
+		const auto it = std::ranges::find(definitions_, name, &dsl::PrimitiveDefinition::name);
+		if (it == definitions_.end())
+		{
+			return nullptr;
+		}
+
+		return &*it;
+	}
+
+	auto Vocabulary::empty() const noexcept -> bool
+	{
+		return definitions_.empty();
+	}
+
+	auto Vocabulary::size() const noexcept -> size_type
+	{
+		return definitions_.size();
+	}
+
 	auto Vocabulary::validate() const noexcept -> std::vector<std::string>
 	{
 		const auto& types = TypeRegistry::instance();
@@ -794,42 +844,5 @@ namespace cg::content
 		check_dup("name", &dsl::PrimitiveDefinition::name);
 
 		return errors;
-	}
-
-	auto Vocabulary::definitions() const noexcept -> const dsl::PrimitiveDefinitions&
-	{
-		return definitions_;
-	}
-
-	auto Vocabulary::find(const dsl::PrimitiveId id) const noexcept -> const dsl::PrimitiveDefinition*
-	{
-		const auto it = std::ranges::find(definitions_, id, &dsl::PrimitiveDefinition::id);
-		if (it == definitions_.end())
-		{
-			return nullptr;
-		}
-
-		return &*it;
-	}
-
-	auto Vocabulary::find(const std::string_view name) const noexcept -> const dsl::PrimitiveDefinition*
-	{
-		const auto it = std::ranges::find(definitions_, name, &dsl::PrimitiveDefinition::name);
-		if (it == definitions_.end())
-		{
-			return nullptr;
-		}
-
-		return &*it;
-	}
-
-	auto Vocabulary::empty() const noexcept -> bool
-	{
-		return definitions_.empty();
-	}
-
-	auto Vocabulary::size() const noexcept -> size_type
-	{
-		return definitions_.size();
 	}
 }

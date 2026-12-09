@@ -10,6 +10,7 @@
 #include <cg/execution/value.hpp>
 #include <cg/execution/effect.hpp>
 #include <cg/execution/chain.hpp>
+#include <cg/execution/decision.hpp>
 #include <cg/execution/context.hpp>
 #include <cg/execution/card_state_resolver.hpp>
 
@@ -43,9 +44,24 @@ namespace cg::execution
 {
 	class Selector;
 
+	// ================================================================
+	// 解释器:把卡脚本跑在状态上
+	// 只做"单环"的事:激活、结算、触发匹配、连锁构筑;
+	// 时点推进/SEGOC 决策归 flow 层
+	// ================================================================
+
 	class Interpreter
 	{
 	public:
+		// 求值模式
+		enum class InvokeMode : std::uint8_t
+		{
+			// 真实执行:会修改状态
+			EXECUTE,
+			// 干跑:只校验可行性,不修改状态;选择类原语不消耗外部决策
+			DRY_RUN,
+		};
+
 		// 原语实参(位置参数)
 		// - 小容量内联,避免每次原语调用一次堆分配
 		using argument_list_type = utility::InlineVector<std::optional<Value>, 6>;
@@ -73,6 +89,8 @@ namespace cg::execution
 
 		// 原语分发表
 		std::vector<InvokeEntry::primitive_handler_type> invoke_handlers_;
+		// 求值模式
+		InvokeMode invoke_mode_;
 
 		// 当前用到的所有脚本
 		content::CardSet card_set_;
@@ -93,6 +111,9 @@ namespace cg::execution
 
 		// 结算(仅效果处理段);由 resolve(Chain&) / execute 内部使用
 		[[nodiscard]] auto resolve(const dsl::ActivatedEffect& effect, Context& context) noexcept -> bool;
+
+		// 真实执行三段,不做可行性检查
+		[[nodiscard]] auto activate_unchecked(const dsl::ActivatedEffect& effect, Context& context) noexcept -> bool;
 
 		// ===========================================================
 		// 原语
@@ -156,9 +177,9 @@ namespace cg::execution
 	public:
 		explicit Interpreter(state::State& state, std::mt19937_64& random, Selector& selector) noexcept;
 
-		// ========================
-		// content::CardSet
-		// ========================
+		// ================================================================
+		// 脚本快照(对局期间冻结;重载 = 换一份)
+		// ================================================================
 
 		// 换一份脚本快照(重载;对局期间不应调用)
 		auto set_card_set(content::CardSet card_set) noexcept -> void;
@@ -170,23 +191,19 @@ namespace cg::execution
 		// 执行入口(flow 层)
 		// ================================================================
 
-		// ========================
-		// CardStateResolver
-		// ========================
+		// ============================
+		// 对局状态读取
+		// ============================
 
-		// 获取CardStateResolver
+		// 有效值(印刷值 + 静态修饰)解析器
 		[[nodiscard]] auto state_resolver() const noexcept -> const CardStateResolver&;
 
-		// ========================
-		// PendingEventList
-		// ========================
-
-		// 取出并清空结算过程中产生的事件
+		// 取出并清空结算过程中产生的事件(由 flow 层统一开时点)
 		[[nodiscard]] auto take_events() noexcept -> PendingEventList;
 
-		// ========================
-		// dsl::Expression / dsl::ExpressionList
-		// ========================
+		// ============================
+		// 求值(供 flow 层读取脚本中的表达式/语句)
+		// ============================
 
 		[[nodiscard]] auto evaluate_list(const dsl::ExpressionList& expressions, Context& context) noexcept -> std::optional<std::vector<Value>>;
 
@@ -195,19 +212,15 @@ namespace cg::execution
 
 		[[nodiscard]] auto evaluate_scoped(const dsl::Expression& expression, state::reference_slot_type element, Context& context) noexcept -> std::optional<Value>;
 
-		// ========================
-		// dsl::StatementList
-		// ========================
-
 		// flow 侧执行 procedure 的 cost/条件语句
 		[[nodiscard]] auto execute(const dsl::StatementList& statements, Context& context) noexcept -> bool;
 
-		// ========================
-		//
-		// ========================
-
 		// 用当前上下文筛选候选卡;`$` 绑定候选(召唤素材等)
 		[[nodiscard]] auto filter(const dsl::Expression& predicate, const Group& candidates, Context& context) noexcept -> std::optional<Group>;
+
+		// ============================
+		// 触发与时点
+		// ============================
 
 		// 触发效果是否匹配当前事件(触发源 + 触发时条件)
 		[[nodiscard]] auto matches(const dsl::Trigger& trigger, Context& context) noexcept -> bool;
@@ -217,27 +230,36 @@ namespace cg::execution
 		// [[nodiscard]] auto collect_triggered(const EventWindowList& windows, domain::Player turn_player) noexcept -> TriggeredEffectList;
 		[[nodiscard]] auto collect_triggered(std::span<const EventWindow> windows, domain::Player turn_player) noexcept -> TriggeredEffectList;
 
+		// 单窗口便捷重载:使用 context.event;flow 使用 span 版本
+		[[nodiscard]] auto collect_triggered(const EventWindow& window, domain::Player turn_player) noexcept -> TriggeredEffectList;
+
+		// ============================
+		// 判定(只读,不改状态)
+		// ============================
+
+		// 能否发动:条件成立 + 代价可支付 + 对象可选定
+		// - 在 Context 副本上以干跑模式执行三段,不消耗 Selector、不留下绑定
+		// - INFEASIBLE 时给出拒绝理由;UNKNOWN 表示需要本地未知信息(投影执行)
+		[[nodiscard]] auto can_activate(const dsl::ActivatedEffect& effect, const Context& context) noexcept -> ActivationCheck;
+
+		// ============================
+		// 执行与连锁
+		// ============================
+
 		// 激活(condition → cost → target);不执行效果处理
+		// - 先做只读判定:确定不可行时直接拒绝,不在代价段留下副作用
 		[[nodiscard]] auto activate(const dsl::ActivatedEffect& effect, Context& context) noexcept -> bool;
 
 		// 逆序结算整条连锁
 		[[nodiscard]] auto resolve(Chain& chain) noexcept -> bool;
 
+		// 执行一张发动类效果:condition → cost → target → resolve
+		[[nodiscard]] auto execute(const dsl::ActivatedEffect& effect, Context& context) noexcept -> bool;
+
 		// 构造单个连锁环(激活 + Context);SEGOC/选择/usage 由 Duel 负责
 		[[nodiscard]] auto make_link(const TriggeredEffect& entry) noexcept -> std::optional<ChainLink>;
 
-		// ================================================================
-		// 测试 / 嵌入支持
-		// - 不属于 flow 主路径;当前由 tests/interpreter.cpp 使用
-		// ================================================================
-
-		// 单窗口便捷重载:使用 context.event;flow 使用 span 版本
-		[[nodiscard]] auto collect_triggered(const EventWindow& window, domain::Player turn_player) noexcept -> TriggeredEffectList;
-
-		// 由触发列表构建连锁(逐条make_link)
+		// 由触发列表逐条 make_link 构建连锁
 		[[nodiscard]] auto build_chain(const TriggeredEffectList& triggered) noexcept -> Chain;
-
-		// 执行一张发动类效果:condition → cost → target → resolve
-		[[nodiscard]] auto execute(const dsl::ActivatedEffect& effect, Context& context) noexcept -> bool;
 	};
 }

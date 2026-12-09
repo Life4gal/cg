@@ -36,6 +36,9 @@ namespace
 	class TestSelector final : public execution::Selector
 	{
 	public:
+		// 被询问的次数(用于验证"判定不消耗玩家决策")
+		int calls{0};
+
 		[[nodiscard]] auto select_cards(
 			domain::Player,
 			const execution::Group& candidates,
@@ -43,15 +46,12 @@ namespace
 			[[maybe_unused]] const std::size_t max
 		) noexcept -> execution::Group override
 		{
+			calls += 1;
+
 			execution::Group result;
 			const auto count = std::min(min, candidates.size());
-			auto it = candidates.begin();
-			for (std::size_t i = 0; i < count; ++i)
-			{
-				result.push_back(*it);
-				++it;
-			}
-			return result;
+
+			return {candidates.begin(), candidates.begin() + static_cast<std::ptrdiff_t>(count)};
 		}
 
 		[[nodiscard]] auto select_monster_location(
@@ -74,12 +74,17 @@ namespace
 
 		[[nodiscard]] auto choose_triggers(const execution::TriggerDecision& decision) noexcept -> std::vector<std::size_t> override
 		{
-			std::vector<std::size_t> result;
-			for (std::size_t i = 0; i < decision.candidates.size(); ++i)
-			{
-				result.push_back(i);
-			}
-			return result;
+			return
+					decision.candidates |
+					std::views::enumerate |
+					std::views::keys |
+					std::views::transform(
+						[](const auto index) noexcept -> std::size_t
+						{
+							return static_cast<std::size_t>(index);
+						}
+					) |
+					std::ranges::to<std::vector<std::size_t>>();
 		}
 	};
 
@@ -816,4 +821,238 @@ TEST_CASE("execution::Interpreter 比较两个组")
 	CHECK(run(make(R"(["DECK"])", R"(["DECK"])")));
 	// 卡组与墓地 -> 组不同
 	CHECK_FALSE(run(make(R"(["DECK"])", R"(["GRAVEYARD"])")));
+}
+
+TEST_CASE("execution::Interpreter 条件不成立时判定为不可行且不改状态")
+{
+	constexpr domain::CardCode source_code{70300001};
+	constexpr domain::CardCode filler_code{70300002};
+
+	constexpr auto text = R"({
+		"identity": {"spell": {"tags": ["NORMAL"]}},
+		"effects": [{
+			"type": "activated",
+			"activation": {"mode": "activation"},
+			"condition": {"call": "exists_matching", "args": {"players": ["OPPONENT"], "zones": ["MONSTER"], "min": 1}},
+			"effect": [{"call": "draw", "args": {"players": ["SELF"], "count": 1}}]
+		}]
+	})";
+
+	const auto script = read_inline_script(source_code, text);
+	REQUIRE(script.has_value());
+	const auto* activated = first_activated(*script);
+	REQUIRE(activated != nullptr);
+
+	state::State world{};
+	state::Modify modify{world};
+	state::Query query{world};
+	TestSelector selector{};
+	std::mt19937_64 random{1234};
+
+	auto& source = world.create_card(domain::Player::FIRST, source_code);
+	auto& deck_card = world.create_card(domain::Player::FIRST, filler_code);
+
+	modify.move_to_hand(source, {domain::Reason::RULE});
+	modify.move_to_deck_top(deck_card, {domain::Reason::RULE});
+
+	execution::Interpreter interpreter{world, random, selector};
+	execution::Context context{domain::Player::FIRST, source};
+
+	const auto check = interpreter.can_activate(*activated, context);
+	CHECK(check.rejected());
+	CHECK(check.reason == domain::RejectReason::CANNOT_ACTIVATE);
+
+	// 判定期间零副作用
+	CHECK(query.count_zone_card(domain::Player::FIRST, domain::Zone::HAND) == 1);
+	CHECK(query.count_zone_card(domain::Player::FIRST, domain::Zone::DECK) == 1);
+	CHECK(interpreter.execute(*activated, context) == false);
+	CHECK(query.count_zone_card(domain::Player::FIRST, domain::Zone::HAND) == 1);
+}
+
+TEST_CASE("execution::Interpreter 后续代价付不出时前面的代价不落地")
+{
+	constexpr domain::CardCode source_code{70300010};
+	constexpr domain::CardCode fodder_code{70300011};
+	constexpr domain::CardCode filler_code{70300012};
+
+	constexpr auto text = R"({
+		"identity": {"spell": {"tags": ["NORMAL"]}},
+		"effects": [{
+			"type": "activated",
+			"activation": {"mode": "activation"},
+			"cost": [
+				{"call": "pick_cost", "args": {"players": ["SELF"], "zones": ["HAND"], "min": 1, "max": 1, "filter": {"call": "is_code", "args": {"card": {"call": "$"}, "code": 70300011}}}, "bind": "fodder"},
+				{"call": "discard", "args": {"cards": {"var": "fodder"}}},
+				{"call": "pick_cost", "args": {"players": ["SELF"], "zones": ["MONSTER"], "min": 1, "max": 1}, "bind": "materials"},
+				{"call": "release", "args": {"cards": {"var": "materials"}}}
+			],
+			"effect": [{"call": "draw", "args": {"players": ["SELF"], "count": 1}}]
+		}]
+	})";
+
+	const auto script = read_inline_script(source_code, text);
+	REQUIRE(script.has_value());
+	const auto* activated = first_activated(*script);
+	REQUIRE(activated != nullptr);
+
+	state::State world{};
+	state::Modify modify{world};
+	state::Query query{world};
+	TestSelector selector{};
+	std::mt19937_64 random{1234};
+
+	auto& source = world.create_card(domain::Player::FIRST, source_code);
+	auto& fodder = world.create_card(domain::Player::FIRST, fodder_code);
+	auto& deck_card = world.create_card(domain::Player::FIRST, filler_code);
+
+	modify.move_to_hand(source, {domain::Reason::RULE});
+	modify.move_to_hand(fodder, {domain::Reason::RULE});
+	modify.move_to_deck_top(deck_card, {domain::Reason::RULE});
+
+	execution::Interpreter interpreter{world, random, selector};
+	execution::Context context{domain::Player::FIRST, source};
+
+	// 场上没有可解放的怪兽 -> 整段代价不可支付
+	const auto check = interpreter.can_activate(*activated, context);
+	CHECK(check.rejected());
+	CHECK(check.reason == domain::RejectReason::CANNOT_ACTIVATE);
+
+	// 第一条代价(丢弃)不得落地
+	CHECK(state::zone_of(fodder) == domain::Zone::HAND);
+	CHECK(query.count_zone_card(domain::Player::FIRST, domain::Zone::GRAVEYARD) == 0);
+
+	// 真实执行同样不留脏状态
+	CHECK(interpreter.execute(*activated, context) == false);
+	CHECK(state::zone_of(fodder) == domain::Zone::HAND);
+	CHECK(query.count_zone_card(domain::Player::FIRST, domain::Zone::GRAVEYARD) == 0);
+}
+
+TEST_CASE("execution::Interpreter 对象选不出来时不支付代价")
+{
+	constexpr domain::CardCode source_code{70300020};
+	constexpr domain::CardCode fodder_code{70300021};
+	constexpr domain::CardCode monster_code{70300022};
+	constexpr domain::CardCode filler_code{70300023};
+
+	constexpr auto text = R"({
+		"identity": {"spell": {"tags": ["NORMAL"]}},
+		"effects": [{
+			"type": "activated",
+			"activation": {"mode": "activation"},
+			"cost": [
+				{"call": "pick_cost", "args": {"players": ["SELF"], "zones": ["HAND"], "min": 1, "max": 1, "filter": {"call": "is_code", "args": {"card": {"call": "$"}, "code": 70300021}}}, "bind": "fodder"},
+				{"call": "discard", "args": {"cards": {"var": "fodder"}}}
+			],
+			"target": [
+				{"call": "pick_target", "args": {"players": ["OPPONENT"], "zones": ["MONSTER"], "min": 1, "max": 1}, "bind": "target"}
+			],
+			"effect": [{"call": "draw", "args": {"players": ["SELF"], "count": 1}}]
+		}]
+	})";
+
+	const auto script = read_inline_script(source_code, text);
+	REQUIRE(script.has_value());
+	const auto* activated = first_activated(*script);
+	REQUIRE(activated != nullptr);
+
+	const auto run = [&](const bool with_opponent_monster) -> std::tuple<bool, int, int>
+	{
+		state::State world{};
+		state::Modify modify{world};
+		state::Query query{world};
+		TestSelector selector{};
+		std::mt19937_64 random{1234};
+
+		auto& source = world.create_card(domain::Player::FIRST, source_code);
+		auto& fodder = world.create_card(domain::Player::FIRST, fodder_code);
+		auto& opponent_monster = world.create_card(domain::Player::SECOND, monster_code);
+		auto& deck_card = world.create_card(domain::Player::FIRST, filler_code);
+
+		modify.move_to_hand(source, {domain::Reason::RULE});
+		modify.move_to_hand(fodder, {domain::Reason::RULE});
+		modify.move_to_deck_top(deck_card, {domain::Reason::RULE});
+
+		if (with_opponent_monster)
+		{
+			modify.place(opponent_monster, domain::MonsterPlacement{.column = domain::FieldColumn::C1, .position = domain::Position::FACE_UP_ATTACK});
+		}
+
+		execution::Interpreter interpreter{world, random, selector};
+		execution::Context context{domain::Player::FIRST, source};
+
+		const auto check = interpreter.can_activate(*activated, context);
+		const auto executed = interpreter.execute(*activated, context);
+
+		return
+		{
+				!check.rejected() && executed,
+				static_cast<int>(query.count_zone_card(domain::Player::FIRST, domain::Zone::GRAVEYARD)),
+				static_cast<int>(query.count_zone_card(domain::Player::FIRST, domain::Zone::HAND)),
+		};
+	};
+
+	// 没有目标:判定为不可行(理由 = 目标非法),代价未支付
+	{
+		const auto [ok, graveyard, hand] = run(false);
+		CHECK_FALSE(ok);
+		CHECK(graveyard == 0);
+		CHECK(hand == 2);
+	}
+
+	// 有目标:可发动,代价支付、抽卡生效
+	{
+		const auto [ok, graveyard, hand] = run(true);
+		CHECK(ok);
+		CHECK(graveyard == 1);
+		CHECK(hand == 2);
+	}
+}
+
+TEST_CASE("execution::Interpreter 判定不消耗玩家决策")
+{
+	constexpr domain::CardCode source_code{70300030};
+	constexpr domain::CardCode fodder_code{70300031};
+	constexpr domain::CardCode filler_code{70300032};
+
+	constexpr auto text = R"({
+		"identity": {"spell": {"tags": ["NORMAL"]}},
+		"effects": [{
+			"type": "activated",
+			"activation": {"mode": "activation"},
+			"cost": [
+				{"call": "pick_cost", "args": {"players": ["SELF"], "zones": ["HAND"], "min": 1, "max": 1, "filter": {"call": "is_code", "args": {"card": {"call": "$"}, "code": 70300031}}}, "bind": "fodder"},
+				{"call": "discard", "args": {"cards": {"var": "fodder"}}}
+			],
+			"effect": [{"call": "draw", "args": {"players": ["SELF"], "count": 1}}]
+		}]
+	})";
+
+	const auto script = read_inline_script(source_code, text);
+	REQUIRE(script.has_value());
+	const auto* activated = first_activated(*script);
+	REQUIRE(activated != nullptr);
+
+	state::State world{};
+	state::Modify modify{world};
+	TestSelector selector{};
+	std::mt19937_64 random{1234};
+
+	auto& source = world.create_card(domain::Player::FIRST, source_code);
+	auto& fodder = world.create_card(domain::Player::FIRST, fodder_code);
+	auto& deck_card = world.create_card(domain::Player::FIRST, filler_code);
+
+	modify.move_to_hand(source, {domain::Reason::RULE});
+	modify.move_to_hand(fodder, {domain::Reason::RULE});
+	modify.move_to_deck_top(deck_card, {domain::Reason::RULE});
+
+	execution::Interpreter interpreter{world, random, selector};
+	execution::Context context{domain::Player::FIRST, source};
+
+	// 干跑:不碰选择器
+	CHECK(interpreter.can_activate(*activated, context).feasible());
+	CHECK(selector.calls == 0);
+
+	// 真实执行:才询问玩家
+	CHECK(interpreter.execute(*activated, context));
+	CHECK(selector.calls > 0);
 }

@@ -61,6 +61,25 @@ TEST_CASE("content::Vocabulary is consistent")
 
 	CHECK_FALSE(vocabulary.empty());
 	CHECK(vocabulary.validate().empty());
+
+	// "是否改变状态"是原语的事实:当前规则 = ACTION 即会改状态,没有例外
+	// - 一旦出现例外(如某个 ACTION 其实只读),在注册处用显式 mutating 覆盖,并在此放行该原语
+	auto mutating_count = 0uz;
+	for (const auto& primitive: vocabulary.definitions())
+	{
+		CHECK(primitive.mutating == (primitive.kind == dsl::PrimitiveKind::ACTION));
+
+		if (primitive.mutating)
+		{
+			mutating_count += 1;
+		}
+	}
+
+	CHECK(mutating_count > 0);
+	// 取几个代表:会话原语会改状态,查询/选择不会
+	CHECK(vocabulary.find("destroy")->mutating);
+	CHECK(vocabulary.find("find_cards")->mutating == false);
+	CHECK(vocabulary.find("pick_cost")->mutating == false);
 }
 
 TEST_CASE("content::CardReaderJson reads bundled cards")
