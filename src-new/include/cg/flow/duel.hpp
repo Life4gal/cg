@@ -93,6 +93,10 @@ namespace cg::flow
 		[[nodiscard]] auto has_attacked(state::reference_slot_type card) const noexcept -> bool;
 		// 对方的场上的怪兽
 		[[nodiscard]] auto field_monsters(domain::Player player) const noexcept -> state::reference_slots_type;
+		// 通常召唤/上级召唤共用的判定(不含祭品数量)
+		[[nodiscard]] auto normal_summon_checks(state::reference_slot_type card, domain::MonsterPlacement placement) const noexcept -> result_type<>;
+		// 上级召唤所需祭品数(0 = 直接通常召唤)
+		[[nodiscard]] auto required_tributes(state::reference_slot_type card) const noexcept -> std::size_t;
 		// 结算一次攻击的战斗伤害与破坏(破坏产生的事件并入同一时点)
 		auto resolve_battle(state::reference_slot_type attacker, std::optional<state::reference_slot_type> target) noexcept -> result_type<>;
 
@@ -148,6 +152,9 @@ namespace cg::flow
 		// 能否通常召唤:自己回合的主阶段、在自己手牌、是可通常召唤的怪兽、目标怪兽区为空、本回合尚未通常召唤
 		[[nodiscard]] auto can_normal_summon(state::reference_slot_type card, domain::MonsterPlacement placement) const noexcept -> result_type<>;
 
+		// 能否上级召唤:祭品数量与等级匹配、祭品都在自己场上且不重复
+		[[nodiscard]] auto can_tribute_summon(state::reference_slot_type card, domain::MonsterPlacement placement, std::span<const state::reference_slot_type> tributes) const noexcept -> result_type<>;
+
 		// 能否宣言攻击:战斗阶段、自己场上的表侧攻击怪兽、本回合未攻击过、目标为空 = 直接攻击(对方场上无怪兽)
 		[[nodiscard]] auto can_declare_attack(state::reference_slot_type attacker, std::optional<state::reference_slot_type> target) const noexcept -> result_type<>;
 
@@ -160,6 +167,8 @@ namespace cg::flow
 
 		auto advance_phase() noexcept -> result_type<>;
 		auto normal_summon(state::reference_slot_type card, domain::MonsterPlacement placement) noexcept -> result_type<>;
+		// 上级召唤:先解放祭品,再上级召唤(与通常召唤共用每回合一次)
+		auto tribute_summon(state::reference_slot_type card, domain::MonsterPlacement placement, std::span<const state::reference_slot_type> tributes) noexcept -> result_type<>;
 		auto declare_attack(state::reference_slot_type attacker, std::optional<state::reference_slot_type> target) noexcept -> result_type<>;
 		auto activate(state::reference_slot_type source, dsl::EffectRef effect) noexcept -> result_type<>;
 

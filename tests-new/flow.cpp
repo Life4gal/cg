@@ -24,6 +24,8 @@ namespace
 	constexpr domain::CardCode trigger_monster{70500003};
 	constexpr domain::CardCode plain_spell{70500004};
 	constexpr domain::CardCode self_loop_monster{70500005};
+	constexpr domain::CardCode tribute_monster{70500006};
+	constexpr domain::CardCode zone_locked_monster{70500007};
 
 	constexpr auto plain_monster_script = R"({"identity":{"monster":{"tags":["NORMAL"],"attribute":"EARTH","race":"DRAGON","level":4,"attack":1000,"defense":1000}}})";
 
@@ -36,6 +38,14 @@ namespace
 
 	constexpr auto plain_spell_script =
 			R"({"identity":{"spell":{"tags":["NORMAL"]}},"effects":[{"type":"activated","activation":{"mode":"activation"},"effect":[{"call":"draw","args":{"players":["SELF"],"count":1}}]}]})";
+
+	// 只能从魔陷区发动(用来验证 zones 声明)
+	constexpr auto zone_locked_monster_script =
+			R"({"identity":{"monster":{"tags":["EFFECT"],"attribute":"EARTH","race":"DRAGON","level":4,"attack":1000,"defense":1000}},"effects":[{"type":"activated","activation":{"mode":"ignition"},"zones":["SPELL_TRAP"],"effect":[{"call":"draw","args":{"players":["SELF"],"count":1}}]}]})";
+
+	// 7星:需要2只祭品才能上级召唤
+	constexpr auto tribute_monster_script =
+			R"({"identity":{"monster":{"tags":["NORMAL"],"attribute":"EARTH","race":"DRAGON","level":7,"attack":2500,"defense":2000}}})";
 
 	// 链路:启动效果破坏自身 → 送墓触发特招回场 → 特招成功触发回复(两轮时点)
 	constexpr auto self_loop_monster_script =
@@ -116,12 +126,14 @@ namespace
 			write_script(directory_.path(), "70500003.json", trigger_monster_script);
 			write_script(directory_.path(), "70500004.json", plain_spell_script);
 			write_script(directory_.path(), "70500005.json", self_loop_monster_script);
+			write_script(directory_.path(), "70500006.json", tribute_monster_script);
+			write_script(directory_.path(), "70500007.json", zone_locked_monster_script);
 		}
 
 		[[nodiscard]] auto cards() const -> content::CardSet
 		{
 			const auto built = content::CardLibrary::instance().build(
-				std::array{plain_monster, ignition_monster, trigger_monster, plain_spell, self_loop_monster}
+				std::array{plain_monster, ignition_monster, trigger_monster, plain_spell, self_loop_monster, tribute_monster, zone_locked_monster}
 			);
 			REQUIRE(built.has_value());
 
@@ -555,6 +567,188 @@ TEST_CASE("flow::Duel 结算产生的事件开启下一轮时点")
 	CHECK(life_of(duel, domain::Player::FIRST) == 9000);
 	CHECK(zone_count(duel, domain::Player::FIRST, domain::Zone::MONSTER) == 1);
 	CHECK(zone_count(duel, domain::Player::FIRST, domain::Zone::GRAVEYARD) == 0);
+}
+
+TEST_CASE("flow::Duel 上级召唤:祭品数量与解放")
+{
+	const Fixture fixture{};
+	TestSelector selector{};
+
+	flow::DuelConfig config{};
+	config.decks[0] = make_deck(20, plain_monster);
+	config.decks[0].insert(config.decks[0].end(), 20, tribute_monster);
+	config.decks[1] = make_deck(40, plain_monster);
+	config.seed = 41;
+
+	flow::Duel duel{fixture.cards(), selector, config};
+	REQUIRE(duel.initialize().has_value());
+
+	const auto split_hand = [&]() -> std::pair<std::vector<state::reference_slot_type>, std::vector<state::reference_slot_type>>
+	{
+		std::vector<state::reference_slot_type> lows{};
+		std::vector<state::reference_slot_type> highs{};
+
+		for (const auto card: hand_of(duel, domain::Player::FIRST))
+		{
+			if (card.get().code() == tribute_monster)
+			{
+				highs.push_back(card);
+			}
+			else
+			{
+				lows.push_back(card);
+			}
+		}
+
+		return {lows, highs};
+	};
+
+	advance_to(duel, domain::Phase::MAIN_1);
+
+	auto [lows, highs] = split_hand();
+	REQUIRE(lows.size() >= 2);
+	REQUIRE(highs.size() >= 1);
+
+	const auto high = highs.front();
+	const std::array<state::reference_slot_type, 2> tributes{lows[0], lows[1]};
+
+	// 7星不能直接通常召唤
+	CHECK(duel.can_normal_summon(high, main_phase_placement()).error().reason == domain::RejectReason::INVALID_TARGET);
+
+	// 祭品还在手牌:上级召唤被拒
+	CHECK(duel.can_tribute_summon(high, main_phase_placement(), tributes).error().reason == domain::RejectReason::INVALID_TARGET);
+
+	// 第1回合:召唤第1只祭品
+	const auto place_c1 = domain::MonsterPlacement{.column = domain::FieldColumn::C1, .position = domain::Position::FACE_UP_ATTACK};
+	REQUIRE(duel.normal_summon(lows[0], place_c1).has_value());
+
+	// 过一手回到自己回合,召唤第2只祭品(每回合只有一次召唤权)
+	advance_to(duel, domain::Phase::END);
+	REQUIRE(duel.advance_phase().has_value());
+	advance_to(duel, domain::Phase::END);
+	REQUIRE(duel.advance_phase().has_value());
+	CHECK(duel.turn().turn_player() == domain::Player::FIRST);
+
+	advance_to(duel, domain::Phase::MAIN_1);
+	const auto place_c2 = domain::MonsterPlacement{.column = domain::FieldColumn::C2, .position = domain::Position::FACE_UP_ATTACK};
+	REQUIRE(duel.normal_summon(lows[1], place_c2).has_value());
+
+	// 再过一手:祭品已就位,召唤权也是新的
+	advance_to(duel, domain::Phase::END);
+	REQUIRE(duel.advance_phase().has_value());
+	advance_to(duel, domain::Phase::END);
+	REQUIRE(duel.advance_phase().has_value());
+	CHECK(duel.turn().turn_player() == domain::Player::FIRST);
+
+	advance_to(duel, domain::Phase::MAIN_1);
+	CHECK(zone_count(duel, domain::Player::FIRST, domain::Zone::MONSTER) == 2);
+
+	// 祭品数量与重复都要拦住
+	const auto free_placement = domain::MonsterPlacement{.column = domain::FieldColumn::C3, .position = domain::Position::FACE_UP_ATTACK};
+
+	const std::array<state::reference_slot_type, 1> one_tribute{lows[0]};
+	const std::array<state::reference_slot_type, 2> duplicated{lows[0], lows[0]};
+
+	CHECK(duel.can_tribute_summon(high, free_placement, one_tribute).error().reason == domain::RejectReason::INVALID_TARGET);
+	CHECK(duel.can_tribute_summon(high, free_placement, duplicated).error().reason == domain::RejectReason::INVALID_TARGET);
+	REQUIRE(duel.can_tribute_summon(high, free_placement, std::span{tributes}).has_value());
+
+	// 目录:7星只给出"两只祭品"的组合,且每条都与判定一致
+	{
+		const auto summons = duel.expand(flow::CatalogAction::NORMAL_SUMMON);
+
+		auto combo_entries = 0uz;
+		for (const auto& entry: summons)
+		{
+			const auto card = duel.handles().resolve(*entry.card);
+			REQUIRE(card.has_value());
+
+			if (entry.tributes.size() == 2)
+			{
+				std::vector<state::reference_slot_type> picked{};
+				picked.reserve(entry.tributes.size());
+
+				for (const auto handle_tag: entry.tributes)
+				{
+					const auto tribute = duel.handles().resolve(handle_tag);
+					REQUIRE(tribute.has_value());
+					picked.push_back(*tribute);
+				}
+
+				const auto check = duel.can_tribute_summon(*card, *entry.placement, std::span{picked});
+				CHECK(check.has_value() == entry.available);
+
+				combo_entries += 1;
+			}
+			else
+			{
+				CHECK(entry.tributes.empty());
+				CHECK(duel.can_normal_summon(*card, *entry.placement).has_value() == entry.available);
+			}
+		}
+
+		// 场上正好2只祭品 -> 每张上级怪兽只有 1 种组合 × 5 列 × 2 表示
+		const auto high_in_hand = std::ranges::count_if(
+			hand_of(duel, domain::Player::FIRST),
+			[](const state::reference_slot_type card) noexcept -> bool
+			{
+				return card.get().code() == tribute_monster;
+			}
+		);
+
+		CHECK(high_in_hand >= 1);
+		CHECK(combo_entries == high_in_hand * 10);
+	}
+
+	// 上级召唤:祭品进墓地,怪兽上场
+	const auto high_handle = duel.handles().handle_of(high);
+	REQUIRE(high_handle.has_value());
+
+	REQUIRE(duel.tribute_summon(high, free_placement, std::span{tributes}).has_value());
+
+	CHECK(zone_count(duel, domain::Player::FIRST, domain::Zone::MONSTER) == 1);
+	CHECK(zone_count(duel, domain::Player::FIRST, domain::Zone::GRAVEYARD) == 2);
+	CHECK(life_of(duel, domain::Player::FIRST) == 8000);
+
+	const auto summoned = duel.handles().resolve(*high_handle);
+	REQUIRE(summoned.has_value());
+
+	const auto& record = summoned->get().summon_record();
+	CHECK(record.method == domain::SummonMethod::TRIBUTE);
+	CHECK(record.materials.size() == 2);
+
+	// 召唤权已用掉
+	const auto remaining = hand_of(duel, domain::Player::FIRST);
+	REQUIRE(!remaining.empty());
+	CHECK(duel.can_normal_summon(remaining.front(), main_phase_placement()).error().reason == domain::RejectReason::ALREADY_PERFORMED);
+}
+
+TEST_CASE("flow::Duel 发动区域受脚本限制")
+{
+	const Fixture fixture{};
+	TestSelector selector{};
+
+	flow::DuelConfig config{};
+	config.decks[0] = make_deck(40, zone_locked_monster);
+	config.decks[1] = make_deck(40, plain_monster);
+	config.seed = 43;
+
+	flow::Duel duel{fixture.cards(), selector, config};
+	REQUIRE(duel.initialize().has_value());
+
+	advance_to(duel, domain::Phase::MAIN_1);
+
+	const auto source = hand_of(duel, domain::Player::FIRST).front();
+	REQUIRE(duel.normal_summon(source, main_phase_placement()).has_value());
+
+	// 效果只能在魔陷区发动,现在是怪兽区
+	const dsl::EffectRef effect{.code = zone_locked_monster, .index = 0};
+	CHECK(duel.can_activate(source, effect).error().reason == domain::RejectReason::CANNOT_ACTIVATE);
+	CHECK_FALSE(duel.activate(source, effect).has_value());
+
+	// 目录里也不给出这一条
+	const auto activations = duel.expand(flow::CatalogAction::ACTIVATE);
+	CHECK(std::ranges::none_of(activations, [](const flow::CatalogEntry& entry) noexcept -> bool { return entry.available; }));
 }
 
 TEST_CASE("flow::Duel 合法动作目录与判定一致")

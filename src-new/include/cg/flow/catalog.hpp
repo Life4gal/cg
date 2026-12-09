@@ -40,8 +40,11 @@ namespace cg::flow
 		// 攻击对象;空 = 直接攻击
 		std::optional<Handle> target;
 
-		// 通常召唤的落点
+		// 通常召唤/上级召唤的落点
 		std::optional<domain::MonsterPlacement> placement;
+
+		// 上级召唤的祭品(通常召唤为空)
+		std::vector<Handle> tributes;
 
 		// 要发动的效果
 		std::optional<dsl::EffectRef> effect;
