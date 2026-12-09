@@ -1,11 +1,13 @@
 #include <algorithm>
-#include <deque>
+#include <array>
 #include <filesystem>
 #include <format>
 #include <fstream>
 #include <optional>
 #include <random>
+#include <span>
 #include <sstream>
+#include <string>
 #include <vector>
 
 #include <cg/state/modify.hpp>
@@ -14,7 +16,10 @@
 #include <cg/execution/chain.hpp>
 #include <cg/execution/decision.hpp>
 #include <cg/execution/interpreter.hpp>
+#include <cg/content/card_library.hpp>
 #include <cg/content/card_reader_json.hpp>
+
+#include "support.hpp"
 
 #include <nlohmann/json.hpp>
 #include <doctest/doctest.h>
@@ -22,6 +27,7 @@
 namespace
 {
 	using namespace cg;
+	using namespace cg::test;
 
 	auto& g_reader = content::CardReaderJson::instance();
 	std::mt19937_64 g_random{123456789};
@@ -77,20 +83,6 @@ namespace
 		}
 	};
 
-	// 卡牌身份池:生命周期内稳定,CardInstance 只持有裸指针
-	class IdentityPool
-	{
-	private:
-		std::deque<dsl::CardIdentity> identities_;
-
-	public:
-		auto make(const domain::CardCode code, dsl::CardIdentity::Kind kind, const utility::EnumMask<domain::CardSubtype> subtypes = {}) noexcept -> const dsl::CardIdentity&
-		{
-			identities_.emplace_back(code, kind, subtypes);
-			return identities_.back();
-		}
-	};
-
 	[[nodiscard]] constexpr auto raigeki_card_code() noexcept -> domain::CardCode
 	{
 		return domain::CardCode{12580477};
@@ -109,6 +101,34 @@ namespace
 
 		std::ignore = g_reader.take_diagnostics();
 		return g_reader.read_card_script(raigeki_card_code(), nlohmann::json::parse(buffer.str()), file);
+	}
+
+	// 直接从内联 JSON 读出一张卡的脚本(不经过磁盘)
+	[[nodiscard]] auto read_inline_script(const domain::CardCode code, const std::string_view text) -> std::optional<dsl::CardScript>
+	{
+		std::ignore = g_reader.take_diagnostics();
+
+		return g_reader.read_card_script(code, nlohmann::json::parse(text), "<inline>");
+	}
+
+	// 一个在 SPECIAL_SUMMON_SUCCESS 时点发动的怪兽脚本
+	[[nodiscard]] auto trigger_monster(const std::string_view effect, const bool optional) -> std::string
+	{
+		return std::format(
+			R"({{"identity":{{"monster":{{"tags":["EFFECT"],"attribute":"EARTH","race":"DRAGON","level":4,"attack":1000,"defense":1000}}}},"effects":[{{"type":"activated","activation":{{"mode":"trigger","source":[{{"event":"SPECIAL_SUMMON_SUCCESS"}}],"optional":{}}},"effect":[{}]}}]}})",
+			optional ? "true" : "false",
+			effect
+		);
+	}
+
+	[[nodiscard]] auto first_activated(const dsl::CardScript& script) noexcept -> const dsl::ActivatedEffect*
+	{
+		if (script.effects.empty())
+		{
+			return nullptr;
+		}
+
+		return std::get_if<dsl::ActivatedEffect>(&script.effects.front().body);
 	}
 
 	[[nodiscard]] auto monster_kind() noexcept -> dsl::CardIdentity::Kind
@@ -134,10 +154,7 @@ TEST_CASE("execution::Interpreter resolves Raigeki on the new state")
 	state::State world{};
 	state::Modify modify{world};
 	state::Query query{world};
-	IdentityPool pool{};
 	TestSelector selector{};
-
-	const auto& monster_identity = pool.make(monster_code, monster_kind(), {domain::CardSubtype::NORMAL});
 
 	const auto raigeki_script = read_card_script("12580477.json");
 	REQUIRE(raigeki_script.has_value());
@@ -162,4 +179,327 @@ TEST_CASE("execution::Interpreter resolves Raigeki on the new state")
 	CHECK(state::zone_of(own_monster) == domain::Zone::MONSTER);
 	CHECK(query.count_zone_card(domain::Player::SECOND, domain::Zone::GRAVEYARD) == 1);
 	CHECK(query.count_zone_card(domain::Player::FIRST, domain::Zone::GRAVEYARD) == 0);
+}
+
+TEST_CASE("execution::Interpreter 先付代价再结算")
+{
+	constexpr domain::CardCode source_code{70100001};
+	constexpr domain::CardCode fodder_code{70100002};
+	constexpr domain::CardCode filler_code{70100003};
+
+	constexpr auto text = R"({
+		"identity": {"spell": {"tags": ["NORMAL"]}},
+		"effects": [{
+			"type": "activated",
+			"activation": {"mode": "activation"},
+			"cost": [
+				{"call": "pick_cost", "args": {"players": ["SELF"], "zones": ["HAND"], "min": 1, "max": 1, "filter": {"call": "is_code", "args": {"card": {"call": "$"}, "code": 70100002}}}, "bind": "cost_cards"},
+				{"call": "discard", "args": {"cards": {"var": "cost_cards"}}}
+			],
+			"effect": [{"call": "draw", "args": {"players": ["SELF"], "count": 1}}]
+		}]
+	})";
+
+	const auto script = read_inline_script(source_code, text);
+	REQUIRE(script.has_value());
+	const auto* activated = first_activated(*script);
+	REQUIRE(activated != nullptr);
+
+	state::State world{};
+	state::Modify modify{world};
+	state::Query query{world};
+	TestSelector selector{};
+	std::mt19937_64 random{1234};
+
+	auto& source = world.create_card(domain::Player::FIRST, source_code);
+	auto& fodder = world.create_card(domain::Player::FIRST, fodder_code);
+	auto& filler_a = world.create_card(domain::Player::FIRST, filler_code);
+	auto& filler_b = world.create_card(domain::Player::FIRST, filler_code);
+
+	modify.move_to_hand(source, {domain::Reason::RULE});
+	modify.move_to_hand(fodder, {domain::Reason::RULE});
+	modify.move_to_deck_top(filler_a, {domain::Reason::RULE});
+	modify.move_to_deck_top(filler_b, {domain::Reason::RULE});
+
+	execution::Interpreter interpreter{world, random, selector};
+	execution::Context context{domain::Player::FIRST, source};
+
+	CHECK(interpreter.execute(*activated, context));
+
+	// 代价:指定的那张被丢弃
+	CHECK(state::zone_of(fodder) == domain::Zone::GRAVEYARD);
+	CHECK(state::zone_of(source) == domain::Zone::HAND);
+	// 效果:抽一张
+	CHECK(query.count_zone_card(domain::Player::FIRST, domain::Zone::HAND) == 2);
+	CHECK(query.count_zone_card(domain::Player::FIRST, domain::Zone::DECK) == 1);
+	CHECK(query.count_zone_card(domain::Player::FIRST, domain::Zone::GRAVEYARD) == 1);
+}
+
+TEST_CASE("execution::Interpreter 造成伤害/回复生命/抽卡")
+{
+	constexpr domain::CardCode source_code{70100010};
+	constexpr domain::CardCode filler_code{70100011};
+
+	constexpr auto text = R"({
+		"identity": {"spell": {"tags": ["NORMAL"]}},
+		"effects": [{
+			"type": "activated",
+			"activation": {"mode": "activation"},
+			"effect": [
+				{"call": "effect_damage", "args": {"players": ["OPPONENT"], "amount": 200}},
+				{"call": "recover_life", "args": {"players": ["SELF"], "amount": 300}},
+				{"call": "draw", "args": {"players": ["SELF"], "count": 1}}
+			]
+		}]
+	})";
+
+	const auto script = read_inline_script(source_code, text);
+	REQUIRE(script.has_value());
+	const auto* activated = first_activated(*script);
+	REQUIRE(activated != nullptr);
+
+	state::State world{};
+	state::Modify modify{world};
+	state::Query query{world};
+	TestSelector selector{};
+	std::mt19937_64 random{1234};
+
+	auto& source = world.create_card(domain::Player::FIRST, source_code);
+	auto& filler_a = world.create_card(domain::Player::FIRST, filler_code);
+	auto& filler_b = world.create_card(domain::Player::FIRST, filler_code);
+
+	modify.move_to_hand(source, {domain::Reason::RULE});
+	modify.move_to_deck_top(filler_a, {domain::Reason::RULE});
+	modify.move_to_deck_top(filler_b, {domain::Reason::RULE});
+
+	modify.set_life_points(domain::Player::FIRST, 8000);
+	modify.set_life_points(domain::Player::SECOND, 8000);
+
+	execution::Interpreter interpreter{world, random, selector};
+	execution::Context context{domain::Player::FIRST, source};
+
+	CHECK(interpreter.execute(*activated, context));
+
+	CHECK(query.life_points(domain::Player::FIRST) == 8300);
+	CHECK(query.life_points(domain::Player::SECOND) == 7800);
+	CHECK(query.count_zone_card(domain::Player::FIRST, domain::Zone::HAND) == 2);
+	CHECK(query.count_zone_card(domain::Player::FIRST, domain::Zone::DECK) == 1);
+}
+
+TEST_CASE("execution::Interpreter 从卡组检索并加入手牌")
+{
+	constexpr domain::CardCode source_code{70100020};
+	constexpr domain::CardCode other_code{70100021};
+	constexpr domain::CardCode target_code{70100022};
+
+	constexpr auto text = R"({
+		"identity": {"spell": {"tags": ["NORMAL"]}},
+		"effects": [{
+			"type": "activated",
+			"activation": {"mode": "activation"},
+			"effect": [
+				{"call": "add_to_hand", "args": {"cards": {"call": "find_cards", "args": {"players": ["SELF"], "zones": ["DECK"], "filter": {"call": "is_code", "args": {"card": {"call": "$"}, "code": 70100022}}}}}}
+			]
+		}]
+	})";
+
+	const auto script = read_inline_script(source_code, text);
+	REQUIRE(script.has_value());
+	const auto* activated = first_activated(*script);
+	REQUIRE(activated != nullptr);
+
+	state::State world{};
+	state::Modify modify{world};
+	state::Query query{world};
+	TestSelector selector{};
+	std::mt19937_64 random{1234};
+
+	auto& source = world.create_card(domain::Player::FIRST, source_code);
+	auto& other = world.create_card(domain::Player::FIRST, other_code);
+	auto& target = world.create_card(domain::Player::FIRST, target_code);
+
+	modify.move_to_hand(source, {domain::Reason::RULE});
+	modify.move_to_deck_top(other, {domain::Reason::RULE});
+	modify.move_to_deck_top(target, {domain::Reason::RULE});
+
+	execution::Interpreter interpreter{world, random, selector};
+	execution::Context context{domain::Player::FIRST, source};
+
+	CHECK(interpreter.execute(*activated, context));
+
+	// 只有符合卡密的那张被检索出来
+	CHECK(state::zone_of(target) == domain::Zone::HAND);
+	CHECK(state::zone_of(other) == domain::Zone::DECK);
+	CHECK(query.count_zone_card(domain::Player::FIRST, domain::Zone::DECK) == 1);
+}
+
+TEST_CASE("execution::Interpreter 按布尔条件决定能否发动")
+{
+	constexpr domain::CardCode source_code{70100030};
+	constexpr domain::CardCode monster_code{70100031};
+
+	constexpr auto text = R"({
+		"identity": {"spell": {"tags": ["NORMAL"]}},
+		"effects": [{
+			"type": "activated",
+			"activation": {"mode": "activation"},
+			"condition": {
+				"and": [
+					{"call": "exists_matching", "args": {"players": ["OPPONENT"], "zones": ["MONSTER"], "min": 1}},
+					{"not": {"call": "exists_matching", "args": {"players": ["SELF"], "zones": ["MONSTER"], "min": 1}}}
+				]
+			},
+			"effect": [{"call": "draw", "args": {"players": ["SELF"], "count": 1}}]
+		}]
+	})";
+
+	const auto script = read_inline_script(source_code, text);
+	REQUIRE(script.has_value());
+	const auto* activated = first_activated(*script);
+	REQUIRE(activated != nullptr);
+
+	const auto setup = [&](const bool with_own_monster) -> bool
+	{
+		state::State world{};
+		state::Modify modify{world};
+		TestSelector selector{};
+		std::mt19937_64 random{1234};
+
+		auto& source = world.create_card(domain::Player::FIRST, source_code);
+		auto& opponent_monster = world.create_card(domain::Player::SECOND, monster_code);
+		auto& own_monster = world.create_card(domain::Player::FIRST, monster_code);
+
+		modify.move_to_hand(source, {domain::Reason::RULE});
+		modify.place(opponent_monster, domain::MonsterPlacement{.column = domain::FieldColumn::C1, .position = domain::Position::FACE_UP_ATTACK});
+
+		if (with_own_monster)
+		{
+			modify.place(own_monster, domain::MonsterPlacement{.column = domain::FieldColumn::C1, .position = domain::Position::FACE_UP_ATTACK});
+		}
+
+		execution::Interpreter interpreter{world, random, selector};
+		execution::Context context{domain::Player::FIRST, source};
+
+		return interpreter.execute(*activated, context);
+	};
+
+	// 对手有怪兽、自己没有 -> 条件成立
+	CHECK(setup(false));
+	// 自己也有怪兽 -> `not` 分支不成立
+	CHECK_FALSE(setup(true));
+}
+
+TEST_CASE("execution::Interpreter 按 SEGOC 顺序收集触发并结算连锁")
+{
+	const TempDirectory directory{"cg-interp-segoc"};
+	constexpr domain::CardCode mandatory_turn_player{70200001};
+	constexpr domain::CardCode mandatory_opponent{70200002};
+	constexpr domain::CardCode optional_turn_player{70200003};
+
+	write_script(directory.path(), "70200001.json", trigger_monster(R"({"call": "draw", "args": {"players": ["SELF"], "count": 1}})", false));
+	write_script(directory.path(), "70200002.json", trigger_monster(R"({"call": "effect_damage", "args": {"players": ["SELF"], "amount": 100}})", false));
+	write_script(directory.path(), "70200003.json", trigger_monster(R"({"call": "recover_life", "args": {"players": ["SELF"], "amount": 100}})", true));
+
+	const RootsGuard guard{std::array{directory.path()}};
+	const auto built = content::CardLibrary::instance().build(
+		std::array{mandatory_turn_player, mandatory_opponent, optional_turn_player}
+	);
+	REQUIRE(built.has_value());
+
+	state::State world{};
+	state::Modify modify{world};
+	state::Query query{world};
+	TestSelector selector{};
+	std::mt19937_64 random{1234};
+
+	auto& a = world.create_card(domain::Player::FIRST, mandatory_turn_player);
+	auto& b = world.create_card(domain::Player::SECOND, mandatory_opponent);
+	auto& c = world.create_card(domain::Player::FIRST, optional_turn_player);
+
+	modify.set_life_points(domain::Player::FIRST, 8000);
+	modify.set_life_points(domain::Player::SECOND, 8000);
+
+	auto& deck_card = world.create_card(domain::Player::FIRST, mandatory_turn_player);
+	auto& deck_card_2 = world.create_card(domain::Player::FIRST, mandatory_turn_player);
+	modify.move_to_deck_top(deck_card, {domain::Reason::RULE});
+	modify.move_to_deck_top(deck_card_2, {domain::Reason::RULE});
+
+	modify.place(a, domain::MonsterPlacement{.column = domain::FieldColumn::C1, .position = domain::Position::FACE_UP_ATTACK});
+	modify.place(b, domain::MonsterPlacement{.column = domain::FieldColumn::C1, .position = domain::Position::FACE_UP_ATTACK});
+	modify.place(c, domain::MonsterPlacement{.column = domain::FieldColumn::C2, .position = domain::Position::FACE_UP_ATTACK});
+
+	execution::Interpreter interpreter{world, random, selector};
+	interpreter.set_card_set(std::move(*built));
+
+	const execution::EventWindow window{.source = dsl::TriggerSource{domain::EventCode::SPECIAL_SUMMON_SUCCESS}};
+	const auto triggered = interpreter.collect_triggered(std::span{&window, 1}, domain::Player::FIRST);
+
+	REQUIRE(triggered.size() == 3);
+	// SEGOC:必发优先;同组内回合玩家优先
+	CHECK(triggered[0].instance.get().code() == mandatory_turn_player);
+	CHECK(triggered[1].instance.get().code() == mandatory_opponent);
+	CHECK(triggered[2].instance.get().code() == optional_turn_player);
+
+	auto chain = interpreter.build_chain(triggered);
+	REQUIRE(chain.size() == 3);
+	CHECK(&chain[0].source().get() == &a);
+	CHECK(&chain[1].source().get() == &b);
+	CHECK(&chain[2].source().get() == &c);
+
+	// 逆序结算:每个效果都生效
+	CHECK(interpreter.resolve(chain));
+	CHECK(query.count_zone_card(domain::Player::FIRST, domain::Zone::HAND) == 1);
+	CHECK(query.life_points(domain::Player::SECOND) == 7900);
+	CHECK(query.life_points(domain::Player::FIRST) == 8100);
+}
+
+TEST_CASE("execution::CardStateResolver 叠加静态修饰并保留印刷值")
+{
+	const TempDirectory directory{"cg-interp-static"};
+	constexpr domain::CardCode target_code{70200010};
+	constexpr domain::CardCode source_code{70200011};
+
+	write_script(
+		directory.path(),
+		"70200010.json",
+		R"({"identity":{"monster":{"tags":["NORMAL"],"attribute":"EARTH","race":"DRAGON","level":4,"attack":1000,"defense":1000}}})"
+	);
+	write_script(
+		directory.path(),
+		"70200011.json",
+		R"({"identity":{"monster":{"tags":["EFFECT"],"attribute":"LIGHT","race":"DRAGON","level":4,"attack":0,"defense":0}},"effects":[{"type":"static","apply_to":{"call":"is_code","args":{"card":{"call":"$"},"code":70200010}},"modifiers":[{"call":"add_numeric_property","args":{"property":"ATTACK","value":500}},{"call":"change_level","args":{"delta":1}},{"call":"add_attribute","args":{"attribute":"WIND"}}]}]})"
+	);
+
+	const RootsGuard guard{std::array{directory.path()}};
+	const auto built = content::CardLibrary::instance().build(std::array{target_code, source_code});
+	REQUIRE(built.has_value());
+
+	state::State world{};
+	state::Modify modify{world};
+	TestSelector selector{};
+	std::mt19937_64 random{1234};
+
+	auto& source = world.create_card(domain::Player::FIRST, source_code);
+	auto& target = world.create_card(domain::Player::FIRST, target_code);
+
+	modify.place(source, domain::MonsterPlacement{.column = domain::FieldColumn::C1, .position = domain::Position::FACE_UP_ATTACK});
+	modify.place(target, domain::MonsterPlacement{.column = domain::FieldColumn::C2, .position = domain::Position::FACE_UP_ATTACK});
+
+	execution::Interpreter interpreter{world, random, selector};
+	interpreter.set_card_set(std::move(*built));
+
+	const auto& resolver = interpreter.state_resolver();
+
+	// 印刷值 + 静态修饰
+	CHECK(resolver.attack(target) == 1500);
+	CHECK(resolver.level(target) == 5);
+	CHECK(resolver.contains_attribute(target, domain::Attribute::WIND));
+	CHECK(resolver.contains_attribute(target, domain::Attribute::EARTH));
+
+	// 印刷原型仍然可见
+	CHECK(resolver.origin_kind(target) == domain::CardType::MONSTER);
+	CHECK(resolver.contains_card_types(target, {domain::CardType::MONSTER}));
+	CHECK_FALSE(resolver.contains_card_types(target, {domain::CardType::SPELL}));
+	// 多个类型按"任一命中"
+	CHECK(resolver.contains_card_types(target, {domain::CardType::SPELL, domain::CardType::MONSTER}));
 }
