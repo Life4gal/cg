@@ -569,7 +569,7 @@ namespace cg::execution
 	auto CardStateResolver::origin_kind(const state::CardInstance& card) const noexcept -> domain::CardType
 	{
 		const auto origin_code = card.code();
-		LIBASSERT_DEBUG_ASSERT(!origin_code.has_value(), "卡牌卡密未知,要么里侧表示,要么是BUG");
+		LIBASSERT_DEBUG_ASSERT(origin_code.has_value(), "卡牌卡密未知,要么里侧表示,要么是BUG");
 		if (!origin_code.has_value())
 		{
 			return domain::CardType::MONSTER;
@@ -618,7 +618,7 @@ namespace cg::execution
 	auto CardStateResolver::origin_card_subtypes(const state::CardInstance& card) const noexcept -> utility::EnumMask<domain::CardSubtype>
 	{
 		const auto origin_code = card.code();
-		LIBASSERT_DEBUG_ASSERT(!origin_code.has_value(), "卡牌卡密未知,要么里侧表示,要么是BUG");
+		LIBASSERT_DEBUG_ASSERT(origin_code.has_value(), "卡牌卡密未知,要么里侧表示,要么是BUG");
 		if (!origin_code.has_value())
 		{
 			return {};
@@ -647,7 +647,7 @@ namespace cg::execution
 	auto CardStateResolver::origin_attribute(const state::CardInstance& card) const noexcept -> domain::Attribute
 	{
 		const auto origin_code = card.code();
-		LIBASSERT_DEBUG_ASSERT(!origin_code.has_value(), "卡牌卡密未知,要么里侧表示,要么是BUG");
+		LIBASSERT_DEBUG_ASSERT(origin_code.has_value(), "卡牌卡密未知,要么里侧表示,要么是BUG");
 		if (!origin_code.has_value())
 		{
 			return domain::Attribute::EARTH;
@@ -678,7 +678,7 @@ namespace cg::execution
 	auto CardStateResolver::origin_race(const state::CardInstance& card) const noexcept -> domain::Race
 	{
 		const auto origin_code = card.code();
-		LIBASSERT_DEBUG_ASSERT(!origin_code.has_value(), "卡牌卡密未知,要么里侧表示,要么是BUG");
+		LIBASSERT_DEBUG_ASSERT(origin_code.has_value(), "卡牌卡密未知,要么里侧表示,要么是BUG");
 		if (!origin_code.has_value())
 		{
 			return domain::Race::WARRIOR;
@@ -709,7 +709,7 @@ namespace cg::execution
 	auto CardStateResolver::origin_level(const state::CardInstance& card) const noexcept -> std::underlying_type_t<domain::LevelRank>
 	{
 		const auto origin_code = card.code();
-		LIBASSERT_DEBUG_ASSERT(!origin_code.has_value(), "卡牌卡密未知,要么里侧表示,要么是BUG");
+		LIBASSERT_DEBUG_ASSERT(origin_code.has_value(), "卡牌卡密未知,要么里侧表示,要么是BUG");
 		if (!origin_code.has_value())
 		{
 			return {};
@@ -740,7 +740,7 @@ namespace cg::execution
 	auto CardStateResolver::origin_attack(const state::CardInstance& card) const noexcept -> std::underlying_type_t<domain::AttackDefense>
 	{
 		const auto origin_code = card.code();
-		LIBASSERT_DEBUG_ASSERT(!origin_code.has_value(), "卡牌卡密未知,要么里侧表示,要么是BUG");
+		LIBASSERT_DEBUG_ASSERT(origin_code.has_value(), "卡牌卡密未知,要么里侧表示,要么是BUG");
 		if (!origin_code.has_value())
 		{
 			return {};
@@ -771,7 +771,7 @@ namespace cg::execution
 	auto CardStateResolver::origin_defense(const state::CardInstance& card) const noexcept -> std::underlying_type_t<domain::AttackDefense>
 	{
 		const auto origin_code = card.code();
-		LIBASSERT_DEBUG_ASSERT(!origin_code.has_value(), "卡牌卡密未知,要么里侧表示,要么是BUG");
+		LIBASSERT_DEBUG_ASSERT(origin_code.has_value(), "卡牌卡密未知,要么里侧表示,要么是BUG");
 		if (!origin_code.has_value())
 		{
 			return {};
@@ -802,7 +802,7 @@ namespace cg::execution
 	auto CardStateResolver::origin_has_pendulum_scale(const state::CardInstance& card) const noexcept -> bool
 	{
 		const auto origin_code = card.code();
-		LIBASSERT_DEBUG_ASSERT(!origin_code.has_value(), "卡牌卡密未知,要么里侧表示,要么是BUG");
+		LIBASSERT_DEBUG_ASSERT(origin_code.has_value(), "卡牌卡密未知,要么里侧表示,要么是BUG");
 		if (!origin_code.has_value())
 		{
 			return false;
@@ -828,7 +828,7 @@ namespace cg::execution
 	auto CardStateResolver::origin_pendulum_scale(const state::CardInstance& card) const noexcept -> dsl::CardIdentity::Monster::PendulumScale
 	{
 		const auto origin_code = card.code();
-		LIBASSERT_DEBUG_ASSERT(!origin_code.has_value(), "卡牌卡密未知,要么里侧表示,要么是BUG");
+		LIBASSERT_DEBUG_ASSERT(origin_code.has_value(), "卡牌卡密未知,要么里侧表示,要么是BUG");
 		if (!origin_code.has_value())
 		{
 			return {};
@@ -874,7 +874,7 @@ namespace cg::execution
 	auto CardStateResolver::origin_has_link_marker(const state::CardInstance& card) const noexcept -> bool
 	{
 		const auto origin_code = card.code();
-		LIBASSERT_DEBUG_ASSERT(!origin_code.has_value(), "卡牌卡密未知,要么里侧表示,要么是BUG");
+		LIBASSERT_DEBUG_ASSERT(origin_code.has_value(), "卡牌卡密未知,要么里侧表示,要么是BUG");
 		if (!origin_code.has_value())
 		{
 			return false;
@@ -906,7 +906,7 @@ namespace cg::execution
 	auto CardStateResolver::origin_link_marker(const state::CardInstance& card) const noexcept -> utility::EnumMask<domain::LinkMarker>
 	{
 		const auto origin_code = card.code();
-		LIBASSERT_DEBUG_ASSERT(!origin_code.has_value(), "卡牌卡密未知,要么里侧表示,要么是BUG");
+		LIBASSERT_DEBUG_ASSERT(origin_code.has_value(), "卡牌卡密未知,要么里侧表示,要么是BUG");
 		if (!origin_code.has_value())
 		{
 			return {};
@@ -953,7 +953,7 @@ namespace cg::execution
 	auto CardStateResolver::origin_has_archetype(const state::CardInstance& card, const dsl::ArchetypeId archetype) const noexcept -> bool
 	{
 		const auto origin_code = card.code();
-		LIBASSERT_DEBUG_ASSERT(!origin_code.has_value(), "卡牌卡密未知,要么里侧表示,要么是BUG");
+		LIBASSERT_DEBUG_ASSERT(origin_code.has_value(), "卡牌卡密未知,要么里侧表示,要么是BUG");
 		if (!origin_code.has_value())
 		{
 			return {};
