@@ -220,6 +220,7 @@ namespace cg::execution
 				{.name = "banish", .handler = &Interpreter::banish},
 				{.name = "change_position", .handler = &Interpreter::change_position},
 				{.name = "prevent_attack_this_turn", .handler = &Interpreter::prevent_attack_this_turn},
+				{.name = "grant_normal_summon", .handler = &Interpreter::grant_normal_summon},
 				{.name = "effect_damage", .handler = &Interpreter::effect_damage},
 				{.name = "recover_life", .handler = &Interpreter::recover_life},
 
@@ -1424,6 +1425,45 @@ namespace cg::execution
 		{
 			modify.move_to_hand(modify.acquire(card), {domain::Reason::EFFECT}, domain::Position::FACE_DOWN_DEFENSE);
 		}
+
+		return Void{};
+	}
+
+	auto Interpreter::grant_normal_summon(const dsl::PrimitiveDefinition& definition, const dsl::PrimitiveCall& call, Context& context) const noexcept -> std::optional<Value>
+	{
+		const auto args = evaluate_arguments(definition, call, context);
+		if (!args.has_value())
+		{
+			return std::nullopt;
+		}
+
+		const auto* cards = as_argument<dsl::ValueClass::GROUP>(*args, 0);
+		if (cards == nullptr || cards->empty())
+		{
+			return std::nullopt;
+		}
+
+		auto consume_turn_limit = false;
+		if (const auto* value = as_argument<dsl::ValueClass::BOOL>(*args, 1);
+			value != nullptr)
+		{
+			consume_turn_limit = static_cast<bool>(*value);
+		}
+
+		// 干跑:只确认候选成立,不真的授予
+		if (context.mode == InvokeMode::DRY_RUN)
+		{
+			return Void{};
+		}
+
+		context.pending_actions.emplace_back(
+			AdditionalNormalSummonRequestAction
+			{
+					.player = context.controller,
+					.consume_turn_limit = consume_turn_limit,
+					.candidates = *cards,
+			}
+		);
 
 		return Void{};
 	}

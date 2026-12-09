@@ -131,5 +131,9 @@ namespace cg::execution
 	{
 	public:
 		using vector::vector;
+
+		[[nodiscard]] auto collect_event_windows() const noexcept -> EventWindowList;
+
+		[[nodiscard]] auto collect_actions() const noexcept -> PendingActionList;
 	};
 }

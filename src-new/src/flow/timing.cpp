@@ -95,21 +95,21 @@ namespace cg::flow
 			return execution::TriggeredEffectList{};
 		}
 
-		std::vector<execution::TriggerChoice> candidates{};
-		candidates.reserve(group.size());
-
-		for (const auto& entry: group)
-		{
-			candidates.emplace_back(
-				execution::TriggerChoice
-				{
-						.controller = entry.controller,
-						.source = execution::EffectSource{.card = entry.instance, .index = entry.effect.get().index},
-						.window = entry.window,
-						.optional = optional,
-				}
-			);
-		}
+		const auto candidates =
+				group |
+				std::views::transform(
+					[optional](const execution::TriggeredEffect& entry) noexcept -> execution::TriggerChoice
+					{
+						return
+						{
+								.controller = entry.controller,
+								.source = {.card = entry.instance, .index = entry.effect.get().index},
+								.window = entry.window,
+								.optional = optional,
+						};
+					}
+				) |
+				std::ranges::to<std::vector<execution::TriggerChoice>>();
 
 		const execution::TriggerDecision decision{.player = player, .optional = optional, .candidates = candidates};
 
@@ -165,26 +165,7 @@ namespace cg::flow
 			// 结算产生的事件开启下一轮
 			// - 事件按链环聚合:激活与结算都写在各自link的上下文里
 			// - 同一时点的多个事件是并发的,先后顺序不影响触发收集
-			pending =
-					// 遍历整个链环
-					chain |
-					// 拿到链的上下文的pending_events
-					std::views::transform(
-						[](const execution::ChainLink& link) noexcept -> const execution::PendingEventList&
-						{
-							return link.context().pending_events;
-						}
-					) |
-					// 平摊: vector<execution::PendingEventList> -> vector<execution::PendingEvent>
-					std::views::join |
-					// // execution::PendingEvent -> execution::EventWindow
-					// std::views::transform(
-					// 	[](const execution::PendingEvent& event) noexcept -> execution::EventWindow
-					// 	{
-					// 		return execution::EventWindow{event.code, event.card};
-					// 	}
-					// ) |
-					std::ranges::to<std::vector<execution::EventWindow>>();
+			pending = chain.collect_event_windows();
 
 			if (pending.empty())
 			{

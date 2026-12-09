@@ -330,7 +330,7 @@ namespace cg::flow
 		// 通常魔法/速攻魔法:使用后送墓;永续/装备/场地留场
 		if (resolver.origin_is_spell_card(card))
 		{
-			constexpr auto one_shot = utility::EnumMask
+			constexpr utility::EnumMask one_shot
 			{
 					domain::CardSubtype::NORMAL,
 					domain::CardSubtype::QUICK_PLAY,
@@ -415,7 +415,7 @@ namespace cg::flow
 					continue;
 				}
 
-				const auto ref = dsl::EffectRef{.code = *code, .index = effect.index};
+				const dsl::EffectRef ref{.code = *code, .index = effect.index};
 
 				choices.push_back(
 					execution::ChainChoice
@@ -506,6 +506,186 @@ namespace cg::flow
 		return {};
 	}
 
+	auto Duel::run_chain_window() noexcept -> result_type<>
+	{
+		const auto turn_player = turn_.turn_player();
+		const auto opponent = domain::opponent_of(turn_player);
+
+		auto passes = 0;
+
+		while (passes < 2 && chain_.size() < execution::ChainDecision::max_length)
+		{
+			const auto player = chain_.size() % 2 == 1 ? opponent : turn_player;
+
+			chain_priority_ = player;
+
+			const auto candidates = chain_candidates(player);
+
+			const auto chosen = selector_.get().choose_chain(
+				execution::ChainDecision
+				{
+						.player = player,
+						.length = static_cast<execution::ChainDecision::size_type>(chain_.size() - 1),
+						.speed = chain_.back().speed(),
+						.candidates = candidates,
+				}
+			);
+
+			if (!chosen.has_value() || *chosen >= candidates.size())
+			{
+				passes += 1;
+				continue;
+			}
+
+			passes = 0;
+
+			if (auto opened = append_chain_link(candidates[*chosen].source, candidates[*chosen].effect);
+				!opened)
+			{
+				return opened;
+			}
+		}
+
+		return {};
+	}
+
+	auto Duel::settle_chain() noexcept -> result_type<>
+	{
+		// 逆序结算整条连锁
+		std::ignore = interpreter_.resolve(chain_);
+
+		// 各链环结算产生的事件
+		auto windows = chain_.collect_event_windows();
+
+		// 结算产生的待执行动作:结算完再逐个开窗口
+		const auto actions = chain_.collect_actions();
+
+		perform_pending_actions(actions, windows);
+
+		// 使用后的魔陷送墓(永续/装备/场地留场)
+		for (const auto& link: chain_)
+		{
+			const auto card = link.source();
+
+			if (!resolves_to_graveyard(card) || state::zone_of(card) == domain::Zone::GRAVEYARD)
+			{
+				continue;
+			}
+
+			state::Modify modify{state_};
+			modify.move_to_graveyard(modify.acquire(card), {domain::Reason::RULE});
+
+			windows.emplace_back(domain::EventCode::SENT_TO_GRAVEYARD, card);
+		}
+
+		if (settle_life_points())
+		{
+			return {};
+		}
+
+		return open_timing(windows);
+	}
+
+	auto Duel::perform_pending_actions(const std::span<const execution::PendingAction> actions, std::vector<execution::EventWindow>& windows) noexcept -> void
+	{
+		for (const auto& action: actions)
+		{
+			std::visit(
+				utility::Overloaded
+				{
+						[&](const execution::AdditionalNormalSummonRequestAction& request) noexcept -> void
+						{
+							perform_normal_summon_request(request, windows);
+						},
+				},
+				action
+			);
+		}
+	}
+
+	auto Duel::perform_normal_summon_request(const execution::AdditionalNormalSummonRequestAction& request, std::vector<execution::EventWindow>& windows) noexcept -> void
+	{
+		const auto& resolver = interpreter_.state_resolver();
+		const state::Query query{state_};
+
+		// 候选:还在手牌、属于该玩家、可通常召唤、且不需要祭品的怪兽
+		// (上级召唤/额外卡组召唤等暂不在授予范围内)
+		execution::Group candidates{};
+
+		for (const auto card: request.candidates)
+		{
+			if (state::zone_of(card) != domain::Zone::HAND)
+			{
+				continue;
+			}
+
+			if (card.get().controller() != request.player)
+			{
+				continue;
+			}
+
+			if (!resolver.origin_is_monster_card(card))
+			{
+				continue;
+			}
+
+			if (const auto subtypes = resolver.card_subtypes(card);
+				!subtypes.intersect(special_summon_only_subtypes).empty())
+			{
+				continue;
+			}
+
+			if (resolver.origin_level(card) >= 5)
+			{
+				continue;
+			}
+
+			candidates.push_back(card);
+		}
+
+		if (candidates.empty())
+		{
+			return;
+		}
+
+		// 可以召唤,也可以不召唤
+		const auto selected = selector_.get().select_cards(request.player, candidates, 0, 1);
+		if (selected.empty())
+		{
+			return;
+		}
+
+		const auto card = *selected.begin();
+		const auto zones = query.collect_monster_empty_zone(request.player);
+		if (zones.empty())
+		{
+			return;
+		}
+
+		const auto from = card.get().placement();
+		const auto subtypes = resolver.card_subtypes(card);
+
+		state::Modify modify{state_};
+
+		modify.place(modify.acquire(card), request.player, domain::MonsterPlacement{.column = zones.front().column, .position = domain::Position::FACE_UP_ATTACK});
+		modify.set_summon_record(
+			modify.acquire(card),
+			subtypes,
+			request.player,
+			domain::SummonMethod::NORMAL,
+			from,
+			{}
+		);
+
+		// 占不占本回合的召唤权由效果决定
+		if (request.consume_turn_limit)
+		{
+			turn_state_.normal_summoned = true;
+		}
+
+		windows.emplace_back(domain::EventCode::NORMAL_SUMMON_SUCCESS, card);
+	}
+
 	auto Duel::resolve_battle(const state::reference_slot_type attacker, const std::optional<state::reference_slot_type> target) noexcept -> result_type<>
 	{
 		state::Modify modify{state_};
@@ -572,6 +752,399 @@ namespace cg::flow
 		}
 
 		return open_timing(windows);
+	}
+
+	auto Duel::record_check(CatalogEntry& entry, const result_type<>& check) noexcept -> void
+	{
+		entry.available = check.has_value();
+
+		if (!check.has_value())
+		{
+			entry.reason = check.error().reason;
+		}
+	}
+
+	auto Duel::catalog_handle_of(const state::reference_slot_type card) const noexcept -> std::optional<Handle>
+	{
+		const auto handle = handles_.handle_of(card);
+		LIBASSERT_DEBUG_ASSERT(handle.has_value());
+
+		return handle;
+	}
+
+	auto Duel::expand_advance_phase() const noexcept -> std::vector<CatalogEntry>
+	{
+		std::vector<CatalogEntry> entries{};
+
+		CatalogEntry entry{.action = AdvancePhaseAction{}, .available = false, .reason = std::nullopt};
+		record_check(entry, can_advance_phase());
+
+		entries.push_back(std::move(entry));
+
+		return entries;
+	}
+
+	auto Duel::expand_normal_summon() const noexcept -> std::vector<CatalogEntry>
+	{
+		std::vector<CatalogEntry> entries{};
+
+		const state::Query query{state_};
+
+		constexpr std::array columns
+		{
+				domain::FieldColumn::C1,
+				domain::FieldColumn::C2,
+				domain::FieldColumn::C3,
+				domain::FieldColumn::C4,
+				domain::FieldColumn::C5,
+		};
+
+		// 召唤 = 表侧攻击;盖放 = 里侧守备
+		constexpr std::array positions
+		{
+				domain::Position::FACE_UP_ATTACK,
+				domain::Position::FACE_DOWN_DEFENSE,
+		};
+
+		const auto& resolver = interpreter_.state_resolver();
+		const auto own_monsters = field_monsters(turn_.turn_player());
+		const auto enemy_monsters = field_monsters(domain::opponent_of(turn_.turn_player()));
+
+		for (const auto card: query.collect_zone_card(turn_.turn_player(), domain::Zone::HAND))
+		{
+			// 非怪兽手牌没有落点可枚举
+			if (!resolver.origin_is_monster_card(card))
+			{
+				continue;
+			}
+
+			const auto handle = catalog_handle_of(card);
+			if (!handle.has_value())
+			{
+				continue;
+			}
+
+			// 每种召唤要求给出各自的祭品候选池
+			for (const auto requirement: normal_summon_requirements(card))
+			{
+				state::reference_slots_type pool{};
+
+				if (requirement.sources.contains(domain::SummonMaterialSource::FIELD))
+				{
+					pool.append_range(own_monsters);
+				}
+
+				if (requirement.sources.contains(domain::SummonMaterialSource::OPPONENT_FIELD))
+				{
+					pool.append_range(enemy_monsters);
+				}
+
+				// 手牌/墓地的祭品暂不枚举(规则少见),需要时再把对应区域加入候选池
+				if (requirement.tributes > pool.size())
+				{
+					continue;
+				}
+
+				const auto material_sets =
+						requirement.tributes == 0
+							? std::vector<state::reference_slots_type>{state::reference_slots_type{}}
+							: combinations(pool, requirement.tributes);
+
+				for (const auto& materials: material_sets)
+				{
+					std::vector<Handle> tributes{};
+					tributes.reserve(materials.size());
+
+					for (const auto material: materials)
+					{
+						const auto material_handle = catalog_handle_of(material);
+						if (!material_handle.has_value())
+						{
+							tributes.clear();
+						}
+
+						tributes.push_back(*material_handle);
+					}
+
+					// 有未登记实例(不该发生):这一组跳过
+					if (tributes.size() != materials.size())
+					{
+						continue;
+					}
+
+					for (const auto column: columns)
+					{
+						for (const auto position: positions)
+						{
+							const domain::MonsterPlacement placement{.column = column, .position = position};
+
+							// 同一组祭品可能被多种形式覆盖,只出一条
+							const auto duplicated = std::ranges::any_of(
+								entries,
+								[&](const CatalogEntry& existing) noexcept -> bool
+								{
+									const auto* summon = std::get_if<NormalSummonAction>(&existing.action);
+
+									return
+											summon != nullptr &&
+											summon->card == handle &&
+											summon->placement == placement &&
+											summon->tributes == tributes;
+								}
+							);
+
+							if (duplicated)
+							{
+								continue;
+							}
+
+							CatalogEntry entry
+							{
+									.action = NormalSummonAction{.card = *handle, .placement = placement, .tributes = tributes},
+									.available = false,
+									.reason = std::nullopt,
+							};
+
+							record_check(
+								entry,
+								materials.empty()
+									? can_normal_summon(card, placement)
+									: can_tribute_summon(card, placement, materials)
+							);
+
+							entries.push_back(std::move(entry));
+						}
+					}
+				}
+			}
+		}
+
+
+		return entries;
+	}
+
+	auto Duel::expand_declare_attack() const noexcept -> std::vector<CatalogEntry>
+	{
+		std::vector<CatalogEntry> entries{};
+
+		const auto targets = field_monsters(domain::opponent_of(turn_.turn_player()));
+
+		for (const auto attacker: field_monsters(turn_.turn_player()))
+		{
+			// 表侧攻击以外不能宣言攻击
+			if (!state::is_face_up_attack(attacker))
+			{
+				continue;
+			}
+
+			const auto handle = catalog_handle_of(attacker);
+			if (!handle.has_value())
+			{
+				continue;
+			}
+
+			// 直接攻击(对方场上无怪兽才可行,由判定给理由)
+			{
+				CatalogEntry entry
+				{
+						.action = DeclareAttackAction{.attacker = *handle, .target = std::nullopt},
+						.available = false,
+						.reason = std::nullopt,
+				};
+
+				record_check(entry, can_declare_attack(attacker, std::nullopt));
+
+				entries.push_back(std::move(entry));
+			}
+
+			for (const auto target: targets)
+			{
+				const auto target_handle = catalog_handle_of(target);
+				if (!target_handle.has_value())
+				{
+					continue;
+				}
+
+				CatalogEntry entry
+				{
+						.action = DeclareAttackAction{.attacker = *handle, .target = target_handle},
+						.available = false,
+						.reason = std::nullopt,
+				};
+
+				record_check(entry, can_declare_attack(attacker, target));
+
+				entries.push_back(std::move(entry));
+			}
+		}
+
+
+		return entries;
+	}
+
+	auto Duel::expand_activate() const noexcept -> std::vector<CatalogEntry>
+	{
+		const state::Query query{state_};
+
+		std::vector<CatalogEntry> entries{};
+
+		// 连锁窗口里由优先权决定谁在发动,否则是回合玩家
+		const auto actor = chain_priority_.value_or(turn_.turn_player());
+
+		constexpr utility::EnumMask zones
+		{
+				domain::Zone::MONSTER,
+				domain::Zone::EXTRA_MONSTER,
+				domain::Zone::SPELL_TRAP,
+				domain::Zone::FIELD_SPELL,
+		};
+
+		const auto append = [&](const state::reference_slot_type card) noexcept -> void
+		{
+			const auto code = card.get().code();
+			if (!code.has_value())
+			{
+				return;
+			}
+
+			const auto* script = interpreter_.card_set().find_script(*code);
+			if (script == nullptr)
+			{
+				return;
+			}
+
+			const auto handle = catalog_handle_of(card);
+			if (!handle.has_value())
+			{
+				return;
+			}
+
+			for (const auto& effect: script->effects)
+			{
+				const auto* activated = std::get_if<dsl::ActivatedEffect>(&effect.body);
+				if (activated == nullptr)
+				{
+					continue;
+				}
+
+				// 只有主动发动(卡的发动/启动效果)进目录;诱发效果等时点
+				const auto proactive = std::visit(
+					utility::Overloaded
+					{
+							[](const dsl::CardActivation&) noexcept -> bool
+							{
+								return true;
+							},
+							[](const dsl::Ignition&) noexcept -> bool
+							{
+								return true;
+							},
+							[](const auto&) noexcept -> bool
+							{
+								return false;
+							},
+					},
+					activated->activation
+				);
+
+				if (!proactive)
+				{
+					continue;
+				}
+
+				const dsl::EffectRef ref{.code = *code, .index = effect.index};
+
+				CatalogEntry entry
+				{
+						.action = ActivateAction{.card = *handle, .effect = ref},
+						.available = false,
+						.reason = std::nullopt,
+				};
+
+				record_check(entry, can_activate(card, ref));
+
+				entries.push_back(std::move(entry));
+			}
+		};
+
+		// 场上四区
+		for (const auto card: query.collect_zones_card(actor, zones))
+		{
+			append(card);
+		}
+
+		// 手牌里的魔法也可以直接发动
+		const auto& resolver = interpreter_.state_resolver();
+
+		for (const auto card: query.collect_zone_card(actor, domain::Zone::HAND))
+		{
+			if (resolver.origin_is_spell_card(card))
+			{
+				append(card);
+			}
+		}
+
+		return entries;
+	}
+
+	auto Duel::expand_set_spell_trap() const noexcept -> std::vector<CatalogEntry>
+	{
+		const state::Query query{state_};
+
+		std::vector<CatalogEntry> entries{};
+
+		const auto& resolver = interpreter_.state_resolver();
+		const auto empty_columns = query.collect_spell_trap_empty_zone(turn_.turn_player());
+		const auto field_zone_empty = query.count_zone_card(turn_.turn_player(), domain::Zone::FIELD_SPELL) == 0;
+
+		const auto append = [&](const state::reference_slot_type card, const domain::Placement placement) noexcept -> void
+		{
+			const auto handle = catalog_handle_of(card);
+			if (!handle.has_value())
+			{
+				return;
+			}
+
+			CatalogEntry entry
+			{
+					.action = SetSpellTrapAction{.card = *handle, .placement = placement},
+					.available = false,
+					.reason = std::nullopt,
+			};
+
+			record_check(entry, can_set_spell_trap(card, placement));
+
+			entries.push_back(std::move(entry));
+		};
+
+		for (const auto card: query.collect_zone_card(turn_.turn_player(), domain::Zone::HAND))
+		{
+			const auto is_spell = resolver.origin_is_spell_card(card);
+			const auto is_trap = resolver.origin_is_trap_card(card);
+
+			if (!is_spell && !is_trap)
+			{
+				continue;
+			}
+
+			// 场地魔法盖在场地魔法区,其余盖在魔陷列
+			if (resolver.card_subtypes(card).contains(domain::CardSubtype::FIELD))
+			{
+				if (field_zone_empty)
+				{
+					append(card, domain::FieldSpellPlacement{.position = domain::Position::FACE_DOWN_DEFENSE});
+				}
+
+				continue;
+			}
+
+			for (const auto column: empty_columns)
+			{
+				append(card, domain::SpellTrapPlacement{.column = column.column, .position = domain::Position::FACE_DOWN_DEFENSE});
+			}
+		}
+
+		return entries;
 	}
 
 	auto Duel::open_timing(const std::span<const execution::EventWindow> windows) const noexcept -> result_type<>
@@ -690,7 +1263,7 @@ namespace cg::flow
 				.hash = 14695981039346656037ull,
 		};
 
-		constexpr auto tracked_zones = std::array
+		constexpr std::array tracked_zones
 		{
 				domain::Zone::DECK,
 				domain::Zone::EXTRA_DECK,
@@ -719,7 +1292,7 @@ namespace cg::flow
 		}
 
 		// 场上可见卡:位置公开(卡密是否公开由viewer决定,最小切片不区分)
-		constexpr auto field_zones = utility::EnumMask
+		constexpr utility::EnumMask field_zones
 		{
 				domain::Zone::MONSTER,
 				domain::Zone::EXTRA_MONSTER,
@@ -827,7 +1400,7 @@ namespace cg::flow
 			baseline = 1;
 		}
 
-		constexpr auto baseline_sources = utility::EnumMask{domain::SummonMaterialSource::FIELD};
+		constexpr utility::EnumMask baseline_sources{domain::SummonMaterialSource::FIELD};
 
 		// 效果放宽:这张卡脚本里的normal_summon_permission
 		// - 给了 tributes = 多一种祭品数;只给 sources = 拓宽所有要求的来源
@@ -1077,7 +1650,7 @@ namespace cg::flow
 		const auto zone = state::zone_of(source);
 
 		// 来源:自己场上四区,或手牌里的魔法卡(卡的发动)
-		constexpr auto on_field_zones = utility::EnumMask
+		constexpr utility::EnumMask on_field_zones
 		{
 				domain::Zone::MONSTER,
 				domain::Zone::EXTRA_MONSTER,
@@ -1384,99 +1957,23 @@ namespace cg::flow
 			return opened;
 		}
 
-		// 连锁窗口:对手先获得优先权,双方连续放过则关闭
-		const auto turn_player = turn_.turn_player();
-		const auto opponent = domain::opponent_of(turn_player);
-
-		auto passes = 0;
-
-		while (passes < 2 && chain_.size() < execution::ChainDecision::max_length)
-		{
-			const auto player = chain_.size() % 2 == 1 ? opponent : turn_player;
-
-			chain_priority_ = player;
-
-			auto candidates = chain_candidates(player);
-
-			const auto chosen = selector_.get().choose_chain(
-				execution::ChainDecision
-				{
-						.player = player,
-						.length = static_cast<execution::ChainDecision::size_type>(chain_.size() - 1),
-						.speed = chain_.back().speed(),
-						.candidates = candidates,
-				}
-			);
-
-			if (!chosen.has_value() || *chosen >= candidates.size())
-			{
-				passes += 1;
-				continue;
-			}
-
-			passes = 0;
-
-			if (auto opened = append_chain_link(candidates[*chosen].source, candidates[*chosen].effect);
-				!opened)
-			{
-				chain_priority_ = std::nullopt;
-				chain_.clear();
-
-				return opened;
-			}
-		}
+		// 连锁窗口 → 结算
+		const auto opened = run_chain_window();
 
 		chain_priority_ = std::nullopt;
 
-		// 逆序结算整条连锁
-		std::ignore = interpreter_.resolve(chain_);
-
-		// 事件:各链环结算产生的事件
-		auto windows =
-				// 遍历整个链环
-				chain_ |
-				// 拿到链的上下文的pending_events
-				std::views::transform(
-					[](const execution::ChainLink& link) noexcept -> const execution::PendingEventList&
-					{
-						return link.context().pending_events;
-					}
-				) |
-				// 平摊: vector<execution::PendingEventList> -> vector<execution::PendingEvent>
-				std::views::join |
-				// // execution::PendingEvent -> execution::EventWindow
-				// std::views::transform(
-				// 	[](const execution::PendingEvent& event) noexcept -> execution::EventWindow
-				// 	{
-				// 		return execution::EventWindow{event.code, event.card};
-				// 	}
-				// ) |
-				std::ranges::to<std::vector<execution::EventWindow>>();
-
-		// 使用后的魔陷送墓(永续/装备/场地留场)
-		for (const auto& link: chain_)
+		if (!opened)
 		{
-			const auto card = link.source();
+			chain_.clear();
 
-			if (!resolves_to_graveyard(card) || state::zone_of(card) == domain::Zone::GRAVEYARD)
-			{
-				continue;
-			}
-
-			state::Modify modify{state_};
-			modify.move_to_graveyard(modify.acquire(card), {domain::Reason::RULE});
-
-			windows.emplace_back(domain::EventCode::SENT_TO_GRAVEYARD, card);
+			return opened;
 		}
+
+		const auto settled = settle_chain();
 
 		chain_.clear();
 
-		if (settle_life_points())
-		{
-			return {};
-		}
-
-		return open_timing(windows);
+		return settled;
 	}
 
 	auto Duel::set_spell_trap(const state::reference_slot_type card, const domain::Placement placement) noexcept -> result_type<>
@@ -1550,399 +2047,37 @@ namespace cg::flow
 
 	auto Duel::expand(const CatalogAction action) const noexcept -> std::vector<CatalogEntry>
 	{
-		std::vector<CatalogEntry> entries{};
-
 		if (!initialized_ || outcome_.has_value())
 		{
-			return entries;
+			return {};
 		}
-
-		const auto record = [](CatalogEntry& entry, const result_type<>& check) noexcept -> void
-		{
-			entry.available = check.has_value();
-
-			if (!check.has_value())
-			{
-				entry.reason = check.error().reason;
-			}
-		};
-
-		const auto handle_of = [this](const state::reference_slot_type card) noexcept -> std::optional<Handle>
-		{
-			const auto handle = handles_.handle_of(card);
-			LIBASSERT_DEBUG_ASSERT(handle.has_value());
-
-			return handle;
-		};
-
-		const state::Query query{state_};
 
 		switch (action)
 		{
 			case CatalogAction::ADVANCE_PHASE:
 			{
-				CatalogEntry entry{.action = AdvancePhaseAction{}, .available = false, .reason = std::nullopt};
-				record(entry, can_advance_phase());
-
-				entries.push_back(std::move(entry));
-				break;
+				return expand_advance_phase();
 			}
-
 			case CatalogAction::NORMAL_SUMMON:
 			{
-				constexpr auto columns = std::array
-				{
-						domain::FieldColumn::C1,
-						domain::FieldColumn::C2,
-						domain::FieldColumn::C3,
-						domain::FieldColumn::C4,
-						domain::FieldColumn::C5,
-				};
-
-				// 召唤 = 表侧攻击;盖放 = 里侧守备
-				constexpr auto positions = std::array
-				{
-						domain::Position::FACE_UP_ATTACK,
-						domain::Position::FACE_DOWN_DEFENSE,
-				};
-
-				const auto& resolver = interpreter_.state_resolver();
-				const auto own_monsters = field_monsters(turn_.turn_player());
-				const auto enemy_monsters = field_monsters(domain::opponent_of(turn_.turn_player()));
-
-				for (const auto card: query.collect_zone_card(turn_.turn_player(), domain::Zone::HAND))
-				{
-					// 非怪兽手牌没有落点可枚举
-					if (!resolver.origin_is_monster_card(card))
-					{
-						continue;
-					}
-
-					const auto handle = handle_of(card);
-					if (!handle.has_value())
-					{
-						continue;
-					}
-
-					// 每种召唤要求给出各自的祭品候选池
-					for (const auto requirement: normal_summon_requirements(card))
-					{
-						state::reference_slots_type pool{};
-
-						if (requirement.sources.contains(domain::SummonMaterialSource::FIELD))
-						{
-							pool.append_range(own_monsters);
-						}
-
-						if (requirement.sources.contains(domain::SummonMaterialSource::OPPONENT_FIELD))
-						{
-							pool.append_range(enemy_monsters);
-						}
-
-						// 手牌/墓地的祭品暂不枚举(规则少见),需要时再把对应区域加入候选池
-						if (requirement.tributes > pool.size())
-						{
-							continue;
-						}
-
-						const auto material_sets =
-								requirement.tributes == 0
-									? std::vector<state::reference_slots_type>{state::reference_slots_type{}}
-									: combinations(pool, requirement.tributes);
-
-						for (const auto& materials: material_sets)
-						{
-							auto tributes = std::vector<Handle>{};
-							tributes.reserve(materials.size());
-
-							for (const auto material: materials)
-							{
-								const auto material_handle = handle_of(material);
-								if (!material_handle.has_value())
-								{
-									tributes.clear();
-									break;
-								}
-
-								tributes.push_back(*material_handle);
-							}
-
-							// 有未登记实例(不该发生):这一组跳过
-							if (tributes.size() != materials.size())
-							{
-								continue;
-							}
-
-							for (const auto column: columns)
-							{
-								for (const auto position: positions)
-								{
-									const auto placement = domain::MonsterPlacement{.column = column, .position = position};
-
-									// 同一组祭品可能被多种形式覆盖,只出一条
-									const auto duplicated = std::ranges::any_of(
-										entries,
-										[&](const CatalogEntry& existing) noexcept -> bool
-										{
-											const auto* summon = std::get_if<NormalSummonAction>(&existing.action);
-
-											return
-													summon != nullptr &&
-													summon->card == handle &&
-													summon->placement == placement &&
-													summon->tributes == tributes;
-										}
-									);
-
-									if (duplicated)
-									{
-										continue;
-									}
-
-									CatalogEntry entry
-									{
-											.action = NormalSummonAction{.card = *handle, .placement = placement, .tributes = tributes},
-											.available = false,
-											.reason = std::nullopt,
-									};
-
-									record(
-										entry,
-										materials.empty()
-											? can_normal_summon(card, placement)
-											: can_tribute_summon(card, placement, materials)
-									);
-
-									entries.push_back(std::move(entry));
-								}
-							}
-						}
-					}
-				}
-
-				break;
+				return expand_normal_summon();
 			}
-
 			case CatalogAction::DECLARE_ATTACK:
 			{
-				const auto targets = field_monsters(domain::opponent_of(turn_.turn_player()));
-
-				for (const auto attacker: field_monsters(turn_.turn_player()))
-				{
-					// 表侧攻击以外不能宣言攻击
-					if (!state::is_face_up_attack(attacker))
-					{
-						continue;
-					}
-
-					const auto handle = handle_of(attacker);
-					if (!handle.has_value())
-					{
-						continue;
-					}
-
-					// 直接攻击(对方场上无怪兽才可行,由判定给理由)
-					{
-						CatalogEntry entry
-						{
-								.action = DeclareAttackAction{.attacker = *handle, .target = std::nullopt},
-								.available = false,
-								.reason = std::nullopt,
-						};
-
-						record(entry, can_declare_attack(attacker, std::nullopt));
-
-						entries.push_back(std::move(entry));
-					}
-
-					for (const auto target: targets)
-					{
-						const auto target_handle = handle_of(target);
-						if (!target_handle.has_value())
-						{
-							continue;
-						}
-
-						CatalogEntry entry
-						{
-								.action = DeclareAttackAction{.attacker = *handle, .target = target_handle},
-								.available = false,
-								.reason = std::nullopt,
-						};
-
-						record(entry, can_declare_attack(attacker, target));
-
-						entries.push_back(std::move(entry));
-					}
-				}
-
-				break;
+				return expand_declare_attack();
 			}
-
 			case CatalogAction::ACTIVATE:
 			{
-				// 连锁窗口里由优先权决定谁在发动,否则是回合玩家
-				const auto actor = chain_priority_.value_or(turn_.turn_player());
-
-				constexpr auto zones = utility::EnumMask
-				{
-						domain::Zone::MONSTER,
-						domain::Zone::EXTRA_MONSTER,
-						domain::Zone::SPELL_TRAP,
-						domain::Zone::FIELD_SPELL,
-				};
-
-				const auto append = [&](const state::reference_slot_type card) noexcept -> void
-				{
-					const auto code = card.get().code();
-					if (!code.has_value())
-					{
-						return;
-					}
-
-					const auto* script = interpreter_.card_set().find_script(*code);
-					if (script == nullptr)
-					{
-						return;
-					}
-
-					const auto handle = handle_of(card);
-					if (!handle.has_value())
-					{
-						return;
-					}
-
-					for (const auto& effect: script->effects)
-					{
-						const auto* activated = std::get_if<dsl::ActivatedEffect>(&effect.body);
-						if (activated == nullptr)
-						{
-							continue;
-						}
-
-						// 只有主动发动(卡的发动/启动效果)进目录;诱发效果等时点
-						const auto proactive = std::visit(
-							utility::Overloaded
-							{
-									[](const dsl::CardActivation&) noexcept -> bool
-									{
-										return true;
-									},
-									[](const dsl::Ignition&) noexcept -> bool
-									{
-										return true;
-									},
-									[](const auto&) noexcept -> bool
-									{
-										return false;
-									},
-							},
-							activated->activation
-						);
-
-						if (!proactive)
-						{
-							continue;
-						}
-
-						const auto ref = dsl::EffectRef{.code = *code, .index = effect.index};
-
-						CatalogEntry entry
-						{
-								.action = ActivateAction{.card = *handle, .effect = ref},
-								.available = false,
-								.reason = std::nullopt,
-						};
-
-						record(entry, can_activate(card, ref));
-
-						entries.push_back(std::move(entry));
-					}
-				};
-
-				// 场上四区
-				for (const auto card: query.collect_zones_card(actor, zones))
-				{
-					append(card);
-				}
-
-				// 手牌里的魔法也可以直接发动
-				const auto& resolver = interpreter_.state_resolver();
-
-				for (const auto card: query.collect_zone_card(actor, domain::Zone::HAND))
-				{
-					if (resolver.origin_is_spell_card(card))
-					{
-						append(card);
-					}
-				}
-
-				break;
+				return expand_activate();
 			}
-
 			case CatalogAction::SET_SPELL_TRAP:
 			{
-				const auto& resolver = interpreter_.state_resolver();
-				const auto empty_columns = query.collect_spell_trap_empty_zone(turn_.turn_player());
-				const auto field_zone_empty = query.count_zone_card(turn_.turn_player(), domain::Zone::FIELD_SPELL) == 0;
-
-				const auto append = [&](const state::reference_slot_type card, const domain::Placement placement) noexcept -> void
-				{
-					const auto handle = handle_of(card);
-					if (!handle.has_value())
-					{
-						return;
-					}
-
-					CatalogEntry entry
-					{
-							.action = SetSpellTrapAction{.card = *handle, .placement = placement},
-							.available = false,
-							.reason = std::nullopt,
-					};
-
-					record(entry, can_set_spell_trap(card, placement));
-
-					entries.push_back(std::move(entry));
-				};
-
-				for (const auto card: query.collect_zone_card(turn_.turn_player(), domain::Zone::HAND))
-				{
-					const auto is_spell = resolver.origin_is_spell_card(card);
-					const auto is_trap = resolver.origin_is_trap_card(card);
-
-					if (!is_spell && !is_trap)
-					{
-						continue;
-					}
-
-					// 场地魔法盖在场地魔法区,其余盖在魔陷列
-					if (resolver.card_subtypes(card).contains(domain::CardSubtype::FIELD))
-					{
-						if (field_zone_empty)
-						{
-							append(card, domain::FieldSpellPlacement{.position = domain::Position::FACE_DOWN_DEFENSE});
-						}
-
-						continue;
-					}
-
-					for (const auto column: empty_columns)
-					{
-						append(card, domain::SpellTrapPlacement{.column = column.column, .position = domain::Position::FACE_DOWN_DEFENSE});
-					}
-				}
-
-				break;
+				return expand_set_spell_trap();
 			}
 		}
 
-		return entries;
+		return {};
 	}
-
-	// ================================================================
-	// 快照
-	// ================================================================
 
 	auto Duel::snapshot() const noexcept -> Snapshot
 	{

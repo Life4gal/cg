@@ -126,8 +126,35 @@ namespace cg::flow
 		[[nodiscard]] auto chain_candidates(domain::Player player) const noexcept -> std::vector<execution::ChainChoice>;
 		// 把一环加入连锁(执行 condition → cost → target,不结算)
 		auto append_chain_link(state::reference_slot_type source, dsl::EffectRef effect) noexcept -> result_type<>;
+		// 连锁窗口:双方轮流获得优先权,连续放过(或达到环数上限)则关闭
+		auto run_chain_window() noexcept -> result_type<>;
+		// 结算整条连锁:逆序结算 → 各环事件 → 使用后送墓 → 开时点
+		auto settle_chain() noexcept -> result_type<>;
+		// 执行结算产生的待执行动作(新种类在分派处加一个分支)
+		auto perform_pending_actions(std::span<const execution::PendingAction> actions, std::vector<execution::EventWindow>& windows) noexcept -> void;
+		// 追加一次通常召唤:按当时状态再筛候选,问过玩家后执行
+		auto perform_normal_summon_request(const execution::AdditionalNormalSummonRequestAction& request, std::vector<execution::EventWindow>& windows) noexcept -> void;
 		// 结算一次攻击的战斗伤害与破坏(破坏产生的事件并入同一时点)
 		auto resolve_battle(state::reference_slot_type attacker, std::optional<state::reference_slot_type> target) noexcept -> result_type<>;
+
+		// ================================================================
+		// ---- 目录辅助 ----
+		// ================================================================
+
+		// 把判定结果回填到条目
+		static auto record_check(CatalogEntry& entry, const result_type<>& check) noexcept -> void;
+		// 卡片 -> handle(未登记视为内部错误)
+		[[nodiscard]] auto catalog_handle_of(state::reference_slot_type card) const noexcept -> std::optional<Handle>;
+
+		// ================================================================
+		// ---- 目录:每个动作一段展开 ----
+		// ================================================================
+
+		[[nodiscard]] auto expand_advance_phase() const noexcept -> std::vector<CatalogEntry>;
+		[[nodiscard]] auto expand_normal_summon() const noexcept -> std::vector<CatalogEntry>;
+		[[nodiscard]] auto expand_declare_attack() const noexcept -> std::vector<CatalogEntry>;
+		[[nodiscard]] auto expand_activate() const noexcept -> std::vector<CatalogEntry>;
+		[[nodiscard]] auto expand_set_spell_trap() const noexcept -> std::vector<CatalogEntry>;
 
 		// ================================================================
 		// ---- 事件/胜负辅助 ----

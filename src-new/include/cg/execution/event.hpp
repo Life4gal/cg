@@ -20,7 +20,11 @@ namespace cg::execution
 		state::reference_slot_type card;
 	};
 
-	class PendingEventList : public std::vector<PendingEvent> {};
+	class PendingEventList : public std::vector<PendingEvent>
+	{
+	public:
+		using vector::vector;
+	};
 
 	// 事件快照:source/card是触发身份,player/amount是可选事件载荷
 	// - 不是"仅触发键":载荷需随触发链保留到结算
@@ -52,5 +56,9 @@ namespace cg::execution
 			: EventWindow{event.code, event.card} {}
 	};
 
-	class EventWindowList : public std::vector<EventWindow> {};
+	class EventWindowList : public std::vector<EventWindow>
+	{
+	public:
+		using vector::vector;
+	};
 }

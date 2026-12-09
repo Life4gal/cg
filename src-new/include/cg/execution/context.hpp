@@ -7,6 +7,7 @@
 #include <cg/domain/player.hpp>
 
 #include <cg/execution/event.hpp>
+#include <cg/execution/action.hpp>
 #include <cg/execution/frame.hpp>
 
 namespace cg::execution
@@ -59,6 +60,9 @@ namespace cg::execution
 
 		// 本次执行产生的事件,流程层在结算后统一开时点
 		PendingEventList pending_events;
+
+		// 本次执行产生的"待执行动作",流程层在连锁结算后逐个开窗口
+		PendingActionList pending_actions;
 
 		Context(
 			const domain::Player controller,

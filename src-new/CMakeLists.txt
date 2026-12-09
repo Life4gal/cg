@@ -29,6 +29,7 @@ add_library(
 	# EXECUTION
 	# ===================================
 
+	src/execution/chain.cpp
 	src/execution/card_state_resolver.cpp
 	src/execution/interpreter.cpp
 	
@@ -125,6 +126,7 @@ target_sources(
 	include/cg/execution/value.hpp
 	include/cg/execution/effect.hpp
 	include/cg/execution/event.hpp
+	include/cg/execution/action.hpp
 	include/cg/execution/frame.hpp
 	include/cg/execution/decision.hpp
 	include/cg/execution/context.hpp

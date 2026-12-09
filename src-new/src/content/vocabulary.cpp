@@ -566,6 +566,17 @@ namespace cg::content
 			"本回合不能攻击(离场或重新召唤时清除)"
 		);
 		do_register(
+			"grant_normal_summon",
+			dsl::PrimitiveKind::ACTION,
+			{dsl::Phase::RESOLVE},
+			{
+					{.name = "cards", .kind = dsl::ParamDefinition::Value{.type = type_id("group")}, .required = true},
+					{.name = "consume_turn_limit", .kind = dsl::ParamDefinition::Value{.type = type_id("bool")}, .required = false},
+			},
+			type_id("void"),
+			"结算后授予一次通常召唤(候选已由调用方筛好)"
+		);
+		do_register(
 			"effect_damage",
 			dsl::PrimitiveKind::ACTION,
 			{dsl::Phase::RESOLVE},

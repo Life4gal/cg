@@ -31,6 +31,7 @@ namespace
 	constexpr domain::CardCode plain_trap{70500010};
 	constexpr domain::CardCode plain_field_spell{70500011};
 	constexpr domain::CardCode counter_trap{70500012};
+	constexpr domain::CardCode grant_summon_spell{70500013};
 
 	constexpr auto plain_monster_script = R"({"identity":{"monster":{"tags":["NORMAL"],"attribute":"EARTH","race":"DRAGON","level":4,"attack":1000,"defense":1000}}})";
 
@@ -55,6 +56,10 @@ namespace
 	// 7星,可以用对方场上的怪兽作为祭品:效果的静态修饰追加了祭品来源
 	constexpr auto external_tribute_monster_script =
 			R"({"identity":{"monster":{"tags":["EFFECT"],"attribute":"EARTH","race":"DRAGON","level":7,"attack":3000,"defense":2500}},"effects":[{"type":"normal_summon_permission","sources":["OPPONENT_FIELD"]}]})";
+
+	// 通常魔法:结算后可以召唤1只手牌怪兽(不占本回合召唤权)
+	constexpr auto grant_summon_spell_script =
+			R"({"identity":{"spell":{"tags":["NORMAL"]}},"effects":[{"type":"activated","activation":{"mode":"activation"},"effect":[{"call":"grant_normal_summon","args":{"cards":{"call":"find_cards","args":{"players":["SELF"],"zones":["HAND"],"filter":{"call":"is_card_type","args":{"card":{"call":"$"},"card_type":"MONSTER"}}}}}}]}]})";
 
 	// 反击陷阱:使上一环的发动无效并破坏
 	constexpr auto counter_trap_script =
@@ -96,7 +101,10 @@ namespace
 			[[maybe_unused]] const std::size_t max
 		) noexcept -> execution::Group override
 		{
-			const auto count = std::min(min, candidates.size());
+			// 至少要 min 张;可选(min == 0)时测试默认"接受"
+			const auto wanted = candidates.empty() ? 0uz : std::max(min, 1uz);
+			const auto count = std::min(wanted, candidates.size());
+
 			return {candidates.begin(), candidates.begin() + static_cast<std::ptrdiff_t>(count)};
 		}
 
@@ -176,13 +184,14 @@ namespace
 			write_script(directory_.path(), "70500010.json", plain_trap_script);
 			write_script(directory_.path(), "70500011.json", plain_field_spell_script);
 			write_script(directory_.path(), "70500012.json", counter_trap_script);
+			write_script(directory_.path(), "70500013.json", grant_summon_spell_script);
 		}
 
 		[[nodiscard]] auto cards() const -> content::CardSet
 		{
 			const auto built = content::CardLibrary::instance().build(
 				std::array{plain_monster, ignition_monster, trigger_monster, plain_spell, self_loop_monster, tribute_monster, zone_locked_monster, no_tribute_monster, external_tribute_monster,
-				           plain_trap, plain_field_spell, counter_trap}
+				           plain_trap, plain_field_spell, counter_trap, grant_summon_spell}
 			);
 			REQUIRE(built.has_value());
 
@@ -1217,7 +1226,7 @@ TEST_CASE("flow::Duel 连锁:对手用反击陷阱无效发动")
 	advance_to(duel, domain::Phase::MAIN_1);
 
 	const auto trap = hand_of(duel, domain::Player::FIRST).front();
-	const auto set_placement = domain::Placement{domain::SpellTrapPlacement{.column = domain::FieldColumn::C1, .position = domain::Position::FACE_DOWN_DEFENSE}};
+	constexpr domain::Placement set_placement{domain::SpellTrapPlacement{.column = domain::FieldColumn::C1, .position = domain::Position::FACE_DOWN_DEFENSE}};
 	REQUIRE(duel.set_spell_trap(trap, set_placement).has_value());
 
 	advance_to(duel, domain::Phase::END);
@@ -1295,6 +1304,47 @@ TEST_CASE("flow::Duel 连锁:1速效果不能响应")
 
 	// 连锁只有这一环,正常结算(抽 1)
 	CHECK(hand_of(duel, domain::Player::FIRST).size() == hand_before + 1);
+}
+
+TEST_CASE("flow::Duel 效果授予一次通常召唤")
+{
+	const Fixture fixture{};
+	TestSelector selector{};
+
+	flow::DuelConfig config{};
+	config.decks[0] = {grant_summon_spell, plain_monster, plain_monster};
+	config.decks[1] = {plain_monster, plain_monster, plain_monster};
+	config.hand_size = 3;
+	config.seed = 47;
+
+	flow::Duel duel{fixture.cards(), selector, config};
+	REQUIRE(duel.initialize().has_value());
+	advance_to(duel, domain::Phase::MAIN_1);
+
+	// 手牌里找到那张魔法
+	const auto hand = hand_of(duel, domain::Player::FIRST);
+	const auto spell_it = std::ranges::find_if(hand,
+	                                           [](const state::reference_slot_type card) noexcept -> bool
+	                                           {
+		                                           return card.get().code() == grant_summon_spell;
+	                                           });
+	REQUIRE(spell_it != hand.end());
+
+	const auto spell = *spell_it;
+
+	// 发动 → 结算 → 授予一次召唤 → 测试选择器接受
+	constexpr dsl::EffectRef effect{.code = grant_summon_spell, .index = 0};
+	REQUIRE(duel.activate(spell, effect).has_value());
+
+	// 怪兽上场,魔法进墓,召唤权没被消耗
+	CHECK(zone_count(duel, domain::Player::FIRST, domain::Zone::MONSTER) == 1);
+	CHECK(state::zone_of(spell.get()) == domain::Zone::GRAVEYARD);
+
+	const auto remaining = hand_of(duel, domain::Player::FIRST);
+	REQUIRE(remaining.size() == 1);
+
+	constexpr domain::MonsterPlacement free_placement{.column = domain::FieldColumn::C3, .position = domain::Position::FACE_UP_ATTACK};
+	CHECK(duel.can_normal_summon(remaining.front(), free_placement).has_value());
 }
 
 TEST_CASE("flow::Duel 快照与恢复")
