@@ -7,6 +7,7 @@
 #include <cg/domain/card.hpp>
 #include <cg/domain/effect.hpp>
 #include <cg/domain/field.hpp>
+#include <cg/domain/summon.hpp>
 
 #include <cg/dsl/effect_ref.hpp>
 #include <cg/dsl/statement.hpp>
@@ -274,10 +275,30 @@ namespace cg::dsl
 	};
 
 	// ===========================================
+	// 通常召唤要求的放宽(不发动、不入连锁,但仍属于效果)
+	// ===========================================
+
+	// 与"按原本等级算祭品"的规则基线并列:这是效果给出来的另一种合法要求
+	// - 例:时械神「自己场上没有怪兽存在的场合,这张卡可以不作解放地召唤」→ tributes = 0
+	// - 例:允许把对方场上的怪兽解放来作祭品 → sources 含 OPPONENT_FIELD
+	class NormalSummonPermission
+	{
+	public:
+		// 发动条件(冒号前;仅发动时需满足)
+		std::optional<Expression> condition;
+		// 覆盖祭品数;空 = 保持按原本等级算的基线
+		std::optional<std::uint8_t> tributes;
+		// 在基线(自己场上)之外追加可用的祭品来源
+		utility::EnumMask<domain::SummonMaterialSource> sources;
+
+		[[nodiscard]] constexpr auto operator==(const NormalSummonPermission&) const -> bool = default;
+	};
+
+	// ===========================================
 	// 效果(稳定标识 + 定义体)
 	// ===========================================
 
-	class EffectBody : public std::variant<ActivatedEffect, StaticEffect, UnclassifiedSpecialSummon>
+	class EffectBody : public std::variant<ActivatedEffect, StaticEffect, UnclassifiedSpecialSummon, NormalSummonPermission>
 	{
 	public:
 		using variant::variant;

@@ -40,6 +40,19 @@ namespace cg::flow
 			domain::WinReason reason;
 		};
 
+		// 一次通常召唤的要求(规则基线 + 效果放宽之后的产物)
+		// - 规则基线按原本等级;dsl::NormalSummonPermission效果的每个适用项各产出一条
+		class NormalSummonRequirement
+		{
+		public:
+			// 祭品数(0 = 直接通常召唤/盖放)
+			std::uint8_t tributes;
+			// 可用的祭品来源
+			utility::EnumMask<domain::SummonMaterialSource> sources;
+
+			[[nodiscard]] constexpr auto operator==(const NormalSummonRequirement&) const noexcept -> bool = default;
+		};
+
 	private:
 		// 回合内状态(每回合开始时重置)
 		class TurnState
@@ -95,8 +108,8 @@ namespace cg::flow
 		[[nodiscard]] auto field_monsters(domain::Player player) const noexcept -> state::reference_slots_type;
 		// 通常召唤/上级召唤共用的判定(不含祭品数量)
 		[[nodiscard]] auto normal_summon_checks(state::reference_slot_type card, domain::MonsterPlacement placement) const noexcept -> result_type<>;
-		// 上级召唤所需祭品数(0 = 直接通常召唤)
-		[[nodiscard]] auto required_tributes(state::reference_slot_type card) const noexcept -> std::size_t;
+		// 祭品落在哪个来源类别(自己场上/对方场上/手牌/墓地)
+		[[nodiscard]] auto tribute_source_of(state::reference_slot_type card) const noexcept -> std::optional<domain::SummonMaterialSource>;
 		// 结算一次攻击的战斗伤害与破坏(破坏产生的事件并入同一时点)
 		auto resolve_battle(state::reference_slot_type attacker, std::optional<state::reference_slot_type> target) noexcept -> result_type<>;
 
@@ -142,6 +155,11 @@ namespace cg::flow
 		// 公共投影(含hash,供失步检测/差分)
 		[[nodiscard]] auto projection(domain::Player viewer) const noexcept -> Projection;
 
+		// 这张卡当前可用的通常召唤要求
+		// - 基线按"原本等级"算(手牌里的怪兽等同里侧,不受静态效果影响)
+		// - 再叠加该卡脚本里 normal_summon_permission 效果给出的要求(条件成立才生效)
+		[[nodiscard]] auto normal_summon_requirements(state::reference_slot_type card) const noexcept -> std::vector<NormalSummonRequirement>;
+
 		// ================================================================
 		// 判定(只读)
 		// ================================================================
@@ -149,11 +167,15 @@ namespace cg::flow
 		// 能否推进阶段
 		[[nodiscard]] auto can_advance_phase() const noexcept -> result_type<>;
 
-		// 能否通常召唤:自己回合的主阶段、在自己手牌、是可通常召唤的怪兽、目标怪兽区为空、本回合尚未通常召唤
+		// 能否通常召唤:主阶段、召唤权、手牌、怪兽、落点空,且存在"不需要祭品"的召唤形式
 		[[nodiscard]] auto can_normal_summon(state::reference_slot_type card, domain::MonsterPlacement placement) const noexcept -> result_type<>;
 
-		// 能否上级召唤:祭品数量与等级匹配、祭品都在自己场上且不重复
-		[[nodiscard]] auto can_tribute_summon(state::reference_slot_type card, domain::MonsterPlacement placement, std::span<const state::reference_slot_type> tributes) const noexcept -> result_type<>;
+		// 能否上级召唤:存在与祭品数量/来源匹配的召唤形式,且祭品不重复
+		[[nodiscard]] auto can_tribute_summon(
+			state::reference_slot_type card,
+			domain::MonsterPlacement placement,
+			std::span<const state::reference_slot_type> tributes
+		) const noexcept -> result_type<>;
 
 		// 能否宣言攻击:战斗阶段、自己场上的表侧攻击怪兽、本回合未攻击过、目标为空 = 直接攻击(对方场上无怪兽)
 		[[nodiscard]] auto can_declare_attack(state::reference_slot_type attacker, std::optional<state::reference_slot_type> target) const noexcept -> result_type<>;

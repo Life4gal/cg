@@ -245,22 +245,29 @@ namespace cg::flow
 		return {};
 	}
 
-	auto Duel::required_tributes(const state::reference_slot_type card) const noexcept -> std::size_t
+	auto Duel::tribute_source_of(const state::reference_slot_type card) const noexcept -> std::optional<domain::SummonMaterialSource>
 	{
-		// 规则:5-6星1只,7星以上2只
-		const auto level = interpreter_.state_resolver().level(card);
+		const auto zone = state::zone_of(card);
+		const auto controller = card.get().controller();
 
-		if (level >= 7)
+		if (zone == domain::Zone::MONSTER || zone == domain::Zone::EXTRA_MONSTER)
 		{
-			return 2;
+			return controller == turn_.turn_player()
+				       ? domain::SummonMaterialSource::FIELD
+				       : domain::SummonMaterialSource::OPPONENT_FIELD;
 		}
 
-		if (level >= 5)
+		if (zone == domain::Zone::HAND)
 		{
-			return 1;
+			return domain::SummonMaterialSource::HAND;
 		}
 
-		return 0;
+		if (zone == domain::Zone::GRAVEYARD)
+		{
+			return domain::SummonMaterialSource::GRAVEYARD;
+		}
+
+		return std::nullopt;
 	}
 
 	auto Duel::resolve_battle(const state::reference_slot_type attacker, const std::optional<state::reference_slot_type> target) noexcept -> result_type<>
@@ -541,6 +548,92 @@ namespace cg::flow
 	// 判定
 	// ================================================================
 
+	auto Duel::normal_summon_requirements(const state::reference_slot_type card) const noexcept -> std::vector<NormalSummonRequirement>
+	{
+		const auto& resolver = interpreter_.state_resolver();
+
+		// 规则基线:原本等级(5-6一只,7以上两只),祭品来自自己场上
+		const auto level = resolver.origin_level(card);
+
+		std::size_t baseline = 0;
+		if (level >= 7)
+		{
+			baseline = 2;
+		}
+		else if (level >= 5)
+		{
+			baseline = 1;
+		}
+
+		constexpr auto baseline_sources = utility::EnumMask{domain::SummonMaterialSource::FIELD};
+
+		// 效果放宽:这张卡脚本里的normal_summon_permission
+		// - 给了 tributes = 多一种祭品数;只给 sources = 拓宽所有要求的来源
+		std::vector tributes{baseline};
+		auto sources = baseline_sources;
+
+		const auto collect = [&](const dsl::NormalSummonPermission& permission) noexcept -> void
+		{
+			sources.unite_with(permission.sources);
+
+			if (!permission.tributes.has_value())
+			{
+				return;
+			}
+
+			if (const auto count = static_cast<std::size_t>(*permission.tributes);
+				!std::ranges::contains(tributes, count))
+			{
+				tributes.push_back(count);
+			}
+		};
+
+		const auto code = card.get().code();
+		const auto* script = code.has_value() ? interpreter_.card_set().find_script(*code) : nullptr;
+
+		if (script != nullptr)
+		{
+			for (const auto& effect: script->effects)
+			{
+				const auto* permission = std::get_if<dsl::NormalSummonPermission>(&effect.body);
+				if (permission == nullptr)
+				{
+					continue;
+				}
+
+				if (permission->condition.has_value())
+				{
+					execution::Context context{turn_.turn_player(), card};
+
+					const auto value = interpreter_.evaluate(*permission->condition, context);
+					if (!value.has_value())
+					{
+						// 求不出来 = 条件不成立(判定侧保守)
+						continue;
+					}
+
+					const auto* satisfied = std::get_if<execution::Boolean>(&*value);
+					if (satisfied == nullptr || !static_cast<bool>(*satisfied))
+					{
+						continue;
+					}
+				}
+
+				collect(*permission);
+			}
+		}
+
+		return
+				tributes |
+				std::views::transform(
+					[sources](const std::size_t count) noexcept -> NormalSummonRequirement
+					{
+						return {.tributes = static_cast<std::uint8_t>(count), .sources = sources};
+					}
+				) |
+				std::ranges::to<std::vector<NormalSummonRequirement>>();
+	}
+
 	auto Duel::can_advance_phase() const noexcept -> result_type<>
 	{
 		if (!initialized_)
@@ -564,7 +657,8 @@ namespace cg::flow
 			return check;
 		}
 
-		if (required_tributes(card) > 0)
+		if (const auto requirements = normal_summon_requirements(card);
+			!std::ranges::contains(requirements, 0, &NormalSummonRequirement::tributes))
 		{
 			return fail(domain::RejectReason::INVALID_TARGET, "monster requires tributes");
 		}
@@ -572,9 +666,11 @@ namespace cg::flow
 		return {};
 	}
 
-	auto Duel::can_tribute_summon(const state::reference_slot_type card,
-	                              const domain::MonsterPlacement placement,
-	                              const std::span<const state::reference_slot_type> tributes) const noexcept -> result_type<>
+	auto Duel::can_tribute_summon(
+		const state::reference_slot_type card,
+		const domain::MonsterPlacement placement,
+		const std::span<const state::reference_slot_type> tributes
+	) const noexcept -> result_type<>
 	{
 		if (auto check = normal_summon_checks(card, placement);
 			!check)
@@ -582,39 +678,62 @@ namespace cg::flow
 			return check;
 		}
 
-		const auto required = required_tributes(card);
-
-		if (required == 0)
+		if (tributes.empty())
 		{
-			return fail(domain::RejectReason::INVALID_TARGET, "monster does not require tributes");
+			return fail(domain::RejectReason::INVALID_TARGET, "tribute summon requires tributes");
 		}
 
-		if (tributes.size() != required)
-		{
-			return fail(domain::RejectReason::INVALID_TARGET, "wrong tribute count");
-		}
-
-		constexpr utility::EnumMask monster_zones{domain::Zone::MONSTER, domain::Zone::EXTRA_MONSTER};
-
+		// 祭品不能重复
 		for (std::size_t i = 0; i < tributes.size(); ++i)
 		{
-			const auto tribute = tributes[i];
-
-			if (tribute.get().controller() != turn_.turn_player())
-			{
-				return fail(domain::RejectReason::INVALID_TARGET, "tribute must be your monster");
-			}
-
-			if (!monster_zones.contains(state::zone_of(tribute)))
-			{
-				return fail(domain::RejectReason::INVALID_TARGET, "tribute must be on your field");
-			}
-
 			if (const auto first = tributes.first(i);
-				std::ranges::contains(first, tribute))
+				std::ranges::contains(first, tributes[i]))
 			{
 				return fail(domain::RejectReason::INVALID_TARGET, "duplicate tribute");
 			}
+		}
+
+		// 每个祭品的来源类别(自己场上/对方场上/手牌/墓地)
+		std::vector<domain::SummonMaterialSource> sources{};
+		sources.reserve(tributes.size());
+
+		for (const auto tribute: tributes)
+		{
+			const auto source = tribute_source_of(tribute);
+
+			if (!source.has_value())
+			{
+				return fail(domain::RejectReason::INVALID_TARGET, "tribute cannot be used as material");
+			}
+
+			sources.push_back(*source);
+		}
+
+		// 必须存在一种要求能同时容纳这组祭品(数量 + 来源)
+		const auto requirements = normal_summon_requirements(card);
+
+		const auto matched = std::ranges::any_of(
+			requirements,
+			[&](const NormalSummonRequirement& requirement) noexcept -> bool
+			{
+				if (requirement.tributes != tributes.size())
+				{
+					return false;
+				}
+
+				return std::ranges::all_of(
+					sources,
+					[&](const domain::SummonMaterialSource source) noexcept -> bool
+					{
+						return requirement.sources.contains(source);
+					}
+				);
+			}
+		);
+
+		if (!matched)
+		{
+			return fail(domain::RejectReason::INVALID_TARGET, "no summon procedure accepts these tributes");
 		}
 
 		return {};
@@ -930,25 +1049,12 @@ namespace cg::flow
 
 	auto Duel::expand(const CatalogAction action) const noexcept -> std::vector<CatalogEntry>
 	{
+		std::vector<CatalogEntry> entries{};
+
 		if (!initialized_ || outcome_.has_value())
 		{
-			return {};
+			return entries;
 		}
-
-		const auto make_entry = [action]() noexcept -> CatalogEntry
-		{
-			return CatalogEntry
-			{
-					.action = action,
-					.available = false,
-					.reason = std::nullopt,
-					.card = std::nullopt,
-					.target = std::nullopt,
-					.placement = std::nullopt,
-					.tributes = {},
-					.effect = std::nullopt,
-			};
-		};
 
 		const auto record = [](CatalogEntry& entry, const result_type<>& check) noexcept -> void
 		{
@@ -970,17 +1076,17 @@ namespace cg::flow
 
 		const state::Query query{state_};
 
-		std::vector<CatalogEntry> entries{};
 		switch (action)
 		{
 			case CatalogAction::ADVANCE_PHASE:
 			{
-				auto entry = make_entry();
+				CatalogEntry entry{.action = AdvancePhaseAction{}, .available = false, .reason = std::nullopt};
 				record(entry, can_advance_phase());
 
-				entries.push_back(entry);
+				entries.push_back(std::move(entry));
 				break;
 			}
+
 			case CatalogAction::NORMAL_SUMMON:
 			{
 				constexpr auto columns = std::array
@@ -1001,6 +1107,7 @@ namespace cg::flow
 
 				const auto& resolver = interpreter_.state_resolver();
 				const auto own_monsters = field_monsters(turn_.turn_player());
+				const auto enemy_monsters = field_monsters(domain::opponent_of(turn_.turn_player()));
 
 				for (const auto card: query.collect_zone_card(turn_.turn_player(), domain::Zone::HAND))
 				{
@@ -1016,55 +1123,96 @@ namespace cg::flow
 						continue;
 					}
 
-					// 不需要祭品 = 一条空组合;需要祭品 = 场上怪兽的全部组合
-					const auto required = required_tributes(card);
-
-					const auto material_sets = required == 0
-						                           ? std::vector<state::reference_slots_type>{state::reference_slots_type{}}
-						                           : combinations(own_monsters, required);
-
-					for (const auto& materials: material_sets)
+					// 每种召唤要求给出各自的祭品候选池
+					for (const auto requirement: normal_summon_requirements(card))
 					{
-						auto tributes = std::vector<Handle>{};
-						tributes.reserve(materials.size());
+						state::reference_slots_type pool{};
 
-						for (const auto material: materials)
+						if (requirement.sources.contains(domain::SummonMaterialSource::FIELD))
 						{
-							const auto material_handle = handle_of(material);
-							if (!material_handle.has_value())
-							{
-								tributes.clear();
-								break;
-							}
-
-							tributes.push_back(*material_handle);
+							pool.append_range(own_monsters);
 						}
 
-						// 有未登记实例(不该发生):这一组跳过
-						if (tributes.size() != materials.size())
+						if (requirement.sources.contains(domain::SummonMaterialSource::OPPONENT_FIELD))
+						{
+							pool.append_range(enemy_monsters);
+						}
+
+						// ponytail: 手牌/墓地的祭品暂不枚举(规则少见),需要时再把对应区域加入候选池
+						if (requirement.tributes > pool.size())
 						{
 							continue;
 						}
 
-						for (const auto column: columns)
+						const auto material_sets = requirement.tributes == 0
+							                           ? std::vector<state::reference_slots_type>{state::reference_slots_type{}}
+							                           : combinations(pool, requirement.tributes);
+
+						for (const auto& materials: material_sets)
 						{
-							for (const auto position: positions)
+							auto tributes = std::vector<Handle>{};
+							tributes.reserve(materials.size());
+
+							for (const auto material: materials)
 							{
-								const auto placement = domain::MonsterPlacement{.column = column, .position = position};
+								const auto material_handle = handle_of(material);
+								if (!material_handle.has_value())
+								{
+									tributes.clear();
+									break;
+								}
 
-								auto entry = make_entry();
-								entry.card = handle;
-								entry.placement = placement;
-								entry.tributes = tributes;
+								tributes.push_back(*material_handle);
+							}
 
-								record(
-									entry,
-									required == 0
-										? can_normal_summon(card, placement)
-										: can_tribute_summon(card, placement, materials)
-								);
+							// 有未登记实例(不该发生):这一组跳过
+							if (tributes.size() != materials.size())
+							{
+								continue;
+							}
 
-								entries.push_back(std::move(entry));
+							for (const auto column: columns)
+							{
+								for (const auto position: positions)
+								{
+									const auto placement = domain::MonsterPlacement{.column = column, .position = position};
+
+									// 同一组祭品可能被多种形式覆盖,只出一条
+									const auto duplicated = std::ranges::any_of(
+										entries,
+										[&](const CatalogEntry& existing) noexcept -> bool
+										{
+											const auto* summon = std::get_if<NormalSummonAction>(&existing.action);
+
+											return
+													summon != nullptr &&
+													summon->card == handle &&
+													summon->placement == placement &&
+													summon->tributes == tributes;
+										}
+									);
+
+									if (duplicated)
+									{
+										continue;
+									}
+
+									CatalogEntry entry
+									{
+											.action = NormalSummonAction{.card = *handle, .placement = placement, .tributes = tributes},
+											.available = false,
+											.reason = std::nullopt,
+									};
+
+									record(
+										entry,
+										materials.empty()
+											? can_normal_summon(card, placement)
+											: can_tribute_summon(card, placement, materials)
+									);
+
+									entries.push_back(std::move(entry));
+								}
 							}
 						}
 					}
@@ -1072,6 +1220,7 @@ namespace cg::flow
 
 				break;
 			}
+
 			case CatalogAction::DECLARE_ATTACK:
 			{
 				const auto targets = field_monsters(domain::opponent_of(turn_.turn_player()));
@@ -1092,12 +1241,16 @@ namespace cg::flow
 
 					// 直接攻击(对方场上无怪兽才可行,由判定给理由)
 					{
-						auto entry = make_entry();
-						entry.card = handle;
+						CatalogEntry entry
+						{
+								.action = DeclareAttackAction{.attacker = *handle, .target = std::nullopt},
+								.available = false,
+								.reason = std::nullopt,
+						};
 
 						record(entry, can_declare_attack(attacker, std::nullopt));
 
-						entries.push_back(entry);
+						entries.push_back(std::move(entry));
 					}
 
 					for (const auto target: targets)
@@ -1108,18 +1261,22 @@ namespace cg::flow
 							continue;
 						}
 
-						auto entry = make_entry();
-						entry.card = handle;
-						entry.target = target_handle;
+						CatalogEntry entry
+						{
+								.action = DeclareAttackAction{.attacker = *handle, .target = target_handle},
+								.available = false,
+								.reason = std::nullopt,
+						};
 
 						record(entry, can_declare_attack(attacker, target));
 
-						entries.push_back(entry);
+						entries.push_back(std::move(entry));
 					}
 				}
 
 				break;
 			}
+
 			case CatalogAction::ACTIVATE:
 			{
 				constexpr auto zones = utility::EnumMask
@@ -1183,23 +1340,22 @@ namespace cg::flow
 							continue;
 						}
 
-						const dsl::EffectRef ref{.code = *code, .index = effect.index};
+						const auto ref = dsl::EffectRef{.code = *code, .index = effect.index};
 
-						auto entry = make_entry();
-						entry.card = handle;
-						entry.effect = ref;
+						CatalogEntry entry
+						{
+								.action = ActivateAction{.card = *handle, .effect = ref},
+								.available = false,
+								.reason = std::nullopt,
+						};
 
 						record(entry, can_activate(card, ref));
 
-						entries.push_back(entry);
+						entries.push_back(std::move(entry));
 					}
 				}
 
 				break;
-			}
-			default: // NOLINT(clang-diagnostic-covered-switch-default)
-			{
-				std::unreachable();
 			}
 		}
 

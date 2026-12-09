@@ -171,6 +171,8 @@ namespace cg::content
 
 		[[nodiscard]] auto read_unclassified_special_summon_body(const nlohmann::json& json, std::string_view path) noexcept -> std::optional<dsl::UnclassifiedSpecialSummon>;
 
+		[[nodiscard]] auto read_normal_summon_permission_body(const nlohmann::json& json, std::string_view path) noexcept -> std::optional<dsl::NormalSummonPermission>;
+
 		[[nodiscard]] auto read_effect_usage_restriction(const nlohmann::json::const_iterator& usage, std::string_view path) noexcept -> std::optional<dsl::UsageRestriction>;
 		[[nodiscard]] auto read_effect_properties(const nlohmann::json& json, std::string_view path) noexcept -> std::optional<utility::EnumMask<dsl::EffectProperty>>;
 

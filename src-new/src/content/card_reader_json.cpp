@@ -2329,6 +2329,17 @@ namespace cg::content
 			return dsl::EffectBody{*std::move(body)};
 		}
 
+		if (type == "normal_summon_permission")
+		{
+			auto body = read_normal_summon_permission_body(json, path);
+			if (!body.has_value())
+			{
+				return std::nullopt;
+			}
+
+			return dsl::EffectBody{*std::move(body)};
+		}
+
 		fail(std::move(type_path), std::format("unknown effect type `{}`", type));
 		return std::nullopt;
 	}
@@ -2757,9 +2768,9 @@ namespace cg::content
 		LIBASSERT_DEBUG_ASSERT(json.contains("type") && json.at("type").is_string() && json.at("type").get_ref<const nlohmann::json::string_t&>() == "static");
 		LIBASSERT_DEBUG_ASSERT(TypeRegistry::instance().contains("bool") && TypeRegistry::instance().contains("card"));
 
-		if (!only_specified_keys(json, {"type", "zones", "apply_to", "condition", "modifiers"}))
+		if (!only_specified_keys(json, {"type", "zones", "apply_to", "condition", "modifiers", "usage", "mutex", "properties"}))
 		{
-			fail(path, "static effect allows only `type` / `zones` / `apply_to` / `condition` / `modifiers`");
+			fail(path, "static effect allows only `type` / `zones` / `apply_to` / `condition` / `modifiers` / `usage` / `mutex` / `properties`");
 			return std::nullopt;
 		}
 
@@ -3005,6 +3016,97 @@ namespace cg::content
 				.condition = std::move(condition),
 				.cost = std::move(cost),
 				.source_zones = source_zones,
+		};
+	}
+
+	auto CardReaderJson::read_normal_summon_permission_body(const nlohmann::json& json, const std::string_view path) noexcept -> std::optional<dsl::NormalSummonPermission>
+	{
+		LIBASSERT_DEBUG_ASSERT(json.is_object());
+		LIBASSERT_DEBUG_ASSERT(json.contains("type") && json.at("type").is_string() && json.at("type").get_ref<const nlohmann::json::string_t&>() == "normal_summon_permission");
+		LIBASSERT_DEBUG_ASSERT(TypeRegistry::instance().contains("bool"));
+
+		if (!only_specified_keys(json, {"type", "condition", "tributes", "sources", "usage", "mutex", "properties"}))
+		{
+			fail(path, "normal summon permission allows only `type` / `condition` / `tributes` / `sources` / `usage` / `mutex` / `properties`");
+			return std::nullopt;
+		}
+
+		std::optional<dsl::Expression> condition;
+		bool error = false;
+
+		scopes_.emplace_back();
+		if (const auto it = json.find("condition");
+			it != json.end())
+		{
+			auto condition_path = std::format("{}.condition", path);
+
+			condition = read_expression(it.value(), TypeRegistry::instance().find("bool")->id, condition_path);
+			if (!condition.has_value())
+			{
+				error = true;
+			}
+		}
+		scopes_.pop_back();
+
+		if (error)
+		{
+			return std::nullopt;
+		}
+
+		std::optional<std::uint8_t> tributes;
+		if (const auto it = json.find("tributes");
+			it != json.end())
+		{
+			auto tributes_path = std::format("{}.tributes", path);
+
+			if (!it.value().is_number_unsigned())
+			{
+				fail(std::move(tributes_path), "must be a non-negative integer");
+				return std::nullopt;
+			}
+
+			tributes = static_cast<std::uint8_t>(it.value().get<std::uint32_t>());
+		}
+
+		utility::EnumMask<domain::SummonMaterialSource> sources{};
+		if (const auto it = json.find("sources");
+			it != json.end())
+		{
+			auto sources_path = std::format("{}.sources", path);
+
+			if (!it.value().is_array())
+			{
+				fail(std::move(sources_path), "must be an array");
+				return std::nullopt;
+			}
+
+			for (const auto [index, item]: it.value() | std::views::enumerate)
+			{
+				auto item_path = std::format("{}[{}]", sources_path, index);
+
+				if (!item.is_string())
+				{
+					fail(std::move(item_path), "must be a string");
+					return std::nullopt;
+				}
+
+				const auto& text = item.get_ref<const nlohmann::json::string_t&>();
+				const auto source = utility::from_string<domain::SummonMaterialSource>(text);
+				if (!source.has_value())
+				{
+					fail(std::move(item_path), std::format("unknown material source `{}`", text));
+					return std::nullopt;
+				}
+
+				sources.add_with(*source);
+			}
+		}
+
+		return dsl::NormalSummonPermission
+		{
+				.condition = std::move(condition),
+				.tributes = tributes,
+				.sources = sources,
 		};
 	}
 
