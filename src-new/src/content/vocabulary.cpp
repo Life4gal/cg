@@ -11,8 +11,7 @@ namespace cg::content
 {
 	auto Vocabulary::generate_id() const noexcept -> dsl::PrimitiveId
 	{
-		const auto id = definitions_.size() + 1;
-		return dsl::PrimitiveId{static_cast<dsl::PrimitiveId::value_type>(id)};
+		return dsl::PrimitiveId{static_cast<dsl::PrimitiveId::value_type>(definitions_.size())};
 	}
 
 	auto Vocabulary::do_register(
@@ -795,6 +794,11 @@ namespace cg::content
 		check_dup("name", &dsl::PrimitiveDefinition::name);
 
 		return errors;
+	}
+
+	auto Vocabulary::definitions() const noexcept -> const dsl::PrimitiveDefinitions&
+	{
+		return definitions_;
 	}
 
 	auto Vocabulary::find(const dsl::PrimitiveId id) const noexcept -> const dsl::PrimitiveDefinition*

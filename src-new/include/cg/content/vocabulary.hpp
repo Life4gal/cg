@@ -44,6 +44,9 @@ namespace cg::content
 		// 返回错误列表(空 = 通过)。
 		[[nodiscard]] auto validate() const noexcept -> std::vector<std::string>;
 
+		// 全部原语定义(下标即dsl::PrimitiveId::raw())
+		[[nodiscard]] auto definitions() const noexcept -> const dsl::PrimitiveDefinitions&;
+
 		[[nodiscard]] auto find(dsl::PrimitiveId id) const noexcept -> const dsl::PrimitiveDefinition*;
 		[[nodiscard]] auto find(std::string_view name) const noexcept -> const dsl::PrimitiveDefinition*;
 

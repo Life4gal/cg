@@ -18,8 +18,7 @@ namespace cg::content
 {
 	auto TypeRegistry::generate_id() const noexcept -> dsl::TypeId
 	{
-		const auto id = definitions_.size() + 1;
-		return dsl::TypeId{static_cast<dsl::TypeId::value_type>(id)};
+		return dsl::TypeId{static_cast<dsl::TypeId::value_type>(definitions_.size())};
 	}
 
 	auto TypeRegistry::do_register(

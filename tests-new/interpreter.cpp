@@ -503,3 +503,317 @@ TEST_CASE("execution::CardStateResolver 叠加静态修饰并保留印刷值")
 	// 多个类型按"任一命中"
 	CHECK(resolver.contains_card_types(target, {domain::CardType::SPELL, domain::CardType::MONSTER}));
 }
+
+TEST_CASE("execution::Interpreter 解放怪兽作为代价")
+{
+	const TempDirectory directory{"cg-interp-release"};
+	constexpr domain::CardCode source_code{70200030};
+	constexpr domain::CardCode material_code{70200031};
+	constexpr domain::CardCode filler_code{70200032};
+
+	write_script(
+		directory.path(),
+		"70200030.json",
+		R"({"identity":{"spell":{"tags":["NORMAL"]}},"effects":[{"type":"activated","activation":{"mode":"activation"},"cost":[{"call":"pick_cost","args":{"players":["SELF"],"zones":["MONSTER","EXTRA_MONSTER"],"min":1,"max":1},"bind":"materials"},{"call":"release","args":{"cards":{"var":"materials"}}}],"effect":[{"call":"draw","args":{"players":["SELF"],"count":1}}]}]})"
+	);
+	write_script(
+		directory.path(),
+		"70200031.json",
+		R"({"identity":{"monster":{"tags":["NORMAL"],"attribute":"EARTH","race":"DRAGON","level":4,"attack":1000,"defense":1000}}})"
+	);
+	write_script(
+		directory.path(),
+		"70200032.json",
+		R"({"identity":{"spell":{"tags":["NORMAL"]}},"effects":[{"type":"activated","activation":{"mode":"activation"},"effect":[{"call":"draw","args":{"players":["SELF"],"count":1}}]}]})"
+	);
+
+	const RootsGuard guard{std::array{directory.path()}};
+	const auto built = content::CardLibrary::instance().build(std::array{source_code, material_code, filler_code});
+	REQUIRE(built.has_value());
+
+	const auto run = [&](const bool with_material) -> bool
+	{
+		state::State world{};
+		state::Modify modify{world};
+		state::Query world_query{world};
+		TestSelector selector{};
+		std::mt19937_64 random{1234};
+
+		auto& source = world.create_card(domain::Player::FIRST, source_code);
+		auto& material = world.create_card(domain::Player::FIRST, material_code);
+		auto& deck_card = world.create_card(domain::Player::FIRST, filler_code);
+
+		modify.move_to_hand(source, {domain::Reason::RULE});
+		modify.move_to_deck_top(deck_card, {domain::Reason::RULE});
+
+		if (with_material)
+		{
+			modify.place(material, domain::MonsterPlacement{.column = domain::FieldColumn::C1, .position = domain::Position::FACE_UP_ATTACK});
+		}
+
+		execution::Interpreter interpreter{world, random, selector};
+		interpreter.set_card_set(*built);
+
+		const auto* activated = first_activated(*interpreter.card_set().find_script(source_code));
+		REQUIRE(activated != nullptr);
+
+		execution::Context context{domain::Player::FIRST, source};
+
+		const auto executed = interpreter.execute(*activated, context);
+
+		if (executed)
+		{
+			// 素材被解放进墓地,效果抽了一张
+			CHECK(state::zone_of(material) == domain::Zone::GRAVEYARD);
+			CHECK(world_query.count_zone_card(domain::Player::FIRST, domain::Zone::HAND) == 2);
+			CHECK(world_query.count_zone_card(domain::Player::FIRST, domain::Zone::DECK) == 0);
+		}
+
+		return executed;
+	};
+
+	// 有素材 -> 解放后抽卡
+	CHECK(run(true));
+	// 没有可解放的怪兽 -> 代价付不出,不发动
+	CHECK_FALSE(run(false));
+}
+
+TEST_CASE("execution::Interpreter 收集翻转触发")
+{
+	const TempDirectory directory{"cg-interp-flip"};
+	constexpr domain::CardCode flip_code{70200040};
+	constexpr domain::CardCode filler_code{70200041};
+
+	write_script(
+		directory.path(),
+		"70200040.json",
+		R"({"identity":{"monster":{"tags":["EFFECT"],"attribute":"EARTH","race":"ROCK","level":3,"attack":800,"defense":1200}},"effects":[{"type":"activated","activation":{"mode":"trigger","source":[{"event":"FLIP"}],"optional":true},"effect":[{"call":"draw","args":{"players":["SELF"],"count":1}}]}]})"
+	);
+	write_script(
+		directory.path(),
+		"70200041.json",
+		R"({"identity":{"spell":{"tags":["NORMAL"]}},"effects":[{"type":"activated","activation":{"mode":"activation"},"effect":[{"call":"draw","args":{"players":["SELF"],"count":1}}]}]})"
+	);
+
+	const RootsGuard guard{std::array{directory.path()}};
+	const auto built = content::CardLibrary::instance().build(std::array{flip_code, filler_code});
+	REQUIRE(built.has_value());
+
+	state::State world{};
+	state::Modify modify{world};
+	state::Query query{world};
+	TestSelector selector{};
+	std::mt19937_64 random{1234};
+
+	auto& flip = world.create_card(domain::Player::FIRST, flip_code);
+	auto& deck_card = world.create_card(domain::Player::FIRST, filler_code);
+
+	modify.place(flip, domain::MonsterPlacement{.column = domain::FieldColumn::C1, .position = domain::Position::FACE_DOWN_DEFENSE});
+	modify.move_to_deck_top(deck_card, {domain::Reason::RULE});
+
+	execution::Interpreter interpreter{world, random, selector};
+	interpreter.set_card_set(std::move(*built));
+
+	const execution::EventWindow window
+	{
+			.source = dsl::TriggerSource{domain::EventCode::FLIP},
+			.card = flip,
+			.player = std::nullopt,
+			.amount = std::nullopt,
+	};
+	const auto triggered = interpreter.collect_triggered(std::span{&window, 1}, domain::Player::FIRST);
+
+	REQUIRE(triggered.size() == 1);
+	CHECK(triggered.front().instance.get().code() == flip_code);
+
+	auto chain = interpreter.build_chain(triggered);
+	CHECK(interpreter.resolve(chain));
+	CHECK(query.count_zone_card(domain::Player::FIRST, domain::Zone::HAND) == 1);
+}
+
+TEST_CASE("execution::Interpreter 无效化上一环")
+{
+	const TempDirectory directory{"cg-interp-negate"};
+	constexpr domain::CardCode draw_code{70200050};
+	constexpr domain::CardCode negate_activation_code{70200051};
+	constexpr domain::CardCode negate_effect_code{70200052};
+	constexpr domain::CardCode filler_code{70200053};
+
+	write_script(
+		directory.path(),
+		"70200050.json",
+		R"({"identity":{"monster":{"tags":["EFFECT"],"attribute":"EARTH","race":"DRAGON","level":4,"attack":1000,"defense":1000}},"effects":[{"type":"activated","activation":{"mode":"quick"},"effect":[{"call":"draw","args":{"players":["SELF"],"count":1}}]}]})"
+	);
+	write_script(
+		directory.path(),
+		"70200051.json",
+		R"({"identity":{"monster":{"tags":["EFFECT"],"attribute":"LIGHT","race":"DRAGON","level":4,"attack":1000,"defense":1000}},"effects":[{"type":"activated","activation":{"mode":"quick"},"effect":[{"call":"negate_activation","args":{}}]}]})"
+	);
+	write_script(
+		directory.path(),
+		"70200052.json",
+		R"({"identity":{"monster":{"tags":["EFFECT"],"attribute":"DARK","race":"DRAGON","level":4,"attack":1000,"defense":1000}},"effects":[{"type":"activated","activation":{"mode":"quick"},"effect":[{"call":"negate_effect","args":{}}]}]})"
+	);
+	write_script(
+		directory.path(),
+		"70200053.json",
+		R"({"identity":{"spell":{"tags":["NORMAL"]}},"effects":[{"type":"activated","activation":{"mode":"activation"},"effect":[{"call":"draw","args":{"players":["SELF"],"count":1}}]}]})"
+	);
+
+	const RootsGuard guard{std::array{directory.path()}};
+	const auto built = content::CardLibrary::instance().build(
+		std::array{draw_code, negate_activation_code, negate_effect_code, filler_code}
+	);
+	REQUIRE(built.has_value());
+
+	const auto run = [&](const std::optional<domain::CardCode> negate_code) -> int
+	{
+		state::State world{};
+		state::Modify modify{world};
+		state::Query query{world};
+		TestSelector selector{};
+		std::mt19937_64 random{1234};
+
+		auto& first = world.create_card(domain::Player::FIRST, draw_code);
+		auto& deck_card = world.create_card(domain::Player::FIRST, filler_code);
+
+		modify.place(first, domain::MonsterPlacement{.column = domain::FieldColumn::C1, .position = domain::Position::FACE_UP_ATTACK});
+		modify.move_to_deck_top(deck_card, {domain::Reason::RULE});
+
+		execution::Interpreter interpreter{world, random, selector};
+		interpreter.set_card_set(*built);
+
+		execution::Chain chain{};
+		chain.emplace_back(
+			domain::Player::FIRST,
+			domain::EffectSpeed::QUICK,
+			first,
+			dsl::EffectRef{.code = draw_code, .index = 0},
+			execution::Context{domain::Player::FIRST, first}
+		);
+
+		if (negate_code.has_value())
+		{
+			auto& negator = world.create_card(domain::Player::SECOND, *negate_code);
+			modify.place(negator, domain::MonsterPlacement{.column = domain::FieldColumn::C1, .position = domain::Position::FACE_UP_ATTACK});
+
+			chain.emplace_back(
+				domain::Player::SECOND,
+				domain::EffectSpeed::QUICK,
+				negator,
+				dsl::EffectRef{.code = *negate_code, .index = 0},
+				execution::Context{domain::Player::SECOND, negator}
+			);
+		}
+
+		CHECK(interpreter.resolve(chain));
+
+		return static_cast<int>(query.count_zone_card(domain::Player::FIRST, domain::Zone::HAND));
+	};
+
+	// 对照:没有无效化时抽卡生效
+	CHECK(run(std::nullopt) == 1);
+	// 发动无效 / 效果无效都不产生效果
+	CHECK(run(negate_activation_code) == 0);
+	CHECK(run(negate_effect_code) == 0);
+}
+
+TEST_CASE("execution::Interpreter 按事件玩家/触发玩家选取对象")
+{
+	const TempDirectory directory{"cg-interp-players"};
+	constexpr domain::CardCode source_code{70200060};
+	constexpr domain::CardCode monster_code{70200061};
+
+	write_script(
+		directory.path(),
+		"70200060.json",
+		R"({"identity":{"spell":{"tags":["NORMAL"]}},"effects":[{"type":"activated","activation":{"mode":"activation"},"effect":[{"call":"effect_damage","args":{"players":["EVENT_PLAYER"],"amount":300}}]}]})"
+	);
+	write_script(
+		directory.path(),
+		"70200061.json",
+		R"({"identity":{"monster":{"tags":["NORMAL"],"attribute":"EARTH","race":"DRAGON","level":4,"attack":1000,"defense":1000}}})"
+	);
+
+	const RootsGuard guard{std::array{directory.path()}};
+	auto built = content::CardLibrary::instance().build(std::array{source_code, monster_code});
+	REQUIRE(built.has_value());
+
+	state::State world{};
+	state::Modify modify{world};
+	state::Query query{world};
+	TestSelector selector{};
+	std::mt19937_64 random{1234};
+
+	auto& source = world.create_card(domain::Player::FIRST, source_code);
+	auto& opponent_monster = world.create_card(domain::Player::SECOND, monster_code);
+
+	modify.move_to_hand(source, {domain::Reason::RULE});
+	modify.place(opponent_monster, domain::MonsterPlacement{.column = domain::FieldColumn::C1, .position = domain::Position::FACE_UP_ATTACK});
+	modify.set_life_points(domain::Player::FIRST, 8000);
+	modify.set_life_points(domain::Player::SECOND, 8000);
+
+	execution::Interpreter interpreter{world, random, selector};
+	interpreter.set_card_set(std::move(*built));
+
+	const auto* activated = first_activated(*interpreter.card_set().find_script(source_code));
+	REQUIRE(activated != nullptr);
+
+	// 事件玩家 = 事件窗口记录的玩家(SECOND)
+	const execution::EventWindow window
+	{
+			.source = dsl::TriggerSource{domain::EventCode::SPECIAL_SUMMON_SUCCESS},
+			.card = opponent_monster,
+			.player = domain::Player::SECOND,
+			.amount = std::nullopt,
+	};
+	execution::Context context{domain::Player::FIRST, source, window};
+
+	CHECK(interpreter.execute(*activated, context));
+	CHECK(query.life_points(domain::Player::SECOND) == 7700);
+	CHECK(query.life_points(domain::Player::FIRST) == 8000);
+}
+
+TEST_CASE("execution::Interpreter 比较两个组")
+{
+	constexpr domain::CardCode source_code{70200070};
+	constexpr domain::CardCode filler_code{70200071};
+
+	const auto make = [](const std::string_view lhs_zones, const std::string_view rhs_zones) -> std::string
+	{
+		return std::format(
+			R"({{"identity":{{"spell":{{"tags":["NORMAL"]}}}},"effects":[{{"type":"activated","activation":{{"mode":"activation"}},"condition":{{"eq":[{{"call":"find_cards","args":{{"players":["SELF"],"zones":{}}}}},{{"call":"find_cards","args":{{"players":["SELF"],"zones":{}}}}}]}},"effect":[{{"call":"draw","args":{{"players":["SELF"],"count":1}}}}]}}]}})",
+			lhs_zones,
+			rhs_zones
+		);
+	};
+
+	const auto run = [&](const std::string& text) -> bool
+	{
+		const auto script = read_inline_script(source_code, text);
+		REQUIRE(script.has_value());
+		const auto* activated = first_activated(*script);
+		REQUIRE(activated != nullptr);
+
+		state::State world{};
+		state::Modify modify{world};
+		TestSelector selector{};
+		std::mt19937_64 random{1234};
+
+		auto& source = world.create_card(domain::Player::FIRST, source_code);
+		auto& deck_card = world.create_card(domain::Player::FIRST, filler_code);
+
+		modify.move_to_hand(source, {domain::Reason::RULE});
+		modify.move_to_deck_top(deck_card, {domain::Reason::RULE});
+
+		execution::Interpreter interpreter{world, random, selector};
+		execution::Context context{domain::Player::FIRST, source};
+
+		return interpreter.execute(*activated, context);
+	};
+
+	// 同一区域两次查询 -> 两个组相同
+	CHECK(run(make(R"(["DECK"])", R"(["DECK"])")));
+	// 卡组与墓地 -> 组不同
+	CHECK_FALSE(run(make(R"(["DECK"])", R"(["GRAVEYARD"])")));
+}

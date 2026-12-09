@@ -5,7 +5,6 @@
 
 #include <cg/utility/inline_vector.hpp>
 
-#include <cg/domain/card.hpp>
 #include <cg/domain/field.hpp>
 
 #include <cg/execution/value.hpp>

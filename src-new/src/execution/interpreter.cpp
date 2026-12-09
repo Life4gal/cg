@@ -237,21 +237,19 @@ namespace cg::execution
 		};
 
 		const auto& vocabulary = content::Vocabulary::instance();
-		std::vector<InvokeEntry::primitive_handler_type> handlers(vocabulary.size() + 1);
+		std::vector<InvokeEntry::primitive_handler_type> handlers(vocabulary.size());
 
-		for (std::size_t index = 1; index <= vocabulary.size(); ++index)
+		for (const auto& definition: vocabulary.definitions())
 		{
-			// TODO: 这里的ID有什么办法从content::Vocabulary拿到?
-			const dsl::PrimitiveId id{static_cast<dsl::PrimitiveId::value_type>(index)};
-			const auto* definition = vocabulary.find(id);
-			if (definition == nullptr)
+			const auto index = static_cast<std::size_t>(definition.id.raw());
+			if (index >= handlers.size())
 			{
 				continue;
 			}
 
 			for (const auto& [name, handler]: entries)
 			{
-				if (name != definition->name)
+				if (name != definition.name)
 				{
 					continue;
 				}
@@ -280,7 +278,36 @@ namespace cg::execution
 			players.push_back(domain::opponent_of(context.controller));
 		}
 
-		// TODO: EVENT_PLAYER / REASON_PLAYER / TRIGGERING_PLAYER
+		// 事件玩家:事件窗口显式记录的关联玩家(如 BATTLE_DAMAGE 的受伤方)
+		if (selectors.contains(domain::PlayerSelector::EVENT_PLAYER) &&
+		    context.event.has_value() &&
+		    context.event->player.has_value())
+		{
+			players.push_back(*context.event->player);
+		}
+
+		// 触发玩家:触发源卡当时的控制者;没有触发源卡时退回事件玩家
+		if (selectors.contains(domain::PlayerSelector::TRIGGERING_PLAYER) &&
+		    context.event.has_value())
+		{
+			if (context.event->card.has_value())
+			{
+				players.push_back(context.event->card->get().controller());
+			}
+			else if (context.event->player.has_value())
+			{
+				players.push_back(*context.event->player);
+			}
+		}
+
+		// TODO: REASON_PLAYER -- 需要"导致移动的玩家",当前 EventWindow 只记录原因枚举与效果引用,
+		// 没有记录原因来源方;等流程层补齐该字段后再实现(不要用控制者猜测)
+
+		// 多个 selector 可能指向同一玩家:去重,避免重复收集导致候选重复
+		std::ranges::sort(players);
+		const auto r = std::ranges::unique(players);
+		players.erase(r.begin(), players.end());
+
 		return players;
 	}
 
@@ -2096,7 +2123,41 @@ namespace cg::execution
 							}
 						}
 
-						// TODO: 组的相等比较
+						if (const auto* lhs_group = std::get_if<Group>(&operands->operator[](0));
+							lhs_group != nullptr)
+						{
+							const auto* rhs_group = std::get_if<Group>(&operands->operator[](1));
+							if (rhs_group == nullptr)
+							{
+								return std::nullopt;
+							}
+
+							// 组按集合比较:元素相同即可,与顺序无关
+							const auto same =
+									lhs_group->size() == rhs_group->size() &&
+									std::ranges::is_permutation(*lhs_group, *rhs_group);
+
+							switch (compare.op)
+							{
+								case dsl::CompareOperator::EQUAL:
+								{
+									return Boolean{same};
+								}
+								case dsl::CompareOperator::NOT_EQUAL:
+								{
+									return Boolean{!same};
+								}
+								case dsl::CompareOperator::LESS_THAN:
+								case dsl::CompareOperator::LESS_EQUAL:
+								case dsl::CompareOperator::GREATER_THAN:
+								case dsl::CompareOperator::GREATER_EQUAL:
+								default: // NOLINT(clang-diagnostic-covered-switch-default)
+								{
+									return std::nullopt;
+								}
+							}
+						}
+
 						const auto lhs = as<dsl::ValueClass::INT>(operands->operator[](0));
 						const auto rhs = as<dsl::ValueClass::INT>(operands->operator[](1));
 						if (lhs == nullptr || rhs == nullptr)
