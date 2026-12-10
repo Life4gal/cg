@@ -563,7 +563,7 @@ TEST_CASE("execution::Interpreter 收集翻转触发")
 	auto& flip = world.create_card(domain::Player::FIRST, flip_code);
 	auto& deck_card = world.create_card(domain::Player::FIRST, filler_code);
 
-	modify.place(flip, domain::MonsterPlacement{.column = domain::FieldColumn::C1, .position = domain::Position::FACE_DOWN_DEFENSE});
+	modify.place(flip, domain::MonsterPlacement{.column = domain::FieldColumn::C1, .position = domain::Position::FACE_UP_DEFENSE});
 	modify.move_to_deck_top(deck_card, {domain::Reason::RULE});
 
 	execution::Interpreter interpreter{world, random, selector};

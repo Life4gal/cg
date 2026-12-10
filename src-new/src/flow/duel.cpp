@@ -40,6 +40,33 @@ namespace cg::flow
 			return std::unexpected{Rejection{.reason = reason, .detail = std::move(detail)}};
 		}
 
+		// 决策是否合法:索引在范围内、不重复;必发组必须全选
+		[[nodiscard]] auto valid_selection(const std::vector<std::size_t>& indices, const std::size_t size, const bool optional) noexcept -> bool
+		{
+			std::vector sorted{indices};
+			std::ranges::sort(sorted);
+
+			if (const auto [unique_end, last] = std::ranges::unique(sorted);
+				unique_end != last)
+			{
+				// 重复索引
+				return false;
+			}
+
+			if (std::ranges::any_of(
+				indices,
+				[size](const std::size_t index) noexcept
+				{
+					return index >= size;
+				}
+			))
+			{
+				return false;
+			}
+
+			return optional || indices.size() == size;
+		}
+
 		// 从cards里取k个的全部组合(k很小:上级祭品最多2)
 		[[nodiscard]] auto combinations(const state::reference_slots_type& cards, const std::size_t k) noexcept -> std::vector<state::reference_slots_type>
 		{
@@ -105,10 +132,6 @@ namespace cg::flow
 		}
 	}
 
-	// ================================================================
-	// 初始化/回合辅助
-	// ================================================================
-
 	auto Duel::build_decks() noexcept -> void
 	{
 		state::Modify modify{state_};
@@ -159,6 +182,13 @@ namespace cg::flow
 		return enter_draw_phase();
 	}
 
+	auto Duel::open_current_phase_window() noexcept -> result_type<>
+	{
+		const execution::EventWindow window{dsl::PeriodRef{turn_.phase()}, std::nullopt};
+
+		return open_timing({&window, 1});
+	}
+
 	auto Duel::enter_draw_phase() noexcept -> result_type<>
 	{
 		// 先手第一回合不抽卡
@@ -180,15 +210,18 @@ namespace cg::flow
 			return {};
 		}
 
+		// collect_zone_card 的顺序是"底部→顶部":抽的是顶部那张
 		const auto deck = query.collect_zone_card(turn_player, domain::Zone::DECK);
-		modify.move_to_hand(modify.acquire(deck.front()), {domain::Reason::DRAW}, domain::Position::FACE_DOWN_DEFENSE);
+		const auto drawn = deck.back();
 
-		return {};
+		modify.move_to_hand(modify.acquire(drawn), {domain::Reason::DRAW}, domain::Position::FACE_DOWN_DEFENSE);
+
+		std::vector<execution::EventWindow> windows{};
+		windows.emplace_back(dsl::PeriodRef{domain::Phase::DRAW}, std::nullopt);
+		windows.emplace_back(domain::EventCode::CARD_DRAWN, drawn, turn_player);
+
+		return open_timing(windows);
 	}
-
-	// ================================================================
-	// ---- 判定/结算辅助 ----
-	// ================================================================
 
 	auto Duel::has_attacked(const state::reference_slot_type card) const noexcept -> bool
 	{
@@ -340,6 +373,59 @@ namespace cg::flow
 		}
 
 		return false;
+	}
+
+	auto Duel::can_declare_attack_unchecked(const state::reference_slot_type attacker, const std::optional<state::reference_slot_type> target) const noexcept -> result_type<>
+	{
+		if (!initialized_)
+		{
+			return fail(domain::RejectReason::NOT_INITIALIZED, "duel not initialized");
+		}
+
+		if (outcome_.has_value())
+		{
+			return fail(domain::RejectReason::DUEL_FINISHED, "duel already finished");
+		}
+
+		if (turn_.phase() != domain::Phase::BATTLE)
+		{
+			return fail(domain::RejectReason::WRONG_PHASE, "attack requires battle phase");
+		}
+
+		if (attacker.get().controller() != turn_.turn_player())
+		{
+			return fail(domain::RejectReason::NOT_YOUR_TURN, "not your card");
+		}
+
+		if (!state::is_face_up_attack(attacker))
+		{
+			return fail(domain::RejectReason::WRONG_POSITION, "attacker must be face-up attack");
+		}
+
+		if (has_attacked(attacker) || attacker.get().cannot_attack(turn_.turn_id()))
+		{
+			return fail(domain::RejectReason::ALREADY_PERFORMED, "monster cannot attack this turn");
+		}
+
+		const auto targets = field_monsters(domain::opponent_of(turn_.turn_player()));
+
+		if (!target.has_value())
+		{
+			if (!targets.empty())
+			{
+				return fail(domain::RejectReason::INVALID_TARGET, "direct attack requires empty opponent field");
+			}
+
+			return {};
+		}
+
+		if (const auto is_opponent_target = std::ranges::contains(targets, *target);
+			!is_opponent_target)
+		{
+			return fail(domain::RejectReason::INVALID_TARGET, "target must be an opponent monster");
+		}
+
+		return {};
 	}
 
 	auto Duel::activatable_effects(const domain::Player player) const noexcept -> std::vector<execution::ChainChoice>
@@ -503,20 +589,21 @@ namespace cg::flow
 	auto Duel::run_chain_window() noexcept -> result_type<>
 	{
 		const auto turn_player = turn_.turn_player();
-		const auto opponent = domain::opponent_of(turn_player);
 
 		auto passes = 0;
 
+		// 优先权:开链者之后交给对方;每次"放过"换人,连续两次放过才关闭
+		auto priority = chain_.empty() ? turn_player : domain::opponent_of(chain_.back().controller());
+
 		while (passes < 2 && chain_.size() < execution::ChainDecision::max_length)
 		{
-			const auto player = chain_.size() % 2 == 1 ? opponent : turn_player;
+			const auto player = priority;
 
 			chain_priority_ = player;
 
 			const auto candidates = chain_candidates(player);
 
 			const auto chosen = selector_.get().choose_chain(
-				execution::ChainDecision
 				{
 						.player = player,
 						.length = static_cast<execution::ChainDecision::size_type>(chain_.size() - 1),
@@ -528,6 +615,7 @@ namespace cg::flow
 			if (!chosen.has_value() || *chosen >= candidates.size())
 			{
 				passes += 1;
+				priority = domain::opponent_of(priority);
 				continue;
 			}
 
@@ -538,18 +626,22 @@ namespace cg::flow
 			{
 				return opened;
 			}
+
+			priority = domain::opponent_of(priority);
 		}
 
 		return {};
 	}
 
-	auto Duel::settle_chain() noexcept -> result_type<>
+	auto Duel::settle_chain(execution::EventWindowList& windows) noexcept -> result_type<>
 	{
 		// 逆序结算整条连锁
 		std::ignore = interpreter_.resolve(chain_);
 
 		// 各链环结算产生的事件
-		auto windows = chain_.collect_event_windows();
+		const auto events = chain_.collect_event_windows();
+
+		windows.insert(windows.end(), events.begin(), events.end());
 
 		// 结算产生的待执行动作:结算完再逐个开窗口
 		const auto actions = chain_.collect_actions();
@@ -574,13 +666,13 @@ namespace cg::flow
 
 		if (settle_life_points())
 		{
-			return {};
+			windows.clear();
 		}
 
-		return open_timing(windows);
+		return {};
 	}
 
-	auto Duel::perform_pending_actions(const std::span<const execution::PendingAction> actions, std::vector<execution::EventWindow>& windows) noexcept -> void
+	auto Duel::perform_pending_actions(const std::span<const execution::PendingAction> actions, execution::EventWindowList& windows) noexcept -> void
 	{
 		for (const auto& action: actions)
 		{
@@ -597,7 +689,7 @@ namespace cg::flow
 		}
 	}
 
-	auto Duel::perform_normal_summon_request(const execution::AdditionalNormalSummonRequestAction& request, std::vector<execution::EventWindow>& windows) noexcept -> void
+	auto Duel::perform_normal_summon_request(const execution::AdditionalNormalSummonRequestAction& request, execution::EventWindowList& windows) noexcept -> void
 	{
 		const auto& resolver = interpreter_.state_resolver();
 		const state::Query query{state_};
@@ -682,15 +774,88 @@ namespace cg::flow
 
 	auto Duel::resolve_battle(const state::reference_slot_type attacker, const std::optional<state::reference_slot_type> target) noexcept -> result_type<>
 	{
+		// 伤害步骤 5 段:每段开窗口;伤害计算在"伤害计算时"窗口之后落地
+		constexpr std::array steps
+		{
+				domain::DamageStep::START,
+				domain::DamageStep::BEFORE_CALCULATION,
+				domain::DamageStep::PERFORM_CALCULATION,
+				domain::DamageStep::AFTER_CALCULATION,
+				domain::DamageStep::END,
+		};
+
+		for (const auto step: steps)
+		{
+			std::vector<execution::EventWindow> windows{};
+
+			// 里侧守备在伤害计算时翻面;翻面本身也进同一时点
+			if (step == domain::DamageStep::PERFORM_CALCULATION && target.has_value() && state::is_face_down(target->get()))
+			{
+				state::Modify modify{state_};
+
+				auto& defender = modify.acquire(*target);
+				const auto column = std::visit(
+					[](const auto& value) noexcept
+					{
+						if constexpr (requires { value.column; })
+						{
+							return value.column;
+						}
+						else
+						{
+							return domain::FieldColumn::C1;
+						}
+					},
+					defender.placement()
+				);
+
+				modify.place(
+					defender,
+					defender.controller(),
+					domain::MonsterPlacement{.column = column, .position = domain::Position::FACE_UP_DEFENSE}
+				);
+
+				windows.emplace_back(domain::EventCode::FLIP, *target);
+			}
+
+			windows.emplace_back(dsl::PeriodRef{step}, attacker);
+
+			if (auto opened = open_timing(windows);
+				!opened)
+			{
+				return opened;
+			}
+
+			if (step != domain::DamageStep::PERFORM_CALCULATION)
+			{
+				continue;
+			}
+
+			// 伤害计算与破坏
+			execution::EventWindowList aftermath{};
+			apply_battle_result(attacker, target, aftermath);
+
+			if (settle_life_points())
+			{
+				return {};
+			}
+
+			if (auto opened = open_timing(aftermath);
+				!opened)
+			{
+				return opened;
+			}
+		}
+
+		return {};
+	}
+
+	auto Duel::apply_battle_result(const state::reference_slot_type attacker, const std::optional<state::reference_slot_type> target, execution::EventWindowList& windows) noexcept -> void
+	{
 		state::Modify modify{state_};
 
 		const auto& resolver = interpreter_.state_resolver();
-		const auto turn_player = turn_.turn_player();
-		const auto turn_opponent_player = domain::opponent_of(turn_player);
 
-		std::vector<execution::EventWindow> windows{};
-
-		// 战斗破坏:送去墓地并记录事件(由本层产生,并入同一时点)
 		const auto destroy = [&](const state::reference_slot_type card) noexcept -> void
 		{
 			modify.move_to_graveyard(modify.acquire(card), {domain::Reason::BATTLE, domain::Reason::BATTLE_DESTROY});
@@ -700,52 +865,223 @@ namespace cg::flow
 			windows.emplace_back(domain::EventCode::SENT_TO_GRAVEYARD, card);
 		};
 
+		const auto battle_damage = [&](const domain::Player player, const std::underlying_type_t<domain::AttackDefense> damage) noexcept -> void
+		{
+			modify.change_life_points(player, -damage);
+
+			windows.emplace_back(domain::EventCode::BATTLE_DAMAGE, attacker, player, damage);
+		};
+
+		const auto attacker_controller = attacker.get().controller();
+
 		// 直接攻击
 		if (!target.has_value())
 		{
-			const auto damage = resolver.attack(attacker.get());
+			battle_damage(domain::opponent_of(attacker_controller), resolver.attack(attacker.get()));
 
-			modify.change_life_points(turn_opponent_player, -damage);
-			windows.emplace_back(domain::EventCode::BATTLE_DAMAGE, attacker, turn_opponent_player, damage);
+			return;
 		}
-		else
+
+		const auto& defender = target->get();
+		const auto defender_controller = defender.controller();
+		const auto defender_in_attack = state::is_attack(defender);
+
+		const auto attacker_attack = resolver.attack(attacker.get());
+		const auto defender_value = defender_in_attack ? resolver.attack(defender) : resolver.defense(defender);
+
+		if (attacker_attack > defender_value)
 		{
-			const auto& defender = target->get();
-			const auto attacker_attack = resolver.attack(attacker.get());
-			const auto defense = state::is_attack(defender) ? resolver.attack(defender) : resolver.defense(defender);
+			destroy(*target);
 
-			if (attacker_attack > defense)
+			// 攻击表示才产生战斗伤害;被战破的守备表示不扣血
+			if (defender_in_attack)
 			{
-				const auto damage = attacker_attack - defense;
-
-				destroy(*target);
-
-				modify.change_life_points(turn_opponent_player, -damage);
-				windows.emplace_back(domain::EventCode::BATTLE_DAMAGE, attacker, turn_opponent_player, damage);
+				battle_damage(defender_controller, attacker_attack - defender_value);
 			}
-			else if (attacker_attack < defense)
-			{
-				const auto damage = defense - attacker_attack;
 
-				destroy(attacker);
-
-				modify.change_life_points(turn_.turn_player(), -damage);
-				windows.emplace_back(domain::EventCode::BATTLE_DAMAGE, attacker, turn_opponent_player, damage);
-			}
-			else
-			{
-				// 同归于尽
-				destroy(*target);
-				destroy(attacker);
-			}
+			return;
 		}
 
-		if (settle_life_points())
+		if (attacker_attack < defender_value)
 		{
-			return {};
+			// 守备表示:攻守都不破坏、也不产生战斗伤害
+			if (!defender_in_attack)
+			{
+				return;
+			}
+
+			destroy(attacker);
+			battle_damage(attacker_controller, defender_value - attacker_attack);
+
+			return;
 		}
 
-		return open_timing(windows);
+		// 相同:攻击表示同归于尽;守备表示无变化
+		if (defender_in_attack)
+		{
+			destroy(*target);
+			destroy(attacker);
+		}
+	}
+
+	auto Duel::decide_trigger_order(const execution::TriggeredEffectList& triggered, const domain::Player turn_player) const noexcept -> std::optional<execution::TriggeredEffectList>
+	{
+		// SEGOC:必发优先;同组内回合玩家优先
+		const auto opponent = domain::opponent_of(turn_player);
+
+		execution::TriggeredEffectList chosen{};
+
+		for (const auto optional: {false, true})
+		{
+			for (const auto player: {turn_player, opponent})
+			{
+				const auto group =
+						triggered |
+						std::views::filter(
+							[optional, player](const execution::TriggeredEffect& entry) noexcept -> bool
+							{
+								return entry.trigger.get().optional == optional && entry.controller == player;
+							}
+						) |
+						std::ranges::to<execution::TriggeredEffectList>();
+
+				const auto selected = choose_trigger_group(group, player, optional);
+				if (!selected.has_value())
+				{
+					return std::nullopt;
+				}
+
+				chosen.insert(chosen.end(), selected->begin(), selected->end());
+			}
+		}
+
+		return chosen;
+	}
+
+	auto Duel::choose_trigger_group(const execution::TriggeredEffectList& group, const domain::Player player, const bool optional) const noexcept -> std::optional<execution::TriggeredEffectList>
+	{
+		if (group.empty())
+		{
+			return execution::TriggeredEffectList{};
+		}
+
+		const auto candidates =
+				group |
+				std::views::transform(
+					[optional](const execution::TriggeredEffect& entry) noexcept -> execution::TriggerChoice
+					{
+						return
+						{
+								.controller = entry.controller,
+								.source = {.card = entry.instance, .index = entry.effect.get().index},
+								.window = entry.window,
+								.optional = optional,
+						};
+					}
+				) |
+				std::ranges::to<std::vector<execution::TriggerChoice>>();
+
+		const execution::TriggerDecision decision{.player = player, .optional = optional, .candidates = candidates};
+
+		const auto indices = selector_.get().choose_triggers(decision);
+		if (!valid_selection(indices, group.size(), optional))
+		{
+			return std::nullopt;
+		}
+
+		return
+				indices |
+				std::views::transform(
+					[&](const std::size_t index) noexcept -> execution::TriggeredEffect
+					{
+						return group[index];
+					}
+				) |
+				std::ranges::to<execution::TriggeredEffectList>();
+	}
+
+	auto Duel::open_timing(const std::span<const execution::EventWindow> windows) noexcept -> result_type<>
+	{
+		execution::EventWindowList pending{windows.begin(), windows.end()};
+
+		for (std::size_t round{}; round < max_timing_rounds; ++round)
+		{
+			if (pending.empty())
+			{
+				return {};
+			}
+
+			const auto turn_player = turn_.turn_player();
+			const auto triggered = interpreter_.collect_triggered(pending, turn_player);
+			if (triggered.empty())
+			{
+				return {};
+			}
+
+			const auto chosen = decide_trigger_order(triggered, turn_player);
+			if (!chosen.has_value())
+			{
+				return fail(domain::RejectReason::CANNOT_ACTIVATE, "trigger decision rejected");
+			}
+
+			chain_ = interpreter_.build_chain(*chosen);
+			if (chain_.empty())
+			{
+				return {};
+			}
+
+			// 诱发链同样开响应窗口:对手可以连锁 2/3 速效果(如反击陷阱)
+			if (auto opened = run_chain_window();
+				!opened)
+			{
+				chain_.clear();
+
+				return opened;
+			}
+
+			chain_priority_ = std::nullopt;
+
+			execution::EventWindowList next{};
+			if (auto settled = settle_chain(next);
+				!settled)
+			{
+				chain_.clear();
+
+				return settled;
+			}
+
+			chain_.clear();
+
+			pending = std::move(next);
+		}
+
+		return fail(domain::RejectReason::CANNOT_ACTIVATE, "timing rounds exceeded");
+	}
+
+	auto Duel::settle_life_points() noexcept -> bool
+	{
+		const state::Query query{state_};
+
+		if (query.life_points(domain::Player::FIRST) <= 0)
+		{
+			set_winner(domain::Player::SECOND, domain::WinReason::LIFE_POINTS);
+
+			return true;
+		}
+
+		if (query.life_points(domain::Player::SECOND) <= 0)
+		{
+			set_winner(domain::Player::FIRST, domain::WinReason::LIFE_POINTS);
+
+			return true;
+		}
+
+		return false;
+	}
+
+	auto Duel::set_winner(const domain::Player winner, const domain::WinReason reason) noexcept -> void
+	{
+		outcome_ = Outcome{.winner = winner, .reason = reason};
 	}
 
 	auto Duel::record_check(CatalogEntry& entry, const result_type<>& check) noexcept -> void
@@ -766,9 +1102,9 @@ namespace cg::flow
 		return handle;
 	}
 
-	auto Duel::expand_advance_phase() const noexcept -> std::vector<CatalogEntry>
+	auto Duel::expand_advance_phase() const noexcept -> CatalogEntries
 	{
-		std::vector<CatalogEntry> entries{};
+		CatalogEntries entries{};
 
 		CatalogEntry entry{.action = AdvancePhaseAction{}, .available = false, .reason = std::nullopt};
 		record_check(entry, can_advance_phase());
@@ -778,12 +1114,8 @@ namespace cg::flow
 		return entries;
 	}
 
-	auto Duel::expand_normal_summon() const noexcept -> std::vector<CatalogEntry>
+	auto Duel::expand_normal_summon() const noexcept -> CatalogEntries
 	{
-		std::vector<CatalogEntry> entries{};
-
-		const state::Query query{state_};
-
 		constexpr std::array columns
 		{
 				domain::FieldColumn::C1,
@@ -800,10 +1132,13 @@ namespace cg::flow
 				domain::Position::FACE_DOWN_DEFENSE,
 		};
 
+		const state::Query query{state_};
+
 		const auto& resolver = interpreter_.state_resolver();
 		const auto own_monsters = field_monsters(turn_.turn_player());
 		const auto enemy_monsters = field_monsters(domain::opponent_of(turn_.turn_player()));
 
+		CatalogEntries entries{};
 		for (const auto card: query.collect_zone_card(turn_.turn_player(), domain::Zone::HAND))
 		{
 			// 非怪兽手牌没有落点可枚举
@@ -917,12 +1252,11 @@ namespace cg::flow
 		return entries;
 	}
 
-	auto Duel::expand_declare_attack() const noexcept -> std::vector<CatalogEntry>
+	auto Duel::expand_declare_attack() const noexcept -> CatalogEntries
 	{
-		std::vector<CatalogEntry> entries{};
-
 		const auto targets = field_monsters(domain::opponent_of(turn_.turn_player()));
 
+		CatalogEntries entries{};
 		for (const auto attacker: field_monsters(turn_.turn_player()))
 		{
 			// 表侧攻击以外不能宣言攻击
@@ -976,15 +1310,8 @@ namespace cg::flow
 		return entries;
 	}
 
-	auto Duel::expand_activate() const noexcept -> std::vector<CatalogEntry>
+	auto Duel::expand_activate() const noexcept -> CatalogEntries
 	{
-		const state::Query query{state_};
-
-		std::vector<CatalogEntry> entries{};
-
-		// 连锁窗口里由优先权决定谁在发动,否则是回合玩家
-		const auto actor = chain_priority_.value_or(turn_.turn_player());
-
 		constexpr utility::EnumMask zones
 		{
 				domain::Zone::MONSTER,
@@ -993,6 +1320,12 @@ namespace cg::flow
 				domain::Zone::FIELD_SPELL,
 		};
 
+		const state::Query query{state_};
+
+		// 连锁窗口里由优先权决定谁在发动,否则是回合玩家
+		const auto actor = chain_priority_.value_or(turn_.turn_player());
+
+		CatalogEntries entries{};
 		const auto append = [&](const state::reference_slot_type card) noexcept -> void
 		{
 			const auto code = card.get().code();
@@ -1081,16 +1414,15 @@ namespace cg::flow
 		return entries;
 	}
 
-	auto Duel::expand_set_spell_trap() const noexcept -> std::vector<CatalogEntry>
+	auto Duel::expand_set_spell_trap() const noexcept -> CatalogEntries
 	{
 		const state::Query query{state_};
-
-		std::vector<CatalogEntry> entries{};
 
 		const auto& resolver = interpreter_.state_resolver();
 		const auto empty_columns = query.collect_spell_trap_empty_zone(turn_.turn_player());
 		const auto field_zone_empty = query.count_zone_card(turn_.turn_player(), domain::Zone::FIELD_SPELL) == 0;
 
+		CatalogEntries entries{};
 		const auto append = [&](const state::reference_slot_type card, const domain::Placement placement) noexcept -> void
 		{
 			const auto handle = catalog_handle_of(card);
@@ -1141,37 +1473,6 @@ namespace cg::flow
 		return entries;
 	}
 
-	auto Duel::open_timing(const std::span<const execution::EventWindow> windows) const noexcept -> result_type<>
-	{
-		return timing_.open(windows, turn_.turn_player());
-	}
-
-	auto Duel::settle_life_points() noexcept -> bool
-	{
-		const state::Query query{state_};
-
-		if (query.life_points(domain::Player::FIRST) <= 0)
-		{
-			set_winner(domain::Player::SECOND, domain::WinReason::LIFE_POINTS);
-
-			return true;
-		}
-
-		if (query.life_points(domain::Player::SECOND) <= 0)
-		{
-			set_winner(domain::Player::FIRST, domain::WinReason::LIFE_POINTS);
-
-			return true;
-		}
-
-		return false;
-	}
-
-	auto Duel::set_winner(const domain::Player winner, const domain::WinReason reason) noexcept -> void
-	{
-		outcome_ = Outcome{.winner = winner, .reason = reason};
-	}
-
 	Duel::Duel(content::CardSet cards, execution::Selector& selector, DuelConfig config)
 		: config_{std::move(config)},
 		  state_{},
@@ -1180,17 +1481,12 @@ namespace cg::flow
 		  interpreter_{state_, random_, selector_},
 		  handles_{},
 		  turn_{config_.first},
-		  timing_{interpreter_, selector_},
 		  turn_state_{},
 		  outcome_{std::nullopt},
 		  initialized_{false}
 	{
 		interpreter_.set_card_set(std::move(cards));
 	}
-
-	// ================================================================
-	// 初始化
-	// ================================================================
 
 	auto Duel::initialize() noexcept -> result_type<>
 	{
@@ -1216,10 +1512,6 @@ namespace cg::flow
 	{
 		return initialized_;
 	}
-
-	// ================================================================
-	// 查询
-	// ================================================================
 
 	auto Duel::state() const noexcept -> const state::State&
 	{
@@ -1347,6 +1639,11 @@ namespace cg::flow
 		return projection;
 	}
 
+	auto Duel::chain() const noexcept -> const execution::Chain&
+	{
+		return chain_;
+	}
+
 	auto Duel::effect_speed(const state::reference_slot_type source, const dsl::EffectRef effect) const noexcept -> domain::EffectSpeed
 	{
 		const auto* definition = interpreter_.card_set().find_effect(effect);
@@ -1367,15 +1664,6 @@ namespace cg::flow
 
 		return dsl::speed_of(origin_kind, subtypes, activated->activation);
 	}
-
-	auto Duel::chain() const noexcept -> const execution::Chain&
-	{
-		return chain_;
-	}
-
-	// ================================================================
-	// 判定
-	// ================================================================
 
 	auto Duel::normal_summon_requirements(const state::reference_slot_type card) const noexcept -> std::vector<NormalSummonRequirement>
 	{
@@ -1570,55 +1858,13 @@ namespace cg::flow
 
 	auto Duel::can_declare_attack(const state::reference_slot_type attacker, const std::optional<state::reference_slot_type> target) const noexcept -> result_type<>
 	{
-		if (!initialized_)
+		// 本回合出场(召唤/反转/特殊召唤)的怪兽不能攻击
+		if (attacker.get().summon_record().turn_id == turn_.turn_id())
 		{
-			return fail(domain::RejectReason::NOT_INITIALIZED, "duel not initialized");
+			return fail(domain::RejectReason::ALREADY_PERFORMED, "monster entered the field this turn");
 		}
 
-		if (outcome_.has_value())
-		{
-			return fail(domain::RejectReason::DUEL_FINISHED, "duel already finished");
-		}
-
-		if (turn_.phase() != domain::Phase::BATTLE)
-		{
-			return fail(domain::RejectReason::WRONG_PHASE, "attack requires battle phase");
-		}
-
-		if (attacker.get().controller() != turn_.turn_player())
-		{
-			return fail(domain::RejectReason::NOT_YOUR_TURN, "not your card");
-		}
-
-		if (!state::is_face_up_attack(attacker))
-		{
-			return fail(domain::RejectReason::WRONG_POSITION, "attacker must be face-up attack");
-		}
-
-		if (has_attacked(attacker) || attacker.get().cannot_attack(turn_.turn_id()))
-		{
-			return fail(domain::RejectReason::ALREADY_PERFORMED, "monster cannot attack this turn");
-		}
-
-		const auto targets = field_monsters(domain::opponent_of(turn_.turn_player()));
-
-		if (!target.has_value())
-		{
-			if (!targets.empty())
-			{
-				return fail(domain::RejectReason::INVALID_TARGET, "direct attack requires empty opponent field");
-			}
-
-			return {};
-		}
-
-		if (const auto is_opponent_target = std::ranges::contains(targets, *target);
-			!is_opponent_target)
-		{
-			return fail(domain::RejectReason::INVALID_TARGET, "target must be an opponent monster");
-		}
-
-		return {};
+		return can_declare_attack_unchecked(attacker, target);
 	}
 
 	auto Duel::can_activate(const state::reference_slot_type source, const dsl::EffectRef effect) const noexcept -> result_type<>
@@ -1811,10 +2057,6 @@ namespace cg::flow
 		return fail(domain::RejectReason::INVALID_TARGET, "invalid placement for set");
 	}
 
-	// ================================================================
-	// 动作
-	// ================================================================
-
 	auto Duel::advance_phase() noexcept -> result_type<>
 	{
 		if (auto check = can_advance_phase();
@@ -1825,7 +2067,7 @@ namespace cg::flow
 
 		if (turn_.advance_phase())
 		{
-			return {};
+			return open_current_phase_window();
 		}
 
 		// 已是END:结束回合并开启下一回合
@@ -1863,9 +2105,11 @@ namespace cg::flow
 
 		turn_state_.normal_summoned = true;
 
-		// 召唤成功开时点
-		execution::EventWindow window{domain::EventCode::NORMAL_SUMMON_SUCCESS, card};
+		// 表侧出场 = 召唤成功;里侧守备出场 = 盖放,不触发"召唤成功时"
+		const auto setting = placement.position == domain::Position::FACE_DOWN_DEFENSE;
+		const auto event = setting ? domain::EventCode::MONSTER_SET : domain::EventCode::NORMAL_SUMMON_SUCCESS;
 
+		execution::EventWindow window{event, card};
 		return open_timing({&window, 1});
 	}
 
@@ -1963,11 +2207,17 @@ namespace cg::flow
 			return opened;
 		}
 
-		const auto settled = settle_chain();
+		execution::EventWindowList windows{};
+		const auto settled = settle_chain(windows);
 
 		chain_.clear();
 
-		return settled;
+		if (!settled)
+		{
+			return settled;
+		}
+
+		return open_timing(windows);
 	}
 
 	auto Duel::set_spell_trap(const state::reference_slot_type card, const domain::Placement placement) noexcept -> result_type<>
@@ -1999,10 +2249,6 @@ namespace cg::flow
 
 		return {};
 	}
-
-	// ================================================================
-	// 合法动作目录
-	// ================================================================
 
 	auto Duel::catalog() const noexcept -> std::vector<CatalogAction>
 	{

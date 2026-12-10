@@ -2737,7 +2737,24 @@ namespace cg::execution
 					continue;
 				}
 
-				if (!activated->activation_zones.empty() && !activated->activation_zones.contains(zone))
+				// 未声明区域 = 默认只在场上;声明了才允许别的区域(手牌/墓地等)
+				constexpr utility::EnumMask field_zones
+				{
+						domain::Zone::MONSTER,
+						domain::Zone::EXTRA_MONSTER,
+						domain::Zone::SPELL_TRAP,
+						domain::Zone::FIELD_SPELL,
+				};
+
+				const auto on_field = field_zones.contains(zone);
+
+				if (activated->activation_zones.empty() ? !on_field : !activated->activation_zones.contains(zone))
+				{
+					continue;
+				}
+
+				// 里侧的卡不能发动效果(翻转触发在翻面之后才收集)
+				if (on_field && state::is_face_down(instance))
 				{
 					continue;
 				}

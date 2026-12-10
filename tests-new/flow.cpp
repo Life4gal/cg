@@ -32,6 +32,9 @@ namespace
 	constexpr domain::CardCode plain_field_spell{70500011};
 	constexpr domain::CardCode counter_trap{70500012};
 	constexpr domain::CardCode grant_summon_spell{70500013};
+	constexpr domain::CardCode weak_defense_monster{70500015};
+	constexpr domain::CardCode standby_draw_monster{70500016};
+	constexpr domain::CardCode damage_step_monster{70500017};
 
 	constexpr auto plain_monster_script = R"({"identity":{"monster":{"tags":["NORMAL"],"attribute":"EARTH","race":"DRAGON","level":4,"attack":1000,"defense":1000}}})";
 
@@ -57,6 +60,18 @@ namespace
 	constexpr auto external_tribute_monster_script =
 			R"({"identity":{"monster":{"tags":["EFFECT"],"attribute":"EARTH","race":"DRAGON","level":7,"attack":3000,"defense":2500}},"effects":[{"type":"normal_summon_permission","sources":["OPPONENT_FIELD"]}]})";
 
+	// 守备力低:用来验证"守备被战破不产生战斗伤害"
+	constexpr auto weak_defense_monster_script =
+			R"({"identity":{"monster":{"tags":["NORMAL"],"attribute":"EARTH","race":"DRAGON","level":4,"attack":500,"defense":200}}})";
+
+	// 准备阶段开始时抽 1
+	constexpr auto standby_draw_monster_script =
+			R"({"identity":{"monster":{"tags":["EFFECT"],"attribute":"EARTH","race":"DRAGON","level":4,"attack":1000,"defense":1000}},"effects":[{"type":"activated","activation":{"mode":"trigger","source":[{"phase":"STANDBY"}],"optional":false},"effect":[{"call":"draw","args":{"players":["SELF"],"count":1}}]}]})";
+
+	// 伤害计算时抽 1
+	constexpr auto damage_step_monster_script =
+			R"({"identity":{"monster":{"tags":["EFFECT"],"attribute":"EARTH","race":"DRAGON","level":4,"attack":1000,"defense":1000}},"effects":[{"type":"activated","activation":{"mode":"trigger","source":[{"damage_step":"PERFORM_CALCULATION"}],"optional":false},"effect":[{"call":"draw","args":{"players":["SELF"],"count":1}}]}]})";
+
 	// 通常魔法:结算后可以召唤1只手牌怪兽(不占本回合召唤权)
 	constexpr auto grant_summon_spell_script =
 			R"({"identity":{"spell":{"tags":["NORMAL"]}},"effects":[{"type":"activated","activation":{"mode":"activation"},"effect":[{"call":"grant_normal_summon","args":{"cards":{"call":"find_cards","args":{"players":["SELF"],"zones":["HAND"],"filter":{"call":"is_card_type","args":{"card":{"call":"$"},"card_type":"MONSTER"}}}}}}]}]})";
@@ -81,7 +96,7 @@ namespace
 	constexpr auto self_loop_monster_script =
 			R"({"identity":{"monster":{"tags":["EFFECT"],"attribute":"EARTH","race":"DRAGON","level":4,"attack":1000,"defense":1000}},"effects":[
 				{"type":"activated","activation":{"mode":"ignition"},"effect":[{"call":"destroy","args":{"cards":{"call":"find_cards","args":{"players":["SELF"],"zones":["MONSTER"],"filter":{"call":"is_code","args":{"card":{"call":"$"},"code":70500005}}}},"reason":"EFFECT"}}]},
-				{"type":"activated","activation":{"mode":"trigger","source":[{"event":"SENT_TO_GRAVEYARD"}],"condition":{"eq":[{"call":"event_card","args":{}},{"call":"this_card","args":{}}]},"optional":false},"effect":[{"call":"special_summon","args":{"card":{"call":"this_card","args":{}},"method":"EFFECT_SPECIAL","position":"FACE_UP_ATTACK"}}]},
+				{"type":"activated","activation":{"mode":"trigger","source":[{"event":"SENT_TO_GRAVEYARD"}],"condition":{"eq":[{"call":"event_card","args":{}},{"call":"this_card","args":{}}]},"optional":false},"zones":["GRAVEYARD"],"effect":[{"call":"special_summon","args":{"card":{"call":"this_card","args":{}},"method":"EFFECT_SPECIAL","position":"FACE_UP_ATTACK"}}]},
 				{"type":"activated","activation":{"mode":"trigger","source":[{"event":"SPECIAL_SUMMON_SUCCESS"}],"condition":{"eq":[{"call":"event_card","args":{}},{"call":"this_card","args":{}}]},"optional":false},"effect":[{"call":"recover_life","args":{"players":["SELF"],"amount":1000}}]}
 			]})";
 
@@ -115,13 +130,17 @@ namespace
 			write_script(directory_.path(), "70500011.json", plain_field_spell_script);
 			write_script(directory_.path(), "70500012.json", counter_trap_script);
 			write_script(directory_.path(), "70500013.json", grant_summon_spell_script);
+			write_script(directory_.path(), "70500015.json", weak_defense_monster_script);
+			write_script(directory_.path(), "70500016.json", standby_draw_monster_script);
+			write_script(directory_.path(), "70500017.json", damage_step_monster_script);
 		}
 
 		[[nodiscard]] auto cards() const -> content::CardSet
 		{
 			const auto built = content::CardLibrary::instance().build(
 				std::array{plain_monster, ignition_monster, trigger_monster, plain_spell, self_loop_monster, tribute_monster, zone_locked_monster, no_tribute_monster, external_tribute_monster,
-				           plain_trap, plain_field_spell, counter_trap, grant_summon_spell}
+				           plain_trap, plain_field_spell, counter_trap, grant_summon_spell,
+				           weak_defense_monster, standby_draw_monster, damage_step_monster}
 			);
 			REQUIRE(built.has_value());
 
@@ -1413,4 +1432,214 @@ TEST_CASE("flow::Duel 快照恢复清除已产生的胜负")
 	REQUIRE(duel.restore(snapshot).has_value());
 	CHECK_FALSE(duel.outcome().has_value());
 	CHECK(life_of(duel, domain::Player::SECOND) == 500);
+}
+
+TEST_CASE("flow::Duel 战斗:守备被战破不产生战斗伤害")
+{
+	const Fixture fixture{};
+	TestSelector selector{};
+
+	flow::DuelConfig config{};
+	config.decks[0] = {plain_monster, plain_monster};
+	config.decks[1] = {weak_defense_monster, weak_defense_monster};
+	config.hand_size = 1;
+	config.seed = 11;
+
+	flow::Duel duel{fixture.cards(), selector, config};
+	REQUIRE(duel.initialize().has_value());
+
+	// 先手:召唤 1000 攻;后手:里侧守备盖一只 500/200
+	advance_to(duel, domain::Phase::MAIN_1);
+	const auto attacker = hand_of(duel, domain::Player::FIRST).front();
+	REQUIRE(duel.normal_summon(attacker, main_phase_placement()).has_value());
+
+	advance_to(duel, domain::Phase::END);
+	REQUIRE(duel.advance_phase().has_value());
+
+	advance_to(duel, domain::Phase::MAIN_1);
+	const auto defender = hand_of(duel, domain::Player::SECOND).front();
+	REQUIRE(duel.normal_summon(defender, domain::MonsterPlacement{.column = domain::FieldColumn::C1, .position = domain::Position::FACE_DOWN_DEFENSE}).has_value());
+
+	advance_to(duel, domain::Phase::END);
+	REQUIRE(duel.advance_phase().has_value());
+
+	// 先手进入战斗阶段:攻击那只盖放的守备怪兽
+	advance_to(duel, domain::Phase::BATTLE);
+	const auto handle = duel.handles().handle_of(attacker);
+	REQUIRE(handle.has_value());
+
+	REQUIRE(duel.declare_attack(attacker, defender).has_value());
+
+	// 守备战破:对手不扣血;里侧守备在伤害计算时翻面
+	CHECK(life_of(duel, domain::Player::SECOND) == 8000);
+	CHECK(life_of(duel, domain::Player::FIRST) == 8000);
+	CHECK(zone_count(duel, domain::Player::SECOND, domain::Zone::GRAVEYARD) == 1);
+}
+
+TEST_CASE("flow::Duel 战斗:攻击力低于守备力时双方都不破坏")
+{
+	const Fixture fixture{};
+	TestSelector selector{};
+
+	flow::DuelConfig config{};
+	config.decks[0] = {weak_defense_monster, weak_defense_monster};
+	config.decks[1] = {plain_monster, plain_monster};
+	config.hand_size = 1;
+	config.seed = 13;
+
+	flow::Duel duel{fixture.cards(), selector, config};
+	REQUIRE(duel.initialize().has_value());
+
+	advance_to(duel, domain::Phase::MAIN_1);
+	const auto attacker = hand_of(duel, domain::Player::FIRST).front();
+	REQUIRE(duel.normal_summon(attacker, main_phase_placement()).has_value());
+
+	advance_to(duel, domain::Phase::END);
+	REQUIRE(duel.advance_phase().has_value());
+
+	advance_to(duel, domain::Phase::MAIN_1);
+	const auto defender = hand_of(duel, domain::Player::SECOND).front();
+	REQUIRE(duel.normal_summon(defender, domain::MonsterPlacement{.column = domain::FieldColumn::C1, .position = domain::Position::FACE_DOWN_DEFENSE}).has_value());
+
+	advance_to(duel, domain::Phase::END);
+	REQUIRE(duel.advance_phase().has_value());
+
+	advance_to(duel, domain::Phase::BATTLE);
+	REQUIRE(duel.declare_attack(attacker, defender).has_value());
+
+	// 500 攻打 1000 守:都不破坏、都不受伤
+	CHECK(life_of(duel, domain::Player::FIRST) == 8000);
+	CHECK(life_of(duel, domain::Player::SECOND) == 8000);
+	CHECK(zone_count(duel, domain::Player::FIRST, domain::Zone::MONSTER) == 1);
+	CHECK(zone_count(duel, domain::Player::SECOND, domain::Zone::MONSTER) == 1);
+}
+
+TEST_CASE("flow::Duel 战斗:召唤当回合不能攻击")
+{
+	const Fixture fixture{};
+	TestSelector selector{};
+
+	flow::DuelConfig config{};
+	config.decks[0] = make_deck(40, plain_monster);
+	config.decks[1] = make_deck(40, plain_monster);
+	config.seed = 17;
+
+	flow::Duel duel{fixture.cards(), selector, config};
+	REQUIRE(duel.initialize().has_value());
+
+	advance_to(duel, domain::Phase::MAIN_1);
+	const auto first = hand_of(duel, domain::Player::FIRST).front();
+	REQUIRE(duel.normal_summon(first, main_phase_placement()).has_value());
+
+	advance_to(duel, domain::Phase::END);
+	REQUIRE(duel.advance_phase().has_value());
+	advance_to(duel, domain::Phase::END);
+	REQUIRE(duel.advance_phase().has_value());
+
+	// 第三回合:召唤一只新的,同一回合不能攻击
+	advance_to(duel, domain::Phase::MAIN_1);
+	const auto second = hand_of(duel, domain::Player::FIRST).front();
+	REQUIRE(duel.normal_summon(second, domain::MonsterPlacement{.column = domain::FieldColumn::C2, .position = domain::Position::FACE_UP_ATTACK}).has_value());
+
+	advance_to(duel, domain::Phase::BATTLE);
+
+	CHECK(duel.can_declare_attack(second, std::nullopt).error().reason == domain::RejectReason::ALREADY_PERFORMED);
+
+	// 上回合召唤的那只可以攻击
+	CHECK(duel.can_declare_attack(first, std::nullopt).has_value());
+}
+
+TEST_CASE("flow::Duel 准备阶段开启时点")
+{
+	const Fixture fixture{};
+	TestSelector selector{};
+
+	flow::DuelConfig config{};
+	config.decks[0] = make_deck(40, standby_draw_monster);
+	config.decks[1] = make_deck(40, plain_monster);
+	config.seed = 19;
+
+	flow::Duel duel{fixture.cards(), selector, config};
+	REQUIRE(duel.initialize().has_value());
+
+	advance_to(duel, domain::Phase::MAIN_1);
+
+	const auto monster = hand_of(duel, domain::Player::FIRST).front();
+	REQUIRE(duel.normal_summon(monster, main_phase_placement()).has_value());
+
+	advance_to(duel, domain::Phase::END);
+	REQUIRE(duel.advance_phase().has_value());
+
+	advance_to(duel, domain::Phase::END);
+	REQUIRE(duel.advance_phase().has_value());
+
+	// 抽牌阶段的抽卡已经结算完,这里只观察"进入准备阶段"这一次触发
+	const auto deck_before = zone_count(duel, domain::Player::FIRST, domain::Zone::DECK);
+
+	advance_to(duel, domain::Phase::STANDBY);
+
+	CHECK(zone_count(duel, domain::Player::FIRST, domain::Zone::DECK) == deck_before - 1);
+}
+
+TEST_CASE("flow::Duel 盖放怪兽不触发召唤成功时")
+{
+	const Fixture fixture{};
+	TestSelector selector{};
+
+	flow::DuelConfig config{};
+	config.decks[0] = make_deck(40, trigger_monster);
+	config.decks[1] = make_deck(40, plain_monster);
+	config.seed = 23;
+
+	flow::Duel duel{fixture.cards(), selector, config};
+	REQUIRE(duel.initialize().has_value());
+	advance_to(duel, domain::Phase::MAIN_1);
+
+	const auto hand = hand_of(duel, domain::Player::FIRST);
+	REQUIRE(!hand.empty());
+
+	const auto hand_before = hand.size();
+	const auto set_card = hand.front();
+
+	REQUIRE(duel.normal_summon(set_card, domain::MonsterPlacement{.column = domain::FieldColumn::C1, .position = domain::Position::FACE_DOWN_DEFENSE}).has_value());
+
+	// 里侧出场是"盖放":不触发这张卡的"召唤成功时抽1"
+	CHECK(hand_of(duel, domain::Player::FIRST).size() == hand_before - 1);
+	CHECK(zone_count(duel, domain::Player::FIRST, domain::Zone::DECK) == 35);
+	CHECK(state::zone_of(set_card.get()) == domain::Zone::MONSTER);
+	CHECK(state::is_face_down(set_card.get()));
+}
+
+TEST_CASE("flow::Duel 伤害计算时开启时点")
+{
+	const Fixture fixture{};
+	TestSelector selector{};
+
+	flow::DuelConfig config{};
+	config.decks[0] = make_deck(40, damage_step_monster);
+	config.decks[1] = make_deck(40, plain_monster);
+	config.seed = 29;
+
+	flow::Duel duel{fixture.cards(), selector, config};
+	REQUIRE(duel.initialize().has_value());
+
+	advance_to(duel, domain::Phase::MAIN_1);
+	const auto attacker = hand_of(duel, domain::Player::FIRST).front();
+	REQUIRE(duel.normal_summon(attacker, main_phase_placement()).has_value());
+
+	advance_to(duel, domain::Phase::END);
+	REQUIRE(duel.advance_phase().has_value());
+	advance_to(duel, domain::Phase::END);
+	REQUIRE(duel.advance_phase().has_value());
+
+	advance_to(duel, domain::Phase::BATTLE);
+
+	const auto hand_before = hand_of(duel, domain::Player::FIRST).size();
+	const auto deck_before = zone_count(duel, domain::Player::FIRST, domain::Zone::DECK);
+
+	REQUIRE(duel.declare_attack(attacker, std::nullopt).has_value());
+
+	// 伤害计算时触发一次抽卡
+	CHECK(hand_of(duel, domain::Player::FIRST).size() == hand_before + 1);
+	CHECK(zone_count(duel, domain::Player::FIRST, domain::Zone::DECK) == deck_before - 1);
 }

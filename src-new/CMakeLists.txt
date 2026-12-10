@@ -39,7 +39,6 @@ add_library(
 
 	src/flow/handle.cpp
 	src/flow/turn.cpp
-	src/flow/timing.cpp
 	src/flow/duel.cpp
 )
 
@@ -143,7 +142,6 @@ target_sources(
 	include/cg/flow/handle.hpp
 	include/cg/flow/turn.hpp
 	include/cg/flow/catalog.hpp
-	include/cg/flow/timing.hpp
 	include/cg/flow/snapshot.hpp
 	include/cg/flow/observation.hpp
 	include/cg/flow/duel_config.hpp

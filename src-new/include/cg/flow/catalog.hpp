@@ -111,6 +111,12 @@ namespace cg::flow
 		std::optional<domain::RejectReason> reason;
 	};
 
+	class CatalogEntries : public std::vector<CatalogEntry>
+	{
+	public:
+		using vector::vector;
+	};
+
 	// 动作种类(给显示端与测试用;种类与 payload 一一对应,不会漂移)
 	[[nodiscard]] constexpr auto catalog_action_of(const CatalogActionPayload& action) noexcept -> CatalogAction
 	{
