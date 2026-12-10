@@ -1258,6 +1258,9 @@ TEST_CASE("flow::Duel 连锁:对手用反击陷阱无效发动")
 	const auto monster = hand_of(duel, domain::Player::SECOND).front();
 	REQUIRE(duel.normal_summon(monster, main_phase_column(), false).has_value());
 
+	// 召唤成功会开一次响应窗口;下面只关心发动之后的连锁窗口
+	selector.chain_windows.clear();
+
 	const auto hand_before = hand_of(duel, domain::Player::SECOND).size();
 
 	// 对手(先手)选择用反击陷阱连锁
@@ -1310,6 +1313,7 @@ TEST_CASE("flow::Duel 连锁:1速效果不能响应")
 
 	const auto my_monster = hand_of(duel, domain::Player::FIRST).front();
 	REQUIRE(duel.normal_summon(my_monster, main_phase_column(), false).has_value());
+	selector.chain_windows.clear();
 
 	const auto hand_before = hand_of(duel, domain::Player::FIRST).size();
 
@@ -1860,4 +1864,54 @@ TEST_CASE("flow::Priority 连续放弃")
 
 	response.pass();
 	CHECK(response.both_passed());
+}
+
+TEST_CASE("flow::Duel 响应窗口:攻击宣言时对方发动盖放的陷阱")
+{
+	const Fixture fixture{};
+	TestSelector selector{};
+
+	flow::DuelConfig config{};
+	config.decks[0] = {plain_monster, plain_trap, plain_trap, plain_trap, plain_trap, plain_trap, plain_trap, plain_trap, plain_trap, plain_trap};
+	config.decks[1] = make_deck(10, plain_monster);
+	config.hand_size = 5;
+	config.seed = 71;
+
+	flow::Duel duel{fixture.cards(), selector, config};
+	REQUIRE(duel.initialize().has_value());
+
+	const auto first_hand = hand_of(duel, domain::Player::FIRST);
+	const auto trap = std::ranges::find_if(first_hand, [](const state::reference_slot_type card) noexcept -> bool { return card.get().code() == plain_trap; });
+	REQUIRE(trap != first_hand.end());
+
+	// 先手:只盖 1 张陷阱(不召唤,场上留空)
+	advance_to(duel, domain::Phase::MAIN_1);
+
+	constexpr domain::Placement set_placement{domain::SpellTrapPlacement{.column = domain::FieldColumn::C1, .position = domain::Position::FACE_DOWN_DEFENSE}};
+	REQUIRE(duel.set_spell_trap(*trap, set_placement).has_value());
+
+	advance_to(duel, domain::Phase::END);
+	REQUIRE(duel.advance_phase().has_value());
+	CHECK(duel.turn().turn_player() == domain::Player::SECOND);
+
+	// 后手:召唤怪兽 → 战斗阶段直接攻击
+	advance_to(duel, domain::Phase::MAIN_1);
+
+	const auto attacker = hand_of(duel, domain::Player::SECOND).front();
+	REQUIRE(duel.normal_summon(attacker, main_phase_column(), false).has_value());
+
+	advance_to(duel, domain::Phase::BATTLE);
+
+	const auto hand_before = hand_of(duel, domain::Player::FIRST).size();
+	const auto life_before = life_of(duel, domain::Player::FIRST);
+
+	// 攻击宣言的响应窗口:对方(先手)可以发动盖放的陷阱
+	selector.chain_accepts = 1;
+	REQUIRE(duel.declare_attack(attacker, std::nullopt).has_value());
+	CHECK(selector.chain_accepts == 0);
+
+	// 陷阱结算:先手抽 1 并送墓;攻击照常结算
+	CHECK(hand_of(duel, domain::Player::FIRST).size() == hand_before + 1);
+	CHECK(state::zone_of(trap->get()) == domain::Zone::GRAVEYARD);
+	CHECK(life_of(duel, domain::Player::FIRST) == life_before - 1000);
 }
