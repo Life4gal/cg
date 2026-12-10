@@ -20,6 +20,7 @@
 #include <cg/flow/duel_config.hpp>
 #include <cg/flow/handle.hpp>
 #include <cg/flow/observation.hpp>
+#include <cg/flow/outcome.hpp>
 #include <cg/flow/rejection.hpp>
 #include <cg/flow/snapshot.hpp>
 #include <cg/flow/timing.hpp>
@@ -33,14 +34,6 @@ namespace cg::flow
 	class Duel
 	{
 	public:
-		// 胜负
-		class Outcome
-		{
-		public:
-			domain::Player winner;
-			domain::WinReason reason;
-		};
-
 		// 一次通常召唤的要求(规则基线 + 效果放宽之后的产物)
 		// - 规则基线按原本等级;dsl::NormalSummonPermission效果的每个适用项各产出一条
 		class NormalSummonRequirement
@@ -59,8 +52,6 @@ namespace cg::flow
 		class TurnState
 		{
 		public:
-			// 抽卡阶段是否已抽卡
-			bool drew_in_draw_phase = false;
 			// 是否已进行通常召唤
 			bool normal_summoned = false;
 			// 本回合是否已进入过战斗阶段
@@ -269,8 +260,10 @@ namespace cg::flow
 		// 快照
 		// ================================================================
 
+		// 获取快照
 		[[nodiscard]] auto snapshot() const noexcept -> Snapshot;
-		// 就地恢复(Duel/State/HandleTable/Turn 都是同一对象,内容被重置并重填)
+
+		// 就地恢复(Duel/State/HandleTable/Turn都是同一对象,内容被重置并重填)
 		auto restore(const Snapshot& snapshot) noexcept -> result_type<>;
 	};
 }

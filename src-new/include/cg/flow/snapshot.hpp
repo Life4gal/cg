@@ -2,7 +2,9 @@
 
 #include <array>
 #include <optional>
+#include <string>
 #include <vector>
+#include <map>
 
 #include <cg/domain/card.hpp>
 #include <cg/domain/field.hpp>
@@ -11,6 +13,7 @@
 #include <cg/domain/summon.hpp>
 
 #include <cg/flow/handle.hpp>
+#include <cg/flow/outcome.hpp>
 
 namespace cg::flow
 {
@@ -20,64 +23,118 @@ namespace cg::flow
 	class Snapshot
 	{
 	public:
-		// 一张卡的状态
-		class Card
+		using reference_slots_type = std::vector<Handle>;
+
+		// state::CardState
+		class CardState
 		{
 		public:
-			class SummonInfo
+			class MoveProvenance
 			{
 			public:
-				domain::TurnId turn;
+				// 移动前的控制者
+				domain::Player controller;
+				// 移动原因
+				utility::EnumMask<domain::Reason> reason;
+				// 移动发生的回合
+				domain::TurnId turn_id;
+				// 移动前位置
+				domain::Placement placement;
+				// 导致移动的效果(卡密 + 脚本内下标);非效果导致的移动为空
+				std::optional<dsl::EffectRef> effect;
+			};
+
+			class SummonRecord
+			{
+			public:
+				// 当前控制者
+				domain::Player controller;
+				// 召唤方式
 				domain::SummonMethod method;
+				// 召唤发生的回合
+				domain::TurnId turn_id;
+				// 召唤前的位置
 				domain::Placement from;
-
-				// 召唤素材(解放/融合/仪式等;不恢复=读素材的效果判错)
-				std::vector<Handle> materials;
+				// 召唤使用的素材
+				reference_slots_type materials;
 			};
 
-			class AttackInfo
-			{
-			public:
-				domain::TurnId turn;
-			};
-
-			Handle handle;
-
-			domain::Player owner;
+			// 卡密;空 = 该视角下不可知(里侧卡)
 			std::optional<domain::CardCode> code;
-			domain::Placement placement;
+
+			// 拥有者
+			domain::Player owner;
+			// 控制者
 			domain::Player controller;
+			// 当前位置
+			domain::Placement placement;
 
-			// 召唤记录(仅"完成过召唤"的卡)
-			std::optional<SummonInfo> summon_info;
+			// 当前持有的超量素材
+			reference_slots_type overlays;
 
-			// 已宣言攻击的回合
-			std::optional<AttackInfo> attacked_info;
+			// 表侧存在周期:离场或翻里侧时递增
+			// 用于 dsl::UsageKind::ONCE_PER_CARD 的限制;控制权转移不改变该值
+			// 类型为 flow::Duel::UsageOncePerCard::generation_type
+			std::uint32_t face_up_generation;
+
+			// 是否曾经完成正规召唤
+			bool properly_summoned;
+			// 是否为衍生物
+			bool token;
+			// 禁止攻击的回合(离场或重新召唤时清除)
+			std::optional<domain::TurnId> cannot_attack_turn;
+			// 本回合已宣言攻击
+			std::optional<domain::TurnId> attacked_turn;
+
+			// 最近一次移动前的快照
+			MoveProvenance move_provenance;
+			// 最近一次召唤的记录
+			SummonRecord summon_record;
 		};
 
-		// 一个区域的顺序(仅卡组顺序需要精确恢复)
-		class Zone
+		// state::PlayerBoard
+		class PlayerBoard
 		{
 		public:
-			domain::Player player;
-			domain::Zone zone;
+			// 生命值
+			std::underlying_type_t<domain::AttackDefense> life_points;
 
-			std::vector<Handle> cards;
+			// 卡组需要保证顺序一致
+			reference_slots_type deck_zones;
+			// 其他区域无需特别保存,因为这些区域的卡牌顺序无所谓,直接按位置恢复即可
 		};
 
+		// 随机数源当前状态
+		// std::ostringstream << engine
+		// std::istringstream >> engine
+		std::string random_sequence;
+
+		// 当前回合ID
 		domain::TurnId turn_id;
+		// 当前回合玩家
 		domain::Player turn_player;
+		// 当前所处阶段
 		domain::Phase phase;
-
-		std::array<std::underlying_type_t<domain::AttackDefense>, 2> life_points;
-
-		// 回合内状态
-		bool drew_in_draw_phase;
+		// 当前回合是否已进行通常召唤
 		bool normal_summoned;
+		// 胜负(已结束时保留,否则恢复会把结束的对局救活)
+		std::optional<Outcome> outcome;
 
-		// 全部实例
-		std::vector<Card> cards;
-		// 区域顺序(当前只有DECK需要)
-		std::vector<Zone> zones;
+		// 双方玩家面板
+		std::array<PlayerBoard, 2> player_boards;
+		// 所有卡牌实例(直接按卡牌实例位置恢复即可)
+		// 包含:
+		// 主要怪兽区
+		// 魔陷区
+		// 场地魔法区
+		// 卡组
+		// 额外卡组
+		// 手牌
+		// 墓地
+		// 除外区
+		// 额外怪兽区
+		std::map<Handle, CardState> cards;
+		// 未知信息
+		state::HiddenData hidden_data;
 	};
 }

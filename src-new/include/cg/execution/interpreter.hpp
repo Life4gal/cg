@@ -152,6 +152,7 @@ namespace cg::execution
 		[[nodiscard]] auto event_amount(const dsl::PrimitiveDefinition& definition, const dsl::PrimitiveCall& call, Context& context) const noexcept -> std::optional<Value>;
 		[[nodiscard]] auto event_player(const dsl::PrimitiveDefinition& definition, const dsl::PrimitiveCall& call, Context& context) const noexcept -> std::optional<Value>;
 		[[nodiscard]] auto sole_card(const dsl::PrimitiveDefinition& definition, const dsl::PrimitiveCall& call, Context& context) const noexcept -> std::optional<Value>;
+		[[nodiscard]] auto equipped_card(const dsl::PrimitiveDefinition& definition, const dsl::PrimitiveCall& call, Context& context) const noexcept -> std::optional<Value>;
 
 		// 动作
 		[[nodiscard]] auto draw(const dsl::PrimitiveDefinition& definition, const dsl::PrimitiveCall& call, Context& context) const noexcept -> std::optional<Value>;

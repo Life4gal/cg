@@ -1294,7 +1294,10 @@ TEST_CASE("flow::Duel 快照与恢复")
 	const auto summoned = hand_of(duel, domain::Player::FIRST).front();
 	REQUIRE(duel.normal_summon(summoned, main_phase_placement()).has_value());
 
+	const auto state_hash_before = duel.state().hash();
+
 	const auto snapshot = duel.snapshot();
+	const auto random_sequence_before = snapshot.random_sequence;
 	const auto before = duel.projection(domain::Player::FIRST);
 
 	// 恢复会重建实例:跨恢复必须用handle,不能持有旧引用
@@ -1307,6 +1310,12 @@ TEST_CASE("flow::Duel 快照与恢复")
 	CHECK(duel.turn().turn_player() == domain::Player::SECOND);
 
 	REQUIRE(duel.restore(snapshot).has_value());
+
+	// 全量状态指纹:比公共投影更强,任何字段没进快照都会在这里露出来
+	CHECK(duel.state().hash() == state_hash_before);
+
+	// 随机源也要原样回来
+	CHECK(duel.snapshot().random_sequence == random_sequence_before);
 
 	const auto after = duel.projection(domain::Player::FIRST);
 	CHECK(after.hash == before.hash);
@@ -1325,4 +1334,83 @@ TEST_CASE("flow::Duel 快照与恢复")
 	REQUIRE(restored.has_value());
 	CHECK(state::zone_of(restored->get()) == domain::Zone::MONSTER);
 	CHECK(restored->get().code() == plain_monster);
+}
+
+TEST_CASE("flow::Duel 快照恢复后仍保留盖放当回合的限制")
+{
+	const Fixture fixture{};
+	TestSelector selector{};
+
+	flow::DuelConfig config{};
+	config.decks[0] = {plain_trap, plain_trap, plain_trap};
+	config.decks[1] = {plain_monster, plain_monster, plain_monster};
+	config.hand_size = 1;
+	config.seed = 31;
+
+	flow::Duel duel{fixture.cards(), selector, config};
+	REQUIRE(duel.initialize().has_value());
+	advance_to(duel, domain::Phase::MAIN_1);
+
+	const auto trap = hand_of(duel, domain::Player::FIRST).front();
+	constexpr dsl::EffectRef effect{.code = plain_trap, .index = 0};
+	constexpr domain::Placement placement{domain::SpellTrapPlacement{.column = domain::FieldColumn::C1, .position = domain::Position::FACE_DOWN_DEFENSE}};
+
+	REQUIRE(duel.set_spell_trap(trap, placement).has_value());
+	REQUIRE(duel.can_activate(trap, effect).error().reason == domain::RejectReason::CANNOT_ACTIVATE);
+
+	const auto trap_handle = duel.handles().handle_of(trap);
+	REQUIRE(trap_handle.has_value());
+
+	const auto snapshot = duel.snapshot();
+
+	// 换一回合再恢复:盖放回合必须随快照回来
+	advance_to(duel, domain::Phase::END);
+	REQUIRE(duel.advance_phase().has_value());
+
+	REQUIRE(duel.restore(snapshot).has_value());
+
+	const auto restored = duel.handles().resolve(*trap_handle);
+	REQUIRE(restored.has_value());
+
+	// 恢复后仍是"本回合盖放",所以依旧不能发动
+	CHECK(duel.can_activate(*restored, effect).error().reason == domain::RejectReason::CANNOT_ACTIVATE);
+}
+
+TEST_CASE("flow::Duel 快照恢复清除已产生的胜负")
+{
+	const Fixture fixture{};
+	TestSelector selector{};
+
+	flow::DuelConfig config{};
+	config.decks[0] = make_deck(40, plain_monster);
+	config.decks[1] = make_deck(40, plain_monster);
+	// 一次直接攻击就能打死,便于制造胜负
+	config.life_points = 500;
+	config.seed = 5;
+
+	flow::Duel duel{fixture.cards(), selector, config};
+	REQUIRE(duel.initialize().has_value());
+	advance_to(duel, domain::Phase::MAIN_1);
+
+	const auto attacker = hand_of(duel, domain::Player::FIRST).front();
+	REQUIRE(duel.normal_summon(attacker, main_phase_placement()).has_value());
+
+	// 先手回合不能攻击:过两回合回到自己
+	advance_to(duel, domain::Phase::END);
+	REQUIRE(duel.advance_phase().has_value());
+	advance_to(duel, domain::Phase::END);
+	REQUIRE(duel.advance_phase().has_value());
+	advance_to(duel, domain::Phase::BATTLE);
+
+	const auto snapshot = duel.snapshot();
+	REQUIRE_FALSE(duel.outcome().has_value());
+
+	REQUIRE(duel.declare_attack(attacker, std::nullopt).has_value());
+	REQUIRE(duel.outcome().has_value());
+	CHECK(life_of(duel, domain::Player::SECOND) <= 0);
+
+	// 恢复到"攻击之前":胜负必须一起退回去,否则对局被救活
+	REQUIRE(duel.restore(snapshot).has_value());
+	CHECK_FALSE(duel.outcome().has_value());
+	CHECK(life_of(duel, domain::Player::SECOND) == 500);
 }

@@ -36,23 +36,6 @@
 				}
 			],
 			"effect": []
-		},
-		{
-			"type": "static",
-			"apply_to": {
-				"eq": [
-					{"call": "equipped_card", "args": {}},
-					{"call":"$"}
-				]
-			},
-			"modifiers": [
-				{
-					"call": "add_protection",
-					"args": {
-						"protection": "BATTLE"
-					}
-				}
-			]
 		}
 	]
 }

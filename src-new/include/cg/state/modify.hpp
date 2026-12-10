@@ -13,6 +13,7 @@ namespace cg::state
 		std::reference_wrapper<State> state_;
 
 		[[nodiscard]] auto get_data() noexcept -> State::ModifyData;
+		[[nodiscard]] auto get_card_state(CardInstance& card) noexcept -> CardState&;
 
 	public:
 		explicit Modify(State& state) noexcept;
@@ -51,6 +52,11 @@ namespace cg::state
 		// 卡牌实例位置变换
 		// ==================================================================================
 
+	private:
+		// 写入位置并按规则维护派生标记(表侧周期、正规召唤、禁攻)
+		auto apply_placement(CardInstance& card, domain::Placement placement) noexcept -> void;
+
+	public:
 		template<typename P>
 			requires(
 				// Placement子类型
@@ -146,6 +152,13 @@ namespace cg::state
 		// 卡牌实例状态变换
 		// ==================================================================================
 
+		// 整体覆盖卡牌实例的全部运行时状态(快照恢复)
+		// - 场地容器的位置/顺序不在这里处理:那部分由place与卡组顺序重建负责
+		auto restore(CardInstance& card, CardState new_state) noexcept -> void;
+
+		// 公开卡密(里侧转为表侧)
+		auto set_code(CardInstance& card, domain::CardCode code) noexcept -> void;
+
 		// 记录卡牌实例召唤信息
 		// 记录召唤(回合ID取当前回合)
 		auto set_summon_record(
@@ -157,25 +170,11 @@ namespace cg::state
 			reference_slots_type materials
 		) noexcept -> void;
 
-		// 记录召唤(显式回合ID;快照恢复用)
-		auto set_summon_record(
-			CardInstance& card,
-			utility::EnumMask<domain::CardSubtype> subtypes,
-			domain::Player controller,
-			domain::SummonMethod method,
-			domain::TurnId turn_id,
-			domain::Placement from,
-			reference_slots_type materials
-		) noexcept -> void;
-
 		// 禁止该卡牌实例在当前回合攻击(离场或重新召唤时清除)
 		auto prevent_attack(CardInstance& card) noexcept -> void;
 
 		// 记录该卡牌实例已在当前回合宣言攻击
 		auto mark_attacked(CardInstance& card) noexcept -> void;
-
-		// 标记该卡牌实例在指定回合已宣言攻击(快照恢复用)
-		auto mark_attacked(CardInstance& card, domain::TurnId turn_id) noexcept -> void;
 
 		// 添加卡牌实例的超量素材
 		auto add_overlay(CardInstance& card, const CardInstance& material) noexcept -> void;

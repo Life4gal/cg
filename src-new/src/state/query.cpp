@@ -101,6 +101,13 @@ namespace cg::state
 		return instances | std::ranges::to<reference_slots_type>();
 	}
 
+	auto Query::hidden_data() const noexcept -> const HiddenData&
+	{
+		const auto data = get_data();
+
+		return data.hidden_data.get();
+	}
+
 	auto Query::turn_id() const noexcept -> domain::TurnId
 	{
 		const auto data = get_data();

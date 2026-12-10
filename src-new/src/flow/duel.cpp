@@ -4,6 +4,7 @@
 #include <array>
 #include <ranges>
 #include <set>
+#include <sstream>
 
 #include <cg/state/modify.hpp>
 #include <cg/state/query.hpp>
@@ -160,13 +161,6 @@ namespace cg::flow
 
 	auto Duel::enter_draw_phase() noexcept -> result_type<>
 	{
-		if (turn_state_.drew_in_draw_phase)
-		{
-			return {};
-		}
-
-		turn_state_.drew_in_draw_phase = true;
-
 		// 先手第一回合不抽卡
 		if (turn_.is_first_turn())
 		{
@@ -2081,90 +2075,87 @@ namespace cg::flow
 
 	auto Duel::snapshot() const noexcept -> Snapshot
 	{
+		// 连锁不进入快照:只允许在"动作处理完"的安全同步点取快照
+		LIBASSERT_DEBUG_ASSERT(chain_.empty() && "snapshot requires an idle chain");
+
 		const state::Query query{state_};
 
 		Snapshot snapshot
 		{
+				.random_sequence = {},
 				.turn_id = turn_.turn_id(),
 				.turn_player = turn_.turn_player(),
 				.phase = turn_.phase(),
-				.life_points = {},
-				.drew_in_draw_phase = turn_state_.drew_in_draw_phase,
 				.normal_summoned = turn_state_.normal_summoned,
+				.outcome = outcome_,
+				.player_boards = {},
 				.cards = {},
-				.zones = {},
+				.hidden_data = query.hidden_data(),
 		};
 
-		snapshot.life_points[0] = query.life_points(domain::Player::FIRST);
-		snapshot.life_points[1] = query.life_points(domain::Player::SECOND);
-
-		for (const auto card: query.instances())
+		// 随机源:按文本序列化,恢复时同格式读回
 		{
-			const auto& instance = card.get();
-
-			Snapshot::Card entry
-			{
-					.handle = handles_.handle_of(card).value_or(Handle{}),
-					.owner = instance.owner(),
-					.code = instance.code(),
-					.placement = instance.placement(),
-					.controller = instance.controller(),
-					.summon_info = std::nullopt,
-					.attacked_info = std::nullopt,
-			};
-
-			if (instance.properly_summoned())
-			{
-				const auto& record = instance.summon_record();
-
-				LIBASSERT_DEBUG_ASSERT(
-					std::ranges::all_of(
-						record.materials,
-						[this](const state::reference_slot_type material) noexcept -> bool
-						{
-						return handles_.handle_of(material).has_value();
-						}
-					)
-				);
-				auto materials =
-						record.materials |
-						std::views::transform(
-							[this](const state::reference_slot_type material) noexcept -> Handle
-							{
-								return handles_.handle_of(material).value_or({});
-							}
-						) |
-						std::ranges::to<std::vector<Handle>>();
-
-				entry.summon_info = Snapshot::Card::SummonInfo
-				{
-						.turn = record.turn_id,
-						.method = record.method,
-						.from = record.from,
-						.materials = std::move(materials),
-				};
-			}
-
-			if (instance.has_attacked(turn_.turn_id()))
-			{
-				entry.attacked_info = {.turn = turn_.turn_id()};
-			}
-
-			snapshot.cards.push_back(entry);
+			std::ostringstream stream{};
+			stream << random_;
+			snapshot.random_sequence = stream.str();
 		}
 
-		// 卡组顺序(抽卡依赖它)
+		const auto to_handle = [this](const state::reference_slot_type card) noexcept -> Handle
+		{
+			return handles_.handle_of(card).value_or(Handle{});
+		};
+
+		// 双方面板:生命值 + 卡组顺序
 		for (const auto player: {domain::Player::FIRST, domain::Player::SECOND})
 		{
-			Snapshot::Zone zone{.player = player, .zone = domain::Zone::DECK, .cards = {}};
+			auto& board = snapshot.player_boards[std::to_underlying(player)];
+
+			board.life_points = query.life_points(player);
 
 			for (const auto card: query.collect_zone_card(player, domain::Zone::DECK))
 			{
-				// FIXME: 未登记的卡牌实例?
-				zone.cards.push_back(handles_.handle_of(card).value_or(Handle{}));
+				board.deck_zones.push_back(to_handle(card));
 			}
+		}
 
-			snapshot.zones.push_back(std::move(zone));
+		// 所有卡牌实例
+		for (const auto card: query.instances())
+		{
+			const auto& instance = card.get();
+			const auto& state = instance.state();
+			const auto& record = state.summon_record;
+
+			Snapshot::CardState card_state
+			{
+					.code = state.code,
+					.owner = state.owner,
+					.controller = state.controller,
+					.placement = state.placement,
+					.overlays = instance.overlays() | std::views::transform(to_handle) | std::ranges::to<Snapshot::reference_slots_type>(),
+					.face_up_generation = state.face_up_generation,
+					.properly_summoned = state.properly_summoned,
+					.token = state.token,
+					.cannot_attack_turn = state.cannot_attack_turn,
+					.attacked_turn = state.attacked_turn,
+					.move_provenance =
+					{
+							.controller = state.move_provenance.controller,
+							.reason = state.move_provenance.reason,
+							.turn_id = state.move_provenance.turn_id,
+							.placement = state.move_provenance.placement,
+							.effect = state.move_provenance.effect,
+					},
+					.summon_record =
+					{
+							.controller = record.controller,
+							.method = record.method,
+							.turn_id = record.turn_id,
+							.from = record.from,
+							.materials = record.materials | std::views::transform(to_handle) | std::ranges::to<Snapshot::reference_slots_type>(),
+					},
+			};
+
+			snapshot.cards.emplace(to_handle(card), std::move(card_state));
 		}
 
 		return snapshot;
@@ -2173,66 +2164,58 @@ namespace cg::flow
 	auto Duel::restore(const Snapshot& snapshot) noexcept -> result_type<>
 	{
 		// 先做快照自检:失败必须发生在改动状态之前
+		for (const auto& deck_zones: snapshot.player_boards | std::views::transform(&Snapshot::PlayerBoard::deck_zones))
 		{
-			std::set<Handle> known{};
-
-			for (const auto& entry: snapshot.cards)
+			for (const auto handle: deck_zones)
 			{
-				if (!known.insert(entry.handle).second)
+				if (!snapshot.cards.contains(handle))
 				{
-					return fail(domain::RejectReason::INVALID_TARGET, "snapshot contains duplicate handle");
-				}
-			}
-
-			for (const auto& zone: snapshot.zones)
-			{
-				for (const auto card: zone.cards)
-				{
-					if (!known.contains(card))
-					{
-						return fail(domain::RejectReason::INVALID_TARGET, "snapshot zone references unknown handle");
-					}
+					return fail(domain::RejectReason::INVALID_TARGET, "snapshot deck references unknown handle");
 				}
 			}
 		}
 
-		// 就地重置: State与HandleTable都是同一对象,内容重建
+		// 就地重置:State与HandleTable都是同一对象,内容重建
 
 		state_.reset();
 		handles_.clear();
 		turn_state_ = TurnState{};
-		outcome_ = std::nullopt;
+		turn_state_.normal_summoned = snapshot.normal_summoned;
+
+		// 连锁不进入快照:恢复后必须是空链
+		chain_.clear();
+		chain_priority_ = std::nullopt;
 
 		// 1.建实例并恢复handle
-		for (const auto& entry: snapshot.cards)
+		for (const auto& [handle, card_state]: snapshot.cards)
 		{
-			auto& instance = state_.create_card(entry.owner, entry.code);
-			handles_.rebind(entry.handle, instance);
+			auto& instance = state_.create_card(card_state.owner, card_state.code);
+			handles_.rebind(handle, instance);
 		}
 
 		state::Modify modify{state_};
 
-		// 2.放回各卡的位置
-		for (const auto& entry: snapshot.cards)
+		// 2.把卡放回各自位置(容器成员关系)
+		for (const auto& [handle, card_state]: snapshot.cards)
 		{
-			const auto resolved = handles_.resolve(entry.handle);
+			const auto resolved = handles_.resolve(handle);
 			if (!resolved.has_value())
 			{
 				return fail(domain::RejectReason::CANNOT_ACTIVATE, "snapshot handle unresolved");
 			}
 
-			modify.place(modify.acquire(*resolved), entry.controller, entry.placement);
+			modify.place(modify.acquire(*resolved), card_state.controller, card_state.placement);
 		}
 
-		// 3.卡组顺序(从底部开始放,保证顶部一致)
-		for (const auto& zone: snapshot.zones)
+		// 3.卡组顺序
+		for (const auto& deck_zones: snapshot.player_boards | std::views::transform(&Snapshot::PlayerBoard::deck_zones))
 		{
-			for (const auto card: zone.cards | std::views::reverse)
+			for (const auto handle: deck_zones)
 			{
-				const auto resolved = handles_.resolve(card);
+				const auto resolved = handles_.resolve(handle);
 				if (!resolved.has_value())
 				{
-					return fail(domain::RejectReason::CANNOT_ACTIVATE, "snapshot zone handle unresolved");
+					return fail(domain::RejectReason::CANNOT_ACTIVATE, "snapshot deck handle unresolved");
 				}
 
 				modify.move_to_deck_top(modify.acquire(*resolved), {domain::Reason::RULE});
@@ -2240,65 +2223,87 @@ namespace cg::flow
 		}
 
 		// 4.生命值与回合(召唤记录的回合ID依赖它)
-		modify.set_life_points(domain::Player::FIRST, snapshot.life_points[0]);
-		modify.set_life_points(domain::Player::SECOND, snapshot.life_points[1]);
+		for (const auto player: {domain::Player::FIRST, domain::Player::SECOND})
+		{
+			modify.set_life_points(player, snapshot.player_boards[std::to_underlying(player)].life_points);
+		}
 
-		// 重建Turn
 		turn_ = {snapshot.turn_player, snapshot.turn_id, snapshot.phase};
 		modify.set_turn_id(snapshot.turn_id);
 
-		// 5.召唤记录与攻击标记
-		for (const auto& entry: snapshot.cards)
+		// 5.整体写回每张卡的运行时状态(槽位从句柄换回引用)
+		for (const auto& [handle, card_state]: snapshot.cards)
 		{
-			const auto resolved = handles_.resolve(entry.handle);
+			const auto resolved = handles_.resolve(handle);
 			if (!resolved.has_value())
 			{
-				continue;
+				return fail(domain::RejectReason::INVALID_TARGET, "snapshot handle unresolved");
 			}
 
-			auto& instance = modify.acquire(*resolved);
-
-			if (entry.summon_info.has_value())
+			state::CardState new_state
 			{
-				LIBASSERT_DEBUG_ASSERT(
-					std::ranges::all_of(
-						entry.summon_info->materials,
-						[this](const Handle material) noexcept -> bool
-						{
-						return handles_.resolve(material).has_value();
-						}
-					)
-				);
+					.code = card_state.code,
+					.owner = card_state.owner,
+					.controller = card_state.controller,
+					.placement = card_state.placement,
+					.overlays = {},
+					.face_up_generation = card_state.face_up_generation,
+					.properly_summoned = card_state.properly_summoned,
+					.token = card_state.token,
+					.cannot_attack_turn = card_state.cannot_attack_turn,
+					.attacked_turn = card_state.attacked_turn,
+					.move_provenance =
+					{
+							.controller = card_state.move_provenance.controller,
+							.reason = card_state.move_provenance.reason,
+							.turn_id = card_state.move_provenance.turn_id,
+							.placement = card_state.move_provenance.placement,
+							.effect = card_state.move_provenance.effect,
+					},
+					.summon_record =
+					{
+							.controller = card_state.summon_record.controller,
+							.method = card_state.summon_record.method,
+							.turn_id = card_state.summon_record.turn_id,
+							.from = card_state.summon_record.from,
+							.materials = {},
+					},
+			};
 
-				auto materials =
-						entry.summon_info->materials |
-						std::views::transform(
-							[this](const Handle material) noexcept -> state::reference_slot_type
-							{
-								return *handles_.resolve(material);
-							}
-						) |
-						std::ranges::to<state::reference_slots_type>();
-
-				modify.set_summon_record(
-					instance,
-					interpreter_.state_resolver().card_subtypes(instance),
-					entry.controller,
-					entry.summon_info->method,
-					entry.summon_info->turn,
-					entry.summon_info->from,
-					std::move(materials)
-				);
-			}
-
-			if (entry.attacked_info.has_value())
+			for (const auto overlay: card_state.overlays)
 			{
-				modify.mark_attacked(instance, entry.attacked_info->turn);
+				const auto reference = handles_.resolve(overlay);
+				if (!reference.has_value())
+				{
+					return fail(domain::RejectReason::INVALID_TARGET, "snapshot overlay unresolved");
+				}
+
+				new_state.overlays.push_back(*reference);
 			}
+
+			for (const auto material: card_state.summon_record.materials)
+			{
+				const auto reference = handles_.resolve(material);
+				if (!reference.has_value())
+				{
+					return fail(domain::RejectReason::INVALID_TARGET, "snapshot summon material unresolved");
+				}
+
+				new_state.summon_record.materials.push_back(*reference);
+			}
+
+			modify.restore(modify.acquire(*resolved), std::move(new_state));
 		}
 
-		turn_state_.drew_in_draw_phase = snapshot.drew_in_draw_phase;
-		turn_state_.normal_summoned = snapshot.normal_summoned;
+		modify.set_hidden_data(snapshot.hidden_data);
+
+		// 随机源:与 snapshot() 相同的文本格式
+		{
+			std::istringstream stream{snapshot.random_sequence};
+			stream >> random_;
+		}
+
+		outcome_ = snapshot.outcome;
 
 		initialized_ = true;
 

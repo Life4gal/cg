@@ -1,5 +1,7 @@
 #include <cg/state/modify.hpp>
 
+#include <algorithm>
+
 #include <libassert/assert.hpp>
 
 namespace cg::state
@@ -10,6 +12,14 @@ namespace cg::state
 		std::ignore = this;
 
 		return State::ModifyData{state_};
+	}
+
+	auto Modify::get_card_state(CardInstance& card) noexcept -> CardState&
+	{
+		// 静默诸如`将成员函数设为const`的提示/警告
+		std::ignore = this;
+
+		return card.state();
 	}
 
 	Modify::Modify(State& state) noexcept
@@ -66,21 +76,60 @@ namespace cg::state
 		hidden_data = new_data;
 	}
 
+	auto Modify::apply_placement(CardInstance& card, const domain::Placement placement) noexcept -> void
+	{
+		auto& card_state = get_card_state(card);
+
+		const auto old_placement = card_state.placement;
+		const auto& new_placement = placement;
+
+		// 其实还可以检查新的表示形式是否是里侧,如果是将身份设置为nullptr
+		// 不过统一调用风格(设置为表侧表示时还是要设置一次身份),这里也不如此做(而是也通过设置身份控制)
+
+		// 表侧存在周期结束:离场或从表侧翻到里侧
+		// 单纯的攻守表示变化、区域移动或控制权转移不结束周期
+		if (
+			domain::is_on_field(old_placement) &&
+			(!domain::is_on_field(new_placement) || (domain::is_face_up(old_placement) && !domain::is_face_up(new_placement)))
+		)
+		{
+			card_state.face_up_generation += 1;
+		}
+
+		card_state.placement = new_placement;
+
+		if (const auto zone = domain::zone_of(new_placement); zone == domain::Zone::DECK || zone == domain::Zone::EXTRA_DECK || zone == domain::Zone::HAND)
+		{
+			// 返回卡组/额外卡组/手牌后不再视为正规召唤过
+			card_state.properly_summoned = false;
+		}
+
+		if (const auto zone = domain::zone_of(new_placement);
+			zone != domain::Zone::MONSTER && zone != domain::Zone::EXTRA_MONSTER && zone != domain::Zone::SPELL_TRAP && zone != domain::Zone::FIELD_SPELL)
+		{
+			// 移动到非场上区域重置状态
+
+			// 重置不可攻击
+			card_state.cannot_attack_turn.reset();
+		}
+	}
+
 	auto Modify::place(CardInstance& card, const domain::Player controller, const domain::Placement placement) noexcept -> void
 	{
 		const auto data = get_data();
 		auto& field = data.field.get();
 
-		CardInstance::ModifyData card_data{card};
+		auto& card_state = get_card_state(card);
+		const auto owner = card.owner();
 
 		field.remove(card);
 
-		card_data.set_controller(controller);
-		card_data.set_placement(placement);
+		card_state.controller = controller;
+		apply_placement(card, placement);
 
 		if (domain::is_in_bag(placement))
 		{
-			field.place(card.owner(), card, placement);
+			field.place(owner, card, placement);
 		}
 		else
 		{
@@ -93,14 +142,15 @@ namespace cg::state
 		const auto data = get_data();
 		auto& field = data.field.get();
 
-		CardInstance::ModifyData card_data{card};
+		auto& card_state = get_card_state(card);
+		const auto owner = card.owner();
 
 		field.remove(card);
 
-		card_data.set_controller(controller);
-		card_data.set_placement(domain::placement_of(placement));
+		card_state.controller = controller;
+		apply_placement(card, domain::placement_of(placement));
 
-		field.place(card.owner(), card, placement, rdp);
+		field.place(owner, card, placement, rdp);
 	}
 
 	auto Modify::place(CardInstance& card, const domain::Placement placement) noexcept -> void
@@ -123,17 +173,16 @@ namespace cg::state
 		const auto data = get_data();
 		const auto turn_id = data.turn_id.get();
 
-		CardInstance::ModifyData card_data{card};
+		auto& card_state = get_card_state(card);
 
-		card_data.set_move_provenance(
-			{
-					.controller = card.controller(),
-					.reason = reason,
-					.turn_id = turn_id,
-					.placement = card.placement(),
-					.effect = std::nullopt
-			}
-		);
+		card_state.move_provenance =
+		{
+				.controller = card.controller(),
+				.reason = reason,
+				.turn_id = turn_id,
+				.placement = card.placement(),
+				.effect = std::nullopt
+		};
 
 		this->place(card, controller, placement);
 	}
@@ -149,17 +198,16 @@ namespace cg::state
 		const auto data = get_data();
 		const auto turn_id = data.turn_id.get();
 
-		CardInstance::ModifyData card_data{card};
+		auto& card_state = get_card_state(card);
 
-		card_data.set_move_provenance(
-			{
-					.controller = card.controller(),
-					.reason = reason,
-					.turn_id = turn_id,
-					.placement = card.placement(),
-					.effect = std::nullopt
-			}
-		);
+		card_state.move_provenance =
+		{
+				.controller = card.controller(),
+				.reason = reason,
+				.turn_id = turn_id,
+				.placement = card.placement(),
+				.effect = std::nullopt
+		};
 
 		this->place(card, controller, placement, rdp);
 	}
@@ -248,6 +296,22 @@ namespace cg::state
 		move_to(card, card.controller(), reason, placement);
 	}
 
+	auto Modify::restore(CardInstance& card, CardState new_state) noexcept -> void
+	{
+		auto& card_state = get_card_state(card);
+
+		card_state = std::move(new_state);
+	}
+
+	auto Modify::set_code(CardInstance& card, const domain::CardCode code) noexcept -> void
+	{
+		auto& card_state = get_card_state(card);
+
+		// 已知卡密不能被改成另一个(允许幂等设置)
+		LIBASSERT_DEBUG_ASSERT(!card_state.code.has_value() || *card_state.code == code, "不允许更改卡牌卡密");
+		card_state.code = code;
+	}
+
 	auto Modify::set_summon_record(
 		CardInstance& card,
 		const utility::EnumMask<domain::CardSubtype> subtypes,
@@ -260,33 +324,83 @@ namespace cg::state
 		const auto data = get_data();
 		const auto turn_id = data.turn_id.get();
 
-		set_summon_record(card, subtypes, controller, method, turn_id, from, std::move(materials));
-	}
+		auto& card_state = get_card_state(card);
 
-	auto Modify::set_summon_record(
-		CardInstance& card,
-		const utility::EnumMask<domain::CardSubtype> subtypes,
-		const domain::Player controller,
-		const domain::SummonMethod method,
-		const domain::TurnId turn_id,
-		const domain::Placement from,
-		reference_slots_type materials
-	) noexcept -> void
-	{
-		std::ignore = this;
+		card_state.summon_record =
+		{
+				.controller = controller,
+				.method = method,
+				.turn_id = turn_id,
+				.from = from,
+				.materials = std::move(materials),
+		};
+		card_state.cannot_attack_turn.reset();
 
-		CardInstance::ModifyData card_data{card};
+		if (card_state.properly_summoned)
+		{
+			return;
+		}
 
-		card_data.set_summon_record(
+		card_state.properly_summoned = [&] noexcept -> bool
+		{
+			switch (card_state.summon_record.method)
 			{
-					.controller = controller,
-					.method = method,
-					.turn_id = turn_id,
-					.from = from,
-					.materials = std::move(materials),
-			},
-			subtypes
-		);
+				case domain::SummonMethod::NORMAL:
+				case domain::SummonMethod::TRIBUTE:
+				case domain::SummonMethod::FLIP:
+				{
+					// 可以通常召唤的怪兽都视为正规召唤
+					return true;
+				}
+				case domain::SummonMethod::RITUAL:
+				{
+					return subtypes.contains(domain::CardSubtype::RITUAL);
+				}
+				case domain::SummonMethod::FUSION:
+				{
+					return subtypes.contains(domain::CardSubtype::FUSION);
+				}
+				case domain::SummonMethod::SYNCHRO:
+				{
+					return subtypes.contains(domain::CardSubtype::SYNCHRO);
+				}
+				case domain::SummonMethod::XYZ:
+				{
+					return subtypes.contains(domain::CardSubtype::XYZ);
+				}
+				case domain::SummonMethod::PENDULUM:
+				{
+					// 可以灵摆召唤的怪兽都视为正规召唤
+					return true;
+				}
+				case domain::SummonMethod::LINK:
+				{
+					return subtypes.contains(domain::CardSubtype::LINK);
+				}
+				case domain::SummonMethod::EFFECT_SPECIAL:
+				{
+					// 如果是特殊召唤,则不能是融合/仪式/同调/超量/连接子类型,否则视为非正规召唤
+					constexpr utility::EnumMask excludes
+					{
+							domain::CardSubtype::FUSION,
+							domain::CardSubtype::RITUAL,
+							domain::CardSubtype::SYNCHRO,
+							domain::CardSubtype::XYZ,
+							domain::CardSubtype::LINK,
+					};
+					return subtypes.intersect(excludes).empty();
+				}
+				case domain::SummonMethod::RULE_SPECIAL:
+				{
+					// 规则特招总是视为正规召唤
+					return true;
+				}
+				default: // NOLINT(clang-diagnostic-covered-switch-default)
+				{
+					std::unreachable();
+				}
+			}
+		}();
 	}
 
 	auto Modify::prevent_attack(CardInstance& card) noexcept -> void
@@ -294,9 +408,9 @@ namespace cg::state
 		const auto data = get_data();
 		const auto turn_id = data.turn_id.get();
 
-		CardInstance::ModifyData card_data{card};
+		auto& card_state = get_card_state(card);
 
-		card_data.prevent_attack(turn_id);
+		card_state.cannot_attack_turn = turn_id;
 	}
 
 	auto Modify::mark_attacked(CardInstance& card) noexcept -> void
@@ -304,33 +418,22 @@ namespace cg::state
 		const auto data = get_data();
 		const auto turn_id = data.turn_id.get();
 
-		mark_attacked(card, turn_id);
-	}
+		auto& card_state = get_card_state(card);
 
-	auto Modify::mark_attacked(CardInstance& card, const domain::TurnId turn_id) noexcept -> void
-	{
-		std::ignore = this;
-
-		CardInstance::ModifyData card_data{card};
-
-		card_data.mark_attacked(turn_id);
+		card_state.attacked_turn = turn_id;
 	}
 
 	auto Modify::add_overlay(CardInstance& card, const CardInstance& material) noexcept -> void
 	{
-		std::ignore = this;
+		auto& card_state = get_card_state(card);
 
-		CardInstance::ModifyData card_data{card};
-
-		card_data.add_overlay(material);
+		card_state.overlays.emplace_back(std::ref(material));
 	}
 
 	auto Modify::remove_overlay(CardInstance& card, const CardInstance& material) noexcept -> void
 	{
-		std::ignore = this;
+		auto& card_state = get_card_state(card);
 
-		CardInstance::ModifyData card_data{card};
-
-		card_data.remove_overlay(material);
+		std::erase(card_state.overlays, std::ref(material));
 	}
 }

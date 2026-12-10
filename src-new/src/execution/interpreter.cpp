@@ -199,7 +199,7 @@ namespace cg::execution
 				{.name = "event_card", .handler = &Interpreter::event_card},
 				{.name = "event_amount", .handler = &Interpreter::event_amount},
 				{.name = "event_player", .handler = &Interpreter::event_player},
-				// {.name = "equipped_card", .handler = &Interpreter::equipped_card},
+				{.name = "equipped_card", .handler = &Interpreter::equipped_card},
 
 				// ---------------- 选择 ----------------
 
@@ -1577,6 +1577,17 @@ namespace cg::execution
 		}
 
 		return Card{*group->begin()};
+	}
+
+	auto Interpreter::equipped_card(const dsl::PrimitiveDefinition& definition, const dsl::PrimitiveCall& call, Context& context) const noexcept -> std::optional<Value>
+	{
+		std::ignore = definition;
+		std::ignore = call;
+		std::ignore = context;
+
+		LIBASSERT_DEBUG_ASSERT(false, "primitive `equipped_card` is not implemented");
+
+		return std::nullopt;
 	}
 
 	auto Interpreter::draw(const dsl::PrimitiveDefinition& definition, const dsl::PrimitiveCall& call, Context& context) const noexcept -> std::optional<Value>

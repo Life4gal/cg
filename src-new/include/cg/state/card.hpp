@@ -18,7 +18,8 @@ namespace cg::state
 {
 	class Modify;
 
-	class CardInstance
+	// 卡牌数据
+	class CardState
 	{
 	public:
 		class MoveProvenance
@@ -34,8 +35,6 @@ namespace cg::state
 			domain::Placement placement;
 			// 导致移动的效果(卡密 + 脚本内下标);非效果导致的移动为空
 			std::optional<dsl::EffectRef> effect;
-
-			[[nodiscard]] constexpr auto operator==(const MoveProvenance&) const noexcept -> bool = default;
 		};
 
 		class SummonRecord
@@ -51,42 +50,53 @@ namespace cg::state
 			domain::Placement from;
 			// 召唤使用的素材
 			reference_slots_type materials;
-
-			[[nodiscard]] constexpr auto operator==(const SummonRecord&) const noexcept -> bool = default;
 		};
 
-	private:
 		// 卡密;空 = 该视角下不可知(里侧卡)
-		std::optional<domain::CardCode> code_;
+		std::optional<domain::CardCode> code;
 
 		// 拥有者
-		domain::Player owner_;
+		domain::Player owner;
 		// 控制者
-		domain::Player controller_;
+		domain::Player controller;
 		// 当前位置
-		domain::Placement placement_;
+		domain::Placement placement;
 
 		// 当前持有的超量素材
-		reference_slots_type overlays_;
+		reference_slots_type overlays;
 
 		// 表侧存在周期:离场或翻里侧时递增
 		// 用于 dsl::UsageKind::ONCE_PER_CARD 的限制;控制权转移不改变该值
 		// 类型为 flow::Duel::UsageOncePerCard::generation_type
-		std::uint32_t face_up_generation_;
+		std::uint32_t face_up_generation;
 
 		// 是否曾经完成正规召唤
-		bool properly_summoned_;
+		bool properly_summoned;
 		// 是否为衍生物
-		bool token_;
+		bool token;
 		// 禁止攻击的回合(离场或重新召唤时清除)
-		std::optional<domain::TurnId> cannot_attack_turn_;
+		std::optional<domain::TurnId> cannot_attack_turn;
 		// 本回合已宣言攻击
-		std::optional<domain::TurnId> attacked_turn_;
+		std::optional<domain::TurnId> attacked_turn;
 
 		// 最近一次移动前的快照
-		MoveProvenance move_;
+		MoveProvenance move_provenance;
 		// 最近一次召唤的记录
-		SummonRecord summon_;
+		SummonRecord summon_record;
+	};
+
+	// 卡牌实例:不可复制的身份锚点 + 卡牌数据的只读视图
+	// - 数据本身是 CardState(值语义);
+	// - 读:直接调实例上的 getter 或 state();
+	// - 写:一律走 Modify(它同时负责场地容器,单独开一条写入口只会让两边不一致)
+	class CardInstance
+	{
+		friend class Modify;
+
+		CardState state_;
+
+		// 可写视图:仅 Modify 可见
+		[[nodiscard]] auto state() noexcept -> CardState&;
 
 	public:
 		explicit CardInstance(domain::Player owner, std::optional<domain::CardCode> code = std::nullopt) noexcept;
@@ -94,11 +104,15 @@ namespace cg::state
 		CardInstance(const CardInstance&) noexcept = delete;
 		auto operator=(CardInstance&) noexcept -> CardInstance& = delete;
 		CardInstance(CardInstance&&) noexcept = default;
-		auto operator=(CardInstance&&) noexcept -> CardInstance& = default;
+		auto operator=(CardInstance&&) noexcept -> CardInstance& = delete;
 
 		~CardInstance() noexcept = default;
 
-		// [[nodiscard]] auto operator==(const CardInstance& other) const noexcept -> bool;
+		// ================================================================
+		// 只读视图
+		// ================================================================
+
+		[[nodiscard]] auto state() const noexcept -> const CardState&;
 
 		// ================================================================
 		// 卡密
@@ -139,61 +153,22 @@ namespace cg::state
 		// 是否为衍生物
 		[[nodiscard]] auto is_token() const noexcept -> bool;
 
+		// 禁止攻击的回合(空 = 无限制)
+		[[nodiscard]] auto cannot_attack_turn() const noexcept -> std::optional<domain::TurnId>;
+
 		// 是否因当前回合的持续效果不能攻击
 		[[nodiscard]] auto cannot_attack(domain::TurnId turn_id) const noexcept -> bool;
 
 		// 本回合是否已经宣言攻击
 		[[nodiscard]] auto has_attacked(domain::TurnId turn_id) const noexcept -> bool;
 
+		// 已宣言攻击的回合(空 = 未攻击)
+		[[nodiscard]] auto attacked_turn() const noexcept -> std::optional<domain::TurnId>;
+
 		// 最近一次移动前的快照
-		[[nodiscard]] auto move_provenance() const noexcept -> const MoveProvenance&;
+		[[nodiscard]] auto move_provenance() const noexcept -> const CardState::MoveProvenance&;
 
 		// 最近一次召唤的记录
-		[[nodiscard]] auto summon_record() const noexcept -> const SummonRecord&;
-
-		// ================================================================
-		// 状态变更
-		// ================================================================
-
-		class ModifyData
-		{
-			friend Modify;
-
-		public:
-			std::reference_wrapper<CardInstance> card;
-
-		private:
-			explicit ModifyData(CardInstance& card) noexcept;
-
-			[[nodiscard]] auto self() noexcept -> CardInstance&;
-
-		public:
-			// 设置卡密(里侧转为表侧)
-			auto set_code(domain::CardCode code) noexcept -> void;
-
-			// 设置卡牌控制者
-			auto set_controller(domain::Player controller) noexcept -> void;
-
-			// 设置卡牌当前位置
-			auto set_placement(domain::Placement placement) noexcept -> void;
-
-			// 添加超量素材
-			auto add_overlay(const CardInstance& material) noexcept -> void;
-
-			// 移除超量素材
-			auto remove_overlay(const CardInstance& material) noexcept -> bool;
-
-			// 禁止在指定回合攻击
-			auto prevent_attack(domain::TurnId turn_id) noexcept -> void;
-
-			// 记录本回合已宣言攻击
-			auto mark_attacked(domain::TurnId turn_id) noexcept -> void;
-
-			// 设置移动来源
-			auto set_move_provenance(const MoveProvenance& provenance) noexcept -> void;
-
-			// 设置召唤记录
-			auto set_summon_record(SummonRecord record, utility::EnumMask<domain::CardSubtype> subtypes) noexcept -> void;
-		};
+		[[nodiscard]] auto summon_record() const noexcept -> const CardState::SummonRecord&;
 	};
 }

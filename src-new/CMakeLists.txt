@@ -138,6 +138,7 @@ target_sources(
 	# FLOW
 	# ===================================
 
+	include/cg/flow/outcome.hpp
 	include/cg/flow/rejection.hpp
 	include/cg/flow/handle.hpp
 	include/cg/flow/turn.hpp

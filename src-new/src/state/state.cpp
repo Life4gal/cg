@@ -136,10 +136,7 @@ namespace cg::state
 			mix(card.has_attacked(turn_id_) ? 1 : 0);
 
 			mix(static_cast<std::uint64_t>(card.overlays().size()));
-			for (const auto& overlay: card.overlays())
-			{
-				mix_code(overlay.get().code());
-			}
+			std::ranges::for_each(card.overlays(), mix_code, &CardInstance::code);
 
 			const auto& move = card.move_provenance();
 			mix(static_cast<std::uint64_t>(move.controller));
@@ -159,10 +156,7 @@ namespace cg::state
 			mix(static_cast<std::uint64_t>(summon.turn_id));
 			mix_placement(summon.from);
 			mix(static_cast<std::uint64_t>(summon.materials.size()));
-			for (const auto& material: summon.materials)
-			{
-				mix_code(material.get().code());
-			}
+			std::ranges::for_each(summon.materials, mix_code, &CardInstance::code);
 		}
 
 		// ---- 区域成员 ----
@@ -183,7 +177,7 @@ namespace cg::state
 					continue;
 				}
 
-				// 其他区域顺序无所谓,所以需要排序后再mix
+				// 其他区域的顺序无所谓,所以需要排序后再mix
 				auto codes =
 						cards |
 						std::views::transform(

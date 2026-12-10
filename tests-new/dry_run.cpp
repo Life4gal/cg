@@ -131,7 +131,7 @@ TEST_CASE("判定不改变状态:遍历 cards-new 的全部激活效果")
 	const auto built = content::CardLibrary::instance().build(codes);
 	REQUIRE(built.has_value());
 
-	const auto card_set = *built;
+	const auto& card_set = *built;
 	REQUIRE(!card_set.empty());
 
 	std::size_t checked{0};
