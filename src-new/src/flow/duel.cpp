@@ -203,6 +203,50 @@ namespace cg::flow
 		return open_timing(windows);
 	}
 
+	auto Duel::enforce_hand_limit() noexcept -> result_type<>
+	{
+		const auto player = turn_.turn_player();
+
+		const state::Query query{state_};
+		const auto hand = query.collect_zone_card(player, domain::Zone::HAND);
+
+		if (hand.size() <= max_hand_count)
+		{
+			return {};
+		}
+
+		const auto excess = hand.size() - max_hand_count;
+		const execution::Group candidates{hand};
+		const auto chosen = selector_.get().select_cards(player, candidates, excess, excess);
+
+		// 选择结果必须是手牌里的不重复实例;不合格直接拒绝,不替玩家猜
+		const auto valid = chosen.size() == excess && std::ranges::all_of(
+			                   chosen,
+			                   [&](const state::reference_slot_type card) noexcept -> bool
+			                   {
+				                   return std::ranges::contains(hand, card) && std::ranges::count(chosen, card) == 1;
+			                   }
+		                   );
+
+		if (!valid)
+		{
+			return fail(domain::RejectReason::INVALID_TARGET, "hand limit discard selection rejected");
+		}
+
+		state::Modify modify{state_};
+
+		execution::EventWindowList windows{};
+		for (const auto card: chosen)
+		{
+			modify.move_to_graveyard(modify.acquire(card), {domain::Reason::DISCARD, domain::Reason::RULE});
+
+			windows.emplace_back(domain::EventCode::DISCARDED, card);
+			windows.emplace_back(domain::EventCode::SENT_TO_GRAVEYARD, card);
+		}
+
+		return open_timing(windows);
+	}
+
 	auto Duel::normal_summon_checks(const state::reference_slot_type card, const domain::FieldColumn column) const noexcept -> result_type<>
 	{
 		if (!initialized_)
@@ -501,16 +545,12 @@ namespace cg::flow
 	{
 		const auto turn_player = turn_.turn_player();
 
-		auto passes = 0;
+		// 窗口发起者:对着最后一环的对方(空链时由回合玩家起手)
+		priority_.emplace(chain_.empty() ? turn_player : domain::opponent_of(chain_.back().controller()));
 
-		// 优先权:开链者之后交给对方;每次"放过"换人,连续两次放过才关闭
-		auto priority = chain_.empty() ? turn_player : domain::opponent_of(chain_.back().controller());
-
-		while (passes < 2 && chain_.size() < execution::ChainDecision::max_length)
+		while (!priority_->both_passed() && chain_.size() < execution::ChainDecision::max_length)
 		{
-			const auto player = priority;
-
-			chain_priority_ = player;
+			const auto player = priority_->holder_player();
 
 			const auto candidates = chain_candidates(player);
 
@@ -525,12 +565,10 @@ namespace cg::flow
 
 			if (!chosen.has_value() || *chosen >= candidates.size())
 			{
-				passes += 1;
-				priority = domain::opponent_of(priority);
+				priority_->pass();
+
 				continue;
 			}
-
-			passes = 0;
 
 			if (auto opened = append_chain_link(candidates[*chosen].source, candidates[*chosen].effect);
 				!opened)
@@ -538,7 +576,8 @@ namespace cg::flow
 				return opened;
 			}
 
-			priority = domain::opponent_of(priority);
+			// 发动者即当前持有者;优先权交给对方,对方成为新的发起者
+			priority_->transfer();
 		}
 
 		return {};
@@ -685,18 +724,45 @@ namespace cg::flow
 
 	auto Duel::resolve_battle(const state::reference_slot_type attacker, const std::optional<state::reference_slot_type> target) noexcept -> result_type<>
 	{
-		// 伤害步骤 5 段:每段开窗口;伤害计算在"伤害计算时"窗口之后落地
-		constexpr std::array steps
-		{
-				domain::DamageStep::START,
-				domain::DamageStep::BEFORE_CALCULATION,
-				domain::DamageStep::PERFORM_CALCULATION,
-				domain::DamageStep::AFTER_CALCULATION,
-				domain::DamageStep::END,
-		};
+		battle_.reset();
 
-		for (const auto step: steps)
+		// 战斗步骤:开始 -> 战斗 -> 伤害 -> 结束,每段各开时点
+		while (true)
 		{
+			const auto step = battle_.battle_step();
+
+			if (step == domain::BattleStep::DAMAGE)
+			{
+				if (auto resolved = resolve_damage_steps(attacker, target);
+					!resolved)
+				{
+					return resolved;
+				}
+			}
+			else
+			{
+				const execution::EventWindow window{dsl::PeriodRef{step}, attacker};
+
+				if (auto opened = open_timing({&window, 1});
+					!opened)
+				{
+					return opened;
+				}
+			}
+
+			if (!battle_.advance_battle_step())
+			{
+				return {};
+			}
+		}
+	}
+
+	auto Duel::resolve_damage_steps(const state::reference_slot_type attacker, const std::optional<state::reference_slot_type> target) noexcept -> result_type<>
+	{
+		while (true)
+		{
+			const auto step = battle_.damage_step();
+
 			std::vector<execution::EventWindow> windows{};
 
 			// 里侧守备在伤害计算时翻面;翻面本身也进同一时点
@@ -718,28 +784,29 @@ namespace cg::flow
 				return opened;
 			}
 
-			if (step != domain::DamageStep::PERFORM_CALCULATION)
+			if (step == domain::DamageStep::PERFORM_CALCULATION)
 			{
-				continue;
+				// 伤害计算与破坏
+				execution::EventWindowList aftermath{};
+				apply_battle_result(attacker, target, aftermath);
+
+				if (settle_life_points())
+				{
+					return {};
+				}
+
+				if (auto opened = open_timing(aftermath);
+					!opened)
+				{
+					return opened;
+				}
 			}
 
-			// 伤害计算与破坏
-			execution::EventWindowList aftermath{};
-			apply_battle_result(attacker, target, aftermath);
-
-			if (settle_life_points())
+			if (!battle_.advance_damage_step())
 			{
 				return {};
 			}
-
-			if (auto opened = open_timing(aftermath);
-				!opened)
-			{
-				return opened;
-			}
 		}
-
-		return {};
 	}
 
 	auto Duel::apply_battle_result(const state::reference_slot_type attacker, const std::optional<state::reference_slot_type> target, execution::EventWindowList& windows) noexcept -> void
@@ -931,7 +998,7 @@ namespace cg::flow
 				return opened;
 			}
 
-			chain_priority_ = std::nullopt;
+			priority_.reset();
 
 			execution::EventWindowList next{};
 			if (auto settled = settle_chain(next);
@@ -992,6 +1059,11 @@ namespace cg::flow
 		LIBASSERT_DEBUG_ASSERT(handle.has_value());
 
 		return handle;
+	}
+
+	auto Duel::priority_holder() const noexcept -> std::optional<domain::Player>
+	{
+		return priority_.has_value() ? std::optional{priority_->holder_player()} : std::nullopt;
 	}
 
 	auto Duel::expand_advance_phase() const noexcept -> CatalogEntries
@@ -1224,7 +1296,7 @@ namespace cg::flow
 		const state::Query query{state_};
 
 		// 连锁窗口里由优先权决定谁在发动,否则是回合玩家
-		const auto actor = chain_priority_.value_or(turn_.turn_player());
+		const auto actor = priority_holder().value_or(turn_.turn_player());
 
 		CatalogEntries entries{};
 		const auto append = [&](const state::reference_slot_type card) noexcept -> void
@@ -1423,15 +1495,15 @@ namespace cg::flow
 
 	Duel::Duel(content::CardSet cards, execution::Selector& selector, DuelConfig config)
 		: config_{std::move(config)},
+		  initialized_{false},
+		  turn_{config_.first},
 		  state_{},
 		  random_{config_.seed},
 		  selector_{selector},
 		  interpreter_{state_, random_, selector_},
 		  handles_{},
-		  turn_{config_.first},
 		  turn_state_{},
-		  outcome_{std::nullopt},
-		  initialized_{false}
+		  outcome_{std::nullopt}
 	{
 		interpreter_.set_card_set(std::move(cards));
 	}
@@ -1961,7 +2033,7 @@ namespace cg::flow
 		}
 
 		// 现在轮到谁发动:连锁窗口里由优先权决定,否则是回合玩家
-		const auto actor = chain_priority_.value_or(turn_.turn_player());
+		const auto actor = priority_holder().value_or(turn_.turn_player());
 
 		if (source.get().controller() != actor)
 		{
@@ -2148,6 +2220,16 @@ namespace cg::flow
 
 		if (turn_.advance_phase())
 		{
+			// 结束阶段入场:先做手牌调整,再开阶段时点
+			if (turn_.phase() == domain::Phase::END)
+			{
+				if (auto adjusted = enforce_hand_limit();
+					!adjusted)
+				{
+					return adjusted;
+				}
+			}
+
 			return open_current_phase_window();
 		}
 
@@ -2340,7 +2422,7 @@ namespace cg::flow
 		// 连锁窗口 → 结算
 		const auto opened = run_chain_window();
 
-		chain_priority_ = std::nullopt;
+		priority_.reset();
 
 		if (!opened)
 		{
@@ -2402,7 +2484,7 @@ namespace cg::flow
 		std::vector<CatalogAction> actions{};
 
 		// 连锁窗口里只能"发动"或放过
-		if (chain_priority_.has_value())
+		if (priority_.has_value())
 		{
 			return {CatalogAction::ACTIVATE};
 		}
@@ -2586,7 +2668,7 @@ namespace cg::flow
 
 		// 连锁不进入快照:恢复后必须是空链
 		chain_.clear();
-		chain_priority_ = std::nullopt;
+		priority_.reset();
 
 		// 1.建实例并恢复handle
 		for (const auto& [handle, card_state]: snapshot.cards)

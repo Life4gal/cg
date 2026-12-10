@@ -233,6 +233,40 @@ TEST_CASE("flow::Duel 初始化")
 	CHECK(duel.initialize().error().reason == domain::RejectReason::ALREADY_PERFORMED);
 }
 
+TEST_CASE("flow::Duel 结束阶段手牌调整")
+{
+	const Fixture fixture{};
+	TestSelector selector{};
+
+	flow::DuelConfig config{};
+	config.decks[0] = make_deck(40, plain_monster);
+	config.decks[1] = make_deck(40, plain_monster);
+	config.hand_size = 7;
+	config.seed = 1234;
+
+	flow::Duel duel{fixture.cards(), selector, config};
+
+	REQUIRE(duel.initialize().has_value());
+	REQUIRE(hand_of(duel, domain::Player::FIRST).size() == 7);
+
+	// 进入结束阶段:超过 6 张的部分由回合玩家自选弃掉
+	advance_to(duel, domain::Phase::END);
+
+	CHECK(hand_of(duel, domain::Player::FIRST).size() == 6);
+	CHECK(zone_count(duel, domain::Player::FIRST, domain::Zone::GRAVEYARD) == 1);
+	CHECK(zone_count(duel, domain::Player::FIRST, domain::Zone::DECK) == 33);
+	CHECK(hand_of(duel, domain::Player::SECOND).size() == 7);
+
+	// 对手回合的调整不影响自己:对手抽 1 后 8 张,自己结束阶段弃 2
+	REQUIRE(duel.advance_phase().has_value());
+	CHECK(duel.turn().turn_player() == domain::Player::SECOND);
+	advance_to(duel, domain::Phase::END);
+
+	CHECK(hand_of(duel, domain::Player::SECOND).size() == 6);
+	CHECK(zone_count(duel, domain::Player::SECOND, domain::Zone::GRAVEYARD) == 2);
+	CHECK(hand_of(duel, domain::Player::FIRST).size() == 6);
+}
+
 TEST_CASE("flow::HandleTable 边界转换")
 {
 	const Fixture fixture{};
@@ -1752,4 +1786,78 @@ TEST_CASE("flow::Duel 反转召唤")
 
 	// 反转召唤的当回合不能再变更表示形式
 	CHECK(duel.can_change_position(monster, domain::Position::FACE_UP_DEFENSE).error().reason == domain::RejectReason::ALREADY_PERFORMED);
+}
+
+TEST_CASE("flow::Battle 步骤机")
+{
+	flow::Battle battle{};
+
+	CHECK(battle.battle_step() == domain::BattleStep::START);
+	CHECK_FALSE(battle.is_in_damage_step());
+
+	REQUIRE(battle.advance_battle_step());
+	CHECK(battle.battle_step() == domain::BattleStep::BATTLE);
+
+	REQUIRE(battle.advance_battle_step());
+	CHECK(battle.is_in_damage_step());
+	CHECK(battle.damage_step() == domain::DamageStep::START);
+
+	// 伤害步骤 5 段,走完不再前进
+	auto damage_steps = 1uz;
+	while (battle.advance_damage_step())
+	{
+		damage_steps += 1;
+	}
+	CHECK(damage_steps == 5);
+	CHECK(battle.damage_step() == domain::DamageStep::END);
+
+	REQUIRE(battle.advance_battle_step());
+	CHECK(battle.battle_step() == domain::BattleStep::END);
+	CHECK_FALSE(battle.advance_battle_step());
+
+	battle.reset();
+	CHECK(battle.battle_step() == domain::BattleStep::START);
+	CHECK_FALSE(battle.is_in_damage_step());
+}
+
+TEST_CASE("flow::Priority 连续放弃")
+{
+	// 发起者先持有优先权;双方连续放弃才关闭
+	flow::Priority priority{domain::Player::FIRST};
+
+	CHECK(priority.holder() == flow::Priority::Role::INITIATOR);
+	CHECK(priority.holder_player() == domain::Player::FIRST);
+	CHECK_FALSE(priority.both_passed());
+
+	priority.pass();
+	CHECK(priority.holder() == flow::Priority::Role::RESPONDER);
+	CHECK(priority.holder_player() == domain::Player::SECOND);
+	CHECK_FALSE(priority.both_passed());
+
+	priority.pass();
+	CHECK(priority.holder() == flow::Priority::Role::INITIATOR);
+	CHECK(priority.both_passed());
+
+	// 发起者发动:对方接手成为新的发起者,角色重新锚定
+	priority.transfer();
+	CHECK(priority.holder() == flow::Priority::Role::INITIATOR);
+	CHECK(priority.holder_player() == domain::Player::SECOND);
+	CHECK_FALSE(priority.both_passed());
+
+	priority.pass();
+	CHECK(priority.holder_player() == domain::Player::FIRST);
+	CHECK_FALSE(priority.both_passed());
+
+	priority.pass();
+	CHECK(priority.holder_player() == domain::Player::SECOND);
+	CHECK(priority.both_passed());
+
+	// 起点不是回合玩家也一样
+	flow::Priority response{domain::Player::SECOND};
+
+	response.pass();
+	CHECK_FALSE(response.both_passed());
+
+	response.pass();
+	CHECK(response.both_passed());
 }

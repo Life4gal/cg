@@ -16,14 +16,16 @@
 #include <cg/execution/chain.hpp>
 #include <cg/execution/interpreter.hpp>
 
-#include <cg/flow/catalog.hpp>
-#include <cg/flow/duel_config.hpp>
-#include <cg/flow/handle.hpp>
-#include <cg/flow/observation.hpp>
 #include <cg/flow/outcome.hpp>
 #include <cg/flow/rejection.hpp>
-#include <cg/flow/snapshot.hpp>
+#include <cg/flow/handle.hpp>
+#include <cg/flow/battle.hpp>
+#include <cg/flow/priority.hpp>
 #include <cg/flow/turn.hpp>
+#include <cg/flow/catalog.hpp>
+#include <cg/flow/snapshot.hpp>
+#include <cg/flow/observation.hpp>
+#include <cg/flow/duel_config.hpp>
 
 namespace cg::flow
 {
@@ -61,27 +63,64 @@ namespace cg::flow
 
 		// 时点回流的实现保险丝(不是规则上限)
 		constexpr static std::size_t max_timing_rounds = 32;
+		// 规则:结束阶段,回合玩家手牌超过 6 张的部分自选弃掉
+		constexpr static std::size_t max_hand_count = 6;
+
+		// ================================================================
+		// 初始化
+		// ================================================================
 
 		DuelConfig config_;
+		bool initialized_;
+
+		// ================================================================
+		// 流程
+		// ================================================================
+
+		Battle battle_;
+		Turn turn_;
+
+		// ================================================================
+		// 游戏状态
+		// ================================================================
 
 		state::State state_;
 		std::mt19937_64 random_;
+
+		// ================================================================
+		// 外部驱动
+		// ================================================================
+
+		// 玩家决策来源(服务端可换成阻塞/队列实现)
 		std::reference_wrapper<execution::Selector> selector_;
+
+		// ================================================================
+		// 卡脚本与执行
+		// ================================================================
 
 		execution::Interpreter interpreter_;
 
+		// ================================================================
+		// 边界与句柄
+		// ================================================================
+
 		HandleTable handles_;
 
-		Turn turn_;
-		TurnState turn_state_;
-		std::optional<Outcome> outcome_;
+		// ================================================================
+		// 流程状态
+		// ================================================================
 
 		// 正在构筑的连锁(结算完即清空)
 		execution::Chain chain_;
-		// 连锁窗口里当前持有优先权的玩家(空 = 不在连锁窗口)
-		std::optional<domain::Player> chain_priority_;
+		// 当前优先权窗口(空 = 不在窗口里;发起者/持有者都由它自己回答)
+		std::optional<Priority> priority_;
 
-		bool initialized_;
+		// ================================================================
+		// 回合内状态 / 胜负
+		// ================================================================
+
+		TurnState turn_state_;
+		std::optional<Outcome> outcome_;
 
 		// ================================================================
 		// ---- 初始化与回合 ----
@@ -97,6 +136,8 @@ namespace cg::flow
 		auto open_current_phase_window() noexcept -> result_type<>;
 		// 抽卡阶段入场:抽 1(先手第一回合不抽);卡组耗尽判负
 		auto enter_draw_phase() noexcept -> result_type<>;
+		// 结束阶段的规则处理:回合玩家手牌超过上限的部分自选弃掉
+		auto enforce_hand_limit() noexcept -> result_type<>;
 
 		// ================================================================
 		// ---- 召唤辅助 ----
@@ -146,6 +187,8 @@ namespace cg::flow
 
 		// 伤害步骤 5 段 + 伤害计算与破坏
 		auto resolve_battle(state::reference_slot_type attacker, std::optional<state::reference_slot_type> target) noexcept -> result_type<>;
+		// 伤害步骤 5 段(里侧翻面、伤害计算与破坏都在这一层)
+		auto resolve_damage_steps(state::reference_slot_type attacker, std::optional<state::reference_slot_type> target) noexcept -> result_type<>;
 		// 伤害计算:破坏与战斗伤害(伤害计算时窗口之后执行)
 		auto apply_battle_result(state::reference_slot_type attacker, std::optional<state::reference_slot_type> target, execution::EventWindowList& windows) noexcept -> void;
 
@@ -177,6 +220,9 @@ namespace cg::flow
 		static auto record_check(CatalogEntry& entry, const result_type<>& check) noexcept -> void;
 		// 卡片 -> handle(未登记视为内部错误)
 		[[nodiscard]] auto catalog_handle_of(state::reference_slot_type card) const noexcept -> std::optional<Handle>;
+
+		// 当前持有优先权的玩家(空 = 不在窗口里)
+		[[nodiscard]] auto priority_holder() const noexcept -> std::optional<domain::Player>;
 
 		// ================================================================
 		// ---- 目录:每个动作一段展开 ----
@@ -262,7 +308,7 @@ namespace cg::flow
 
 		// 能否发动效果
 		// - 来源:自己场上四区,或手牌里的魔法卡
-		// - 优先权:连锁窗口内由 chain_priority_ 决定,否则是回合玩家
+		// - 优先权:窗口内由 priority_holder() 决定,否则是回合玩家
 		// - 速度:连锁中必须 >= 最后一环且 >= 2 速;首环不限
 		// - 阶段:非连锁中只允许主阶段
 		// - 盖放的魔陷:当回合盖放的不能发动

@@ -38,6 +38,8 @@ add_library(
 	# ===================================
 
 	src/flow/handle.cpp
+	src/flow/battle.cpp
+	src/flow/priority.cpp
 	src/flow/turn.cpp
 	src/flow/duel.cpp
 )
@@ -140,6 +142,8 @@ target_sources(
 	include/cg/flow/outcome.hpp
 	include/cg/flow/rejection.hpp
 	include/cg/flow/handle.hpp
+	include/cg/flow/battle.hpp
+	include/cg/flow/priority.hpp
 	include/cg/flow/turn.hpp
 	include/cg/flow/catalog.hpp
 	include/cg/flow/snapshot.hpp
