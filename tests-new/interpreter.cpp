@@ -439,11 +439,17 @@ TEST_CASE("execution::CardStateResolver 叠加静态修饰并保留印刷值")
 
 	const auto& resolver = interpreter.state_resolver();
 
-	// 印刷值 + 静态修饰
+	// 当前值 = 原本值 + 静态修饰
 	CHECK(resolver.attack(target) == 1500);
 	CHECK(resolver.level(target) == 5);
 	CHECK(resolver.contains_attribute(target, domain::Attribute::WIND));
 	CHECK(resolver.contains_attribute(target, domain::Attribute::EARTH));
+
+	// 原本值不受修饰影响
+	CHECK(resolver.origin_attack(target) == 1000);
+	CHECK(resolver.origin_level(target) == 4);
+	CHECK_FALSE(resolver.origin_is_attribute(target, domain::Attribute::WIND));
+	CHECK(resolver.origin_is_attribute(target, domain::Attribute::EARTH));
 
 	// 印刷原型仍然可见
 	CHECK(resolver.origin_kind(target) == domain::CardType::MONSTER);

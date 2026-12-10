@@ -84,6 +84,17 @@ namespace cg::content
 			"卡是否为指定种类(monster/spell/trap)"
 		);
 		do_register(
+			"origin_is_card_type",
+			dsl::PrimitiveKind::PREDICATE,
+			all_phases,
+			{
+					{.name = "card", .kind = dsl::ParamDefinition::Value{.type = type_id("card")}, .required = true},
+					{.name = "card_type", .kind = dsl::ParamDefinition::Value{.type = type_id("card_type")}, .required = true},
+			},
+			type_id("bool"),
+			"原本卡是否为指定种类(monster/spell/trap)"
+		);
+		do_register(
 			"is_card_subtype",
 			dsl::PrimitiveKind::PREDICATE,
 			all_phases,
@@ -93,6 +104,17 @@ namespace cg::content
 			},
 			type_id("bool"),
 			"卡是否具有指定副种类(normal/effect/tuner/…)"
+		);
+		do_register(
+			"origin_is_card_subtype",
+			dsl::PrimitiveKind::PREDICATE,
+			all_phases,
+			{
+					{.name = "card", .kind = dsl::ParamDefinition::Value{.type = type_id("card")}, .required = true},
+					{.name = "subtype", .kind = dsl::ParamDefinition::Value{.type = type_id("card_subtype")}, .required = true},
+			},
+			type_id("bool"),
+			"原本卡是否具有指定副种类(normal/effect/tuner/…)"
 		);
 		do_register(
 			"is_archetype",
@@ -106,6 +128,17 @@ namespace cg::content
 			"卡是否属于指定系列/字段"
 		);
 		do_register(
+			"origin_is_archetype",
+			dsl::PrimitiveKind::PREDICATE,
+			all_phases,
+			{
+					{.name = "card", .kind = dsl::ParamDefinition::Value{.type = type_id("card")}, .required = true},
+					{.name = "archetype", .kind = dsl::ParamDefinition::Value{.type = type_id("archetype")}, .required = true},
+			},
+			type_id("bool"),
+			"原本卡是否属于指定系列/字段"
+		);
+		do_register(
 			"is_attribute",
 			dsl::PrimitiveKind::PREDICATE,
 			all_phases,
@@ -115,6 +148,17 @@ namespace cg::content
 			},
 			type_id("bool"),
 			"卡是否具有指定属性"
+		);
+		do_register(
+			"origin_is_attribute",
+			dsl::PrimitiveKind::PREDICATE,
+			all_phases,
+			{
+					{.name = "card", .kind = dsl::ParamDefinition::Value{.type = type_id("card")}, .required = true},
+					{.name = "attribute", .kind = dsl::ParamDefinition::Value{.type = type_id("attribute")}, .required = true},
+			},
+			type_id("bool"),
+			"原本卡是否具有指定属性"
 		);
 		do_register(
 			"is_race",
@@ -128,6 +172,17 @@ namespace cg::content
 			"卡是否具有指定种族"
 		);
 		do_register(
+			"origin_is_race",
+			dsl::PrimitiveKind::PREDICATE,
+			all_phases,
+			{
+					{.name = "card", .kind = dsl::ParamDefinition::Value{.type = type_id("card")}, .required = true},
+					{.name = "race", .kind = dsl::ParamDefinition::Value{.type = type_id("race")}, .required = true},
+			},
+			type_id("bool"),
+			"原本卡是否具有指定种族"
+		);
+		do_register(
 			"is_level",
 			dsl::PrimitiveKind::PREDICATE,
 			all_phases,
@@ -137,6 +192,17 @@ namespace cg::content
 			},
 			type_id("bool"),
 			"是否为指定等级/阶级的怪兽"
+		);
+		do_register(
+			"origin_is_level",
+			dsl::PrimitiveKind::PREDICATE,
+			all_phases,
+			{
+					{.name = "card", .kind = dsl::ParamDefinition::Value{.type = type_id("card")}, .required = true},
+					{.name = "level", .kind = dsl::ParamDefinition::Value{.type = type_id("int")}, .required = true},
+			},
+			type_id("bool"),
+			"原本是否为指定等级/阶级的怪兽"
 		);
 		do_register(
 			"can_change_to_face_down",
@@ -218,28 +284,6 @@ namespace cg::content
 			"指定玩家范围/区域中是否至少有min张满足过滤的卡"
 		);
 		do_register(
-			"current_attack",
-			dsl::PrimitiveKind::QUERY,
-			all_phases,
-			{
-					{.name = "card", .kind = dsl::ParamDefinition::Value{.type = type_id("card")}, .required = true},
-					{.name = "filter", .kind = dsl::ParamDefinition::Scoped{.element = type_id("card"), .type = type_id("bool")}, .required = false},
-			},
-			type_id("int"),
-			"卡的当前攻击力(含修正)"
-		);
-		do_register(
-			"current_defense",
-			dsl::PrimitiveKind::QUERY,
-			all_phases,
-			{
-					{.name = "card", .kind = dsl::ParamDefinition::Value{.type = type_id("card")}, .required = true},
-					{.name = "filter", .kind = dsl::ParamDefinition::Scoped{.element = type_id("card"), .type = type_id("bool")}, .required = false},
-			},
-			type_id("int"),
-			"卡的当前守备力(含修正)"
-		);
-		do_register(
 			"attack",
 			dsl::PrimitiveKind::QUERY,
 			all_phases,
@@ -247,7 +291,7 @@ namespace cg::content
 					{.name = "card", .kind = dsl::ParamDefinition::Value{.type = type_id("card")}, .required = true},
 			},
 			type_id("int"),
-			"卡的印刷攻击力(当前值见current_attack)"
+			"卡的当前攻击力(原本值 + 静态修饰)"
 		);
 		do_register(
 			"defense",
@@ -257,7 +301,27 @@ namespace cg::content
 					{.name = "card", .kind = dsl::ParamDefinition::Value{.type = type_id("card")}, .required = true},
 			},
 			type_id("int"),
-			"卡的印刷守备力(当前值见current_defense)"
+			"卡的当前守备力(原本值 + 静态修饰)"
+		);
+		do_register(
+			"origin_attack",
+			dsl::PrimitiveKind::QUERY,
+			all_phases,
+			{
+					{.name = "card", .kind = dsl::ParamDefinition::Value{.type = type_id("card")}, .required = true},
+			},
+			type_id("int"),
+			"卡的原本攻击力(不含修饰;当前值见attack)"
+		);
+		do_register(
+			"origin_defense",
+			dsl::PrimitiveKind::QUERY,
+			all_phases,
+			{
+					{.name = "card", .kind = dsl::ParamDefinition::Value{.type = type_id("card")}, .required = true},
+			},
+			type_id("int"),
+			"卡的原本守备力(不含修饰;当前值见defense)"
 		);
 		do_register(
 			"level",
@@ -267,7 +331,17 @@ namespace cg::content
 					{.name = "card", .kind = dsl::ParamDefinition::Value{.type = type_id("card")}, .required = true},
 			},
 			type_id("int"),
-			"卡的印刷等级/阶级"
+			"卡的等级/阶级(原本值 + 静态修饰)"
+		);
+		do_register(
+			"origin_level",
+			dsl::PrimitiveKind::QUERY,
+			all_phases,
+			{
+					{.name = "card", .kind = dsl::ParamDefinition::Value{.type = type_id("card")}, .required = true},
+			},
+			type_id("int"),
+			"原本卡的等级/阶级(原本值 + 静态修饰)"
 		);
 		do_register(
 			"sole_card",

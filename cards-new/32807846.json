@@ -25,7 +25,7 @@
 								},
 								{
 									"le": [
-										{"call": "level", "args": {"card": {"call": "$"}}},
+										{"call": "origin_level", "args": {"card": {"call": "$"}}},
 										4
 									]
 								}

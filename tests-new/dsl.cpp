@@ -152,7 +152,7 @@ TEST_CASE("content::CardReaderJson supports the $ candidate primitive in scoped 
 	SUBCASE("$ inside a comparison")
 	{
 		const auto card = make_card(
-			filter_with(std::format(R"({{"le":[{{"call":"attack","args":{{"card":{}}}}},1500]}})", candidate)),
+			filter_with(std::format(R"({{"le":[{{"call":"origin_attack","args":{{"card":{}}}}},1500]}})", candidate)),
 			default_effect
 		);
 		const auto result = read_card(card);

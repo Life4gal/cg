@@ -165,11 +165,17 @@ namespace cg::execution
 
 				{.name = "is_code", .handler = &Interpreter::is_code},
 				{.name = "is_card_type", .handler = &Interpreter::is_card_type},
+				{.name = "origin_is_card_type", .handler = &Interpreter::origin_is_card_type},
 				{.name = "is_card_subtype", .handler = &Interpreter::is_card_subtype},
+				{.name = "origin_is_card_subtype", .handler = &Interpreter::origin_is_card_subtype},
 				{.name = "is_archetype", .handler = &Interpreter::is_archetype},
+				{.name = "origin_is_archetype", .handler = &Interpreter::origin_is_archetype},
 				{.name = "is_attribute", .handler = &Interpreter::is_attribute},
+				{.name = "origin_is_attribute", .handler = &Interpreter::origin_is_attribute},
 				{.name = "is_race", .handler = &Interpreter::is_race},
+				{.name = "origin_is_race", .handler = &Interpreter::origin_is_race},
 				{.name = "is_level", .handler = &Interpreter::is_level},
+				{.name = "origin_is_level", .handler = &Interpreter::origin_is_level},
 				{.name = "can_change_to_face_down", .handler = &Interpreter::can_change_to_face_down},
 				{.name = "is_in_zone", .handler = &Interpreter::is_in_zone},
 				{.name = "is_face_up", .handler = &Interpreter::is_face_up},
@@ -180,11 +186,12 @@ namespace cg::execution
 				{.name = "summoned_from_hand", .handler = &Interpreter::summoned_from_hand},
 				{.name = "find_cards", .handler = &Interpreter::find_cards},
 				{.name = "exists_matching", .handler = &Interpreter::exists_matching},
-				// {.name = "current_attack", .handler = &Interpreter::current_attack},
-				// {.name = "current_defense", .handler = &Interpreter::current_defense},
+				{.name = "origin_attack", .handler = &Interpreter::origin_attack},
+				{.name = "origin_defense", .handler = &Interpreter::origin_defense},
 				{.name = "attack", .handler = &Interpreter::attack},
 				{.name = "defense", .handler = &Interpreter::defense},
 				{.name = "level", .handler = &Interpreter::level},
+				{.name = "origin_level", .handler = &Interpreter::origin_level},
 				{.name = "sole_card", .handler = &Interpreter::sole_card},
 				{.name = "this_card", .handler = &Interpreter::this_card},
 				{.name = "$", .handler = &Interpreter::candidate_card},
@@ -959,6 +966,25 @@ namespace cg::execution
 		return Boolean{result};
 	}
 
+	auto Interpreter::origin_is_card_type(const dsl::PrimitiveDefinition& definition, const dsl::PrimitiveCall& call, Context& context) const noexcept -> std::optional<Value>
+	{
+		const auto args = evaluate_arguments(definition, call, context);
+		if (!args.has_value())
+		{
+			return std::nullopt;
+		}
+
+		const auto* card = as_argument<dsl::ValueClass::CARD>(*args, 0);
+		const auto* kind = as_argument<dsl::ValueClass::INT>(*args, 1);
+		if (card == nullptr || kind == nullptr)
+		{
+			return std::nullopt;
+		}
+
+		const auto value = static_cast<domain::CardType>(static_cast<std::underlying_type_t<domain::CardType>>(*kind));
+		return Boolean{state_resolver_.origin_is_card_type(*card, value)};
+	}
+
 	auto Interpreter::is_card_subtype(const dsl::PrimitiveDefinition& definition, const dsl::PrimitiveCall& call, Context& context) const noexcept -> std::optional<Value>
 	{
 		const auto args = evaluate_arguments(definition, call, context);
@@ -977,6 +1003,25 @@ namespace cg::execution
 		const auto value = static_cast<domain::CardSubtype>(static_cast<std::underlying_type_t<domain::CardSubtype>>(*subtype));
 		const auto result = state_resolver_.contains_card_subtype(*card, value);
 		return Boolean{result};
+	}
+
+	auto Interpreter::origin_is_card_subtype(const dsl::PrimitiveDefinition& definition, const dsl::PrimitiveCall& call, Context& context) const noexcept -> std::optional<Value>
+	{
+		const auto args = evaluate_arguments(definition, call, context);
+		if (!args.has_value())
+		{
+			return std::nullopt;
+		}
+
+		const auto* card = as_argument<dsl::ValueClass::CARD>(*args, 0);
+		const auto* subtype = as_argument<dsl::ValueClass::INT>(*args, 1);
+		if (card == nullptr || subtype == nullptr)
+		{
+			return std::nullopt;
+		}
+
+		const auto value = static_cast<domain::CardSubtype>(static_cast<std::underlying_type_t<domain::CardSubtype>>(*subtype));
+		return Boolean{state_resolver_.origin_is_card_subtype(*card, value)};
 	}
 
 	auto Interpreter::is_attribute(const dsl::PrimitiveDefinition& definition, const dsl::PrimitiveCall& call, Context& context) const noexcept -> std::optional<Value>
@@ -1004,6 +1049,30 @@ namespace cg::execution
 		return Boolean{result};
 	}
 
+	auto Interpreter::origin_is_attribute(const dsl::PrimitiveDefinition& definition, const dsl::PrimitiveCall& call, Context& context) const noexcept -> std::optional<Value>
+	{
+		const auto args = evaluate_arguments(definition, call, context);
+		if (!args.has_value())
+		{
+			return std::nullopt;
+		}
+
+		const auto* card = as_argument<dsl::ValueClass::CARD>(*args, 0);
+		const auto* attribute = as_argument<dsl::ValueClass::INT>(*args, 1);
+		if (card == nullptr || attribute == nullptr)
+		{
+			return std::nullopt;
+		}
+
+		if (!state_resolver_.origin_is_monster_card(*card))
+		{
+			return std::nullopt;
+		}
+
+		const auto value = static_cast<domain::Attribute>(static_cast<std::underlying_type_t<domain::Attribute>>(*attribute));
+		return Boolean{state_resolver_.origin_is_attribute(*card, value)};
+	}
+
 	auto Interpreter::is_race(const dsl::PrimitiveDefinition& definition, const dsl::PrimitiveCall& call, Context& context) const noexcept -> std::optional<Value>
 	{
 		const auto args = evaluate_arguments(definition, call, context);
@@ -1029,6 +1098,30 @@ namespace cg::execution
 		return Boolean{result};
 	}
 
+	auto Interpreter::origin_is_race(const dsl::PrimitiveDefinition& definition, const dsl::PrimitiveCall& call, Context& context) const noexcept -> std::optional<Value>
+	{
+		const auto args = evaluate_arguments(definition, call, context);
+		if (!args.has_value())
+		{
+			return std::nullopt;
+		}
+
+		const auto* card = as_argument<dsl::ValueClass::CARD>(*args, 0);
+		const auto* race = as_argument<dsl::ValueClass::INT>(*args, 1);
+		if (card == nullptr || race == nullptr)
+		{
+			return std::nullopt;
+		}
+
+		if (!state_resolver_.origin_is_monster_card(*card))
+		{
+			return std::nullopt;
+		}
+
+		const auto value = static_cast<domain::Race>(static_cast<std::underlying_type_t<domain::Race>>(*race));
+		return Boolean{state_resolver_.origin_is_race(*card, value)};
+	}
+
 	auto Interpreter::is_archetype(const dsl::PrimitiveDefinition& definition, const dsl::PrimitiveCall& call, Context& context) const noexcept -> std::optional<Value>
 	{
 		const auto args = evaluate_arguments(definition, call, context);
@@ -1046,6 +1139,25 @@ namespace cg::execution
 
 		const dsl::ArchetypeId id{static_cast<dsl::ArchetypeId::value_type>(static_cast<Integer::value_type>(*archetype))};
 		return Boolean{state_resolver_.has_archetype(*card, id)};
+	}
+
+	auto Interpreter::origin_is_archetype(const dsl::PrimitiveDefinition& definition, const dsl::PrimitiveCall& call, Context& context) const noexcept -> std::optional<Value>
+	{
+		const auto args = evaluate_arguments(definition, call, context);
+		if (!args.has_value())
+		{
+			return std::nullopt;
+		}
+
+		const auto* card = as_argument<dsl::ValueClass::CARD>(*args, 0);
+		const auto* archetype = as_argument<dsl::ValueClass::INT>(*args, 1);
+		if (card == nullptr || archetype == nullptr)
+		{
+			return std::nullopt;
+		}
+
+		const dsl::ArchetypeId id{static_cast<dsl::ArchetypeId::value_type>(static_cast<Integer::value_type>(*archetype))};
+		return Boolean{state_resolver_.origin_has_archetype(*card, id)};
 	}
 
 	auto Interpreter::is_level(const dsl::PrimitiveDefinition& definition, const dsl::PrimitiveCall& call, Context& context) const noexcept -> std::optional<Value>
@@ -1070,6 +1182,30 @@ namespace cg::execution
 
 		const auto value = static_cast<std::underlying_type_t<domain::LevelRank>>(*level);
 		return Boolean{state_resolver_.level(*card) == value};
+	}
+
+	auto Interpreter::origin_is_level(const dsl::PrimitiveDefinition& definition, const dsl::PrimitiveCall& call, Context& context) const noexcept -> std::optional<Value>
+	{
+		const auto args = evaluate_arguments(definition, call, context);
+		if (!args.has_value())
+		{
+			return std::nullopt;
+		}
+
+		const auto* card = as_argument<dsl::ValueClass::CARD>(*args, 0);
+		const auto* level = as_argument<dsl::ValueClass::INT>(*args, 1);
+		if (card == nullptr || level == nullptr)
+		{
+			return std::nullopt;
+		}
+
+		if (!state_resolver_.origin_is_monster_card(*card))
+		{
+			return Boolean{false};
+		}
+
+		const auto value = static_cast<std::underlying_type_t<domain::LevelRank>>(*level);
+		return Boolean{state_resolver_.origin_level(*card) == value};
 	}
 
 	auto Interpreter::can_change_to_face_down(
@@ -1222,8 +1358,31 @@ namespace cg::execution
 		return Integer{state_resolver_.level(*card)};
 	}
 
+	auto Interpreter::origin_level(const dsl::PrimitiveDefinition& definition, const dsl::PrimitiveCall& call, Context& context) const noexcept -> std::optional<Value>
+	{
+		const auto args = evaluate_arguments(definition, call, context);
+		if (!args.has_value())
+		{
+			return std::nullopt;
+		}
+
+		const auto* card = as_argument<dsl::ValueClass::CARD>(*args, 0);
+		if (card == nullptr)
+		{
+			return std::nullopt;
+		}
+
+		if (!state_resolver_.origin_is_monster_card(*card))
+		{
+			return std::nullopt;
+		}
+
+		return Integer{state_resolver_.origin_level(*card)};
+	}
+
 	auto Interpreter::attack(const dsl::PrimitiveDefinition& definition, const dsl::PrimitiveCall& call, Context& context) const noexcept -> std::optional<Value>
 	{
+		// 原本值 + 静态修饰(原本值见 origin_attack)
 		const auto args = evaluate_arguments(definition, call, context);
 		if (!args.has_value())
 		{
@@ -1244,7 +1403,7 @@ namespace cg::execution
 		return Integer{state_resolver_.attack(*card)};
 	}
 
-	auto Interpreter::defense(const dsl::PrimitiveDefinition& definition, const dsl::PrimitiveCall& call, Context& context) const noexcept -> std::optional<Value>
+	auto Interpreter::origin_attack(const dsl::PrimitiveDefinition& definition, const dsl::PrimitiveCall& call, Context& context) const noexcept -> std::optional<Value>
 	{
 		const auto args = evaluate_arguments(definition, call, context);
 		if (!args.has_value())
@@ -1263,7 +1422,52 @@ namespace cg::execution
 			return std::nullopt;
 		}
 
+		return Integer{state_resolver_.origin_attack(*card)};
+	}
+
+	auto Interpreter::defense(const dsl::PrimitiveDefinition& definition, const dsl::PrimitiveCall& call, Context& context) const noexcept -> std::optional<Value>
+	{
+		// 原本值 + 静态修饰(原本值见 origin_defense)
+		const auto args = evaluate_arguments(definition, call, context);
+		if (!args.has_value())
+		{
+			return std::nullopt;
+		}
+
+		const auto* card = as_argument<dsl::ValueClass::CARD>(*args, 0);
+		if (card == nullptr)
+		{
+			return std::nullopt;
+		}
+
+		if (!state_resolver_.contains_card_type(*card, domain::CardType::MONSTER))
+		{
+			return std::nullopt;
+		}
+
 		return Integer{state_resolver_.defense(*card)};
+	}
+
+	auto Interpreter::origin_defense(const dsl::PrimitiveDefinition& definition, const dsl::PrimitiveCall& call, Context& context) const noexcept -> std::optional<Value>
+	{
+		const auto args = evaluate_arguments(definition, call, context);
+		if (!args.has_value())
+		{
+			return std::nullopt;
+		}
+
+		const auto* card = as_argument<dsl::ValueClass::CARD>(*args, 0);
+		if (card == nullptr)
+		{
+			return std::nullopt;
+		}
+
+		if (!state_resolver_.contains_card_type(*card, domain::CardType::MONSTER))
+		{
+			return std::nullopt;
+		}
+
+		return Integer{state_resolver_.origin_defense(*card)};
 	}
 
 	auto Interpreter::this_card(const dsl::PrimitiveDefinition& definition, const dsl::PrimitiveCall& call, Context& context) const noexcept -> std::optional<Value>
@@ -2661,6 +2865,16 @@ namespace cg::execution
 		return resolved;
 	}
 
+	auto Interpreter::execute(const dsl::ActivatedEffect& effect, Context& context) const noexcept -> bool
+	{
+		if (!activate(effect, context))
+		{
+			return false;
+		}
+
+		return resolve(effect, context);
+	}
+
 	auto Interpreter::make_link(const TriggeredEffect& entry) const noexcept -> std::optional<ChainLink>
 	{
 		Context link_context{entry.controller, entry.instance, entry.window};
@@ -2705,15 +2919,5 @@ namespace cg::execution
 		}
 
 		return chain;
-	}
-
-	auto Interpreter::execute(const dsl::ActivatedEffect& effect, Context& context) const noexcept -> bool
-	{
-		if (!activate(effect, context))
-		{
-			return false;
-		}
-
-		return resolve(effect, context);
 	}
 }

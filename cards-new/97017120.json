@@ -51,7 +51,7 @@
 								},
 								{
 									"le": [
-										{"call": "attack", "args": {"card": {"call":"$"}}},
+										{"call": "origin_attack", "args": {"card": {"call":"$"}}},
 										1500
 									]
 								}

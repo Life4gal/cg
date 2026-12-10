@@ -44,13 +44,13 @@
 								},
 								{
 									"ge": [
-										{"call": "attack", "args": {"card": {"call": "$"}}},
+										{"call": "origin_attack", "args": {"card": {"call": "$"}}},
 										3000
 									]
 								},
 								{
 									"le": [
-										{"call": "defense", "args": {"card": {"call": "$"}}},
+										{"call": "origin_defense", "args": {"card": {"call": "$"}}},
 										2500
 									]
 								}
