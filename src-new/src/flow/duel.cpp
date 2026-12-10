@@ -99,29 +99,6 @@ namespace cg::flow
 			return result;
 		}
 
-		// 把魔陷落点改成表侧(发动时翻面)
-		[[nodiscard]] auto face_up(const domain::Placement& placement) noexcept -> domain::Placement
-		{
-			return std::visit(
-				utility::Overloaded
-				{
-						[](const domain::SpellTrapPlacement& p) noexcept -> domain::Placement
-						{
-							return domain::SpellTrapPlacement{.column = p.column, .position = domain::Position::FACE_UP_ATTACK};
-						},
-						[](const domain::FieldSpellPlacement&) noexcept -> domain::Placement
-						{
-							return domain::FieldSpellPlacement{.position = domain::Position::FACE_UP_ATTACK};
-						},
-						[](const auto& p) noexcept -> domain::Placement
-						{
-							return p;
-						},
-				},
-				placement
-			);
-		}
-
 		// FNV-1a
 		[[nodiscard]] constexpr auto mix(std::uint64_t hash, const std::uint64_t value) noexcept -> std::uint64_t
 		{
@@ -179,6 +156,9 @@ namespace cg::flow
 		modify.set_turn_id(turn_id);
 		turn_state_ = TurnState{};
 
+		// 回合内标记(不可攻击/已攻击/形态变更/反转召唤/本回合出场)在回合边界清空
+		modify.clear_turn_flags();
+
 		return enter_draw_phase();
 	}
 
@@ -223,23 +203,7 @@ namespace cg::flow
 		return open_timing(windows);
 	}
 
-	auto Duel::has_attacked(const state::reference_slot_type card) const noexcept -> bool
-	{
-		const auto turn_id = turn_.turn_id();
-
-		return card.get().has_attacked(turn_id);
-	}
-
-	auto Duel::field_monsters(const domain::Player player) const noexcept -> state::reference_slots_type
-	{
-		constexpr utility::EnumMask zones{domain::Zone::MONSTER, domain::Zone::EXTRA_MONSTER};
-
-		const state::Query query{state_};
-
-		return query.collect_zones_card(player, zones);
-	}
-
-	auto Duel::normal_summon_checks(const state::reference_slot_type card, const domain::MonsterPlacement placement) const noexcept -> result_type<>
+	auto Duel::normal_summon_checks(const state::reference_slot_type card, const domain::FieldColumn column) const noexcept -> result_type<>
 	{
 		if (!initialized_)
 		{
@@ -286,7 +250,7 @@ namespace cg::flow
 
 		const state::Query query{state_};
 
-		if (const domain::MonsterLocation location{.column = placement.column};
+		if (const domain::MonsterLocation location{.column = column};
 			!query.is_location_empty(turn_.turn_player(), location))
 		{
 			return fail(domain::RejectReason::ZONE_OCCUPIED, "monster zone occupied");
@@ -373,59 +337,6 @@ namespace cg::flow
 		}
 
 		return false;
-	}
-
-	auto Duel::can_declare_attack_unchecked(const state::reference_slot_type attacker, const std::optional<state::reference_slot_type> target) const noexcept -> result_type<>
-	{
-		if (!initialized_)
-		{
-			return fail(domain::RejectReason::NOT_INITIALIZED, "duel not initialized");
-		}
-
-		if (outcome_.has_value())
-		{
-			return fail(domain::RejectReason::DUEL_FINISHED, "duel already finished");
-		}
-
-		if (turn_.phase() != domain::Phase::BATTLE)
-		{
-			return fail(domain::RejectReason::WRONG_PHASE, "attack requires battle phase");
-		}
-
-		if (attacker.get().controller() != turn_.turn_player())
-		{
-			return fail(domain::RejectReason::NOT_YOUR_TURN, "not your card");
-		}
-
-		if (!state::is_face_up_attack(attacker))
-		{
-			return fail(domain::RejectReason::WRONG_POSITION, "attacker must be face-up attack");
-		}
-
-		if (has_attacked(attacker) || attacker.get().cannot_attack(turn_.turn_id()))
-		{
-			return fail(domain::RejectReason::ALREADY_PERFORMED, "monster cannot attack this turn");
-		}
-
-		const auto targets = field_monsters(domain::opponent_of(turn_.turn_player()));
-
-		if (!target.has_value())
-		{
-			if (!targets.empty())
-			{
-				return fail(domain::RejectReason::INVALID_TARGET, "direct attack requires empty opponent field");
-			}
-
-			return {};
-		}
-
-		if (const auto is_opponent_target = std::ranges::contains(targets, *target);
-			!is_opponent_target)
-		{
-			return fail(domain::RejectReason::INVALID_TARGET, "target must be an opponent monster");
-		}
-
-		return {};
 	}
 
 	auto Duel::activatable_effects(const domain::Player player) const noexcept -> std::vector<execution::ChainChoice>
@@ -793,29 +704,10 @@ namespace cg::flow
 			{
 				state::Modify modify{state_};
 
-				auto& defender = modify.acquire(*target);
-				const auto column = std::visit(
-					[](const auto& value) noexcept
-					{
-						if constexpr (requires { value.column; })
-						{
-							return value.column;
-						}
-						else
-						{
-							return domain::FieldColumn::C1;
-						}
-					},
-					defender.placement()
-				);
-
-				modify.place(
-					defender,
-					defender.controller(),
-					domain::MonsterPlacement{.column = column, .position = domain::Position::FACE_UP_DEFENSE}
-				);
-
-				windows.emplace_back(domain::EventCode::FLIP, *target);
+				if (modify.change_position(modify.acquire(*target), domain::Position::FACE_UP_DEFENSE))
+				{
+					windows.emplace_back(domain::EventCode::FLIP, *target);
+				}
 			}
 
 			windows.emplace_back(dsl::PeriodRef{step}, attacker);
@@ -1114,7 +1006,7 @@ namespace cg::flow
 		return entries;
 	}
 
-	auto Duel::expand_normal_summon() const noexcept -> CatalogEntries
+	auto Duel::expand_summon_like(const bool setting) const noexcept -> CatalogEntries
 	{
 		constexpr std::array columns
 		{
@@ -1125,18 +1017,11 @@ namespace cg::flow
 				domain::FieldColumn::C5,
 		};
 
-		// 召唤 = 表侧攻击;盖放 = 里侧守备
-		constexpr std::array positions
-		{
-				domain::Position::FACE_UP_ATTACK,
-				domain::Position::FACE_DOWN_DEFENSE,
-		};
-
 		const state::Query query{state_};
 
 		const auto& resolver = interpreter_.state_resolver();
-		const auto own_monsters = field_monsters(turn_.turn_player());
-		const auto enemy_monsters = field_monsters(domain::opponent_of(turn_.turn_player()));
+		const auto own_monsters = query.collect_zones_card(turn_.turn_player(), {domain::Zone::MONSTER, domain::Zone::EXTRA_MONSTER});
+		const auto enemy_monsters = query.collect_zones_card(domain::opponent_of(turn_.turn_player()), {domain::Zone::MONSTER, domain::Zone::EXTRA_MONSTER});
 
 		CatalogEntries entries{};
 		for (const auto card: query.collect_zone_card(turn_.turn_player(), domain::Zone::HAND))
@@ -1190,6 +1075,7 @@ namespace cg::flow
 						if (!material_handle.has_value())
 						{
 							tributes.clear();
+							break;
 						}
 
 						tributes.push_back(*material_handle);
@@ -1203,61 +1089,76 @@ namespace cg::flow
 
 					for (const auto column: columns)
 					{
-						for (const auto position: positions)
-						{
-							const domain::MonsterPlacement placement{.column = column, .position = position};
-
-							// 同一组祭品可能被多种形式覆盖,只出一条
-							const auto duplicated = std::ranges::any_of(
-								entries,
-								[&](const CatalogEntry& existing) noexcept -> bool
-								{
-									const auto* summon = std::get_if<NormalSummonAction>(&existing.action);
-
-									return
-											summon != nullptr &&
-											summon->card == handle &&
-											summon->placement == placement &&
-											summon->tributes == tributes;
-								}
-							);
-
-							if (duplicated)
+						// 召唤与盖放共用同一套可用性,只差落点形态
+						const auto duplicated = std::ranges::any_of(
+							entries,
+							[&](const CatalogEntry& existing) noexcept -> bool
 							{
-								continue;
+								return std::visit(
+									[&]<typename Action>(const Action& action) noexcept -> bool //
+									{
+										if constexpr (std::is_same_v<Action, NormalSummonAction> || std::is_same_v<Action, SetSummonAction>)
+										{
+											return action.card == handle && action.column == column && action.tributes == tributes;
+										}
+										else
+										{
+											return false;
+										}
+									},
+									existing.action
+								);
 							}
+						);
 
-							CatalogEntry entry
-							{
-									.action = NormalSummonAction{.card = *handle, .placement = placement, .tributes = tributes},
-									.available = false,
-									.reason = std::nullopt,
-							};
-
-							record_check(
-								entry,
-								materials.empty()
-									? can_normal_summon(card, placement)
-									: can_tribute_summon(card, placement, materials)
-							);
-
-							entries.push_back(std::move(entry));
+						if (duplicated)
+						{
+							continue;
 						}
+
+						CatalogEntry entry
+						{
+								.action = setting
+									          ? CatalogActionPayload{SetSummonAction{.card = *handle, .column = column, .tributes = tributes}}
+									          : CatalogActionPayload{NormalSummonAction{.card = *handle, .column = column, .tributes = tributes}},
+								.available = false,
+								.reason = std::nullopt,
+						};
+
+						record_check(
+							entry,
+							materials.empty()
+								? can_normal_summon(card, column)
+								: can_tribute_summon(card, column, materials)
+						);
+
+						entries.push_back(std::move(entry));
 					}
 				}
 			}
 		}
 
-
 		return entries;
+	}
+
+	auto Duel::expand_normal_summon() const noexcept -> CatalogEntries
+	{
+		return expand_summon_like(false);
+	}
+
+	auto Duel::expand_set_summon() const noexcept -> CatalogEntries
+	{
+		return expand_summon_like(true);
 	}
 
 	auto Duel::expand_declare_attack() const noexcept -> CatalogEntries
 	{
-		const auto targets = field_monsters(domain::opponent_of(turn_.turn_player()));
+		const state::Query query{state_};
+
+		const auto targets = query.collect_zones_card(domain::opponent_of(turn_.turn_player()), {domain::Zone::MONSTER, domain::Zone::EXTRA_MONSTER});
 
 		CatalogEntries entries{};
-		for (const auto attacker: field_monsters(turn_.turn_player()))
+		for (const auto attacker: query.collect_zones_card(turn_.turn_player(), {domain::Zone::MONSTER, domain::Zone::EXTRA_MONSTER}))
 		{
 			// 表侧攻击以外不能宣言攻击
 			if (!state::is_face_up_attack(attacker))
@@ -1468,6 +1369,53 @@ namespace cg::flow
 			{
 				append(card, domain::SpellTrapPlacement{.column = column.column, .position = domain::Position::FACE_DOWN_DEFENSE});
 			}
+		}
+
+		return entries;
+	}
+
+	auto Duel::expand_change_position() const noexcept -> CatalogEntries
+	{
+		const state::Query query{state_};
+
+		CatalogEntries entries{};
+		for (const auto card: query.collect_zones_card(turn_.turn_player(), {domain::Zone::MONSTER, domain::Zone::EXTRA_MONSTER}))
+		{
+			for (const auto position: {domain::Position::FACE_UP_ATTACK, domain::Position::FACE_UP_DEFENSE})
+			{
+				const auto handle = handles_.handle_of(card);
+				if (!handle.has_value())
+				{
+					continue;
+				}
+
+				CatalogEntry entry{.action = ChangePositionAction{.card = *handle, .position = position}, .available = false, .reason = std::nullopt};
+				record_check(entry, can_change_position(card, position));
+
+				entries.push_back(std::move(entry));
+			}
+		}
+
+		return entries;
+	}
+
+	auto Duel::expand_flip_summon() const noexcept -> CatalogEntries
+	{
+		const state::Query query{state_};
+
+		CatalogEntries entries{};
+		for (const auto card: query.collect_zone_card(turn_.turn_player(), domain::Zone::MONSTER))
+		{
+			const auto handle = handles_.handle_of(card);
+			if (!handle.has_value())
+			{
+				continue;
+			}
+
+			CatalogEntry entry{.action = FlipSummonAction{.card = *handle}, .available = false, .reason = std::nullopt};
+			record_check(entry, can_flip_summon(card));
+
+			entries.push_back(std::move(entry));
 		}
 
 		return entries;
@@ -1766,9 +1714,9 @@ namespace cg::flow
 		return {};
 	}
 
-	auto Duel::can_normal_summon(const state::reference_slot_type card, const domain::MonsterPlacement placement) const noexcept -> result_type<>
+	auto Duel::can_normal_summon(const state::reference_slot_type card, const domain::FieldColumn column) const noexcept -> result_type<>
 	{
-		if (auto check = normal_summon_checks(card, placement);
+		if (auto check = normal_summon_checks(card, column);
 			!check)
 		{
 			return check;
@@ -1783,13 +1731,9 @@ namespace cg::flow
 		return {};
 	}
 
-	auto Duel::can_tribute_summon(
-		const state::reference_slot_type card,
-		const domain::MonsterPlacement placement,
-		const std::span<const state::reference_slot_type> tributes
-	) const noexcept -> result_type<>
+	auto Duel::can_tribute_summon(const state::reference_slot_type card, const domain::FieldColumn column, const std::span<const state::reference_slot_type> tributes) const noexcept -> result_type<>
 	{
-		if (auto check = normal_summon_checks(card, placement);
+		if (auto check = normal_summon_checks(card, column);
 			!check)
 		{
 			return check;
@@ -1858,13 +1802,150 @@ namespace cg::flow
 
 	auto Duel::can_declare_attack(const state::reference_slot_type attacker, const std::optional<state::reference_slot_type> target) const noexcept -> result_type<>
 	{
-		// 本回合出场(召唤/反转/特殊召唤)的怪兽不能攻击
-		if (attacker.get().summon_record().turn_id == turn_.turn_id())
+		if (!initialized_)
 		{
-			return fail(domain::RejectReason::ALREADY_PERFORMED, "monster entered the field this turn");
+			return fail(domain::RejectReason::NOT_INITIALIZED, "duel not initialized");
 		}
 
-		return can_declare_attack_unchecked(attacker, target);
+		if (outcome_.has_value())
+		{
+			return fail(domain::RejectReason::DUEL_FINISHED, "duel already finished");
+		}
+
+		if (turn_.phase() != domain::Phase::BATTLE)
+		{
+			return fail(domain::RejectReason::WRONG_PHASE, "attack requires battle phase");
+		}
+
+		if (attacker.get().controller() != turn_.turn_player())
+		{
+			return fail(domain::RejectReason::NOT_YOUR_TURN, "not your card");
+		}
+
+		if (!state::is_face_up_attack(attacker))
+		{
+			return fail(domain::RejectReason::WRONG_POSITION, "attacker must be face-up attack");
+		}
+
+		if (attacker.get().has_attacked() || attacker.get().cannot_attack())
+		{
+			return fail(domain::RejectReason::ALREADY_PERFORMED, "monster attacked or cannot attack this turn");
+		}
+
+		const state::Query query{state_};
+
+		const auto targets = query.collect_zones_card(domain::opponent_of(turn_.turn_player()), {domain::Zone::MONSTER, domain::Zone::EXTRA_MONSTER});
+
+		if (!target.has_value())
+		{
+			if (!targets.empty())
+			{
+				return fail(domain::RejectReason::INVALID_TARGET, "direct attack requires empty opponent field");
+			}
+
+			return {};
+		}
+
+		if (const auto is_opponent_target = std::ranges::contains(targets, *target);
+			!is_opponent_target)
+		{
+			return fail(domain::RejectReason::INVALID_TARGET, "target must be an opponent monster");
+		}
+
+		return {};
+	}
+
+	auto Duel::can_change_position(const state::reference_slot_type card, const domain::Position position) const noexcept -> result_type<>
+	{
+		if (!initialized_)
+		{
+			return fail(domain::RejectReason::NOT_INITIALIZED, "duel not initialized");
+		}
+
+		if (outcome_.has_value())
+		{
+			return fail(domain::RejectReason::DUEL_FINISHED, "duel already finished");
+		}
+
+		if (!is_main_phase(turn_.phase()))
+		{
+			return fail(domain::RejectReason::WRONG_PHASE, "position change requires main phase");
+		}
+
+		if (card.get().controller() != turn_.turn_player())
+		{
+			return fail(domain::RejectReason::NOT_YOUR_TURN, "not your monster");
+		}
+
+		if (state::zone_of(card) != domain::Zone::MONSTER || !state::is_face_up(card.get()) || !state::is_defense(card.get()) && !state::is_attack(card.get()))
+		{
+			return fail(domain::RejectReason::INVALID_TARGET, "only a face-up monster on the field can change position");
+		}
+
+		if (position != domain::Position::FACE_UP_ATTACK && position != domain::Position::FACE_UP_DEFENSE)
+		{
+			return fail(domain::RejectReason::WRONG_POSITION, "position change only supports face-up attack/defense");
+		}
+
+		if (state::is_face_up_attack(card.get()) && position == domain::Position::FACE_UP_ATTACK || state::is_face_up_defense(card.get()) && position == domain::Position::FACE_UP_DEFENSE)
+		{
+			return fail(domain::RejectReason::ALREADY_PERFORMED, "already in that position");
+		}
+
+		const auto flags = card.get().turn_flags();
+
+		if (flags.contains(state::TurnFlag::SUMMONED))
+		{
+			return fail(domain::RejectReason::ALREADY_PERFORMED, "entered the field this turn");
+		}
+
+		if (flags.contains(state::TurnFlag::POSITION_CHANGED))
+		{
+			return fail(domain::RejectReason::ALREADY_PERFORMED, "position already changed this turn");
+		}
+
+		if (card.get().has_attacked())
+		{
+			return fail(domain::RejectReason::ALREADY_PERFORMED, "monster already attacked");
+		}
+
+		return {};
+	}
+
+	auto Duel::can_flip_summon(const state::reference_slot_type card) const noexcept -> result_type<>
+	{
+		if (!initialized_)
+		{
+			return fail(domain::RejectReason::NOT_INITIALIZED, "duel not initialized");
+		}
+
+		if (outcome_.has_value())
+		{
+			return fail(domain::RejectReason::DUEL_FINISHED, "duel already finished");
+		}
+
+		if (!is_main_phase(turn_.phase()))
+		{
+			return fail(domain::RejectReason::WRONG_PHASE, "flip summon requires main phase");
+		}
+
+		if (card.get().controller() != turn_.turn_player())
+		{
+			return fail(domain::RejectReason::NOT_YOUR_TURN, "not your monster");
+		}
+
+		if (state::zone_of(card) != domain::Zone::MONSTER || !state::is_face_down(card.get()))
+		{
+			return fail(domain::RejectReason::INVALID_TARGET, "flip summon requires a face-down monster on the field");
+		}
+
+		// 本回合盖放的不能反转召唤
+		if (card.get().turn_flags().contains(state::TurnFlag::SUMMONED))
+		{
+			return fail(domain::RejectReason::ALREADY_PERFORMED, "monster was set this turn");
+		}
+
+		return {};
 	}
 
 	auto Duel::can_activate(const state::reference_slot_type source, const dsl::EffectRef effect) const noexcept -> result_type<>
@@ -2079,9 +2160,9 @@ namespace cg::flow
 		return begin_turn();
 	}
 
-	auto Duel::normal_summon(const state::reference_slot_type card, const domain::MonsterPlacement placement) noexcept -> result_type<>
+	auto Duel::normal_summon(const state::reference_slot_type card, const domain::FieldColumn column, const bool setting) noexcept -> result_type<>
 	{
-		if (auto check = can_normal_summon(card, placement);
+		if (auto check = can_normal_summon(card, column);
 			!check)
 		{
 			return check;
@@ -2093,6 +2174,7 @@ namespace cg::flow
 
 		state::Modify modify{state_};
 
+		const domain::MonsterPlacement placement{.column = column, .position = setting ? domain::Position::FACE_DOWN_DEFENSE : domain::Position::FACE_UP_ATTACK};
 		modify.place(modify.acquire(card), turn_.turn_player(), placement);
 		modify.set_summon_record(
 			modify.acquire(card),
@@ -2106,16 +2188,18 @@ namespace cg::flow
 		turn_state_.normal_summoned = true;
 
 		// 表侧出场 = 召唤成功;里侧守备出场 = 盖放,不触发"召唤成功时"
-		const auto setting = placement.position == domain::Position::FACE_DOWN_DEFENSE;
 		const auto event = setting ? domain::EventCode::MONSTER_SET : domain::EventCode::NORMAL_SUMMON_SUCCESS;
-
 		execution::EventWindow window{event, card};
+
 		return open_timing({&window, 1});
 	}
 
-	auto Duel::tribute_summon(const state::reference_slot_type card, const domain::MonsterPlacement placement, const std::span<const state::reference_slot_type> tributes) noexcept -> result_type<>
+	auto Duel::tribute_summon(const state::reference_slot_type card,
+	                          const domain::FieldColumn column,
+	                          const bool setting,
+	                          const std::span<const state::reference_slot_type> tributes) noexcept -> result_type<>
 	{
-		if (auto check = can_tribute_summon(card, placement, tributes);
+		if (auto check = can_tribute_summon(card, column, tributes);
 			!check)
 		{
 			return check;
@@ -2137,6 +2221,7 @@ namespace cg::flow
 			windows.emplace_back(domain::EventCode::SENT_TO_GRAVEYARD, tribute);
 		}
 
+		const domain::MonsterPlacement placement{.column = column, .position = setting ? domain::Position::FACE_DOWN_DEFENSE : domain::Position::FACE_UP_ATTACK};
 		modify.place(modify.acquire(card), turn_.turn_player(), placement);
 		modify.set_summon_record(
 			modify.acquire(card),
@@ -2149,7 +2234,64 @@ namespace cg::flow
 
 		turn_state_.normal_summoned = true;
 
-		windows.emplace_back(domain::EventCode::NORMAL_SUMMON_SUCCESS, card);
+		// 表侧出场 = 召唤成功;里侧守备出场 = 盖放,不触发"召唤成功时"
+		const auto event = setting ? domain::EventCode::MONSTER_SET : domain::EventCode::NORMAL_SUMMON_SUCCESS;
+		windows.emplace_back(event, card);
+
+		return open_timing(windows);
+	}
+
+	auto Duel::change_position(const state::reference_slot_type card, const domain::Position position) noexcept -> result_type<>
+	{
+		if (auto check = can_change_position(card, position);
+			!check)
+		{
+			return check;
+		}
+
+		state::Modify modify{state_};
+
+		const auto flipped = modify.change_position(modify.acquire(card), position);
+
+		execution::EventWindowList windows{};
+		windows.emplace_back(domain::EventCode::POSITION_CHANGED, card);
+
+		if (flipped)
+		{
+			windows.emplace_back(domain::EventCode::FLIP, card);
+		}
+
+		return open_timing(windows);
+	}
+
+	auto Duel::flip_summon(const state::reference_slot_type card) noexcept -> result_type<>
+	{
+		if (auto check = can_flip_summon(card);
+			!check)
+		{
+			return check;
+		}
+
+		state::Modify modify{state_};
+
+		const auto from = card.get().placement();
+		const auto subtypes = interpreter_.state_resolver().card_subtypes(card);
+
+		modify.flip_summon(modify.acquire(card));
+
+		// 反转召唤是一次召唤
+		modify.set_summon_record(
+			modify.acquire(card),
+			subtypes,
+			turn_.turn_player(),
+			domain::SummonMethod::FLIP,
+			from,
+			{}
+		);
+
+		execution::EventWindowList windows{};
+		windows.emplace_back(domain::EventCode::FLIP, card);
+		windows.emplace_back(domain::EventCode::FLIP_SUMMON_SUCCESS, card);
 
 		return open_timing(windows);
 	}
@@ -2270,8 +2412,11 @@ namespace cg::flow
 
 		if (is_main_phase(turn_.phase()))
 		{
-			// 主要阶段可以通常召唤/发动效果/盖放魔陷
+			// 主要阶段:出场(通常召唤/反转召唤) → 场上形态 → 发动/盖放
 			actions.push_back(CatalogAction::NORMAL_SUMMON);
+			actions.push_back(CatalogAction::SET_SUMMON);
+			actions.push_back(CatalogAction::FLIP_SUMMON);
+			actions.push_back(CatalogAction::CHANGE_POSITION);
 			actions.push_back(CatalogAction::ACTIVATE);
 			actions.push_back(CatalogAction::SET_SPELL_TRAP);
 		}
@@ -2302,6 +2447,10 @@ namespace cg::flow
 			{
 				return expand_normal_summon();
 			}
+			case CatalogAction::SET_SUMMON:
+			{
+				return expand_set_summon();
+			}
 			case CatalogAction::DECLARE_ATTACK:
 			{
 				return expand_declare_attack();
@@ -2309,6 +2458,14 @@ namespace cg::flow
 			case CatalogAction::ACTIVATE:
 			{
 				return expand_activate();
+			}
+			case CatalogAction::CHANGE_POSITION:
+			{
+				return expand_change_position();
+			}
+			case CatalogAction::FLIP_SUMMON:
+			{
+				return expand_flip_summon();
 			}
 			case CatalogAction::SET_SPELL_TRAP:
 			{
@@ -2380,9 +2537,8 @@ namespace cg::flow
 					.overlays = instance.overlays() | std::views::transform(to_handle) | std::ranges::to<Snapshot::reference_slots_type>(),
 					.face_up_generation = state.face_up_generation,
 					.properly_summoned = state.properly_summoned,
-					.token = state.token,
-					.cannot_attack_turn = state.cannot_attack_turn,
-					.attacked_turn = state.attacked_turn,
+					.is_token = state.is_token,
+					.turn_flags = state.turn_flags,
 					.move_provenance =
 					{
 							.controller = state.move_provenance.controller,
@@ -2495,9 +2651,8 @@ namespace cg::flow
 					.overlays = {},
 					.face_up_generation = card_state.face_up_generation,
 					.properly_summoned = card_state.properly_summoned,
-					.token = card_state.token,
-					.cannot_attack_turn = card_state.cannot_attack_turn,
-					.attacked_turn = card_state.attacked_turn,
+					.is_token = card_state.is_token,
+					.turn_flags = card_state.turn_flags,
 					.move_provenance =
 					{
 							.controller = card_state.move_provenance.controller,

@@ -96,6 +96,31 @@ namespace cg::state
 			card_state.face_up_generation += 1;
 		}
 
+		if (!domain::is_on_field(old_placement) && domain::is_on_field(new_placement))
+		{
+			// 这一回合进场:本回合不能变更表示形式(召唤/盖放/特招都算)
+			card_state.turn_flags.add_with(TurnFlag::SUMMONED);
+		}
+
+		// 里侧 → 表侧:翻面事实(不分来源;是否算反转召唤由动作本身决定)
+		if (domain::is_on_field(old_placement) && domain::is_on_field(new_placement)
+		    && domain::is_face_down(old_placement) && domain::is_face_up(new_placement))
+		{
+			card_state.turn_flags.add_with(TurnFlag::FLIPPED);
+		}
+
+		// 在场内改变表示形式(不分玩家操作还是效果)
+		if (domain::is_on_field(old_placement) && domain::is_on_field(new_placement))
+		{
+			const auto old_position = domain::position_of(old_placement);
+			const auto new_position = domain::position_of(new_placement);
+
+			if (old_position.has_value() && new_position.has_value() && *old_position != *new_position)
+			{
+				card_state.turn_flags.add_with(TurnFlag::POSITION_CHANGED);
+			}
+		}
+
 		card_state.placement = new_placement;
 
 		if (const auto zone = domain::zone_of(new_placement); zone == domain::Zone::DECK || zone == domain::Zone::EXTRA_DECK || zone == domain::Zone::HAND)
@@ -108,9 +133,7 @@ namespace cg::state
 			zone != domain::Zone::MONSTER && zone != domain::Zone::EXTRA_MONSTER && zone != domain::Zone::SPELL_TRAP && zone != domain::Zone::FIELD_SPELL)
 		{
 			// 移动到非场上区域重置状态
-
-			// 重置不可攻击
-			card_state.cannot_attack_turn.reset();
+			card_state.turn_flags = {};
 		}
 	}
 
@@ -312,6 +335,80 @@ namespace cg::state
 		card_state.code = code;
 	}
 
+	auto Modify::clear_turn_flags() noexcept -> void
+	{
+		const auto data = get_data();
+
+		for (auto& instance: data.instances.get())
+		{
+			instance.state().turn_flags = {};
+		}
+	}
+
+	auto Modify::change_position(CardInstance& card, const domain::Position position) noexcept -> bool
+	{
+		const auto flipped = is_face_down(card);
+		const auto column = column_of(card);
+
+		// 不在场上?
+		LIBASSERT_DEBUG_ASSERT(column.has_value());
+
+		this->place(
+			card,
+			card.controller(),
+			domain::MonsterPlacement{.column = *column, .position = position}
+		);
+
+		return flipped && is_face_up(card);
+	}
+
+	auto Modify::flip_summon(CardInstance& card) noexcept -> bool
+	{
+		const auto column = column_of(card);
+
+		// 不在场上?
+		LIBASSERT_DEBUG_ASSERT(column.has_value());
+
+		this->place(
+			card,
+			card.controller(),
+			domain::MonsterPlacement{.column = *column, .position = domain::Position::FACE_UP_ATTACK}
+		);
+
+		auto& card_state = get_card_state(card);
+		card_state.turn_flags.add_with(TurnFlag::FLIP_SUMMONED);
+
+		return true;
+	}
+
+	auto Modify::prevent_attack(CardInstance& card) noexcept -> void
+	{
+		auto& card_state = get_card_state(card);
+
+		card_state.turn_flags.add_with(TurnFlag::CANNOT_ATTACK);
+	}
+
+	auto Modify::mark_attacked(CardInstance& card) noexcept -> void
+	{
+		auto& card_state = get_card_state(card);
+
+		card_state.turn_flags.add_with(TurnFlag::ATTACKED);
+	}
+
+	auto Modify::add_overlay(CardInstance& card, const CardInstance& material) noexcept -> void
+	{
+		auto& card_state = get_card_state(card);
+
+		card_state.overlays.emplace_back(std::ref(material));
+	}
+
+	auto Modify::remove_overlay(CardInstance& card, const CardInstance& material) noexcept -> void
+	{
+		auto& card_state = get_card_state(card);
+
+		std::erase(card_state.overlays, std::ref(material));
+	}
+
 	auto Modify::set_summon_record(
 		CardInstance& card,
 		const utility::EnumMask<domain::CardSubtype> subtypes,
@@ -334,7 +431,6 @@ namespace cg::state
 				.from = from,
 				.materials = std::move(materials),
 		};
-		card_state.cannot_attack_turn.reset();
 
 		if (card_state.properly_summoned)
 		{
@@ -401,39 +497,5 @@ namespace cg::state
 				}
 			}
 		}();
-	}
-
-	auto Modify::prevent_attack(CardInstance& card) noexcept -> void
-	{
-		const auto data = get_data();
-		const auto turn_id = data.turn_id.get();
-
-		auto& card_state = get_card_state(card);
-
-		card_state.cannot_attack_turn = turn_id;
-	}
-
-	auto Modify::mark_attacked(CardInstance& card) noexcept -> void
-	{
-		const auto data = get_data();
-		const auto turn_id = data.turn_id.get();
-
-		auto& card_state = get_card_state(card);
-
-		card_state.attacked_turn = turn_id;
-	}
-
-	auto Modify::add_overlay(CardInstance& card, const CardInstance& material) noexcept -> void
-	{
-		auto& card_state = get_card_state(card);
-
-		card_state.overlays.emplace_back(std::ref(material));
-	}
-
-	auto Modify::remove_overlay(CardInstance& card, const CardInstance& material) noexcept -> void
-	{
-		auto& card_state = get_card_state(card);
-
-		std::erase(card_state.overlays, std::ref(material));
 	}
 }

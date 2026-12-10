@@ -14,6 +14,7 @@
 
 namespace cg::state
 {
+	[[nodiscard]] auto column_of(const CardInstance& card) noexcept -> std::optional<domain::FieldColumn>;
 	[[nodiscard]] auto zone_of(const CardInstance& card) noexcept -> domain::Zone;
 	[[nodiscard]] auto location_of(const CardInstance& card) noexcept -> domain::Location;
 

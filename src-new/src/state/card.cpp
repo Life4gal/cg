@@ -21,9 +21,8 @@ namespace cg::state
 				.overlays = {},
 				.face_up_generation = 0,
 				.properly_summoned = false,
-				.token = false,
-				.cannot_attack_turn = std::nullopt,
-				.attacked_turn = std::nullopt,
+				.is_token = false,
+				.turn_flags = {},
 				.move_provenance =
 				{
 						//
@@ -82,27 +81,42 @@ namespace cg::state
 
 	auto CardInstance::is_token() const noexcept -> bool
 	{
-		return state_.token;
+		return state_.is_token;
 	}
 
-	auto CardInstance::cannot_attack_turn() const noexcept -> std::optional<domain::TurnId>
+	auto CardInstance::turn_flags() const noexcept -> utility::EnumMask<TurnFlag>
 	{
-		return state_.cannot_attack_turn;
+		return state_.turn_flags;
 	}
 
-	auto CardInstance::cannot_attack(const domain::TurnId turn_id) const noexcept -> bool
+	auto CardInstance::summoned() const noexcept -> bool
 	{
-		return state_.cannot_attack_turn.has_value() && *state_.cannot_attack_turn == turn_id;
+		return turn_flags().contains(TurnFlag::SUMMONED);
 	}
 
-	auto CardInstance::has_attacked(const domain::TurnId turn_id) const noexcept -> bool
+	auto CardInstance::flip_summoned() const noexcept -> bool
 	{
-		return state_.attacked_turn.has_value() && *state_.attacked_turn == turn_id;
+		return turn_flags().contains(TurnFlag::FLIP_SUMMONED);
 	}
 
-	auto CardInstance::attacked_turn() const noexcept -> std::optional<domain::TurnId>
+	auto CardInstance::flipped() const noexcept -> bool
 	{
-		return state_.attacked_turn;
+		return turn_flags().contains(TurnFlag::FLIPPED);
+	}
+
+	auto CardInstance::position_changed() const noexcept -> bool
+	{
+		return turn_flags().contains(TurnFlag::POSITION_CHANGED);
+	}
+
+	auto CardInstance::has_attacked() const noexcept -> bool
+	{
+		return turn_flags().contains(TurnFlag::ATTACKED);
+	}
+
+	auto CardInstance::cannot_attack() const noexcept -> bool
+	{
+		return turn_flags().contains(TurnFlag::CANNOT_ATTACK);
 	}
 
 	auto CardInstance::move_provenance() const noexcept -> const CardState::MoveProvenance&

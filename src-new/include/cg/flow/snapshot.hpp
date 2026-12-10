@@ -80,11 +80,9 @@ namespace cg::flow
 			// 是否曾经完成正规召唤
 			bool properly_summoned;
 			// 是否为衍生物
-			bool token;
-			// 禁止攻击的回合(离场或重新召唤时清除)
-			std::optional<domain::TurnId> cannot_attack_turn;
-			// 本回合已宣言攻击
-			std::optional<domain::TurnId> attacked_turn;
+			bool is_token;
+			// 本回合的状态标记
+			utility::EnumMask<state::TurnFlag> turn_flags;
 
 			// 最近一次移动前的快照
 			MoveProvenance move_provenance;

@@ -10,6 +10,11 @@
 
 namespace cg::state
 {
+	auto column_of(const CardInstance& card) noexcept -> std::optional<domain::FieldColumn>
+	{
+		return domain::column_of(card.placement());
+	}
+
 	auto zone_of(const CardInstance& card) noexcept -> domain::Zone
 	{
 		return domain::zone_of(card.placement());

@@ -18,6 +18,23 @@ namespace cg::state
 {
 	class Modify;
 
+	enum class TurnFlag : std::uint8_t
+	{
+		// 本回合出场过(召唤/盖放/特招)
+		SUMMONED,
+		// 本回合已反转召唤
+		// 反转包含反转召唤,且只有`玩家在自己主要阶段主动进行的、将怪兽从里侧守备表示转为表侧攻击表示的反转行为`才算反转召唤
+		FLIP_SUMMONED,
+		// 本回合被反转/翻面(里侧→表侧;不分来源)
+		FLIPPED,
+		// 本回合已变更表示形式
+		POSITION_CHANGED,
+		// 本回合已宣言攻击
+		ATTACKED,
+		// 本回合不能攻击(效果影响)
+		CANNOT_ATTACK,
+	};
+
 	// 卡牌数据
 	class CardState
 	{
@@ -73,11 +90,10 @@ namespace cg::state
 		// 是否曾经完成正规召唤
 		bool properly_summoned;
 		// 是否为衍生物
-		bool token;
-		// 禁止攻击的回合(离场或重新召唤时清除)
-		std::optional<domain::TurnId> cannot_attack_turn;
-		// 本回合已宣言攻击
-		std::optional<domain::TurnId> attacked_turn;
+		bool is_token;
+
+		// 本回合的状态标记
+		utility::EnumMask<TurnFlag> turn_flags;
 
 		// 最近一次移动前的快照
 		MoveProvenance move_provenance;
@@ -91,7 +107,7 @@ namespace cg::state
 	// - 写:一律走 Modify(它同时负责场地容器,单独开一条写入口只会让两边不一致)
 	class CardInstance
 	{
-		friend class Modify;
+		friend Modify;
 
 		CardState state_;
 
@@ -153,17 +169,26 @@ namespace cg::state
 		// 是否为衍生物
 		[[nodiscard]] auto is_token() const noexcept -> bool;
 
-		// 禁止攻击的回合(空 = 无限制)
-		[[nodiscard]] auto cannot_attack_turn() const noexcept -> std::optional<domain::TurnId>;
+		// 回合内标记
+		[[nodiscard]] auto turn_flags() const noexcept -> utility::EnumMask<TurnFlag>;
 
-		// 是否因当前回合的持续效果不能攻击
-		[[nodiscard]] auto cannot_attack(domain::TurnId turn_id) const noexcept -> bool;
+		// 本回合是否出场过
+		[[nodiscard]] auto summoned() const noexcept -> bool;
+
+		// 本回合反转召唤过
+		[[nodiscard]] auto flip_summoned() const noexcept -> bool;
+
+		// 本回合被翻面过(里侧 → 表侧;不分来源)
+		[[nodiscard]] auto flipped() const noexcept -> bool;
+
+		// 本回合变更表示形式过
+		[[nodiscard]] auto position_changed() const noexcept -> bool;
 
 		// 本回合是否已经宣言攻击
-		[[nodiscard]] auto has_attacked(domain::TurnId turn_id) const noexcept -> bool;
+		[[nodiscard]] auto has_attacked() const noexcept -> bool;
 
-		// 已宣言攻击的回合(空 = 未攻击)
-		[[nodiscard]] auto attacked_turn() const noexcept -> std::optional<domain::TurnId>;
+		// 本回合是否不能攻击
+		[[nodiscard]] auto cannot_attack() const noexcept -> bool;
 
 		// 最近一次移动前的快照
 		[[nodiscard]] auto move_provenance() const noexcept -> const CardState::MoveProvenance&;

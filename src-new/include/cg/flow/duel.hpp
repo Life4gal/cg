@@ -99,20 +99,11 @@ namespace cg::flow
 		auto enter_draw_phase() noexcept -> result_type<>;
 
 		// ================================================================
-		// ---- 查询辅助(供判定/目录复用) ----
-		// ================================================================
-
-		// 攻击是否已用过(本回合)
-		[[nodiscard]] auto has_attacked(state::reference_slot_type card) const noexcept -> bool;
-		// 指定玩家场上的怪兽
-		[[nodiscard]] auto field_monsters(domain::Player player) const noexcept -> state::reference_slots_type;
-
-		// ================================================================
 		// ---- 召唤辅助 ----
 		// ================================================================
 
 		// 通常召唤/上级召唤共用的判定(不含祭品数量)
-		[[nodiscard]] auto normal_summon_checks(state::reference_slot_type card, domain::MonsterPlacement placement) const noexcept -> result_type<>;
+		[[nodiscard]] auto normal_summon_checks(state::reference_slot_type card, domain::FieldColumn column) const noexcept -> result_type<>;
 		// 祭品落在哪个来源类别(自己场上/对方场上/手牌/墓地)
 		[[nodiscard]] auto tribute_source_of(state::reference_slot_type card) const noexcept -> std::optional<domain::SummonMaterialSource>;
 
@@ -124,13 +115,6 @@ namespace cg::flow
 		[[nodiscard]] auto spell_activation_placement(state::reference_slot_type card) const noexcept -> std::optional<domain::Placement>;
 		// 结算后是否送墓(通常魔法/速攻魔法;永续/装备/场地留场)
 		[[nodiscard]] auto resolves_to_graveyard(state::reference_slot_type card) const noexcept -> bool;
-
-		// ================================================================
-		// ---- 判定辅助 ----
-		// ================================================================
-
-		// 攻击宣言判定:不含"本回合出场"限制
-		[[nodiscard]] auto can_declare_attack_unchecked(state::reference_slot_type attacker, std::optional<state::reference_slot_type> target) const noexcept -> result_type<>;
 
 		// ================================================================
 		// ---- 连锁 ----
@@ -199,10 +183,14 @@ namespace cg::flow
 		// ================================================================
 
 		[[nodiscard]] auto expand_advance_phase() const noexcept -> CatalogEntries;
+		[[nodiscard]] auto expand_summon_like(bool setting) const noexcept -> CatalogEntries;
 		[[nodiscard]] auto expand_normal_summon() const noexcept -> CatalogEntries;
+		[[nodiscard]] auto expand_set_summon() const noexcept -> CatalogEntries;
 		[[nodiscard]] auto expand_declare_attack() const noexcept -> CatalogEntries;
 		[[nodiscard]] auto expand_activate() const noexcept -> CatalogEntries;
 		[[nodiscard]] auto expand_set_spell_trap() const noexcept -> CatalogEntries;
+		[[nodiscard]] auto expand_change_position() const noexcept -> CatalogEntries;
+		[[nodiscard]] auto expand_flip_summon() const noexcept -> CatalogEntries;
 
 	public:
 		// ================================================================
@@ -257,18 +245,20 @@ namespace cg::flow
 		[[nodiscard]] auto can_advance_phase() const noexcept -> result_type<>;
 
 		// 能否通常召唤:主阶段、召唤权、手牌、怪兽、落点空,且存在"不需要祭品"的召唤形式
-		[[nodiscard]] auto can_normal_summon(state::reference_slot_type card, domain::MonsterPlacement placement) const noexcept -> result_type<>;
+		[[nodiscard]] auto can_normal_summon(state::reference_slot_type card, domain::FieldColumn column) const noexcept -> result_type<>;
 
 		// 能否上级召唤:存在与祭品数量/来源匹配的召唤形式,且祭品不重复
-		[[nodiscard]] auto can_tribute_summon(
-			state::reference_slot_type card,
-			domain::MonsterPlacement placement,
-			std::span<const state::reference_slot_type> tributes
-		) const noexcept -> result_type<>;
+		[[nodiscard]] auto can_tribute_summon(state::reference_slot_type card, domain::FieldColumn column, std::span<const state::reference_slot_type> tributes) const noexcept -> result_type<>;
 
 		// 能否宣言攻击:战斗阶段、自己场上的表侧攻击怪兽、本回合未攻击过、本回合未出场,
 		// 目标为空 = 直接攻击(对方场上无怪兽)
 		[[nodiscard]] auto can_declare_attack(state::reference_slot_type attacker, std::optional<state::reference_slot_type> target) const noexcept -> result_type<>;
+
+		// 能否变更表示形式:主阶段、自己的表侧怪兽、本回合未召唤/反转召唤/变更过、未攻击过
+		[[nodiscard]] auto can_change_position(state::reference_slot_type card, domain::Position position) const noexcept -> result_type<>;
+
+		// 能否反转召唤:主阶段、自己的里侧守备怪兽、不是本回合盖放的
+		[[nodiscard]] auto can_flip_summon(state::reference_slot_type card) const noexcept -> result_type<>;
 
 		// 能否发动效果
 		// - 来源:自己场上四区,或手牌里的魔法卡
@@ -287,9 +277,13 @@ namespace cg::flow
 
 		auto advance_phase() noexcept -> result_type<>;
 		// 通常召唤(表侧攻击)/盖放(里侧守备);两者共用每回合一次召唤权
-		auto normal_summon(state::reference_slot_type card, domain::MonsterPlacement placement) noexcept -> result_type<>;
+		auto normal_summon(state::reference_slot_type card, domain::FieldColumn column, bool setting) noexcept -> result_type<>;
 		// 上级召唤:先解放祭品,再上级召唤(与通常召唤共用每回合一次)
-		auto tribute_summon(state::reference_slot_type card, domain::MonsterPlacement placement, std::span<const state::reference_slot_type> tributes) noexcept -> result_type<>;
+		auto tribute_summon(state::reference_slot_type card, domain::FieldColumn column, bool setting, std::span<const state::reference_slot_type> tributes) noexcept -> result_type<>;
+		// 变更表示形式(表侧攻守互换)
+		auto change_position(state::reference_slot_type card, domain::Position position) noexcept -> result_type<>;
+		// 反转召唤:里侧守备 → 表侧攻击(不消耗通常召唤权)
+		auto flip_summon(state::reference_slot_type card) noexcept -> result_type<>;
 		auto declare_attack(state::reference_slot_type attacker, std::optional<state::reference_slot_type> target) noexcept -> result_type<>;
 		auto activate(state::reference_slot_type source, dsl::EffectRef effect) noexcept -> result_type<>;
 		// 盖放魔法/陷阱(里侧);当回合不能发动

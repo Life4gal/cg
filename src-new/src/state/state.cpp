@@ -125,19 +125,26 @@ namespace cg::state
 
 		for (const auto& card: instances_)
 		{
+			// CardState::code
 			mix_code(card.code());
+			// CardState::owner
 			mix(static_cast<std::uint64_t>(card.owner()));
+			// CardState::controller
 			mix(static_cast<std::uint64_t>(card.controller()));
+			// CardState::placement
 			mix_placement(card.placement());
-			mix(static_cast<std::uint64_t>(card.face_up_generation()));
-			mix(card.properly_summoned() ? 1 : 0);
-			mix(card.is_token() ? 1 : 0);
-			mix(card.cannot_attack(turn_id_) ? 1 : 0);
-			mix(card.has_attacked(turn_id_) ? 1 : 0);
-
+			// CardState::overlays
 			mix(static_cast<std::uint64_t>(card.overlays().size()));
 			std::ranges::for_each(card.overlays(), mix_code, &CardInstance::code);
-
+			// CardState::face_up_generation
+			mix(static_cast<std::uint64_t>(card.face_up_generation()));
+			// CardState::properly_summoned
+			mix(card.properly_summoned() ? 1 : 0);
+			// CardState::is_token
+			mix(card.is_token() ? 1 : 0);
+			// CardState::turn_flags
+			mix(static_cast<std::uint64_t>(card.state().turn_flags.value()));
+			// CardState::move_provenance
 			const auto& move = card.move_provenance();
 			mix(static_cast<std::uint64_t>(move.controller));
 			mix(static_cast<std::uint64_t>(move.reason.value()));
@@ -149,7 +156,7 @@ namespace cg::state
 				mix(static_cast<std::uint64_t>(move.effect->code));
 				mix(static_cast<std::uint64_t>(move.effect->index));
 			}
-
+			// CardState::summon_record
 			const auto& summon = card.summon_record();
 			mix(static_cast<std::uint64_t>(summon.controller));
 			mix(static_cast<std::uint64_t>(summon.method));

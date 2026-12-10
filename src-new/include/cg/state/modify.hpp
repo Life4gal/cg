@@ -159,16 +159,15 @@ namespace cg::state
 		// 公开卡密(里侧转为表侧)
 		auto set_code(CardInstance& card, domain::CardCode code) noexcept -> void;
 
-		// 记录卡牌实例召唤信息
-		// 记录召唤(回合ID取当前回合)
-		auto set_summon_record(
-			CardInstance& card,
-			utility::EnumMask<domain::CardSubtype> subtypes,
-			domain::Player controller,
-			domain::SummonMethod method,
-			domain::Placement from,
-			reference_slots_type materials
-		) noexcept -> void;
+		// 清空所有实例的回合内标记(回合切换时调用)
+		auto clear_turn_flags() noexcept -> void;
+
+		// 变更表示形式
+		// 返回是否翻面(里侧→表侧)
+		auto change_position(CardInstance& card, domain::Position position) noexcept -> bool;
+
+		// 反转召唤(里侧守备 → 表侧攻击)
+		auto flip_summon(CardInstance& card) noexcept -> bool;
 
 		// 禁止该卡牌实例在当前回合攻击(离场或重新召唤时清除)
 		auto prevent_attack(CardInstance& card) noexcept -> void;
@@ -180,5 +179,16 @@ namespace cg::state
 		auto add_overlay(CardInstance& card, const CardInstance& material) noexcept -> void;
 		// 移除卡牌实例的超量素材
 		auto remove_overlay(CardInstance& card, const CardInstance& material) noexcept -> void;
+
+		// 记录卡牌实例召唤信息
+		// 记录召唤(回合ID取当前回合)
+		auto set_summon_record(
+			CardInstance& card,
+			utility::EnumMask<domain::CardSubtype> subtypes,
+			domain::Player controller,
+			domain::SummonMethod method,
+			domain::Placement from,
+			reference_slots_type materials
+		) noexcept -> void;
 	};
 }

@@ -1918,7 +1918,11 @@ namespace cg::execution
 			return Void{};
 		}
 
-		modify.place(modify.acquire(*card), *updated);
+		if (modify.change_position(modify.acquire(*card), value))
+		{
+			// 里侧 → 表侧:翻转时点(效果翻面不是反转召唤)
+			context.pending_events.emplace_back(domain::EventCode::FLIP, *card);
+		}
 
 		return Void{};
 	}
@@ -1946,7 +1950,7 @@ namespace cg::execution
 			return std::nullopt;
 		}
 
-		if (static_cast<const state::CardInstance&>(*card).has_attacked(query.turn_id()))
+		if (static_cast<const state::CardInstance&>(*card).has_attacked())
 		{
 			return std::nullopt;
 		}
