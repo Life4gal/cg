@@ -32,68 +32,6 @@ namespace
 	auto& g_reader = content::CardReaderJson::instance();
 	std::mt19937_64 g_random{123456789};
 
-	// 测试用选择器:总是取候选中的前若干个
-	class TestSelector final : public execution::Selector
-	{
-	public:
-		// 被询问的次数(用于验证"判定不消耗玩家决策")
-		int calls{0};
-
-		[[nodiscard]] auto select_cards(
-			domain::Player,
-			const execution::Group& candidates,
-			const std::size_t min,
-			[[maybe_unused]] const std::size_t max
-		) noexcept -> execution::Group override
-		{
-			calls += 1;
-
-			execution::Group result;
-			const auto count = std::min(min, candidates.size());
-
-			return {candidates.begin(), candidates.begin() + static_cast<std::ptrdiff_t>(count)};
-		}
-
-		[[nodiscard]] auto select_monster_location(
-			domain::Player,
-			state::reference_slot_type,
-			const std::span<const domain::MonsterLocation> candidates
-		) noexcept -> std::optional<domain::MonsterLocation> override
-		{
-			return candidates.empty() ? std::nullopt : std::optional{candidates.front()};
-		}
-
-		[[nodiscard]] auto select_spell_trap_location(
-			domain::Player,
-			state::reference_slot_type,
-			const std::span<const domain::SpellTrapLocation> candidates
-		) noexcept -> std::optional<domain::SpellTrapLocation> override
-		{
-			return candidates.empty() ? std::nullopt : std::optional{candidates.front()};
-		}
-
-		[[nodiscard]] auto choose_chain(const execution::ChainDecision&) noexcept -> std::optional<std::size_t> override
-		{
-			// 解释器用例不测连锁:一律放过
-			return std::nullopt;
-		}
-
-		[[nodiscard]] auto choose_triggers(const execution::TriggerDecision& decision) noexcept -> std::vector<std::size_t> override
-		{
-			return
-					decision.candidates |
-					std::views::enumerate |
-					std::views::keys |
-					std::views::transform(
-						[](const auto index) noexcept -> std::size_t
-						{
-							return static_cast<std::size_t>(index);
-						}
-					) |
-					std::ranges::to<std::vector<std::size_t>>();
-		}
-	};
-
 	[[nodiscard]] constexpr auto raigeki_card_code() noexcept -> domain::CardCode
 	{
 		return domain::CardCode{12580477};

@@ -413,7 +413,25 @@ namespace cg::execution
 		}
 
 		// 干跑由原语自己处理:先做完整校验,再在写状态前提前返回
-		return (this->*handler)(*definition, call, context);
+		//
+		// 单点兜底:干跑必须零副作用,不依赖每个原语都记得写守卫。
+		// 判定能否发动时要跑完整段condition/cost/target,一旦有原语漏判就会静默改状态,
+		// 目录与实际执行随之分叉。这里在唯一漏斗上前后各取一次状态指纹比对。
+		// 只在Debug构建生效,Release零成本。
+#ifndef NDEBUG
+		const auto dry_run_before = context.mode == InvokeMode::DRY_RUN ? state_.get().hash() : std::uint64_t{0};
+#endif
+
+		auto value = (this->*handler)(*definition, call, context);
+
+#ifndef NDEBUG
+		if (context.mode == InvokeMode::DRY_RUN)
+		{
+			LIBASSERT_DEBUG_ASSERT(state_.get().hash() == dry_run_before, "dry-run primitive modified state", definition->name);
+		}
+#endif
+
+		return value;
 	}
 
 	auto Interpreter::execute_action(const dsl::ActionCall& call, Context& context) const noexcept -> bool

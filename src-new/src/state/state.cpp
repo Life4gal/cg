@@ -1,5 +1,12 @@
 #include <cg/state/state.hpp>
 
+#include <algorithm>
+#include <limits>
+#include <ranges>
+#include <vector>
+
+#include <cg/state/query.hpp>
+
 #include <libassert/assert.hpp>
 
 namespace cg::state
@@ -54,5 +61,150 @@ namespace cg::state
 	auto State::viewer() const noexcept -> std::optional<domain::Player>
 	{
 		return viewer_;
+	}
+
+	auto State::hash() const noexcept -> std::uint64_t
+	{
+		constexpr std::uint64_t offset_basis = 14695981039346656037ull;
+		constexpr std::uint64_t prime = 1099511628211ull;
+
+		const Query query{*this};
+
+		std::uint64_t result = offset_basis;
+
+		const auto mix = [&result](const std::uint64_t value) noexcept -> void
+		{
+			result ^= value;
+			result *= prime;
+		};
+
+		const auto mix_code = [&mix](const std::optional<domain::CardCode> code) noexcept -> void
+		{
+			mix(code.has_value() ? 1ull : 0ull);
+			mix(code.has_value() ? static_cast<std::uint64_t>(*code) : 0ull);
+		};
+
+		const auto mix_placement = [&mix](const domain::Placement& placement) noexcept -> void
+		{
+			mix(static_cast<std::uint64_t>(placement.index()));
+
+			std::visit(
+				[&mix](const auto& value) noexcept -> void
+				{
+					if constexpr (requires { value.column; })
+					{
+						mix(static_cast<std::uint64_t>(value.column));
+					}
+					if constexpr (requires { value.position; })
+					{
+						mix(static_cast<std::uint64_t>(value.position));
+					}
+					if constexpr (requires { value.index; })
+					{
+						mix(static_cast<std::uint64_t>(value.index));
+					}
+				},
+				placement
+			);
+		};
+
+		// ---- 全局 ----
+
+		mix(static_cast<std::uint64_t>(turn_id_));
+		mix(static_cast<std::uint64_t>(hidden_data_.opponent_deck));
+		mix(static_cast<std::uint64_t>(hidden_data_.opponent_extra_deck));
+		mix(static_cast<std::uint64_t>(hidden_data_.opponent_hand));
+		mix(static_cast<std::uint64_t>(hidden_data_.opponent_banished));
+
+		for (const auto player: {domain::Player::FIRST, domain::Player::SECOND})
+		{
+			mix(static_cast<std::uint64_t>(query.life_points(player)));
+		}
+
+		// ---- 每张实例 ----
+
+		for (const auto& card: instances_)
+		{
+			mix_code(card.code());
+			mix(static_cast<std::uint64_t>(card.owner()));
+			mix(static_cast<std::uint64_t>(card.controller()));
+			mix_placement(card.placement());
+			mix(static_cast<std::uint64_t>(card.face_up_generation()));
+			mix(card.properly_summoned() ? 1 : 0);
+			mix(card.is_token() ? 1 : 0);
+			mix(card.cannot_attack(turn_id_) ? 1 : 0);
+			mix(card.has_attacked(turn_id_) ? 1 : 0);
+
+			mix(static_cast<std::uint64_t>(card.overlays().size()));
+			for (const auto& overlay: card.overlays())
+			{
+				mix_code(overlay.get().code());
+			}
+
+			const auto& move = card.move_provenance();
+			mix(static_cast<std::uint64_t>(move.controller));
+			mix(static_cast<std::uint64_t>(move.reason.value()));
+			mix(static_cast<std::uint64_t>(move.turn_id));
+			mix_placement(move.placement);
+			mix(move.effect.has_value() ? 1ull : 0ull);
+			if (move.effect.has_value())
+			{
+				mix(static_cast<std::uint64_t>(move.effect->code));
+				mix(static_cast<std::uint64_t>(move.effect->index));
+			}
+
+			const auto& summon = card.summon_record();
+			mix(static_cast<std::uint64_t>(summon.controller));
+			mix(static_cast<std::uint64_t>(summon.method));
+			mix(static_cast<std::uint64_t>(summon.turn_id));
+			mix_placement(summon.from);
+			mix(static_cast<std::uint64_t>(summon.materials.size()));
+			for (const auto& material: summon.materials)
+			{
+				mix_code(material.get().code());
+			}
+		}
+
+		// ---- 区域成员 ----
+
+		for (const auto player: {domain::Player::FIRST, domain::Player::SECOND})
+		{
+			for (const auto zone: domain::zones)
+			{
+				const auto cards = query.collect_zone_card(player, zone);
+
+				mix(static_cast<std::uint64_t>(cards.size()));
+
+				if (zone == domain::Zone::DECK)
+				{
+					// 只有卡组顺序有意义
+					std::ranges::for_each(cards, mix_code, &CardInstance::code);
+
+					continue;
+				}
+
+				// 其他区域顺序无所谓,所以需要排序后再mix
+				auto codes =
+						cards |
+						std::views::transform(
+							[](const reference_slot_type card) noexcept -> std::underlying_type_t<domain::CardCode>
+							{
+								if (const auto code = card.get().code();
+									code.has_value())
+								{
+									return std::to_underlying(*code);
+								}
+
+								return std::numeric_limits<std::underlying_type_t<domain::CardCode>>::max();
+							}
+						) |
+						std::ranges::to<std::vector<std::underlying_type_t<domain::CardCode>>>();
+
+				std::ranges::sort(codes);
+				std::ranges::for_each(codes, mix);
+			}
+		}
+
+		return result;
 	}
 }

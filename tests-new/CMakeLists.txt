@@ -9,6 +9,7 @@ add_executable(
 	${CMAKE_CURRENT_SOURCE_DIR}/dsl.cpp
 	${CMAKE_CURRENT_SOURCE_DIR}/script_registry.cpp
 	${CMAKE_CURRENT_SOURCE_DIR}/interpreter.cpp
+	${CMAKE_CURRENT_SOURCE_DIR}/dry_run.cpp
 	${CMAKE_CURRENT_SOURCE_DIR}/flow.cpp
 )
 

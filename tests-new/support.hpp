@@ -1,12 +1,16 @@
 #pragma once
 
+#include <algorithm>
 #include <filesystem>
 #include <fstream>
+#include <optional>
+#include <ranges>
 #include <span>
 #include <string_view>
 #include <vector>
 
 #include <cg/content/card_library.hpp>
+#include <cg/execution/decision.hpp>
 
 namespace cg::test
 {
@@ -90,6 +94,85 @@ namespace cg::test
 			{
 				library.add_root(root);
 			}
+		}
+	};
+
+	// 测试用选择器:
+	// - 选卡:取候选前 min 张;可选(min == 0)时默认接受 1 张
+	// - 落点:取第一个候选
+	// - 连锁:默认放过;可用 chain_accepts 指定"接受几次"
+	// - 触发组:全选
+	class TestSelector final : public execution::Selector
+	{
+	public:
+		// select_cards 被调用次数(验证"判定不消耗玩家决策")
+		std::size_t calls{0};
+
+		// 连锁窗口:接受前 N 次;同时记录每次的候选
+		std::size_t chain_accepts{0};
+		std::vector<std::vector<execution::ChainChoice>> chain_windows{};
+
+		[[nodiscard]] auto select_cards(
+			domain::Player,
+			const execution::Group& candidates,
+			const std::size_t min,
+			[[maybe_unused]] const std::size_t max
+		) noexcept -> execution::Group override
+		{
+			calls += 1;
+
+			// 至少要 min 张;可选(min == 0)时测试默认"接受"
+			const auto wanted = candidates.empty() ? std::size_t{0} : std::max(min, std::size_t{1});
+			const auto count = std::min(wanted, candidates.size());
+
+			return {candidates.begin(), candidates.begin() + static_cast<std::ptrdiff_t>(count)};
+		}
+
+		[[nodiscard]] auto select_monster_location(
+			domain::Player,
+			state::reference_slot_type,
+			const std::span<const domain::MonsterLocation> candidates
+		) noexcept -> std::optional<domain::MonsterLocation> override
+		{
+			return candidates.empty() ? std::nullopt : std::optional{candidates.front()};
+		}
+
+		[[nodiscard]] auto select_spell_trap_location(
+			domain::Player,
+			state::reference_slot_type,
+			const std::span<const domain::SpellTrapLocation> candidates
+		) noexcept -> std::optional<domain::SpellTrapLocation> override
+		{
+			return candidates.empty() ? std::nullopt : std::optional{candidates.front()};
+		}
+
+		[[nodiscard]] auto choose_chain(const execution::ChainDecision& decision) noexcept -> std::optional<std::size_t> override
+		{
+			chain_windows.emplace_back(decision.candidates.begin(), decision.candidates.end());
+
+			if (chain_windows.back().empty() || chain_accepts == 0)
+			{
+				return std::nullopt;
+			}
+
+			chain_accepts -= 1;
+
+			return 0;
+		}
+
+		[[nodiscard]] auto choose_triggers(const execution::TriggerDecision& decision) noexcept -> std::vector<std::size_t> override
+		{
+			return
+					decision.candidates |
+					std::views::enumerate |
+					std::views::keys |
+					std::views::transform(
+						[](const auto index) noexcept -> std::size_t
+						{
+							return index;
+						}
+					) |
+					std::ranges::to<std::vector<std::size_t>>();
 		}
 	};
 }
