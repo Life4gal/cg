@@ -117,7 +117,7 @@ namespace cg::execution
 		return result;
 	}
 
-	auto CardStateResolver::contains_static_modifier(const state::CardInstance& card, const std::span<const dsl::Primitive> primitives) const noexcept -> bool
+	auto CardStateResolver::contains_static_modifier(const state::CardInstance& card, const utility::EnumMask<dsl::Primitive> primitives) const noexcept -> bool
 	{
 		const auto modifiers = collect_static_modifiers(card);
 
@@ -125,7 +125,7 @@ namespace cg::execution
 			modifiers,
 			[primitives](const dsl::Primitive primitive) noexcept -> bool
 			{
-				return std::ranges::contains(primitives, primitive);
+				return primitives.contains(primitive);
 			},
 			&dsl::StaticModifier::primitive
 		);
@@ -140,7 +140,7 @@ namespace cg::execution
 
 	auto CardStateResolver::select_static_modifier(
 		const state::CardInstance& card,
-		const std::span<const dsl::Primitive> primitives
+		const utility::EnumMask<dsl::Primitive> primitives
 	) const noexcept -> std::vector<std::reference_wrapper<const dsl::StaticModifier>>
 	{
 		auto modifiers = collect_static_modifiers(card);
@@ -149,7 +149,7 @@ namespace cg::execution
 			modifiers,
 			[primitives](const std::reference_wrapper<const dsl::StaticModifier>& modifier) noexcept -> bool
 			{
-				return !std::ranges::contains(primitives, modifier.get().primitive);
+				return !primitives.contains(modifier.get().primitive);
 			}
 		);
 
@@ -158,7 +158,7 @@ namespace cg::execution
 
 	auto CardStateResolver::select_static_modifier(const state::CardInstance& card, const dsl::Primitive primitive) const noexcept -> std::vector<std::reference_wrapper<const dsl::StaticModifier>>
 	{
-		return select_static_modifier(card, {&primitive, 1});
+		return select_static_modifier(card, utility::EnumMask{primitive});
 	}
 
 	auto CardStateResolver::static_code(const state::CardInstance& card, Context& context) const noexcept -> std::optional<domain::CardCode>

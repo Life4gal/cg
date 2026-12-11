@@ -3,7 +3,6 @@
 #include <functional>
 #include <optional>
 #include <vector>
-#include <span>
 
 #include <cg/domain/card.hpp>
 #include <cg/domain/effect.hpp>
@@ -61,7 +60,7 @@ namespace cg::execution
 		// 收集作用于目标卡的静态修饰(已通过 apply_to/condition 筛选)
 		[[nodiscard]] auto collect_static_modifiers(const state::CardInstance& card) const noexcept -> std::vector<std::reference_wrapper<const dsl::StaticModifier>>;
 		// 检查有没有指定静态修饰(任意命中即可)
-		[[nodiscard]] auto contains_static_modifier(const state::CardInstance& card, std::span<const dsl::Primitive> primitives) const noexcept -> bool;
+		[[nodiscard]] auto contains_static_modifier(const state::CardInstance& card, utility::EnumMask<dsl::Primitive> primitives) const noexcept -> bool;
 		// 检查有没有指定静态修饰(任意命中即可)
 		[[nodiscard]] auto contains_static_modifier(const state::CardInstance& card, dsl::Primitive primitive) const noexcept -> bool;
 		// 获取指定静态修饰
@@ -70,7 +69,7 @@ namespace cg::execution
 		// 多个: 多个相同类型的效果影响
 		[[nodiscard]] auto select_static_modifier(
 			const state::CardInstance& card,
-			std::span<const dsl::Primitive> primitives
+			utility::EnumMask<dsl::Primitive> primitives
 		) const noexcept -> std::vector<std::reference_wrapper<const dsl::StaticModifier>>;
 		// 获取指定静态修饰
 		// 空: 没有指定的静态修饰
