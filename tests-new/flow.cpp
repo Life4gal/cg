@@ -39,6 +39,9 @@ namespace
 	constexpr domain::CardCode own_destroy_trap{70500019};
 	constexpr domain::CardCode direct_attacker{70500020};
 	constexpr domain::CardCode redirect_trap{70500022};
+	constexpr domain::CardCode damage_step_trap_plain{70500023};
+	constexpr domain::CardCode damage_step_trap_prop{70500024};
+	constexpr domain::CardCode negate_attack_trap{70500025};
 
 	constexpr auto plain_monster_script = R"({"identity":{"monster":{"tags":["NORMAL"],"attribute":"EARTH","race":"DRAGON","level":4,"attack":1000,"defense":1000}}})";
 
@@ -91,6 +94,17 @@ namespace
 	// 普通陷阱:必须先盖放,不能直接从手牌发动
 	constexpr auto plain_trap_script =
 			R"({"identity":{"trap":{"tags":["NORMAL"]}},"effects":[{"type":"activated","activation":{"mode":"activation"},"effect":[{"call":"draw","args":{"players":["SELF"],"count":1}}]}]})";
+
+	// 陷阱:只在伤害步骤开始时点可发动;一个声明 DAMAGE_STEP、一个不声明(验证伤害步骤限制)
+	constexpr auto damage_step_trap_plain_script =
+			R"({"identity":{"trap":{"tags":["NORMAL"]}},"effects":[{"type":"activated","activation":{"mode":"activation","source":[{"damage_step":"START"}]},"effect":[{"call":"draw","args":{"players":["SELF"],"count":1}}]}]})";
+
+	constexpr auto damage_step_trap_prop_script =
+			R"({"identity":{"trap":{"tags":["NORMAL"]}},"effects":[{"type":"activated","activation":{"mode":"activation","source":[{"damage_step":"START"}]},"properties":["DAMAGE_STEP"],"effect":[{"call":"draw","args":{"players":["SELF"],"count":1}}]}]})";
+
+	// 反击陷阱:无效攻击宣言
+	constexpr auto negate_attack_trap_script =
+			R"({"identity":{"trap":{"tags":["COUNTER"]}},"effects":[{"type":"activated","activation":{"mode":"activation","source":[{"event":"ATTACK_DECLARED"}]},"effect":[{"call":"negate_attack","args":{}}]}]})";
 
 	// 通常陷阱:把进行中的攻击对象改成自己场上指定的怪兽(攻击对象变更)
 	constexpr auto redirect_trap_script =
@@ -157,6 +171,9 @@ namespace
 			write_script(directory_.path(), "70500019.json", own_destroy_trap_script);
 			write_script(directory_.path(), "70500020.json", direct_attacker_script);
 			write_script(directory_.path(), "70500022.json", redirect_trap_script);
+			write_script(directory_.path(), "70500023.json", damage_step_trap_plain_script);
+			write_script(directory_.path(), "70500024.json", damage_step_trap_prop_script);
+			write_script(directory_.path(), "70500025.json", negate_attack_trap_script);
 		}
 
 		[[nodiscard]] auto cards() const -> content::CardSet
@@ -164,7 +181,8 @@ namespace
 			const auto built = content::CardLibrary::instance().build(
 				std::array{plain_monster, ignition_monster, trigger_monster, plain_spell, self_loop_monster, tribute_monster, zone_locked_monster, no_tribute_monster, external_tribute_monster,
 				           plain_trap, plain_field_spell, counter_trap, grant_summon_spell,
-				           weak_defense_monster, standby_draw_monster, damage_step_monster, summon_negate_trap, own_destroy_trap, direct_attacker, redirect_trap}
+				           weak_defense_monster, standby_draw_monster, damage_step_monster, summon_negate_trap, own_destroy_trap, direct_attacker, redirect_trap, damage_step_trap_plain,
+				           damage_step_trap_prop, negate_attack_trap}
 			);
 			if (!built.has_value())
 			{
@@ -2200,4 +2218,128 @@ TEST_CASE("flow::Duel 攻击对象变更:直接攻击被改成攻击怪兽")
 	// 战斗伤害按怪兽之间的攻守差(1000 - 500),不是直击的 1000
 	CHECK(life_of(duel, domain::Player::SECOND) == life_before - 500);
 	CHECK(state::zone_of(attacker->get()) == domain::Zone::MONSTER);
+}
+
+TEST_CASE("flow::Duel 攻击无效:攻击宣言窗口里无效攻击")
+{
+	const Fixture fixture{};
+	TestSelector selector{};
+
+	flow::DuelConfig config{};
+	config.decks[0] = make_deck(10, plain_monster);
+	config.decks[1] = {negate_attack_trap, plain_monster, plain_monster, plain_monster, plain_monster, plain_monster, plain_monster, plain_monster, plain_monster, plain_monster};
+	config.hand_size = 5;
+	config.seed = 127;
+
+	flow::Duel duel{fixture.cards(), selector, config};
+	REQUIRE(duel.initialize().has_value());
+
+	// 先手:召唤攻击者
+	advance_to(duel, domain::Phase::MAIN_1);
+	const auto attacker = hand_of(duel, domain::Player::FIRST).front();
+	REQUIRE(duel.normal_summon(attacker, main_phase_column(), false).has_value());
+	advance_to(duel, domain::Phase::END);
+	REQUIRE(duel.advance_phase().has_value());
+
+	// 后手:盖攻击无效陷阱,同时召唤一只怪兽(这样直接攻击不成立,必须指定对象)
+	advance_to(duel, domain::Phase::MAIN_1);
+	const auto second_hand = hand_of(duel, domain::Player::SECOND);
+	const auto trap = std::ranges::find_if(
+		second_hand,
+		[](const state::reference_slot_type card) noexcept -> bool
+		{
+			return card.get().code() == negate_attack_trap;
+		}
+	);
+	REQUIRE(trap != second_hand.end());
+
+	const auto defender = std::ranges::find_if(
+		second_hand,
+		[](const state::reference_slot_type card) noexcept -> bool
+		{
+			return card.get().code() == plain_monster;
+		}
+	);
+	REQUIRE(defender != second_hand.end());
+	REQUIRE(duel.normal_summon(*defender, main_phase_column(), false).has_value());
+
+	constexpr domain::Placement set_placement{domain::SpellTrapPlacement{.column = domain::FieldColumn::C1, .position = domain::Position::FACE_DOWN_DEFENSE}};
+	REQUIRE(duel.set_spell_trap(*trap, set_placement).has_value());
+	advance_to(duel, domain::Phase::END);
+	REQUIRE(duel.advance_phase().has_value());
+
+	// 先手攻击;宣言窗口里后手用陷阱无效这次攻击
+	advance_to(duel, domain::Phase::BATTLE);
+	const auto life_before = life_of(duel, domain::Player::SECOND);
+	selector.chain_accepts = 1;
+	REQUIRE(duel.declare_attack(attacker, *defender).has_value());
+	CHECK(selector.chain_accepts == 0);
+
+	// 攻击被无效:没有伤害,双方怪兽都还在;陷阱送墓
+	CHECK(life_of(duel, domain::Player::SECOND) == life_before);
+	CHECK(state::zone_of(attacker.get()) == domain::Zone::MONSTER);
+	CHECK(state::zone_of(defender->get()) == domain::Zone::MONSTER);
+	CHECK(state::zone_of(trap->get()) == domain::Zone::GRAVEYARD);
+
+	// 攻击已经宣言过:本回合不能再攻击
+	CHECK(duel.can_declare_attack(attacker, *defender).error().reason == domain::RejectReason::ALREADY_PERFORMED);
+}
+
+TEST_CASE("flow::Duel 伤害步骤限制:只允许声明 DAMAGE_STEP 的效果")
+{
+	const Fixture fixture{};
+	TestSelector selector{};
+
+	flow::DuelConfig config{};
+	config.decks[0] = make_deck(10, plain_monster);
+	// 后手卡组只放这两种陷阱:保证开局能盖下两张(不需要召唤怪兽,先手直接攻击即可)
+	config.decks[1] = {damage_step_trap_plain, damage_step_trap_plain, damage_step_trap_plain, damage_step_trap_plain, damage_step_trap_plain,
+	                   damage_step_trap_prop, damage_step_trap_prop, damage_step_trap_prop, damage_step_trap_prop, damage_step_trap_prop};
+	config.hand_size = 5;
+	config.seed = 17;
+
+	flow::Duel duel{fixture.cards(), selector, config};
+	REQUIRE(duel.initialize().has_value());
+
+	// 先手:召唤攻击者
+	advance_to(duel, domain::Phase::MAIN_1);
+	const auto attacker = hand_of(duel, domain::Player::FIRST).front();
+	REQUIRE(duel.normal_summon(attacker, main_phase_column(), false).has_value());
+	advance_to(duel, domain::Phase::END);
+	REQUIRE(duel.advance_phase().has_value());
+
+	// 后手:盖两张"伤害步骤开始时"的陷阱(一张声明 DAMAGE_STEP,一张不声明)
+	advance_to(duel, domain::Phase::MAIN_1);
+	const auto second_hand = hand_of(duel, domain::Player::SECOND);
+	const auto plain_trap_card = std::ranges::find_if(
+		second_hand,
+		[](const state::reference_slot_type card) noexcept -> bool
+		{
+			return card.get().code() == damage_step_trap_plain;
+		}
+	);
+	const auto prop_trap_card = std::ranges::find_if(
+		second_hand,
+		[](const state::reference_slot_type card) noexcept -> bool
+		{
+			return card.get().code() == damage_step_trap_prop;
+		}
+	);
+	REQUIRE(plain_trap_card != second_hand.end());
+	REQUIRE(prop_trap_card != second_hand.end());
+
+	constexpr domain::Placement set_c1{domain::SpellTrapPlacement{.column = domain::FieldColumn::C1, .position = domain::Position::FACE_DOWN_DEFENSE}};
+	constexpr domain::Placement set_c2{domain::SpellTrapPlacement{.column = domain::FieldColumn::C2, .position = domain::Position::FACE_DOWN_DEFENSE}};
+	REQUIRE(duel.set_spell_trap(*plain_trap_card, set_c1).has_value());
+	REQUIRE(duel.set_spell_trap(*prop_trap_card, set_c2).has_value());
+	advance_to(duel, domain::Phase::END);
+	REQUIRE(duel.advance_phase().has_value());
+
+	// 先手直接攻击(后手空场);伤害步骤开始时,:只有声明 DAMAGE_STEP 的那张能发动
+	advance_to(duel, domain::Phase::BATTLE);
+	selector.chain_accepts = 1;
+	REQUIRE(duel.declare_direct_attack(attacker).has_value());
+
+	CHECK(state::zone_of(prop_trap_card->get()) == domain::Zone::GRAVEYARD);
+	CHECK(state::zone_of(plain_trap_card->get()) == domain::Zone::SPELL_TRAP);
 }

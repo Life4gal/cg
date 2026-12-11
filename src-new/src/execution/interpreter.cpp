@@ -217,6 +217,7 @@ namespace cg::execution
 		write(dsl::Primitive::NEGATE_ACTIVATION_AND_DESTROY, &Interpreter::negate_activation_and_destroy);
 		write(dsl::Primitive::NEGATE_SUMMON, &Interpreter::negate_summon);
 		write(dsl::Primitive::CHANGE_ATTACK_TARGET, &Interpreter::change_attack_target);
+		write(dsl::Primitive::NEGATE_ATTACK, &Interpreter::negate_attack);
 		write(dsl::Primitive::NEGATE_EFFECT, &Interpreter::negate_effect);
 		write(dsl::Primitive::SPECIAL_SUMMON, &Interpreter::special_summon);
 		write(dsl::Primitive::RITUAL_SUMMON, &Interpreter::ritual_summon);
@@ -2414,6 +2415,25 @@ namespace cg::execution
 		}
 
 		context.pending_actions.emplace_back(ChangeAttackTargetAction{.target = *card});
+
+		return Void{};
+	}
+
+	auto Interpreter::negate_attack(const dsl::PrimitiveDefinition& definition, const dsl::PrimitiveCall& call, Context& context) const noexcept -> std::optional<Value>
+	{
+		const auto args = evaluate_arguments(definition, call, context);
+		if (!args.has_value())
+		{
+			return std::nullopt;
+		}
+
+		// 干跑:不产生动作
+		if (context.mode == InvokeMode::DRY_RUN)
+		{
+			return Void{};
+		}
+
+		context.pending_actions.emplace_back(NegateAttackAction{});
 
 		return Void{};
 	}

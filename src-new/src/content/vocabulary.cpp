@@ -691,6 +691,14 @@ namespace cg::content
 			type_id("void"),
 			"变更进行中攻击的攻击对象"
 		);
+		do_register(
+			"negate_attack",
+			dsl::PrimitiveKind::ACTION,
+			{dsl::Phase::RESOLVE},
+			{},
+			type_id("void"),
+			"无效进行中的攻击"
+		);
 
 		// ---------------- 静态修饰符 ----------------
 

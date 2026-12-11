@@ -89,6 +89,7 @@ namespace cg::dsl
 		EFFECT_DAMAGE,
 		RECOVER_LIFE,
 		CHANGE_ATTACK_TARGET,
+		NEGATE_ATTACK,
 
 		// ---------------- 静态修饰符 ----------------
 
@@ -286,6 +287,7 @@ namespace cg::dsl
 				"effect_damage"sv,
 				"recover_life"sv,
 				"change_attack_target"sv,
+				"negate_attack"sv,
 
 				// ---------------- 静态修饰符 ----------------
 

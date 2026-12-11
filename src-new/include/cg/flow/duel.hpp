@@ -46,6 +46,8 @@ namespace cg::flow
 			std::optional<state::reference_slot_type> target;
 			// 宣言时对方场上的怪兽数(卷回判定用)
 			std::size_t opponent_monsters;
+			// 这次攻击是否已被效果无效
+			bool negated{false};
 		};
 
 		// 一次通常召唤的要求(规则基线 + 效果放宽之后的产物)

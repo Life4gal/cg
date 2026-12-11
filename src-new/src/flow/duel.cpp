@@ -744,6 +744,16 @@ namespace cg::flow
 
 							pending_attack_->target = change.target;
 						},
+						[&](const execution::NegateAttackAction&) noexcept -> void
+						{
+							// 只对进行中的攻击生效
+							if (!pending_attack_.has_value())
+							{
+								return;
+							}
+
+							pending_attack_->negated = true;
+						},
 				},
 				action
 			);
@@ -901,6 +911,14 @@ namespace cg::flow
 			return opened;
 		}
 
+		// 被无效:攻击不发生(宣言本身已经作出,攻方本回合不能再攻击)
+		if (pending_attack_->negated)
+		{
+			pending_attack_.reset();
+
+			return {};
+		}
+
 		// 卷回:对象失效或对方怪兽数量变化时重新确认
 		const auto proceed = replay_attack(attacker);
 		const auto actual = pending_attack_->target;
@@ -1037,9 +1055,17 @@ namespace cg::flow
 				}
 			}
 
-			windows.emplace_back(dsl::PeriodRef{step}, attacker);
+			const execution::EventWindow period{dsl::PeriodRef{step}, attacker};
+			windows.emplace_back(period);
 
 			if (auto opened = open_timing(windows);
+				!opened)
+			{
+				return opened;
+			}
+
+			// 伤害步骤内也开优先权窗口:双方可以发动 2 速以上效果(是否允许由属性决定)
+			if (auto opened = run_priority_window(turn_.turn_player(), {&period, 1});
 				!opened)
 			{
 				return opened;
@@ -2387,6 +2413,53 @@ namespace cg::flow
 			if (!timed)
 			{
 				return fail(domain::RejectReason::WRONG_PHASE, "no matching activation timing");
+			}
+		}
+
+		// 伤害步骤内:按对应步骤只允许特定效果(属性声明;速度另由下面的连锁规则约束)
+		if (battle_.is_in_damage_step())
+		{
+			const auto& properties = definition->properties;
+			const auto affects_stats =
+					properties.contains(dsl::EffectProperty::ATK_DEF_CHANGE) ||
+					properties.contains(dsl::EffectProperty::DAMAGE_CALCULATION);
+
+			const auto damage_step_allowed = [&]() noexcept -> bool
+			{
+				switch (battle_.damage_step())
+				{
+					case domain::DamageStep::PERFORM_CALCULATION:
+					{
+						// 伤害计算时:只有影响攻守的效果可以发动
+						return affects_stats;
+					}
+					case domain::DamageStep::AFTER_CALCULATION:
+					case domain::DamageStep::END:
+					{
+						// 计算后/结束时:攻守已定,只允许明确声明可在伤害步骤发动/无效发动的效果
+						return
+								properties.contains(dsl::EffectProperty::DAMAGE_STEP) ||
+								properties.contains(dsl::EffectProperty::ACTIVATION_NEGATE);
+					}
+					case domain::DamageStep::START:
+					case domain::DamageStep::BEFORE_CALCULATION:
+					{
+						// 开始/计算前:可以影响攻守,也可以声明可在伤害步骤发动的效果
+						return
+								affects_stats ||
+								properties.contains(dsl::EffectProperty::DAMAGE_STEP) ||
+								properties.contains(dsl::EffectProperty::ACTIVATION_NEGATE);
+					}
+					default: // NOLINT(clang-diagnostic-covered-switch-default)
+					{
+						std::unreachable();
+					}
+				}
+			}();
+
+			if (!damage_step_allowed)
+			{
+				return fail(domain::RejectReason::CANNOT_ACTIVATE, "effect cannot be activated in this damage step");
 			}
 		}
 

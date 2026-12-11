@@ -51,11 +51,15 @@ namespace cg::execution
 		state::reference_slot_type target;
 	};
 
+	// 无效进行中的攻击(效果行为)
+	class NegateAttackAction {};
+
 	// 待执行动作
 	class PendingAction : public std::variant<
 				AdditionalNormalSummonRequestAction,
 				NegateSummonAction,
-				ChangeAttackTargetAction
+				ChangeAttackTargetAction,
+				NegateAttackAction
 			>
 	{
 	public:

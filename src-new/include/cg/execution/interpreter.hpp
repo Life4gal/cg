@@ -168,6 +168,8 @@ namespace cg::execution
 		[[nodiscard]] auto negate_summon(const dsl::PrimitiveDefinition& definition, const dsl::PrimitiveCall& call, Context& context) const noexcept -> std::optional<Value>;
 		// 变更进行中攻击的攻击对象:不直接改状态,产出待执行动作交给流程层
 		[[nodiscard]] auto change_attack_target(const dsl::PrimitiveDefinition& definition, const dsl::PrimitiveCall& call, Context& context) const noexcept -> std::optional<Value>;
+		// 无效进行中的攻击:只产出待执行动作
+		[[nodiscard]] auto negate_attack(const dsl::PrimitiveDefinition& definition, const dsl::PrimitiveCall& call, Context& context) const noexcept -> std::optional<Value>;
 
 	public:
 		explicit Interpreter(state::State& state, std::mt19937_64& random, Selector& selector) noexcept;
