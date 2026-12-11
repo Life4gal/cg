@@ -138,10 +138,8 @@ namespace cg::state
 			std::ranges::for_each(card.overlays(), mix_code, &CardInstance::code);
 			// CardState::face_up_generation
 			mix(static_cast<std::uint64_t>(card.face_up_generation()));
-			// CardState::properly_summoned
-			mix(card.properly_summoned() ? 1 : 0);
-			// CardState::is_token
-			mix(card.is_token() ? 1 : 0);
+			// CardState::permanent_flags
+			mix(static_cast<std::uint64_t>(card.state().permanent_flags.value()));
 			// CardState::turn_flags
 			mix(static_cast<std::uint64_t>(card.state().turn_flags.value()));
 			// CardState::move_provenance

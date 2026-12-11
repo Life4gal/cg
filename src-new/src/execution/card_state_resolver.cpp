@@ -117,20 +117,57 @@ namespace cg::execution
 		return result;
 	}
 
+	auto CardStateResolver::contains_static_modifier(const state::CardInstance& card, const std::span<const dsl::Primitive> primitives) const noexcept -> bool
+	{
+		const auto modifiers = collect_static_modifiers(card);
+
+		return std::ranges::any_of(
+			modifiers,
+			[primitives](const dsl::Primitive primitive) noexcept -> bool
+			{
+				return std::ranges::contains(primitives, primitive);
+			},
+			&dsl::StaticModifier::primitive
+		);
+	}
+
+	auto CardStateResolver::contains_static_modifier(const state::CardInstance& card, const dsl::Primitive primitive) const noexcept -> bool
+	{
+		const auto modifiers = collect_static_modifiers(card);
+
+		return std::ranges::contains(modifiers, primitive, &dsl::StaticModifier::primitive);
+	}
+
+	auto CardStateResolver::select_static_modifier(
+		const state::CardInstance& card,
+		const std::span<const dsl::Primitive> primitives
+	) const noexcept -> std::vector<std::reference_wrapper<const dsl::StaticModifier>>
+	{
+		auto modifiers = collect_static_modifiers(card);
+
+		std::erase_if(
+			modifiers,
+			[primitives](const std::reference_wrapper<const dsl::StaticModifier>& modifier) noexcept -> bool
+			{
+				return !std::ranges::contains(primitives, modifier.get().primitive);
+			}
+		);
+
+		return modifiers;
+	}
+
+	auto CardStateResolver::select_static_modifier(const state::CardInstance& card, const dsl::Primitive primitive) const noexcept -> std::vector<std::reference_wrapper<const dsl::StaticModifier>>
+	{
+		return select_static_modifier(card, {&primitive, 1});
+	}
+
 	auto CardStateResolver::static_code(const state::CardInstance& card, Context& context) const noexcept -> std::optional<domain::CardCode>
 	{
-		const auto& vocabulary = content::Vocabulary::instance();
 		auto& interpreter = interpreter_.get();
 
 		for (const auto& modifier: collect_static_modifiers(card) | std::views::transform(&std::reference_wrapper<const dsl::StaticModifier>::get))
 		{
-			const auto* definition = vocabulary.find(modifier.primitive);
-			if (definition == nullptr)
-			{
-				continue;
-			}
-
-			if (definition->name == "change_name_to_code")
+			if (modifier.primitive == dsl::Primitive::CHANGE_NAME_TO_CODE)
 			{
 				const auto args = interpreter.evaluate_list(modifier.args, context);
 				if (!args.has_value() || args->size() != 1)
@@ -149,24 +186,20 @@ namespace cg::execution
 				continue;
 			}
 
-			if (definition->name != "change_name")
+			if (modifier.primitive == dsl::Primitive::CHANGE_NAME)
 			{
-				continue;
-			}
+				const auto args = interpreter.evaluate_list(modifier.args, context);
+				if (!args.has_value() || args->size() != 1)
+				{
+					continue;
+				}
 
-			const auto args = interpreter.evaluate_list(modifier.args, context);
-			if (!args.has_value() || args->size() != 1)
-			{
-				continue;
+				if (const auto* value = std::get_if<Card>(&args->front());
+					value != nullptr)
+				{
+					return static_cast<const state::CardInstance&>(*value).code();
+				}
 			}
-
-			const auto* value = std::get_if<Card>(&args->front());
-			if (value == nullptr)
-			{
-				continue;
-			}
-
-			return static_cast<const state::CardInstance&>(*value).code();
 		}
 
 		return std::nullopt;
@@ -174,18 +207,13 @@ namespace cg::execution
 
 	auto CardStateResolver::static_card_types(const state::CardInstance& card, Context& context) const noexcept -> utility::EnumMask<domain::CardType>
 	{
-		const auto& vocabulary = content::Vocabulary::instance();
 		auto& interpreter = interpreter_.get();
 
+		// 同一个原语可能由多个效果各给一次(每张卡各算一份),所以要把所有匹配项都取出来
 		utility::EnumMask<domain::CardType> result{};
-		for (const auto& modifier: collect_static_modifiers(card) | std::views::transform(&std::reference_wrapper<const dsl::StaticModifier>::get))
-		{
-			const auto* definition = vocabulary.find(modifier.primitive);
-			if (definition == nullptr || definition->name != "add_card_type")
-			{
-				continue;
-			}
 
+		for (const auto& modifier: select_static_modifier(card, dsl::Primitive::ADD_CARD_TYPE) | std::views::transform(&std::reference_wrapper<const dsl::StaticModifier>::get))
+		{
 			const auto args = interpreter.evaluate_list(modifier.args, context);
 			if (!args.has_value() || args->size() != 1)
 			{
@@ -205,18 +233,11 @@ namespace cg::execution
 
 	auto CardStateResolver::static_card_subtypes(const state::CardInstance& card, Context& context) const noexcept -> utility::EnumMask<domain::CardSubtype>
 	{
-		const auto& vocabulary = content::Vocabulary::instance();
 		auto& interpreter = interpreter_.get();
 
 		utility::EnumMask<domain::CardSubtype> result{};
-		for (const auto& modifier: collect_static_modifiers(card) | std::views::transform(&std::reference_wrapper<const dsl::StaticModifier>::get))
+		for (const auto& modifier: select_static_modifier(card, dsl::Primitive::ADD_CARD_SUBTYPE) | std::views::transform(&std::reference_wrapper<const dsl::StaticModifier>::get))
 		{
-			const auto* definition = vocabulary.find(modifier.primitive);
-			if (definition == nullptr || definition->name != "add_card_subtype")
-			{
-				continue;
-			}
-
 			const auto args = interpreter.evaluate_list(modifier.args, context);
 			if (!args.has_value() || args->size() != 1)
 			{
@@ -236,18 +257,11 @@ namespace cg::execution
 
 	auto CardStateResolver::static_removed_card_subtypes(const state::CardInstance& card, Context& context) const noexcept -> utility::EnumMask<domain::CardSubtype>
 	{
-		const auto& vocabulary = content::Vocabulary::instance();
 		auto& interpreter = interpreter_.get();
 
 		utility::EnumMask<domain::CardSubtype> result{};
-		for (const auto& modifier: collect_static_modifiers(card) | std::views::transform(&std::reference_wrapper<const dsl::StaticModifier>::get))
+		for (const auto& modifier: select_static_modifier(card, dsl::Primitive::REMOVE_CARD_SUBTYPE) | std::views::transform(&std::reference_wrapper<const dsl::StaticModifier>::get))
 		{
-			const auto* definition = vocabulary.find(modifier.primitive);
-			if (definition == nullptr || definition->name != "remove_card_subtype")
-			{
-				continue;
-			}
-
 			const auto args = interpreter.evaluate_list(modifier.args, context);
 			if (!args.has_value() || args->size() != 1)
 			{
@@ -267,18 +281,11 @@ namespace cg::execution
 
 	auto CardStateResolver::static_attributes(const state::CardInstance& card, Context& context) const noexcept -> utility::EnumMask<domain::Attribute>
 	{
-		const auto& vocabulary = content::Vocabulary::instance();
 		auto& interpreter = interpreter_.get();
 
 		utility::EnumMask<domain::Attribute> result{};
-		for (const auto& modifier: collect_static_modifiers(card) | std::views::transform(&std::reference_wrapper<const dsl::StaticModifier>::get))
+		for (const auto& modifier: select_static_modifier(card, dsl::Primitive::ADD_ATTRIBUTE) | std::views::transform(&std::reference_wrapper<const dsl::StaticModifier>::get))
 		{
-			const auto* definition = vocabulary.find(modifier.primitive);
-			if (definition == nullptr || definition->name != "add_attribute")
-			{
-				continue;
-			}
-
 			const auto args = interpreter.evaluate_list(modifier.args, context);
 			if (!args.has_value() || args->size() != 1)
 			{
@@ -298,18 +305,11 @@ namespace cg::execution
 
 	auto CardStateResolver::static_level_bonus(const state::CardInstance& card, Context& context) const noexcept -> Integer::value_type
 	{
-		const auto& vocabulary = content::Vocabulary::instance();
 		auto& interpreter = interpreter_.get();
 
 		Integer::value_type total = 0;
-		for (const auto& modifier: collect_static_modifiers(card) | std::views::transform(&std::reference_wrapper<const dsl::StaticModifier>::get))
+		for (const auto& modifier: select_static_modifier(card, dsl::Primitive::CHANGE_LEVEL) | std::views::transform(&std::reference_wrapper<const dsl::StaticModifier>::get))
 		{
-			const auto* definition = vocabulary.find(modifier.primitive);
-			if (definition == nullptr || definition->name != "change_level")
-			{
-				continue;
-			}
-
 			const auto args = interpreter.evaluate_list(modifier.args, context);
 			if (!args.has_value() || args->size() != 1)
 			{
@@ -332,18 +332,11 @@ namespace cg::execution
 		Context& context
 	) const noexcept -> Integer::value_type
 	{
-		const auto& vocabulary = content::Vocabulary::instance();
 		auto& interpreter = interpreter_.get();
 
 		Integer::value_type total = 0;
-		for (const auto& modifier: collect_static_modifiers(card) | std::views::transform(&std::reference_wrapper<const dsl::StaticModifier>::get))
+		for (const auto& modifier: select_static_modifier(card, dsl::Primitive::ADD_NUMERIC_PROPERTY) | std::views::transform(&std::reference_wrapper<const dsl::StaticModifier>::get))
 		{
-			const auto* definition = vocabulary.find(modifier.primitive);
-			if (definition == nullptr || definition->name != "add_numeric_property")
-			{
-				continue;
-			}
-
 			const auto args = interpreter.evaluate_list(modifier.args, context);
 			if (!args.has_value() || args->size() != 2)
 			{
@@ -369,18 +362,11 @@ namespace cg::execution
 
 	auto CardStateResolver::static_protections(const state::CardInstance& card, Context& context) const noexcept -> utility::EnumMask<domain::Protection>
 	{
-		const auto& vocabulary = content::Vocabulary::instance();
 		auto& interpreter = interpreter_.get();
 
 		utility::EnumMask<domain::Protection> result{};
-		for (const auto& modifier: collect_static_modifiers(card) | std::views::transform(&std::reference_wrapper<const dsl::StaticModifier>::get))
+		for (const auto& modifier: select_static_modifier(card, dsl::Primitive::ADD_PROTECTION) | std::views::transform(&std::reference_wrapper<const dsl::StaticModifier>::get))
 		{
-			const auto* definition = vocabulary.find(modifier.primitive);
-			if (definition == nullptr || definition->name != "add_protection")
-			{
-				continue;
-			}
-
 			const auto args = interpreter.evaluate_list(modifier.args, context);
 			if (!args.has_value() || args->size() != 1)
 			{
@@ -565,6 +551,11 @@ namespace cg::execution
 	{
 		const auto result = this->protections(card);
 		return !result.intersect(protections).empty();
+	}
+
+	auto CardStateResolver::can_attack_directly(const state::CardInstance& card) const noexcept -> bool
+	{
+		return contains_static_modifier(card, dsl::Primitive::CAN_ATTACK_DIRECTLY);
 	}
 
 	auto CardStateResolver::origin_kind(const state::CardInstance& card) const noexcept -> domain::CardType

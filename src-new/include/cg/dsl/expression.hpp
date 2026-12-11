@@ -67,7 +67,7 @@ namespace cg::dsl
 	class PrimitiveCall
 	{
 	public:
-		PrimitiveId primitive;
+		Primitive primitive;
 		ExpressionList args;
 
 		[[nodiscard]] constexpr auto operator==(const PrimitiveCall&) const -> bool = default;

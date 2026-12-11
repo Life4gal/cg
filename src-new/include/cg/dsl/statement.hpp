@@ -26,7 +26,7 @@ namespace cg::dsl
 	class ActionCall
 	{
 	public:
-		PrimitiveId primitive;
+		Primitive primitive;
 		// 位置参数
 		ExpressionList args;
 		// 有返回值者可绑定

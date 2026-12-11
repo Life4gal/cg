@@ -14,16 +14,51 @@
 
 namespace cg::state
 {
-	[[nodiscard]] auto column_of(const CardInstance& card) noexcept -> std::optional<domain::FieldColumn>;
-	[[nodiscard]] auto zone_of(const CardInstance& card) noexcept -> domain::Zone;
-	[[nodiscard]] auto location_of(const CardInstance& card) noexcept -> domain::Location;
+	// ===========================================================================
+	// PLACEMENT ==> ZONE
+	// ===========================================================================
 
+	[[nodiscard]] auto zone_of(const CardInstance& card) noexcept -> domain::Zone;
+	[[nodiscard]] auto is_any_zone_of(const CardInstance& card, utility::EnumMask<domain::Zone> zones) noexcept -> bool;
+	[[nodiscard]] auto is_zone_of(const CardInstance& card, domain::Zone zone) noexcept -> bool;
+	[[nodiscard]] auto is_bag_zone(const CardInstance& card) noexcept -> bool;
+	[[nodiscard]] auto is_monster_zone(const CardInstance& card) noexcept -> bool;
+	[[nodiscard]] auto is_backrow_zone(const CardInstance& card) noexcept -> bool;
+	[[nodiscard]] auto is_field_zone(const CardInstance& card) noexcept -> bool;
+
+	// ===========================================================================
+	// PLACEMENT ==> COLUMN
+	// ===========================================================================
+
+	[[nodiscard]] auto column_of(const CardInstance& card) noexcept -> std::optional<domain::FieldColumn>;
+	[[nodiscard]] auto is_any_column_of(const CardInstance& card, utility::EnumMask<domain::FieldColumn> columns) noexcept -> bool;
+	[[nodiscard]] auto is_column_of(const CardInstance& card, domain::FieldColumn column) noexcept -> bool;
+	[[nodiscard]] auto is_ex_column(const CardInstance& card) noexcept -> bool;
+	[[nodiscard]] auto is_pendulum_column(const CardInstance& card) noexcept -> bool;
+
+	// ===========================================================================
+	// PLACEMENT ==> POSITION
+	// ===========================================================================
+
+	[[nodiscard]] auto position_of(const CardInstance& card) noexcept -> std::optional<domain::Position>;
+	[[nodiscard]] auto is_any_position_of(const CardInstance& card, utility::EnumMask<domain::Position> positions) noexcept -> bool;
+	[[nodiscard]] auto is_position_of(const CardInstance& card, domain::Position position) noexcept -> bool;
 	[[nodiscard]] auto is_face_up(const CardInstance& card) noexcept -> bool;
 	[[nodiscard]] auto is_face_down(const CardInstance& card) noexcept -> bool;
 	[[nodiscard]] auto is_attack(const CardInstance& card) noexcept -> bool;
 	[[nodiscard]] auto is_defense(const CardInstance& card) noexcept -> bool;
 	[[nodiscard]] auto is_face_up_attack(const CardInstance& card) noexcept -> bool;
 	[[nodiscard]] auto is_face_up_defense(const CardInstance& card) noexcept -> bool;
+
+	// ===========================================================================
+	// PLACEMENT ==> LOCATION
+	// ===========================================================================
+
+	[[nodiscard]] auto location_of(const CardInstance& card) noexcept -> domain::Location;
+
+	// ===========================================================================
+	// ZONE
+	// ===========================================================================
 
 	// 怪兽区域
 	class MonsterZone
@@ -380,6 +415,10 @@ namespace cg::state
 		auto clear() noexcept -> void;
 	};
 
+	// ===========================================================================
+	// PLAYER BOARD
+	// ===========================================================================
+
 	// 玩家面板(不含额外怪兽区)
 	class PlayerBoard
 	{
@@ -406,6 +445,10 @@ namespace cg::state
 		// 清空全部区域与生命值(恢复快照/重置对局用)
 		auto reset() noexcept -> void;
 	};
+
+	// ===========================================================================
+	// FIELD
+	// ===========================================================================
 
 	// 游戏场地
 	class Field

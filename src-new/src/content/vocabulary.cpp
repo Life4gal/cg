@@ -7,13 +7,10 @@
 #include <cg/utility/functional.hpp>
 #include <cg/content/types.hpp>
 
+#include <libassert/assert.hpp>
+
 namespace cg::content
 {
-	auto Vocabulary::generate_id() const noexcept -> dsl::PrimitiveId
-	{
-		return dsl::PrimitiveId{static_cast<dsl::PrimitiveId::value_type>(definitions_.size())};
-	}
-
 	auto Vocabulary::do_register(
 		std::string name,
 		const dsl::PrimitiveKind kind,
@@ -24,8 +21,10 @@ namespace cg::content
 		std::string doc
 	) noexcept -> void
 	{
-		const auto id = generate_id();
-		definitions_.emplace_back(id, std::move(name), kind, mutating, phases, std::move(params), returns, std::move(doc));
+		const auto primitive = dsl::primitive_of(name);
+		LIBASSERT_DEBUG_ASSERT(primitive != dsl::Primitive::PRIMITIVE_NOT_FOUND);
+
+		definitions_.emplace_back(primitive, std::move(name), kind, mutating, phases, std::move(params), returns, std::move(doc));
 	}
 
 	auto Vocabulary::do_register(
@@ -486,6 +485,16 @@ namespace cg::content
 			"使直接响应的上一环(Chain Link N-1)的发动无效并破坏该卡"
 		);
 		do_register(
+			"negate_summon",
+			dsl::PrimitiveKind::ACTION,
+			{dsl::Phase::RESOLVE},
+			{
+					{.name = "card", .kind = dsl::ParamDefinition::Value{.type = type_id("card")}, .required = true},
+			},
+			type_id("void"),
+			"无效一次召唤:作用于流程层已宣言、尚未成立的召唤"
+		);
+		do_register(
 			"negate_effect",
 			dsl::PrimitiveKind::ACTION,
 			{dsl::Phase::RESOLVE},
@@ -672,6 +681,16 @@ namespace cg::content
 			type_id("void"),
 			"指定玩家回复生命值"
 		);
+		do_register(
+			"change_attack_target",
+			dsl::PrimitiveKind::ACTION,
+			{dsl::Phase::RESOLVE},
+			{
+					{.name = "card", .kind = dsl::ParamDefinition::Value{.type = type_id("card")}, .required = true},
+			},
+			type_id("void"),
+			"变更进行中攻击的攻击对象"
+		);
 
 		// ---------------- 静态修饰符 ----------------
 
@@ -766,6 +785,14 @@ namespace cg::content
 			type_id("void"),
 			"给予抗性(如:不会被战斗破坏)"
 		);
+		do_register(
+			"can_attack_directly",
+			dsl::PrimitiveKind::STATIC,
+			{dsl::Phase::STATIC},
+			{},
+			type_id("void"),
+			"可以直接攻击(不要求对方场上没有怪兽)"
+		);
 	}
 
 	auto Vocabulary::instance() noexcept -> const Vocabulary&
@@ -785,9 +812,9 @@ namespace cg::content
 		return definitions_;
 	}
 
-	auto Vocabulary::find(const dsl::PrimitiveId id) const noexcept -> const dsl::PrimitiveDefinition*
+	auto Vocabulary::find(const dsl::Primitive id) const noexcept -> const dsl::PrimitiveDefinition*
 	{
-		const auto it = std::ranges::find(definitions_, id, &dsl::PrimitiveDefinition::id);
+		const auto it = std::ranges::find(definitions_, id, &dsl::PrimitiveDefinition::primitive);
 		if (it == definitions_.end())
 		{
 			return nullptr;
@@ -825,34 +852,30 @@ namespace cg::content
 
 		const auto validate = [&](const std::tuple<std::ptrdiff_t, const dsl::PrimitiveDefinition&>& tuple) noexcept -> void
 		{
-			const auto [primitive_index, primitive] = tuple;
+			const auto [primitive, primitive_definition] = tuple;
 
-			if (!primitive.id.valid())
+			if (primitive_definition.name.empty())
 			{
-				errors.push_back(std::format("[{}] id invalid", primitive_index));
+				errors.push_back(std::format("[{}] name empty", primitive));
 			}
-			if (primitive.name.empty())
+			if (!types.contains(primitive_definition.returns))
 			{
-				errors.push_back(std::format("[{}] name empty", primitive_index));
+				errors.push_back(std::format("[{}] unregistered return type", primitive));
 			}
-			if (!types.contains(primitive.returns))
+			if (primitive_definition.phases.empty())
 			{
-				errors.push_back(std::format("[{}] unregistered return type", primitive_index));
+				errors.push_back(std::format("[{}] primitive `{}` has no phase", primitive, primitive_definition.name));
 			}
-			if (primitive.phases.empty())
+			else if (primitive_definition.kind == dsl::PrimitiveKind::STATIC && !primitive_definition.phases.contains(dsl::Phase::STATIC))
 			{
-				errors.push_back(std::format("[{}] primitive `{}` has no phase", primitive_index, primitive.name));
-			}
-			else if (primitive.kind == dsl::PrimitiveKind::STATIC && !primitive.phases.contains(dsl::Phase::STATIC))
-			{
-				errors.push_back(std::format("[{}] static primitive `{}` has no STATIC phase", primitive_index, primitive.name));
+				errors.push_back(std::format("[{}] static primitive `{}` has no STATIC phase", primitive, primitive_definition.name));
 			}
 
-			for (const auto [param_index, param]: primitive.params | std::views::enumerate)
+			for (const auto [param_index, param]: primitive_definition.params | std::views::enumerate)
 			{
 				if (param.name.empty())
 				{
-					errors.push_back(std::format("[{}] empty param name [{}]", primitive_index, param_index));
+					errors.push_back(std::format("[{}] empty param name [{}]", primitive, param_index));
 				}
 
 				std::visit(
@@ -862,35 +885,35 @@ namespace cg::content
 							{
 								if (!types.contains(value.type))
 								{
-									errors.push_back(std::format("[{}] unregistered param type of {}[{}]", primitive_index, param.name, param_index));
+									errors.push_back(std::format("[{}] unregistered param type of {}[{}]", primitive, param.name, param_index));
 								}
 							},
 							[&](const dsl::ParamDefinition::Scoped& scoped) noexcept -> void
 							{
 								if (!types.contains(scoped.type))
 								{
-									errors.push_back(std::format("[{}] unregistered param type of {}[{}]", primitive_index, param.name, param_index));
+									errors.push_back(std::format("[{}] unregistered param type of {}[{}]", primitive, param.name, param_index));
 								}
 
 								if (!types.contains(scoped.element))
 								{
-									errors.push_back(std::format("[{}] unregistered element type of scoped param `{}`", primitive_index, param.name));
+									errors.push_back(std::format("[{}] unregistered element type of scoped param `{}`", primitive, param.name));
 								}
 							},
 					},
 					param.kind
 				);
 
-				if (std::ranges::contains(primitive.params.begin(), primitive.params.begin() + param_index, param.name, &dsl::ParamDefinition::name))
+				if (std::ranges::contains(primitive_definition.params.begin(), primitive_definition.params.begin() + param_index, param.name, &dsl::ParamDefinition::name))
 				{
-					errors.push_back(std::format("[{}] duplicate param name `{}`", primitive_index, param.name));
+					errors.push_back(std::format("[{}] duplicate param name `{}`", primitive, param.name));
 				}
 
 				// 位置槽无空洞:可选参数必须全部位于末尾
 				if (!param.required)
 				{
-					if (const auto it = std::ranges::find(primitive.params.begin() + param_index + 1, primitive.params.end(), true, &dsl::ParamDefinition::required);
-						it != primitive.params.end())
+					if (const auto it = std::ranges::find(primitive_definition.params.begin() + param_index + 1, primitive_definition.params.end(), true, &dsl::ParamDefinition::required);
+						it != primitive_definition.params.end())
 					{
 						errors.push_back(std::format("[{}] required param `{}` follows optional `{}`", param_index, it->name, param.name));
 					}
@@ -913,9 +936,9 @@ namespace cg::content
 			{
 				if (std::ranges::distance(group) > 1)
 				{
-					if constexpr (std::is_same_v<Result, dsl::PrimitiveId>)
+					if constexpr (std::is_same_v<Result, dsl::Primitive>)
 					{
-						errors.push_back(std::format("duplicate primitive {}: {}", name, std::ranges::begin(group)->raw()));
+						errors.push_back(std::format("duplicate primitive {}: {}", name, std::to_underlying(*std::ranges::begin(group))));
 					}
 					else
 					{
@@ -925,7 +948,7 @@ namespace cg::content
 			}
 		};
 
-		check_dup("id", &dsl::PrimitiveDefinition::id);
+		check_dup("id", &dsl::PrimitiveDefinition::primitive);
 		check_dup("name", &dsl::PrimitiveDefinition::name);
 
 		return errors;

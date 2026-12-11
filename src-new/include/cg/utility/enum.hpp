@@ -218,7 +218,7 @@ namespace cg::utility
 			return *this;
 		}
 
-		// &=
+		// &
 		[[nodiscard]] constexpr auto intersect(const EnumMask& other) const noexcept -> EnumMask
 		{
 			auto t = *this;

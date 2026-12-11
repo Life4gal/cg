@@ -1,5 +1,6 @@
 #pragma once
 
+#include <array>
 #include <string>
 #include <vector>
 #include <variant>
@@ -10,11 +11,101 @@
 
 namespace cg::dsl
 {
-	// 词汇表原语ID
-	class PrimitiveId : public utility::Opacity<class TagPrimitive, std::uint32_t, std::numeric_limits<std::uint32_t>::max()>
+	// ==================================================================================================================================================================================
+	// 定义
+	// ==================================================================================================================================================================================
+
+	// 原语表
+	enum class Primitive : std::uint8_t
 	{
-	public:
-		using Opacity::Opacity;
+		// ---------------- 谓词/查询 ----------------
+
+		IS_CODE = 0,
+		IS_CARD_TYPE,
+		ORIGIN_IS_CARD_TYPE,
+		IS_CARD_SUBTYPE,
+		ORIGIN_IS_CARD_SUBTYPE,
+		IS_ARCHETYPE,
+		ORIGIN_IS_ARCHETYPE,
+		IS_ATTRIBUTE,
+		ORIGIN_IS_ATTRIBUTE,
+		IS_RACE,
+		ORIGIN_IS_RACE,
+		IS_LEVEL,
+		ORIGIN_IS_LEVEL,
+		CAN_CHANGE_TO_FACE_DOWN,
+		IS_IN_ZONE,
+		IS_FACE_UP,
+
+		// ---------------- 区域查询(非取对象) ----------------
+
+		SENT_TO_GRAVEYARD_THIS_TURN,
+		SUMMONED_FROM_HAND,
+		FIND_CARDS,
+		EXISTS_MATCHING,
+		ATTACK,
+		DEFENSE,
+		ORIGIN_ATTACK,
+		ORIGIN_DEFENSE,
+		LEVEL,
+		ORIGIN_LEVEL,
+		SOLE_CARD,
+		THIS_CARD,
+		CANDIDATE_CARD,
+		CHAIN_EXISTS,
+		EVENT_CARD,
+		EVENT_AMOUNT,
+		EVENT_PLAYER,
+		EQUIPPED_CARD,
+
+		// ---------------- 选择 ----------------
+
+		PICK_COST,
+		PICK_TARGET,
+		PICK_RESOLUTION,
+
+		// ---------------- 动作 ----------------
+
+		DESTROY,
+		NEGATE_ACTIVATION,
+		NEGATE_ACTIVATION_AND_DESTROY,
+		NEGATE_SUMMON,
+		NEGATE_EFFECT,
+		SPECIAL_SUMMON,
+		RITUAL_SUMMON,
+		DISCARD,
+		REVEAL,
+		RELEASE,
+		PAY_LIFE,
+		PAY_HALF_LIFE,
+		SEND_TO_GRAVEYARD,
+		RETURN_TO_DECK,
+		DRAW,
+		ADD_TO_HAND,
+		BANISH,
+		CHANGE_POSITION,
+		PREVENT_ATTACK_THIS_TURN,
+		GRANT_NORMAL_SUMMON,
+		EFFECT_DAMAGE,
+		RECOVER_LIFE,
+		CHANGE_ATTACK_TARGET,
+
+		// ---------------- 静态修饰符 ----------------
+
+		CHANGE_NAME,
+		CHANGE_NAME_TO_CODE,
+		ADD_CARD_TYPE,
+		ADD_CARD_SUBTYPE,
+		REMOVE_CARD_SUBTYPE,
+		ADD_ATTRIBUTE,
+		CHANGE_LEVEL,
+		ADD_NUMERIC_PROPERTY,
+		ADD_PROTECTION,
+		CAN_ATTACK_DIRECTLY,
+
+		// ---------------- 不存在(找不到名字代表的原语) ----------------
+
+		PRIMITIVE_NOT_FOUND,
 	};
 
 	enum class Phase : std::uint8_t
@@ -87,7 +178,7 @@ namespace cg::dsl
 	class PrimitiveDefinition
 	{
 	public:
-		PrimitiveId id;
+		Primitive primitive;
 		// 规范名(表示层按此名解析;如"destroy")
 		std::string name;
 		// 类型
@@ -112,4 +203,127 @@ namespace cg::dsl
 	public:
 		using vector::vector;
 	};
+
+	// ==================================================================================================================================================================================
+	// 常量
+	// ==================================================================================================================================================================================
+
+	// 名字表:下标 = PrimitiveId(与上面的枚举顺序一一对应)
+	constexpr auto vocabulary_table = [] noexcept
+	{
+		using std::string_view_literals::operator ""sv;
+
+		return std::array
+		{
+				// ---------------- 谓词/查询 ----------------
+
+				"is_code"sv,
+				"is_card_type"sv,
+				"origin_is_card_type"sv,
+				"is_card_subtype"sv,
+				"origin_is_card_subtype"sv,
+				"is_archetype"sv,
+				"origin_is_archetype"sv,
+				"is_attribute"sv,
+				"origin_is_attribute"sv,
+				"is_race"sv,
+				"origin_is_race"sv,
+				"is_level"sv,
+				"origin_is_level"sv,
+				"can_change_to_face_down"sv,
+				"is_in_zone"sv,
+				"is_face_up"sv,
+
+				// ---------------- 区域查询(非取对象) ----------------
+
+				"sent_to_graveyard_this_turn"sv,
+				"summoned_from_hand"sv,
+				"find_cards"sv,
+				"exists_matching"sv,
+				"attack"sv,
+				"defense"sv,
+				"origin_attack"sv,
+				"origin_defense"sv,
+				"level"sv,
+				"origin_level"sv,
+				"sole_card"sv,
+				"this_card"sv,
+				"$"sv,
+				"chain_exists"sv,
+				"event_card"sv,
+				"event_amount"sv,
+				"event_player"sv,
+				"equipped_card"sv,
+
+				// ---------------- 选择 ----------------
+
+				"pick_cost"sv,
+				"pick_target"sv,
+				"pick_resolution"sv,
+
+				// ---------------- 动作 ----------------
+
+				"destroy"sv,
+				"negate_activation"sv,
+				"negate_activation_and_destroy"sv,
+				"negate_summon"sv,
+				"negate_effect"sv,
+				"special_summon"sv,
+				"ritual_summon"sv,
+				"discard"sv,
+				"reveal"sv,
+				"release"sv,
+				"pay_life"sv,
+				"pay_half_life"sv,
+				"send_to_graveyard"sv,
+				"return_to_deck"sv,
+				"draw"sv,
+				"add_to_hand"sv,
+				"banish"sv,
+				"change_position"sv,
+				"prevent_attack_this_turn"sv,
+				"grant_normal_summon"sv,
+				"effect_damage"sv,
+				"recover_life"sv,
+				"change_attack_target"sv,
+
+				// ---------------- 静态修饰符 ----------------
+
+				"change_name"sv,
+				"change_name_to_code"sv,
+				"add_card_type"sv,
+				"add_card_subtype"sv,
+				"remove_card_subtype"sv,
+				"add_attribute"sv,
+				"change_level"sv,
+				"add_numeric_property"sv,
+				"add_protection"sv,
+				"can_attack_directly"sv,
+		};
+	}();
+
+	static_assert(vocabulary_table.size() == static_cast<std::size_t>(Primitive::PRIMITIVE_NOT_FOUND), "原语枚举与名字表必须一一对应");
+
+	// ==================================================================================================================================================================================
+	// 函数
+	// ==================================================================================================================================================================================
+
+	[[nodiscard]] constexpr auto primitive_name(const Primitive primitive) noexcept -> std::string_view
+	{
+		return vocabulary_table[static_cast<std::size_t>(primitive)];
+	}
+
+	// 名字 → ID;表里没有返回无效ID
+	[[nodiscard]] constexpr auto primitive_of(const std::string_view name) noexcept -> Primitive
+	{
+		for (std::size_t index = 0; index < vocabulary_table.size(); ++index)
+		{
+			if (vocabulary_table[index] == name)
+			{
+				return static_cast<Primitive>(index);
+			}
+		}
+
+		return Primitive::PRIMITIVE_NOT_FOUND;
+	}
 }

@@ -334,7 +334,7 @@ namespace cg::content
 			binding = id;
 		}
 
-		return dsl::ActionCall{.primitive = def->id, .args = *std::move(args), .binding = binding};
+		return dsl::ActionCall{.primitive = def->primitive, .args = *std::move(args), .binding = binding};
 	}
 
 	auto CardReaderJson::read_guard_statement_body(const nlohmann::json& json, const std::string_view path) noexcept -> std::optional<dsl::Guard>
@@ -760,7 +760,7 @@ namespace cg::content
 			return std::nullopt;
 		}
 
-		return dsl::Expression{dsl::PrimitiveCall{.primitive = def->id, .args = *std::move(args)}};
+		return dsl::Expression{dsl::PrimitiveCall{.primitive = def->primitive, .args = *std::move(args)}};
 	}
 
 	auto CardReaderJson::read_boolean_operation_expression(
@@ -2918,7 +2918,7 @@ namespace cg::content
 			return std::nullopt;
 		}
 
-		return dsl::StaticModifier{.primitive = def->id, .args = *std::move(args)};
+		return dsl::StaticModifier{.primitive = def->primitive, .args = *std::move(args)};
 	}
 
 	auto CardReaderJson::read_unclassified_special_summon_body(const nlohmann::json& json, const std::string_view path) noexcept -> std::optional<dsl::UnclassifiedSpecialSummon>

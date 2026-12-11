@@ -1,6 +1,5 @@
 #pragma once
 
-#include <array>
 #include <variant>
 #include <optional>
 
@@ -9,94 +8,11 @@
 
 namespace cg::domain
 {
-	// 卡牌在场地上的位置
-	// 场地魔法区域单独表示,不在此列
-	enum class FieldColumn : std::uint8_t
-	{
-		// 列N = 区域列表下标
-		C1 = 0,
-		C2 = 1,
-		C3 = 2,
-		C4 = 3,
-		C5 = 4,
+	// ==================================================================================================================================================================================
+	// 定义
+	// ==================================================================================================================================================================================
 
-		// 额外怪兽区1 = 列2
-		EX1 = C2,
-		// 额外怪兽区2 = 列4
-		EX2 = C4,
-		// 灵摆区-左 = 列1
-		PENDULUM_LEFT = C1,
-		// 灵摆区-右 = 列5
-		PENDULUM_RIGHT = C5,
-	};
-
-	constexpr std::array field_columns
-	{
-			FieldColumn::C1,
-			FieldColumn::C2,
-			FieldColumn::C3,
-			FieldColumn::C4,
-			FieldColumn::C5,
-	};
-	constexpr auto total_field_columns = field_columns.size();
-
-	constexpr std::array extra_columns
-	{
-			FieldColumn::EX1,
-			FieldColumn::EX2,
-	};
-	constexpr auto total_extra_columns = extra_columns.size();
-
-	constexpr std::array pendulum_columns
-	{
-			FieldColumn::PENDULUM_LEFT,
-			FieldColumn::PENDULUM_RIGHT,
-	};
-	constexpr auto total_pendulum_columns = pendulum_columns.size();
-
-	[[nodiscard]] constexpr auto index_of(const FieldColumn column) noexcept -> std::size_t
-	{
-		return std::to_underlying(column);
-	}
-
-	// 指定列对应的对方列(同一绝对列)
-	[[nodiscard]] constexpr auto opponent_column(const FieldColumn column) noexcept -> FieldColumn
-	{
-		const auto c = std::to_underlying(column);
-		const auto opponent_c = total_field_columns - 1 - c;
-
-		return static_cast<FieldColumn>(opponent_c);
-	}
-
-	[[nodiscard]] constexpr auto is_pendulum_column(const FieldColumn column) noexcept -> bool
-	{
-		return column == FieldColumn::PENDULUM_LEFT || column == FieldColumn::PENDULUM_RIGHT;
-	}
-
-	// 卡牌表示形式
-	enum class Position : std::uint8_t
-	{
-		// 表侧+攻击表示
-		FACE_UP_ATTACK,
-		// 表侧+守备表示
-		FACE_UP_DEFENSE,
-		// 里侧+攻击表示 -- 不存在
-		// FACE_DOWN_ATTACK,
-		// 里侧+守备表示
-		FACE_DOWN_DEFENSE,
-	};
-
-	class FieldInfo
-	{
-	public:
-		FieldColumn column;
-		Position position;
-	};
-
-	// ==============================================================
 	// 卡牌所在区域
-	// ==============================================================
-
 	enum class Zone : std::uint8_t
 	{
 		// 不存在区域
@@ -121,24 +37,49 @@ namespace cg::domain
 		FIELD_SPELL,
 	};
 
-	constexpr std::array zones
+	// 卡牌在场地上的位置
+	// 场地魔法区域单独表示,不在此列
+	enum class FieldColumn : std::uint8_t
 	{
-			Zone::DECK,
-			Zone::EXTRA_DECK,
-			Zone::HAND,
-			Zone::GRAVEYARD,
-			Zone::BANISHED,
-			Zone::MONSTER,
-			Zone::EXTRA_MONSTER,
-			Zone::SPELL_TRAP,
-			Zone::FIELD_SPELL
+		// 列N = 区域列表下标
+		C1 = 0,
+		C2 = 1,
+		C3 = 2,
+		C4 = 3,
+		C5 = 4,
+
+		// 额外怪兽区1 = 列2
+		EX1 = C2,
+		// 额外怪兽区2 = 列4
+		EX2 = C4,
+		// 灵摆区-左 = 列1
+		PENDULUM_LEFT = C1,
+		// 灵摆区-右 = 列5
+		PENDULUM_RIGHT = C5,
 	};
-	constexpr auto total_zones = zones.size();
 
-	// ==============================================================
+	// 卡牌表示形式
+	enum class Position : std::uint8_t
+	{
+		// 表侧+攻击表示
+		FACE_UP_ATTACK,
+		// 表侧+守备表示
+		FACE_UP_DEFENSE,
+		// 里侧+攻击表示 -- 不存在
+		// FACE_DOWN_ATTACK,
+		// 里侧+守备表示
+		FACE_DOWN_DEFENSE,
+	};
+
+	// 卡牌在场地上的信息
+	class FieldInfo
+	{
+	public:
+		FieldColumn column;
+		Position position;
+	};
+
 	// 返回卡组位置
-	// ==============================================================
-
 	enum class ReturnDeckPlacement : std::uint8_t
 	{
 		TOP,
@@ -330,104 +271,6 @@ namespace cg::domain
 		using variant::variant;
 	};
 
-	// ===========================================================================
-	// LOCATION ==> ZONE
-	// ===========================================================================
-
-	[[nodiscard]] constexpr auto zone_of(const Location& location) noexcept -> Zone
-	{
-		const auto index = location.index();
-		return static_cast<Zone>(index);
-	}
-
-	[[nodiscard]] constexpr auto zone_of(const AnyBagLocation& location) noexcept -> Zone
-	{
-		constexpr auto base = utility::variant_index_v<DeckLocation, Location>;
-		const auto index = location.index();
-		return static_cast<Zone>(base + index);
-	}
-
-	[[nodiscard]] constexpr auto zone_of(const AnyFieldLocation& location) noexcept -> Zone
-	{
-		constexpr auto base = utility::variant_index_v<MonsterLocation, Location>;
-		const auto index = location.index();
-		return static_cast<Zone>(base + index);
-	}
-
-	[[nodiscard]] constexpr auto zone_of(const AnyMonsterLocation& location) noexcept -> Zone
-	{
-		constexpr auto base = utility::variant_index_v<MonsterLocation, Location>;
-		const auto index = location.index();
-		return static_cast<Zone>(base + index);
-	}
-
-	// ===========================================================================
-	// LOCATION ==> INDEX
-	// ===========================================================================
-
-	template<typename L>
-		requires(std::is_same_v<L, Location> || std::is_same_v<L, AnyBagLocation> || std::is_same_v<L, AnyFieldLocation> || std::is_same_v<L, AnyMonsterLocation>)
-	[[nodiscard]] constexpr auto index_of(const L& location) noexcept -> std::optional<DeckLocation::size_type>
-	{
-		return std::visit(
-			[]<typename T>(const T& l) noexcept -> std::optional<DeckLocation::size_type>
-			{
-				// DeckLocation/ExtraDeckLocation/HandLocation/GraveyardLocation/BanishedLocation
-				if constexpr (requires { l.index; })
-				{
-					return l.index;
-				}
-				else
-				{
-					return std::nullopt;
-				}
-			},
-			location
-		);
-	}
-
-	// ===========================================================================
-	// LOCATION ==> COLUMN
-	// ===========================================================================
-
-	template<typename L>
-		requires(std::is_same_v<L, Location> || std::is_same_v<L, AnyBagLocation> || std::is_same_v<L, AnyFieldLocation> || std::is_same_v<L, AnyMonsterLocation>)
-	[[nodiscard]] constexpr auto column_of(const L& location) noexcept -> std::conditional_t<std::is_same_v<L, Location>, std::optional<FieldColumn>, FieldColumn>
-	{
-		return std::visit(
-			[]<typename T>(const T& l) noexcept -> std::optional<FieldColumn>
-			{
-				// MonsterLocation/ExtraMonsterLocation/SpellTrapLocation
-				if constexpr (requires { l.column; })
-				{
-					return l.column;
-				}
-				else
-				{
-					return std::nullopt;
-				}
-			},
-			location
-		);
-	}
-
-	// ===========================================================================
-	// LOCATION ==> LOCATION
-	// ===========================================================================
-
-	template<typename L>
-		requires(std::is_same_v<L, AnyBagLocation> || std::is_same_v<L, AnyFieldLocation> || std::is_same_v<L, AnyMonsterLocation>)
-	[[nodiscard]] constexpr auto location_of(const L& location) noexcept -> Location
-	{
-		return std::visit(
-			[]<typename T>(const T& l) noexcept -> Location
-			{
-				return {l};
-			},
-			location
-		);
-	}
-
 	// ==============================================================
 	// 卡牌当前形态
 	// ==============================================================
@@ -618,6 +461,267 @@ namespace cg::domain
 		using variant::variant;
 	};
 
+	// ==================================================================================================================================================================================
+	// 常量
+	// ==================================================================================================================================================================================
+
+	// 所有区域
+	constexpr utility::EnumMask zones
+	{
+			Zone::DECK,
+			Zone::EXTRA_DECK,
+			Zone::HAND,
+			Zone::GRAVEYARD,
+			Zone::BANISHED,
+			Zone::MONSTER,
+			Zone::EXTRA_MONSTER,
+			Zone::SPELL_TRAP,
+			Zone::FIELD_SPELL,
+	};
+
+	// 怪兽区域
+	constexpr utility::EnumMask monster_zones
+	{
+			Zone::MONSTER,
+			Zone::EXTRA_MONSTER,
+	};
+
+	// 后排区域(魔陷+场地魔法)
+	constexpr utility::EnumMask backrow_zones
+	{
+			Zone::SPELL_TRAP,
+			Zone::FIELD_SPELL,
+	};
+
+	// 场地区域
+	constexpr utility::EnumMask field_zones
+	{
+			Zone::MONSTER,
+			Zone::EXTRA_MONSTER,
+			Zone::SPELL_TRAP,
+			Zone::FIELD_SPELL,
+	};
+
+	// 所有列
+	constexpr std::array field_columns
+	{
+			FieldColumn::C1,
+			FieldColumn::C2,
+			FieldColumn::C3,
+			FieldColumn::C4,
+			FieldColumn::C5,
+	};
+	constexpr auto total_field_columns = field_columns.size();
+
+	constexpr std::array extra_columns
+	{
+			FieldColumn::EX1,
+			FieldColumn::EX2,
+	};
+	constexpr auto total_extra_columns = extra_columns.size();
+
+	constexpr std::array pendulum_columns
+	{
+			FieldColumn::PENDULUM_LEFT,
+			FieldColumn::PENDULUM_RIGHT,
+	};
+	constexpr auto total_pendulum_columns = pendulum_columns.size();
+
+	// ==================================================================================================================================================================================
+	// 函数
+	// ==================================================================================================================================================================================
+
+	[[nodiscard]] constexpr auto index_of(const FieldColumn column) noexcept -> std::size_t
+	{
+		return std::to_underlying(column);
+	}
+
+	// 指定列对应的对方列(同一绝对列)
+	[[nodiscard]] constexpr auto opponent_column(const FieldColumn column) noexcept -> FieldColumn
+	{
+		const auto c = std::to_underlying(column);
+		const auto opponent_c = total_field_columns - 1 - c;
+
+		return static_cast<FieldColumn>(opponent_c);
+	}
+
+	[[nodiscard]] constexpr auto is_pendulum_column(const FieldColumn column) noexcept -> bool
+	{
+		return column == FieldColumn::PENDULUM_LEFT || column == FieldColumn::PENDULUM_RIGHT;
+	}
+
+	// ===========================================================================
+	// LOCATION ==> ZONE
+	// ===========================================================================
+
+	[[nodiscard]] constexpr auto zone_of(const Location& location) noexcept -> Zone
+	{
+		const auto index = location.index();
+		return static_cast<Zone>(index);
+	}
+
+	[[nodiscard]] constexpr auto zone_of(const AnyBagLocation& location) noexcept -> Zone
+	{
+		constexpr auto base = utility::variant_index_v<DeckLocation, Location>;
+		const auto index = location.index();
+		return static_cast<Zone>(base + index);
+	}
+
+	[[nodiscard]] constexpr auto zone_of(const AnyFieldLocation& location) noexcept -> Zone
+	{
+		constexpr auto base = utility::variant_index_v<MonsterLocation, Location>;
+		const auto index = location.index();
+		return static_cast<Zone>(base + index);
+	}
+
+	[[nodiscard]] constexpr auto zone_of(const AnyMonsterLocation& location) noexcept -> Zone
+	{
+		constexpr auto base = utility::variant_index_v<MonsterLocation, Location>;
+		const auto index = location.index();
+		return static_cast<Zone>(base + index);
+	}
+
+	template<typename L>
+		requires(std::is_same_v<L, Location> || std::is_same_v<L, AnyBagLocation> || std::is_same_v<L, AnyFieldLocation> || std::is_same_v<L, AnyMonsterLocation>)
+	[[nodiscard]] constexpr auto is_any_zone_of(const L& location, const utility::EnumMask<Zone> zs) noexcept -> bool
+	{
+		const auto z = domain::zone_of(location);
+
+		return zs.contains(z);
+	}
+
+	template<typename L>
+		requires(std::is_same_v<L, Location> || std::is_same_v<L, AnyBagLocation> || std::is_same_v<L, AnyFieldLocation> || std::is_same_v<L, AnyMonsterLocation>)
+	[[nodiscard]] constexpr auto is_zone_of(const L& location, const Zone zone) noexcept -> bool
+	{
+		return domain::is_any_zone_of(location, {zone});
+	}
+
+	template<typename L>
+		requires(std::is_same_v<L, Location> || std::is_same_v<L, AnyBagLocation> || std::is_same_v<L, AnyFieldLocation> || std::is_same_v<L, AnyMonsterLocation>)
+	[[nodiscard]] constexpr auto is_bag_zone(const L& location) noexcept -> bool
+	{
+		return domain::is_any_zone_of(location, {Zone::DECK, Zone::EXTRA_DECK, Zone::GRAVEYARD, Zone::BANISHED});
+	}
+
+	template<typename L>
+		requires(std::is_same_v<L, Location> || std::is_same_v<L, AnyBagLocation> || std::is_same_v<L, AnyFieldLocation> || std::is_same_v<L, AnyMonsterLocation>)
+	[[nodiscard]] constexpr auto is_monster_zone(const L& location) noexcept -> bool
+	{
+		return domain::is_any_zone_of(location, {Zone::MONSTER, Zone::EXTRA_MONSTER});
+	}
+
+	template<typename L>
+		requires(std::is_same_v<L, Location> || std::is_same_v<L, AnyBagLocation> || std::is_same_v<L, AnyFieldLocation> || std::is_same_v<L, AnyMonsterLocation>)
+	[[nodiscard]] constexpr auto is_backrow_zone(const L& location) noexcept -> bool
+	{
+		return domain::is_any_zone_of(location, {Zone::SPELL_TRAP, Zone::FIELD_SPELL});
+	}
+
+	template<typename L>
+		requires(std::is_same_v<L, Location> || std::is_same_v<L, AnyBagLocation> || std::is_same_v<L, AnyFieldLocation> || std::is_same_v<L, AnyMonsterLocation>)
+	[[nodiscard]] constexpr auto is_field_zone(const L& location) noexcept -> bool
+	{
+		return domain::is_any_zone_of(location, {Zone::MONSTER, Zone::EXTRA_MONSTER, Zone::SPELL_TRAP, Zone::FIELD_SPELL});
+	}
+
+	// ===========================================================================
+	// LOCATION ==> INDEX
+	// ===========================================================================
+
+	template<typename L>
+		requires(std::is_same_v<L, Location> || std::is_same_v<L, AnyBagLocation> || std::is_same_v<L, AnyFieldLocation> || std::is_same_v<L, AnyMonsterLocation>)
+	[[nodiscard]] constexpr auto index_of(const L& location) noexcept -> std::optional<DeckLocation::size_type>
+	{
+		return std::visit(
+			[]<typename T>(const T& l) noexcept -> std::optional<DeckLocation::size_type>
+			{
+				// DeckLocation/ExtraDeckLocation/HandLocation/GraveyardLocation/BanishedLocation
+				if constexpr (requires { l.index; })
+				{
+					return l.index;
+				}
+				else
+				{
+					return std::nullopt;
+				}
+			},
+			location
+		);
+	}
+
+	// ===========================================================================
+	// LOCATION ==> COLUMN
+	// ===========================================================================
+
+	template<typename L>
+		requires(std::is_same_v<L, Location> || std::is_same_v<L, AnyBagLocation> || std::is_same_v<L, AnyFieldLocation> || std::is_same_v<L, AnyMonsterLocation>)
+	[[nodiscard]] constexpr auto column_of(const L& location) noexcept -> std::optional<FieldColumn>
+	{
+		return std::visit(
+			[]<typename T>(const T& l) noexcept -> std::optional<FieldColumn>
+			{
+				// MonsterLocation/ExtraMonsterLocation/SpellTrapLocation
+				if constexpr (requires { l.column; })
+				{
+					return l.column;
+				}
+				else
+				{
+					return std::nullopt;
+				}
+			},
+			location
+		);
+	}
+
+	template<typename L>
+		requires(std::is_same_v<L, Location> || std::is_same_v<L, AnyBagLocation> || std::is_same_v<L, AnyFieldLocation> || std::is_same_v<L, AnyMonsterLocation>)
+	[[nodiscard]] constexpr auto is_any_column_of(const L& location, const utility::EnumMask<FieldColumn> cs) noexcept -> bool
+	{
+		const auto column = domain::column_of(location);
+
+		return column.has_value() && cs.contains(*column);
+	}
+
+	template<typename L>
+		requires(std::is_same_v<L, Location> || std::is_same_v<L, AnyBagLocation> || std::is_same_v<L, AnyFieldLocation> || std::is_same_v<L, AnyMonsterLocation>)
+	[[nodiscard]] constexpr auto is_column_of(const L& location, const FieldColumn column) noexcept -> bool
+	{
+		return domain::is_any_column_of(location, {column});
+	}
+
+	template<typename L>
+		requires(std::is_same_v<L, Location> || std::is_same_v<L, AnyBagLocation> || std::is_same_v<L, AnyFieldLocation> || std::is_same_v<L, AnyMonsterLocation>)
+	[[nodiscard]] constexpr auto is_ex_column(const L& location) noexcept -> bool
+	{
+		return domain::is_any_column_of(location, {FieldColumn::EX1, FieldColumn::EX2});
+	}
+
+	template<typename L>
+		requires(std::is_same_v<L, Location> || std::is_same_v<L, AnyBagLocation> || std::is_same_v<L, AnyFieldLocation> || std::is_same_v<L, AnyMonsterLocation>)
+	[[nodiscard]] constexpr auto is_pendulum_column(const L& location) noexcept -> bool
+	{
+		return domain::is_any_column_of(location, {FieldColumn::PENDULUM_LEFT, FieldColumn::PENDULUM_RIGHT});
+	}
+
+	// ===========================================================================
+	// LOCATION ==> LOCATION
+	// ===========================================================================
+
+	template<typename L>
+		requires(std::is_same_v<L, AnyBagLocation> || std::is_same_v<L, AnyFieldLocation> || std::is_same_v<L, AnyMonsterLocation>)
+	[[nodiscard]] constexpr auto location_of(const L& location) noexcept -> Location
+	{
+		return std::visit(
+			[]<typename T>(const T& l) noexcept -> Location
+			{
+				return {l};
+			},
+			location
+		);
+	}
+
 	// ===========================================================================
 	// PLACEMENT ==> ZONE
 	// ===========================================================================
@@ -647,6 +751,50 @@ namespace cg::domain
 		constexpr auto base = utility::variant_index_v<MonsterPlacement, Placement>;
 		const auto index = placement.index();
 		return static_cast<Zone>(base + index);
+	}
+
+	template<typename P>
+		requires(std::is_same_v<P, Placement> || std::is_same_v<P, AnyBagPlacement> || std::is_same_v<P, AnyFieldPlacement> || std::is_same_v<P, AnyMonsterPlacement>)
+	[[nodiscard]] constexpr auto is_any_zone_of(const P& placement, const utility::EnumMask<Zone> zs) noexcept -> bool
+	{
+		const auto z = domain::zone_of(placement);
+
+		return zs.contains(z);
+	}
+
+	template<typename P>
+		requires(std::is_same_v<P, Placement> || std::is_same_v<P, AnyBagPlacement> || std::is_same_v<P, AnyFieldPlacement> || std::is_same_v<P, AnyMonsterPlacement>)
+	[[nodiscard]] constexpr auto is_zone_of(const P& placement, const Zone zone) noexcept -> bool
+	{
+		return domain::is_any_zone_of(placement, {zone});
+	}
+
+	template<typename P>
+		requires(std::is_same_v<P, Placement> || std::is_same_v<P, AnyBagPlacement> || std::is_same_v<P, AnyFieldPlacement> || std::is_same_v<P, AnyMonsterPlacement>)
+	[[nodiscard]] constexpr auto is_bag_zone(const P& placement) noexcept -> bool
+	{
+		return domain::is_any_zone_of(placement, {Zone::DECK, Zone::EXTRA_DECK, Zone::GRAVEYARD, Zone::BANISHED});
+	}
+
+	template<typename P>
+		requires(std::is_same_v<P, Placement> || std::is_same_v<P, AnyBagPlacement> || std::is_same_v<P, AnyFieldPlacement> || std::is_same_v<P, AnyMonsterPlacement>)
+	[[nodiscard]] constexpr auto is_monster_zone(const P& placement) noexcept -> bool
+	{
+		return domain::is_any_zone_of(placement, {Zone::MONSTER, Zone::EXTRA_MONSTER});
+	}
+
+	template<typename P>
+		requires(std::is_same_v<P, Placement> || std::is_same_v<P, AnyBagPlacement> || std::is_same_v<P, AnyFieldPlacement> || std::is_same_v<P, AnyMonsterPlacement>)
+	[[nodiscard]] constexpr auto is_backrow_zone(const P& placement) noexcept -> bool
+	{
+		return domain::is_any_zone_of(placement, {Zone::SPELL_TRAP, Zone::FIELD_SPELL});
+	}
+
+	template<typename P>
+		requires(std::is_same_v<P, Placement> || std::is_same_v<P, AnyBagPlacement> || std::is_same_v<P, AnyFieldPlacement> || std::is_same_v<P, AnyMonsterPlacement>)
+	[[nodiscard]] constexpr auto is_field_zone(const P& placement) noexcept -> bool
+	{
+		return domain::is_any_zone_of(placement, {Zone::MONSTER, Zone::EXTRA_MONSTER, Zone::SPELL_TRAP, Zone::FIELD_SPELL});
 	}
 
 	// ===========================================================================
@@ -699,6 +847,36 @@ namespace cg::domain
 		);
 	}
 
+	template<typename P>
+		requires(std::is_same_v<P, Placement> || std::is_same_v<P, AnyBagPlacement> || std::is_same_v<P, AnyFieldPlacement> || std::is_same_v<P, AnyMonsterPlacement>)
+	[[nodiscard]] constexpr auto is_any_column_of(const P& placement, const utility::EnumMask<FieldColumn> cs) noexcept -> bool
+	{
+		const auto column = domain::column_of(placement);
+
+		return column.has_value() && cs.contains(*column);
+	}
+
+	template<typename P>
+		requires(std::is_same_v<P, Placement> || std::is_same_v<P, AnyBagPlacement> || std::is_same_v<P, AnyFieldPlacement> || std::is_same_v<P, AnyMonsterPlacement>)
+	[[nodiscard]] constexpr auto is_column_of(const P& placement, const FieldColumn column) noexcept -> bool
+	{
+		return domain::is_any_column_of(placement, {column});
+	}
+
+	template<typename P>
+		requires(std::is_same_v<P, Placement> || std::is_same_v<P, AnyBagPlacement> || std::is_same_v<P, AnyFieldPlacement> || std::is_same_v<P, AnyMonsterPlacement>)
+	[[nodiscard]] constexpr auto is_ex_column(const P& placement) noexcept -> bool
+	{
+		return domain::is_any_column_of(placement, {FieldColumn::EX1, FieldColumn::EX2});
+	}
+
+	template<typename P>
+		requires(std::is_same_v<P, Placement> || std::is_same_v<P, AnyBagPlacement> || std::is_same_v<P, AnyFieldPlacement> || std::is_same_v<P, AnyMonsterPlacement>)
+	[[nodiscard]] constexpr auto is_pendulum_column(const P& placement) noexcept -> bool
+	{
+		return domain::is_any_column_of(placement, {FieldColumn::PENDULUM_LEFT, FieldColumn::PENDULUM_RIGHT});
+	}
+
 	// ===========================================================================
 	// PLACEMENT ==> POSITION
 	// ===========================================================================
@@ -722,6 +900,64 @@ namespace cg::domain
 			},
 			placement
 		);
+	}
+
+	template<typename P>
+		requires(std::is_same_v<P, Placement> || std::is_same_v<P, AnyBagPlacement> || std::is_same_v<P, AnyFieldPlacement> || std::is_same_v<P, AnyMonsterPlacement>)
+	[[nodiscard]] constexpr auto is_any_position_of(const P& placement, const utility::EnumMask<Position> ps) noexcept -> bool
+	{
+		const auto position = domain::position_of(placement);
+
+		return position.has_value() && ps.contains(*position);
+	}
+
+	template<typename P>
+		requires(std::is_same_v<P, Placement> || std::is_same_v<P, AnyBagPlacement> || std::is_same_v<P, AnyFieldPlacement> || std::is_same_v<P, AnyMonsterPlacement>)
+	[[nodiscard]] constexpr auto is_position_of(const P& placement, const Position position) noexcept -> bool
+	{
+		return domain::is_any_position_of(placement, {position});
+	}
+
+	template<typename P>
+		requires(std::is_same_v<P, Placement> || std::is_same_v<P, AnyBagPlacement> || std::is_same_v<P, AnyFieldPlacement> || std::is_same_v<P, AnyMonsterPlacement>)
+	[[nodiscard]] constexpr auto is_face_up(const P& placement) noexcept -> bool
+	{
+		return domain::is_any_position_of(placement, {Position::FACE_UP_ATTACK, Position::FACE_UP_DEFENSE});
+	}
+
+	template<typename P>
+		requires(std::is_same_v<P, Placement> || std::is_same_v<P, AnyBagPlacement> || std::is_same_v<P, AnyFieldPlacement> || std::is_same_v<P, AnyMonsterPlacement>)
+	[[nodiscard]] constexpr auto is_face_down(const P& placement) noexcept -> bool
+	{
+		return domain::is_any_position_of(placement, {Position::FACE_DOWN_DEFENSE});
+	}
+
+	template<typename P>
+		requires(std::is_same_v<P, Placement> || std::is_same_v<P, AnyBagPlacement> || std::is_same_v<P, AnyFieldPlacement> || std::is_same_v<P, AnyMonsterPlacement>)
+	[[nodiscard]] constexpr auto is_attack(const P& placement) noexcept -> bool
+	{
+		return domain::is_any_position_of(placement, {Position::FACE_UP_ATTACK});
+	}
+
+	template<typename P>
+		requires(std::is_same_v<P, Placement> || std::is_same_v<P, AnyBagPlacement> || std::is_same_v<P, AnyFieldPlacement> || std::is_same_v<P, AnyMonsterPlacement>)
+	[[nodiscard]] constexpr auto is_defense(const P& placement) noexcept -> bool
+	{
+		return domain::is_any_position_of(placement, {Position::FACE_UP_DEFENSE, Position::FACE_DOWN_DEFENSE});
+	}
+
+	template<typename P>
+		requires(std::is_same_v<P, Placement> || std::is_same_v<P, AnyBagPlacement> || std::is_same_v<P, AnyFieldPlacement> || std::is_same_v<P, AnyMonsterPlacement>)
+	[[nodiscard]] constexpr auto is_face_up_attack(const P& placement) noexcept -> bool
+	{
+		return domain::is_any_position_of(placement, {Position::FACE_UP_ATTACK});
+	}
+
+	template<typename P>
+		requires(std::is_same_v<P, Placement> || std::is_same_v<P, AnyBagPlacement> || std::is_same_v<P, AnyFieldPlacement> || std::is_same_v<P, AnyMonsterPlacement>)
+	[[nodiscard]] constexpr auto is_face_up_defense(const P& placement) noexcept -> bool
+	{
+		return domain::is_any_position_of(placement, {Position::FACE_UP_DEFENSE});
 	}
 
 	// ===========================================================================
@@ -874,118 +1110,5 @@ namespace cg::domain
 			},
 			placement
 		);
-	}
-
-
-	template<typename P>
-		requires(std::is_same_v<P, Placement> || std::is_same_v<P, AnyBagPlacement> || std::is_same_v<P, AnyFieldPlacement> || std::is_same_v<P, AnyMonsterPlacement>)
-	[[nodiscard]] constexpr auto is_on_field(const P& placement) noexcept -> bool
-	{
-		return std::visit(
-			[]<typename T>([[maybe_unused]] const T& p) noexcept -> bool
-			{
-				// MonsterPlacement/ExtraMonsterPlacement/SpellTrapPlacement
-				if constexpr (requires { p.column; p.position; })
-				{
-					return true;
-				}
-				else
-				{
-					return false;
-				}
-			},
-			placement
-		);
-	}
-
-	template<typename P>
-		requires(std::is_same_v<P, Placement> || std::is_same_v<P, AnyBagPlacement> || std::is_same_v<P, AnyFieldPlacement> || std::is_same_v<P, AnyMonsterPlacement>)
-	[[nodiscard]] constexpr auto is_in_bag(const P& placement) noexcept -> bool
-	{
-		return std::visit(
-			[]<typename T>([[maybe_unused]] const T& p) noexcept -> bool
-			{
-				// DeckPlacement/ExtraDeckPlacement/HandPlacement/GraveyardPlacement/BanishedPlacement
-				if constexpr (requires { p.index; })
-				{
-					return true;
-				}
-				else
-				{
-					return false;
-				}
-			},
-			placement
-		);
-	}
-
-	template<typename P>
-		requires(std::is_same_v<P, Placement> || std::is_same_v<P, AnyBagPlacement> || std::is_same_v<P, AnyFieldPlacement> || std::is_same_v<P, AnyMonsterPlacement>)
-	[[nodiscard]] constexpr auto is_position(const P& placement, const utility::EnumMask<Position> positions) noexcept -> bool
-	{
-		return std::visit(
-			[positions]<typename T>(const T& p) noexcept -> bool
-			{
-				// MonsterPlacement/ExtraMonsterPlacement/SpellTrapPlacement
-				if constexpr (requires { p.column; p.position; })
-				{
-					return positions.contains(p.position);
-				}
-				else
-				{
-					return false;
-				}
-			},
-			placement
-		);
-	}
-
-	template<typename P>
-		requires(std::is_same_v<P, Placement> || std::is_same_v<P, AnyBagPlacement> || std::is_same_v<P, AnyFieldPlacement> || std::is_same_v<P, AnyMonsterPlacement>)
-	[[nodiscard]] constexpr auto is_position(const P& placement, const Position position) noexcept -> bool
-	{
-		return domain::is_position(placement, utility::EnumMask{position});
-	}
-
-	template<typename P>
-		requires(std::is_same_v<P, Placement> || std::is_same_v<P, AnyBagPlacement> || std::is_same_v<P, AnyFieldPlacement> || std::is_same_v<P, AnyMonsterPlacement>)
-	[[nodiscard]] constexpr auto is_face_up(const P& placement) noexcept -> bool
-	{
-		return domain::is_position(placement, {Position::FACE_UP_ATTACK, Position::FACE_UP_DEFENSE});
-	}
-
-	template<typename P>
-		requires(std::is_same_v<P, Placement> || std::is_same_v<P, AnyBagPlacement> || std::is_same_v<P, AnyFieldPlacement> || std::is_same_v<P, AnyMonsterPlacement>)
-	[[nodiscard]] constexpr auto is_face_down(const P& placement) noexcept -> bool
-	{
-		return domain::is_position(placement, {Position::FACE_DOWN_DEFENSE});
-	}
-
-	template<typename P>
-		requires(std::is_same_v<P, Placement> || std::is_same_v<P, AnyBagPlacement> || std::is_same_v<P, AnyFieldPlacement> || std::is_same_v<P, AnyMonsterPlacement>)
-	[[nodiscard]] constexpr auto is_attack(const P& placement) noexcept -> bool
-	{
-		return domain::is_position(placement, {Position::FACE_UP_ATTACK});
-	}
-
-	template<typename P>
-		requires(std::is_same_v<P, Placement> || std::is_same_v<P, AnyBagPlacement> || std::is_same_v<P, AnyFieldPlacement> || std::is_same_v<P, AnyMonsterPlacement>)
-	[[nodiscard]] constexpr auto is_defense(const P& placement) noexcept -> bool
-	{
-		return domain::is_position(placement, {Position::FACE_UP_DEFENSE, Position::FACE_DOWN_DEFENSE});
-	}
-
-	template<typename P>
-		requires(std::is_same_v<P, Placement> || std::is_same_v<P, AnyBagPlacement> || std::is_same_v<P, AnyFieldPlacement> || std::is_same_v<P, AnyMonsterPlacement>)
-	[[nodiscard]] constexpr auto is_face_up_attack(const P& placement) noexcept -> bool
-	{
-		return domain::is_position(placement, {Position::FACE_UP_ATTACK});
-	}
-
-	template<typename P>
-		requires(std::is_same_v<P, Placement> || std::is_same_v<P, AnyBagPlacement> || std::is_same_v<P, AnyFieldPlacement> || std::is_same_v<P, AnyMonsterPlacement>)
-	[[nodiscard]] constexpr auto is_face_up_defense(const P& placement) noexcept -> bool
-	{
-		return domain::is_position(placement, {Position::FACE_UP_DEFENSE});
 	}
 }

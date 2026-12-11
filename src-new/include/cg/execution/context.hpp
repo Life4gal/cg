@@ -32,12 +32,12 @@ namespace cg::execution
 	public:
 		// 连锁位置
 		// - 激活时:chain指向已有连锁,link_index = 追加位置(chain.size())
-		// - 结算时:Interpreter::resolve设置当前link的真实下标
+		// - 结算时:Chain::build 写入本环下标(0-based,0 = Chain Link 1)
 		class ChainCursor
 		{
 		public:
 			std::reference_wrapper<Chain> chain;
-			// 激活时是追加位置;结算时是当前link下标
+			// 激活时是追加位置(0-based);结算时是当前环下标(0-based)
 			std::size_t link_index;
 		};
 

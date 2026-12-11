@@ -10,19 +10,79 @@
 
 namespace cg::state
 {
-	auto column_of(const CardInstance& card) noexcept -> std::optional<domain::FieldColumn>
-	{
-		return domain::column_of(card.placement());
-	}
-
 	auto zone_of(const CardInstance& card) noexcept -> domain::Zone
 	{
 		return domain::zone_of(card.placement());
 	}
 
-	auto location_of(const CardInstance& card) noexcept -> domain::Location
+	auto is_any_zone_of(const CardInstance& card, const utility::EnumMask<domain::Zone> zones) noexcept -> bool
 	{
-		return domain::location_of(card.placement());
+		return domain::is_any_zone_of(card.placement(), zones);
+	}
+
+	auto is_zone_of(const CardInstance& card, const domain::Zone zone) noexcept -> bool
+	{
+		return domain::is_zone_of(card.placement(), zone);
+	}
+
+	auto is_bag_zone(const CardInstance& card) noexcept -> bool
+	{
+		return domain::is_bag_zone(card.placement());
+	}
+
+	auto is_monster_zone(const CardInstance& card) noexcept -> bool
+	{
+		return domain::is_monster_zone(card.placement());
+	}
+
+	auto is_backrow_zone(const CardInstance& card) noexcept -> bool
+	{
+		return domain::is_backrow_zone(card.placement());
+	}
+
+	auto is_field_zone(const CardInstance& card) noexcept -> bool
+	{
+		return domain::is_field_zone(card.placement());
+	}
+
+	auto column_of(const CardInstance& card) noexcept -> std::optional<domain::FieldColumn>
+	{
+		return domain::column_of(card.placement());
+	}
+
+	auto is_any_column_of(const CardInstance& card, const utility::EnumMask<domain::FieldColumn> columns) noexcept -> bool
+	{
+		return domain::is_any_column_of(card.placement(), columns);
+	}
+
+	auto is_column_of(const CardInstance& card, const domain::FieldColumn column) noexcept -> bool
+	{
+		return domain::is_column_of(card.placement(), column);
+	}
+
+	auto is_ex_column(const CardInstance& card) noexcept -> bool
+	{
+		return domain::is_ex_column(card.placement());
+	}
+
+	auto is_pendulum_column(const CardInstance& card) noexcept -> bool
+	{
+		return domain::is_pendulum_column(card.placement());
+	}
+
+	auto position_of(const CardInstance& card) noexcept -> std::optional<domain::Position>
+	{
+		return domain::position_of(card.placement());
+	}
+
+	auto is_any_position_of(const CardInstance& card, const utility::EnumMask<domain::Position> positions) noexcept -> bool
+	{
+		return domain::is_any_position_of(card.placement(), positions);
+	}
+
+	auto is_position_of(const CardInstance& card, const domain::Position position) noexcept -> bool
+	{
+		return domain::is_position_of(card.placement(), position);
 	}
 
 	auto is_face_up(const CardInstance& card) noexcept -> bool
@@ -53,6 +113,11 @@ namespace cg::state
 	auto is_face_up_defense(const CardInstance& card) noexcept -> bool
 	{
 		return domain::is_face_up_defense(card.placement());
+	}
+
+	auto location_of(const CardInstance& card) noexcept -> domain::Location
+	{
+		return domain::location_of(card.placement());
 	}
 
 	namespace

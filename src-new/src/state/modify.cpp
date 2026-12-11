@@ -89,28 +89,28 @@ namespace cg::state
 		// 表侧存在周期结束:离场或从表侧翻到里侧
 		// 单纯的攻守表示变化、区域移动或控制权转移不结束周期
 		if (
-			domain::is_on_field(old_placement) &&
-			(!domain::is_on_field(new_placement) || (domain::is_face_up(old_placement) && !domain::is_face_up(new_placement)))
+			domain::is_field_zone(old_placement) &&
+			(!domain::is_field_zone(new_placement) || (domain::is_face_up(old_placement) && !domain::is_face_up(new_placement)))
 		)
 		{
 			card_state.face_up_generation += 1;
 		}
 
-		if (!domain::is_on_field(old_placement) && domain::is_on_field(new_placement))
+		if (!domain::is_field_zone(old_placement) && domain::is_field_zone(new_placement))
 		{
 			// 这一回合进场:本回合不能变更表示形式(召唤/盖放/特招都算)
 			card_state.turn_flags.add_with(TurnFlag::SUMMONED);
 		}
 
 		// 里侧 → 表侧:翻面事实(不分来源;是否算反转召唤由动作本身决定)
-		if (domain::is_on_field(old_placement) && domain::is_on_field(new_placement)
+		if (domain::is_field_zone(old_placement) && domain::is_field_zone(new_placement)
 		    && domain::is_face_down(old_placement) && domain::is_face_up(new_placement))
 		{
 			card_state.turn_flags.add_with(TurnFlag::FLIPPED);
 		}
 
 		// 在场内改变表示形式(不分玩家操作还是效果)
-		if (domain::is_on_field(old_placement) && domain::is_on_field(new_placement))
+		if (domain::is_field_zone(old_placement) && domain::is_field_zone(new_placement))
 		{
 			const auto old_position = domain::position_of(old_placement);
 			const auto new_position = domain::position_of(new_placement);
@@ -126,7 +126,7 @@ namespace cg::state
 		if (const auto zone = domain::zone_of(new_placement); zone == domain::Zone::DECK || zone == domain::Zone::EXTRA_DECK || zone == domain::Zone::HAND)
 		{
 			// 返回卡组/额外卡组/手牌后不再视为正规召唤过
-			card_state.properly_summoned = false;
+			card_state.permanent_flags.remove_with(PermanentFlag::PROPERLY_SUMMONED);
 		}
 
 		if (const auto zone = domain::zone_of(new_placement);
@@ -134,6 +134,8 @@ namespace cg::state
 		{
 			// 移动到非场上区域重置状态
 			card_state.turn_flags = {};
+			// 召唤无效是场上事实,离场即清空
+			card_state.permanent_flags.remove_with(PermanentFlag::SUMMON_NEGATED);
 		}
 	}
 
@@ -150,7 +152,7 @@ namespace cg::state
 		card_state.controller = controller;
 		apply_placement(card, placement);
 
-		if (domain::is_in_bag(placement))
+		if (domain::is_bag_zone(placement))
 		{
 			field.place(owner, card, placement);
 		}
@@ -345,6 +347,15 @@ namespace cg::state
 		}
 	}
 
+	auto Modify::negate_summon(CardInstance& card) noexcept -> void
+	{
+		auto& card_state = get_card_state(card);
+
+		card_state.permanent_flags.add_with(PermanentFlag::SUMMON_NEGATED);
+		// 召唤没成立,原先记下的"正规召唤"也不成立
+		card_state.permanent_flags.remove_with(PermanentFlag::PROPERLY_SUMMONED);
+	}
+
 	auto Modify::change_position(CardInstance& card, const domain::Position position) noexcept -> bool
 	{
 		const auto flipped = is_face_down(card);
@@ -432,12 +443,12 @@ namespace cg::state
 				.materials = std::move(materials),
 		};
 
-		if (card_state.properly_summoned)
+		if (card_state.permanent_flags.contains(PermanentFlag::PROPERLY_SUMMONED))
 		{
 			return;
 		}
 
-		card_state.properly_summoned = [&] noexcept -> bool
+		const auto properly_summoned = [&] noexcept -> bool
 		{
 			switch (card_state.summon_record.method)
 			{
@@ -497,5 +508,10 @@ namespace cg::state
 				}
 			}
 		}();
+
+		if (properly_summoned)
+		{
+			card_state.permanent_flags.add_with(PermanentFlag::PROPERLY_SUMMONED);
+		}
 	}
 }

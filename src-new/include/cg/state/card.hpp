@@ -18,6 +18,16 @@ namespace cg::state
 {
 	class Modify;
 
+	enum class PermanentFlag : std::uint8_t
+	{
+		// 是否是衍生物
+		TOKEN,
+		// 是否曾经完成正规召唤
+		PROPERLY_SUMMONED,
+		// 这次召唤被无效了(改变位置会清除)
+		SUMMON_NEGATED,
+	};
+
 	enum class TurnFlag : std::uint8_t
 	{
 		// 本回合出场过(召唤/盖放/特招)
@@ -87,11 +97,8 @@ namespace cg::state
 		// 类型为 flow::Duel::UsageOncePerCard::generation_type
 		std::uint32_t face_up_generation;
 
-		// 是否曾经完成正规召唤
-		bool properly_summoned;
-		// 是否为衍生物
-		bool is_token;
-
+		// 持续的状态标记
+		utility::EnumMask<PermanentFlag> permanent_flags;
 		// 本回合的状态标记
 		utility::EnumMask<TurnFlag> turn_flags;
 
@@ -163,13 +170,25 @@ namespace cg::state
 		// 当前表侧存在周期(离场/翻里侧后递增)
 		[[nodiscard]] auto face_up_generation() const noexcept -> std::uint32_t;
 
-		// 是否曾经完成正规召唤
-		[[nodiscard]] auto properly_summoned() const noexcept -> bool;
+		// =====================
+		// 持续的状态标记
+		// =====================
+
+		[[nodiscard]] auto permanent_flags() const noexcept -> utility::EnumMask<PermanentFlag>;
 
 		// 是否为衍生物
 		[[nodiscard]] auto is_token() const noexcept -> bool;
 
-		// 回合内标记
+		// 是否曾经完成正规召唤
+		[[nodiscard]] auto properly_summoned() const noexcept -> bool;
+
+		// 这次召唤是否被无效
+		[[nodiscard]] auto summon_negated() const noexcept -> bool;
+
+		// =====================
+		// 本回合的状态标记
+		// =====================
+
 		[[nodiscard]] auto turn_flags() const noexcept -> utility::EnumMask<TurnFlag>;
 
 		// 本回合是否出场过
@@ -190,8 +209,16 @@ namespace cg::state
 		// 本回合是否不能攻击
 		[[nodiscard]] auto cannot_attack() const noexcept -> bool;
 
+		// =====================
+		// 移动快照
+		// =====================
+
 		// 最近一次移动前的快照
 		[[nodiscard]] auto move_provenance() const noexcept -> const CardState::MoveProvenance&;
+
+		// =====================
+		// 召唤记录
+		// =====================
 
 		// 最近一次召唤的记录
 		[[nodiscard]] auto summon_record() const noexcept -> const CardState::SummonRecord&;

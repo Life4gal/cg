@@ -3,11 +3,13 @@
 #include <functional>
 #include <optional>
 #include <vector>
+#include <span>
 
 #include <cg/domain/card.hpp>
 #include <cg/domain/effect.hpp>
 
 #include <cg/dsl/identity.hpp>
+#include <cg/dsl/vocabulary.hpp>
 
 #include <cg/execution/value.hpp>
 
@@ -56,8 +58,25 @@ namespace cg::execution
 		// 将来若出现并发求值,改成随 Context 传递的栈。
 		mutable effect_stack_type active_effects_;
 
-		// 收集作用于目标卡的静态修饰(已通过 apply_to / condition 筛选)
+		// 收集作用于目标卡的静态修饰(已通过 apply_to/condition 筛选)
 		[[nodiscard]] auto collect_static_modifiers(const state::CardInstance& card) const noexcept -> std::vector<std::reference_wrapper<const dsl::StaticModifier>>;
+		// 检查有没有指定静态修饰(任意命中即可)
+		[[nodiscard]] auto contains_static_modifier(const state::CardInstance& card, std::span<const dsl::Primitive> primitives) const noexcept -> bool;
+		// 检查有没有指定静态修饰(任意命中即可)
+		[[nodiscard]] auto contains_static_modifier(const state::CardInstance& card, dsl::Primitive primitive) const noexcept -> bool;
+		// 获取指定静态修饰
+		// 空: 没有指定的静态修饰
+		// 一个: 恰好一个指定类型的效果影响
+		// 多个: 多个相同类型的效果影响
+		[[nodiscard]] auto select_static_modifier(
+			const state::CardInstance& card,
+			std::span<const dsl::Primitive> primitives
+		) const noexcept -> std::vector<std::reference_wrapper<const dsl::StaticModifier>>;
+		// 获取指定静态修饰
+		// 空: 没有指定的静态修饰
+		// 一个: 恰好一个指定类型的效果影响
+		// 多个: 多个相同类型的效果影响
+		[[nodiscard]] auto select_static_modifier(const state::CardInstance& card, dsl::Primitive primitive) const noexcept -> std::vector<std::reference_wrapper<const dsl::StaticModifier>>;
 
 		[[nodiscard]] auto static_code(const state::CardInstance& card, Context& context) const noexcept -> std::optional<domain::CardCode>;
 		[[nodiscard]] auto static_card_types(const state::CardInstance& card, Context& context) const noexcept -> utility::EnumMask<domain::CardType>;
@@ -67,6 +86,8 @@ namespace cg::execution
 		[[nodiscard]] auto static_level_bonus(const state::CardInstance& card, Context& context) const noexcept -> Integer::value_type;
 		[[nodiscard]] auto static_numeric_bonus(const state::CardInstance& card, domain::NumericProperty property, Context& context) const noexcept -> Integer::value_type;
 		[[nodiscard]] auto static_protections(const state::CardInstance& card, Context& context) const noexcept -> utility::EnumMask<domain::Protection>;
+
+		// 是否拥有某个静态修饰(只判存在;如"可以直接攻击")
 
 	public:
 		CardStateResolver(Interpreter& interpreter, state::State& state, content::CardSet& card_set) noexcept;
@@ -150,6 +171,13 @@ namespace cg::execution
 
 		// 检查是否包含指定防护 = 印刷值 + 静态修饰
 		[[nodiscard]] auto contains_protections(const state::CardInstance& card, utility::EnumMask<domain::Protection> protections) const noexcept -> bool;
+
+		// =======================
+		// ---- 能力 ----
+		// =======================
+
+		// 能否直接攻击(不要求对方场上没有怪兽)
+		[[nodiscard]] auto can_attack_directly(const state::CardInstance& card) const noexcept -> bool;
 
 		// ================================================================
 		// 印刷值 -- 假定身份已知

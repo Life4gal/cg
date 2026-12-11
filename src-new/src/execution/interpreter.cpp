@@ -157,114 +157,109 @@ namespace cg::execution
 		}
 	}
 
-	auto Interpreter::make_invoke_handlers() noexcept -> std::vector<InvokeEntry::primitive_handler_type>
+	auto Interpreter::make_invoke_handlers() noexcept -> std::vector<primitive_handler_type>
 	{
-		constexpr static InvokeEntry entries[]
+		std::vector<primitive_handler_type> handlers{};
+		handlers.resize(dsl::vocabulary_table.size());
+
+		const auto write = [&handlers](const dsl::Primitive primitive, const primitive_handler_type handler) noexcept -> void
 		{
-				// ---------------- 谓词/查询 ----------------
-
-				{.name = "is_code", .handler = &Interpreter::is_code},
-				{.name = "is_card_type", .handler = &Interpreter::is_card_type},
-				{.name = "origin_is_card_type", .handler = &Interpreter::origin_is_card_type},
-				{.name = "is_card_subtype", .handler = &Interpreter::is_card_subtype},
-				{.name = "origin_is_card_subtype", .handler = &Interpreter::origin_is_card_subtype},
-				{.name = "is_archetype", .handler = &Interpreter::is_archetype},
-				{.name = "origin_is_archetype", .handler = &Interpreter::origin_is_archetype},
-				{.name = "is_attribute", .handler = &Interpreter::is_attribute},
-				{.name = "origin_is_attribute", .handler = &Interpreter::origin_is_attribute},
-				{.name = "is_race", .handler = &Interpreter::is_race},
-				{.name = "origin_is_race", .handler = &Interpreter::origin_is_race},
-				{.name = "is_level", .handler = &Interpreter::is_level},
-				{.name = "origin_is_level", .handler = &Interpreter::origin_is_level},
-				{.name = "can_change_to_face_down", .handler = &Interpreter::can_change_to_face_down},
-				{.name = "is_in_zone", .handler = &Interpreter::is_in_zone},
-				{.name = "is_face_up", .handler = &Interpreter::is_face_up},
-
-				// ---------------- 区域查询(非取对象) ----------------
-
-				{.name = "sent_to_graveyard_this_turn", .handler = &Interpreter::sent_to_graveyard_this_turn},
-				{.name = "summoned_from_hand", .handler = &Interpreter::summoned_from_hand},
-				{.name = "find_cards", .handler = &Interpreter::find_cards},
-				{.name = "exists_matching", .handler = &Interpreter::exists_matching},
-				{.name = "origin_attack", .handler = &Interpreter::origin_attack},
-				{.name = "origin_defense", .handler = &Interpreter::origin_defense},
-				{.name = "attack", .handler = &Interpreter::attack},
-				{.name = "defense", .handler = &Interpreter::defense},
-				{.name = "level", .handler = &Interpreter::level},
-				{.name = "origin_level", .handler = &Interpreter::origin_level},
-				{.name = "sole_card", .handler = &Interpreter::sole_card},
-				{.name = "this_card", .handler = &Interpreter::this_card},
-				{.name = "$", .handler = &Interpreter::candidate_card},
-				{.name = "chain_exists", .handler = &Interpreter::chain_exists},
-				{.name = "event_card", .handler = &Interpreter::event_card},
-				{.name = "event_amount", .handler = &Interpreter::event_amount},
-				{.name = "event_player", .handler = &Interpreter::event_player},
-				{.name = "equipped_card", .handler = &Interpreter::equipped_card},
-
-				// ---------------- 选择 ----------------
-
-				{.name = "pick_cost", .handler = &Interpreter::pick},
-				{.name = "pick_target", .handler = &Interpreter::pick},
-				{.name = "pick_resolution", .handler = &Interpreter::pick},
-
-				// ---------------- 动作 ----------------
-
-				{.name = "destroy", .handler = &Interpreter::destroy},
-				{.name = "negate_activation", .handler = &Interpreter::negate_activation},
-				{.name = "negate_activation_and_destroy", .handler = &Interpreter::negate_activation_and_destroy},
-				{.name = "negate_effect", .handler = &Interpreter::negate_effect},
-				{.name = "special_summon", .handler = &Interpreter::special_summon},
-				{.name = "ritual_summon", .handler = &Interpreter::ritual_summon},
-				{.name = "discard", .handler = &Interpreter::discard},
-				{.name = "reveal", .handler = &Interpreter::reveal},
-				{.name = "release", .handler = &Interpreter::release},
-				{.name = "pay_life", .handler = &Interpreter::pay_life},
-				{.name = "pay_half_life", .handler = &Interpreter::pay_half_life},
-				{.name = "send_to_graveyard", .handler = &Interpreter::send_to_graveyard},
-				{.name = "return_to_deck", .handler = &Interpreter::return_to_deck},
-				{.name = "draw", .handler = &Interpreter::draw},
-				{.name = "add_to_hand", .handler = &Interpreter::add_to_hand},
-				{.name = "banish", .handler = &Interpreter::banish},
-				{.name = "change_position", .handler = &Interpreter::change_position},
-				{.name = "prevent_attack_this_turn", .handler = &Interpreter::prevent_attack_this_turn},
-				{.name = "grant_normal_summon", .handler = &Interpreter::grant_normal_summon},
-				{.name = "effect_damage", .handler = &Interpreter::effect_damage},
-				{.name = "recover_life", .handler = &Interpreter::recover_life},
-
-				// ---------------- 静态修饰符 ----------------
-
-				// {.name = "change_name", .handler = &Interpreter::change_name},
-				// {.name = "change_name_to_code", .handler = &Interpreter::change_name_to_code},
-				// {.name = "add_card_type", .handler = &Interpreter::add_card_type},
-				// {.name = "add_card_subtype", .handler = &Interpreter::add_card_subtype},
-				// {.name = "remove_card_subtype", .handler = &Interpreter::remove_card_subtype},
-				// {.name = "add_attribute", .handler = &Interpreter::add_attribute},
-				// {.name = "change_level", .handler = &Interpreter::change_level},
-				// {.name = "add_numeric_property", .handler = &Interpreter::add_numeric_property},
-				// {.name = "add_protection", .handler = &Interpreter::add_protection},
+			handlers[std::to_underlying(primitive)] = handler;
 		};
 
-		const auto& vocabulary = content::Vocabulary::instance();
-		std::vector<InvokeEntry::primitive_handler_type> handlers(vocabulary.size());
+		// ---------------- 谓词/查询 ----------------
 
-		for (const auto& definition: vocabulary.definitions())
+		write(dsl::Primitive::IS_CODE, &Interpreter::is_code);
+		write(dsl::Primitive::IS_CARD_TYPE, &Interpreter::is_card_type);
+		write(dsl::Primitive::ORIGIN_IS_CARD_TYPE, &Interpreter::origin_is_card_type);
+		write(dsl::Primitive::IS_CARD_SUBTYPE, &Interpreter::is_card_subtype);
+		write(dsl::Primitive::ORIGIN_IS_CARD_SUBTYPE, &Interpreter::origin_is_card_subtype);
+		write(dsl::Primitive::IS_ARCHETYPE, &Interpreter::is_archetype);
+		write(dsl::Primitive::ORIGIN_IS_ARCHETYPE, &Interpreter::origin_is_archetype);
+		write(dsl::Primitive::IS_ATTRIBUTE, &Interpreter::is_attribute);
+		write(dsl::Primitive::ORIGIN_IS_ATTRIBUTE, &Interpreter::origin_is_attribute);
+		write(dsl::Primitive::IS_RACE, &Interpreter::is_race);
+		write(dsl::Primitive::ORIGIN_IS_RACE, &Interpreter::origin_is_race);
+		write(dsl::Primitive::IS_LEVEL, &Interpreter::is_level);
+		write(dsl::Primitive::ORIGIN_IS_LEVEL, &Interpreter::origin_is_level);
+		write(dsl::Primitive::CAN_CHANGE_TO_FACE_DOWN, &Interpreter::can_change_to_face_down);
+		write(dsl::Primitive::IS_IN_ZONE, &Interpreter::is_in_zone);
+		write(dsl::Primitive::IS_FACE_UP, &Interpreter::is_face_up);
+
+		// ---------------- 区域查询(非取对象) ----------------
+		write(dsl::Primitive::SENT_TO_GRAVEYARD_THIS_TURN, &Interpreter::sent_to_graveyard_this_turn);
+		write(dsl::Primitive::SUMMONED_FROM_HAND, &Interpreter::summoned_from_hand);
+		write(dsl::Primitive::FIND_CARDS, &Interpreter::find_cards);
+		write(dsl::Primitive::EXISTS_MATCHING, &Interpreter::exists_matching);
+		write(dsl::Primitive::ATTACK, &Interpreter::attack);
+		write(dsl::Primitive::DEFENSE, &Interpreter::defense);
+		write(dsl::Primitive::ORIGIN_ATTACK, &Interpreter::origin_attack);
+		write(dsl::Primitive::ORIGIN_DEFENSE, &Interpreter::origin_defense);
+		write(dsl::Primitive::LEVEL, &Interpreter::level);
+		write(dsl::Primitive::ORIGIN_LEVEL, &Interpreter::origin_level);
+		write(dsl::Primitive::SOLE_CARD, &Interpreter::sole_card);
+		write(dsl::Primitive::THIS_CARD, &Interpreter::this_card);
+		write(dsl::Primitive::CANDIDATE_CARD, &Interpreter::candidate_card);
+		write(dsl::Primitive::CHAIN_EXISTS, &Interpreter::chain_exists);
+		write(dsl::Primitive::EVENT_CARD, &Interpreter::event_card);
+		write(dsl::Primitive::EVENT_AMOUNT, &Interpreter::event_amount);
+		write(dsl::Primitive::EVENT_PLAYER, &Interpreter::event_player);
+		write(dsl::Primitive::EQUIPPED_CARD, &Interpreter::equipped_card);
+
+		// ---------------- 选择 ----------------
+		write(dsl::Primitive::PICK_COST, &Interpreter::pick);
+		write(dsl::Primitive::PICK_TARGET, &Interpreter::pick);
+		write(dsl::Primitive::PICK_RESOLUTION, &Interpreter::pick);
+
+		// ---------------- 动作 ----------------
+		write(dsl::Primitive::DESTROY, &Interpreter::destroy);
+		write(dsl::Primitive::NEGATE_ACTIVATION, &Interpreter::negate_activation);
+		write(dsl::Primitive::NEGATE_ACTIVATION_AND_DESTROY, &Interpreter::negate_activation_and_destroy);
+		write(dsl::Primitive::NEGATE_SUMMON, &Interpreter::negate_summon);
+		write(dsl::Primitive::CHANGE_ATTACK_TARGET, &Interpreter::change_attack_target);
+		write(dsl::Primitive::NEGATE_EFFECT, &Interpreter::negate_effect);
+		write(dsl::Primitive::SPECIAL_SUMMON, &Interpreter::special_summon);
+		write(dsl::Primitive::RITUAL_SUMMON, &Interpreter::ritual_summon);
+		write(dsl::Primitive::DISCARD, &Interpreter::discard);
+		write(dsl::Primitive::REVEAL, &Interpreter::reveal);
+		write(dsl::Primitive::RELEASE, &Interpreter::release);
+		write(dsl::Primitive::PAY_LIFE, &Interpreter::pay_life);
+		write(dsl::Primitive::PAY_HALF_LIFE, &Interpreter::pay_half_life);
+		write(dsl::Primitive::SEND_TO_GRAVEYARD, &Interpreter::send_to_graveyard);
+		write(dsl::Primitive::RETURN_TO_DECK, &Interpreter::return_to_deck);
+		write(dsl::Primitive::DRAW, &Interpreter::draw);
+		write(dsl::Primitive::ADD_TO_HAND, &Interpreter::add_to_hand);
+		write(dsl::Primitive::BANISH, &Interpreter::banish);
+		write(dsl::Primitive::CHANGE_POSITION, &Interpreter::change_position);
+		write(dsl::Primitive::PREVENT_ATTACK_THIS_TURN, &Interpreter::prevent_attack_this_turn);
+		write(dsl::Primitive::GRANT_NORMAL_SUMMON, &Interpreter::grant_normal_summon);
+		write(dsl::Primitive::EFFECT_DAMAGE, &Interpreter::effect_damage);
+		write(dsl::Primitive::RECOVER_LIFE, &Interpreter::recover_life);
+
+		// ---------------- 静态修饰符 ----------------
+
+		// CHANGE_NAME:静态修饰/查询,由解析器读取,没有执行处理器
+		// CHANGE_NAME_TO_CODE:静态修饰/查询,由解析器读取,没有执行处理器
+		// ADD_CARD_TYPE:静态修饰/查询,由解析器读取,没有执行处理器
+		// ADD_CARD_SUBTYPE:静态修饰/查询,由解析器读取,没有执行处理器
+		// REMOVE_CARD_SUBTYPE:静态修饰/查询,由解析器读取,没有执行处理器
+		// ADD_ATTRIBUTE:静态修饰/查询,由解析器读取,没有执行处理器
+		// CHANGE_LEVEL:静态修饰/查询,由解析器读取,没有执行处理器
+		// ADD_NUMERIC_PROPERTY:静态修饰/查询,由解析器读取,没有执行处理器
+		// ADD_PROTECTION:静态修饰/查询,由解析器读取,没有执行处理器
+		// CAN_ATTACK_DIRECTLY:静态修饰,只作查询,无处理器
+
+		// ---------------- 不存在(找不到名字代表的原语) ----------------
+
+		// 非静态原语必须都有处理器(静态修饰由CardStateResolver读取,不需要处理器)
+		for (const auto& definition: content::Vocabulary::instance().definitions())
 		{
-			const auto index = static_cast<std::size_t>(definition.id.raw());
-			if (index >= handlers.size())
+			if (definition.kind == dsl::PrimitiveKind::STATIC)
 			{
 				continue;
 			}
 
-			for (const auto& [name, handler]: entries)
-			{
-				if (name != definition.name)
-				{
-					continue;
-				}
-
-				handlers[index] = handler;
-				break;
-			}
+			LIBASSERT_DEBUG_ASSERT(handlers[std::to_underlying(definition.primitive)] != nullptr, "原语缺少处理器", definition.name);
 		}
 
 		return handlers;
@@ -405,7 +400,7 @@ namespace cg::execution
 			return std::nullopt;
 		}
 
-		const auto index = static_cast<std::size_t>(call.primitive.raw());
+		const auto index = static_cast<std::size_t>(std::to_underlying(call.primitive));
 		if (index >= invoke_handlers_.size())
 		{
 			return std::nullopt;
@@ -680,7 +675,7 @@ namespace cg::execution
 			candidates = *std::move(filtered);
 		}
 
-		if (definition.name == "pick_cost")
+		if (definition.primitive == dsl::Primitive::PICK_COST)
 		{
 			if (const auto* exclude_source = as_argument<dsl::ValueClass::BOOL>(*args, 5);
 				exclude_source != nullptr && static_cast<bool>(*exclude_source))
@@ -1929,7 +1924,6 @@ namespace cg::execution
 
 	auto Interpreter::prevent_attack_this_turn(const dsl::PrimitiveDefinition& definition, const dsl::PrimitiveCall& call, Context& context) const noexcept -> std::optional<Value>
 	{
-		const state::Query query{state_};
 		state::Modify modify{state_};
 
 		const auto args = evaluate_arguments(definition, call, context);
@@ -2293,16 +2287,17 @@ namespace cg::execution
 			return std::nullopt;
 		}
 
-		auto& chain = context.chain->chain.get();
 		// 干跑:校验已过,不落地副作用
 		if (context.mode == InvokeMode::DRY_RUN)
 		{
 			return Void{};
 		}
 
-		auto& link = chain[context.chain->link_index - 1];
-
-		link.negate_activation();
+		auto& chain = context.chain->chain.get();
+		if (!chain.negate_activation(context.chain->link_index - 1))
+		{
+			return std::nullopt;
+		}
 
 		return Void{};
 	}
@@ -2322,17 +2317,20 @@ namespace cg::execution
 			return std::nullopt;
 		}
 
-		auto& chain = context.chain->chain.get();
-		auto& link = chain[context.chain->link_index - 1];
 		// 干跑:校验已过,不落地副作用
 		if (context.mode == InvokeMode::DRY_RUN)
 		{
 			return Void{};
 		}
 
-		const auto source = link.source();
+		auto& chain = context.chain->chain.get();
+		if (!chain.negate_activation(context.chain->link_index - 1))
+		{
+			return std::nullopt;
+		}
 
-		link.negate_activation();
+		auto& link = chain[context.chain->link_index - 1];
+		const auto source = link.source();
 
 		modify.move_to_graveyard(modify.acquire(source), {domain::Reason::EFFECT, domain::Reason::DESTROY});
 
@@ -2355,16 +2353,67 @@ namespace cg::execution
 			return std::nullopt;
 		}
 
-		auto& chain = context.chain->chain.get();
-		auto& link = chain[context.chain->link_index - 1];
-
 		// 干跑:校验已过,不落地副作用
 		if (context.mode == InvokeMode::DRY_RUN)
 		{
 			return Void{};
 		}
 
-		link.negate_effect();
+		auto& chain = context.chain->chain.get();
+		if (!chain.negate_effect(context.chain->link_index - 1))
+		{
+			return std::nullopt;
+		}
+
+		return Void{};
+	}
+
+	auto Interpreter::negate_summon(const dsl::PrimitiveDefinition& definition, const dsl::PrimitiveCall& call, Context& context) const noexcept -> std::optional<Value>
+	{
+		const auto args = evaluate_arguments(definition, call, context);
+		if (!args.has_value())
+		{
+			return std::nullopt;
+		}
+
+		const auto* card = as_argument<dsl::ValueClass::CARD>(*args, 0);
+		if (card == nullptr)
+		{
+			return std::nullopt;
+		}
+
+		// 干跑:只确认参数成立,不产生动作
+		if (context.mode == InvokeMode::DRY_RUN)
+		{
+			return Void{};
+		}
+
+		context.pending_actions.emplace_back(NegateSummonAction{.card = *card});
+
+		return Void{};
+	}
+
+	auto Interpreter::change_attack_target(const dsl::PrimitiveDefinition& definition, const dsl::PrimitiveCall& call, Context& context) const noexcept -> std::optional<Value>
+	{
+		const auto args = evaluate_arguments(definition, call, context);
+		if (!args.has_value())
+		{
+			return std::nullopt;
+		}
+
+		const auto* card = as_argument<dsl::ValueClass::CARD>(*args, 0);
+		if (card == nullptr)
+		{
+			return std::nullopt;
+		}
+
+		// 干跑:只确认参数成立,不产生动作
+		if (context.mode == InvokeMode::DRY_RUN)
+		{
+			return Void{};
+		}
+
+		context.pending_actions.emplace_back(ChangeAttackTargetAction{.target = *card});
 
 		return Void{};
 	}
@@ -2871,13 +2920,9 @@ namespace cg::execution
 	{
 		auto resolved = true;
 
-		for (auto index = chain.size(); index > 0; --index)
+		chain.build();
+		for (auto& link: chain | std::views::reverse)
 		{
-			auto& link = chain[index - 1];
-
-			// 结算期上下文:供无效类原语定位"上一环"
-			link.set_chain_position(chain, index - 1);
-
 			// 发动无效 → 不结算;效果无效 → 结算但什么也不做
 			if (link.activation_negated() || link.effect_negated())
 			{

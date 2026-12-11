@@ -162,6 +162,9 @@ namespace cg::state
 		// 清空所有实例的回合内标记(回合切换时调用)
 		auto clear_turn_flags() noexcept -> void;
 
+		// 召唤被无效:置"本次召唤被无效",并清掉正规召唤标记
+		auto negate_summon(CardInstance& card) noexcept -> void;
+
 		// 变更表示形式
 		// 返回是否翻面(里侧→表侧)
 		auto change_position(CardInstance& card, domain::Position position) noexcept -> bool;

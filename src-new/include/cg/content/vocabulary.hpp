@@ -13,8 +13,6 @@ namespace cg::content
 	private:
 		dsl::PrimitiveDefinitions definitions_;
 
-		[[nodiscard]] auto generate_id() const noexcept -> dsl::PrimitiveId;
-
 		// 注册原语并显式指定是否改变状态(与 kind 推导不符时使用)
 		auto do_register(
 			std::string name,
@@ -61,11 +59,11 @@ namespace cg::content
 		// 查询
 		// ----------------------------------------------------------------
 
-		// 全部原语定义(下标即dsl::PrimitiveId::raw())
+		// 全部原语定义(下标即dsl::Primitive)
 		[[nodiscard]] auto definitions() const noexcept -> const dsl::PrimitiveDefinitions&;
 
 		// 基于原语ID查询对应原语定义
-		[[nodiscard]] auto find(dsl::PrimitiveId id) const noexcept -> const dsl::PrimitiveDefinition*;
+		[[nodiscard]] auto find(dsl::Primitive id) const noexcept -> const dsl::PrimitiveDefinition*;
 		// 基于原语名查询对应原语定义
 		[[nodiscard]] auto find(std::string_view name) const noexcept -> const dsl::PrimitiveDefinition*;
 

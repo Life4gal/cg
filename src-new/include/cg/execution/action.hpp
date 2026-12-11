@@ -5,6 +5,8 @@
 
 #include <cg/domain/player.hpp>
 
+#include <cg/state/slot.hpp>
+
 #include <cg/execution/value.hpp>
 
 namespace cg::execution
@@ -33,8 +35,28 @@ namespace cg::execution
 		Group candidates;
 	};
 
+	// 无效一次召唤(作用于流程层已宣告、尚未成立的召唤)
+	class NegateSummonAction
+	{
+	public:
+		// 被无效的召唤卡
+		state::reference_slot_type card;
+	};
+
+	// 变更进行中攻击的攻击对象(效果行为)
+	class ChangeAttackTargetAction
+	{
+	public:
+		// 新的攻击对象
+		state::reference_slot_type target;
+	};
+
 	// 待执行动作
-	class PendingAction : public std::variant<AdditionalNormalSummonRequestAction>
+	class PendingAction : public std::variant<
+				AdditionalNormalSummonRequestAction,
+				NegateSummonAction,
+				ChangeAttackTargetAction
+			>
 	{
 	public:
 		using variant::variant;

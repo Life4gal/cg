@@ -77,10 +77,8 @@ namespace cg::flow
 			// 类型为 flow::Duel::UsageOncePerCard::generation_type
 			std::uint32_t face_up_generation;
 
-			// 是否曾经完成正规召唤
-			bool properly_summoned;
-			// 是否为衍生物
-			bool is_token;
+			// 持续的状态标记
+			utility::EnumMask<state::PermanentFlag> permanent_flags;
 			// 本回合的状态标记
 			utility::EnumMask<state::TurnFlag> turn_flags;
 

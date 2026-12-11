@@ -20,8 +20,7 @@ namespace cg::state
 				.placement = domain::NotExistPlacement{},
 				.overlays = {},
 				.face_up_generation = 0,
-				.properly_summoned = false,
-				.is_token = false,
+				.permanent_flags = {},
 				.turn_flags = {},
 				.move_provenance =
 				{
@@ -74,14 +73,24 @@ namespace cg::state
 		return state_.face_up_generation;
 	}
 
-	auto CardInstance::properly_summoned() const noexcept -> bool
+	auto CardInstance::permanent_flags() const noexcept -> utility::EnumMask<PermanentFlag>
 	{
-		return state_.properly_summoned;
+		return state_.permanent_flags;
 	}
 
 	auto CardInstance::is_token() const noexcept -> bool
 	{
-		return state_.is_token;
+		return permanent_flags().contains(PermanentFlag::TOKEN);
+	}
+
+	auto CardInstance::properly_summoned() const noexcept -> bool
+	{
+		return permanent_flags().contains(PermanentFlag::PROPERLY_SUMMONED);
+	}
+
+	auto CardInstance::summon_negated() const noexcept -> bool
+	{
+		return permanent_flags().contains(PermanentFlag::SUMMON_NEGATED);
 	}
 
 	auto CardInstance::turn_flags() const noexcept -> utility::EnumMask<TurnFlag>

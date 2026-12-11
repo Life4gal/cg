@@ -13,11 +13,12 @@
 				],
 				"timing": "WHEN"
 			},
-			"properties": ["SUMMON_NEGATE"],
 			"cost": [
 				{"call": "pay_half_life", "args": {}}
 			],
-			"effect": []
+			"effect": [
+				{"call": "negate_summon", "args": {"card": {"call": "event_card", "args": {}}}}
+			]
 		},
 		{
 			"type": "activated",

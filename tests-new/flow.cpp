@@ -35,6 +35,10 @@ namespace
 	constexpr domain::CardCode weak_defense_monster{70500015};
 	constexpr domain::CardCode standby_draw_monster{70500016};
 	constexpr domain::CardCode damage_step_monster{70500017};
+	constexpr domain::CardCode summon_negate_trap{70500018};
+	constexpr domain::CardCode own_destroy_trap{70500019};
+	constexpr domain::CardCode direct_attacker{70500020};
+	constexpr domain::CardCode redirect_trap{70500022};
 
 	constexpr auto plain_monster_script = R"({"identity":{"monster":{"tags":["NORMAL"],"attribute":"EARTH","race":"DRAGON","level":4,"attack":1000,"defense":1000}}})";
 
@@ -88,6 +92,22 @@ namespace
 	constexpr auto plain_trap_script =
 			R"({"identity":{"trap":{"tags":["NORMAL"]}},"effects":[{"type":"activated","activation":{"mode":"activation"},"effect":[{"call":"draw","args":{"players":["SELF"],"count":1}}]}]})";
 
+	// 通常陷阱:把进行中的攻击对象改成自己场上指定的怪兽(攻击对象变更)
+	constexpr auto redirect_trap_script =
+			R"({"identity":{"trap":{"tags":["NORMAL"]}},"effects":[{"type":"activated","activation":{"mode":"activation"},"effect":[{"call":"change_attack_target","args":{"card":{"call":"sole_card","args":{"group":{"call":"find_cards","args":{"players":["SELF"],"zones":["MONSTER"],"filter":{"call":"is_code","args":{"card":{"call":"$"},"code":70500015}}}}}}}}]}]})";
+
+	// 可以直接攻击(对方场上有怪兽也能直击)
+	constexpr auto direct_attacker_script =
+			R"({"identity":{"monster":{"tags":["EFFECT"],"attribute":"EARTH","race":"DRAGON","level":4,"attack":1000,"defense":1000}},"effects":[{"type":"static","apply_to":{"call":"is_code","args":{"card":{"call":"$"},"code":70500020}},"modifiers":[{"call":"can_attack_directly","args":{}}]}]})";
+
+	// 通常陷阱:破坏自己场上的怪兽(用来制造攻击卷回)
+	constexpr auto own_destroy_trap_script =
+			R"({"identity":{"trap":{"tags":["NORMAL"]}},"effects":[{"type":"activated","activation":{"mode":"activation"},"effect":[{"call":"destroy","args":{"cards":{"call":"find_cards","args":{"players":["SELF"],"zones":["MONSTER"],"filter":{"call":"is_card_type","args":{"card":{"call":"$"},"card_type":"MONSTER"}}}},"reason":"EFFECT"}}]}]})";
+
+	// 反击陷阱:无效通常召唤(神之宣告式,效果调用 negate_summon 原语)
+	constexpr auto summon_negate_trap_script =
+			R"({"identity":{"trap":{"tags":["COUNTER"]}},"effects":[{"type":"activated","activation":{"mode":"activation","source":[{"event":"NORMAL_SUMMON_DECLARED"}],"timing":"WHEN"},"effect":[{"call":"negate_summon","args":{"card":{"call":"event_card","args":{}}}}]}]})";
+
 	// 7星:需要2只祭品才能上级召唤
 	constexpr auto tribute_monster_script =
 			R"({"identity":{"monster":{"tags":["NORMAL"],"attribute":"EARTH","race":"DRAGON","level":7,"attack":2500,"defense":2000}}})";
@@ -133,6 +153,10 @@ namespace
 			write_script(directory_.path(), "70500015.json", weak_defense_monster_script);
 			write_script(directory_.path(), "70500016.json", standby_draw_monster_script);
 			write_script(directory_.path(), "70500017.json", damage_step_monster_script);
+			write_script(directory_.path(), "70500018.json", summon_negate_trap_script);
+			write_script(directory_.path(), "70500019.json", own_destroy_trap_script);
+			write_script(directory_.path(), "70500020.json", direct_attacker_script);
+			write_script(directory_.path(), "70500022.json", redirect_trap_script);
 		}
 
 		[[nodiscard]] auto cards() const -> content::CardSet
@@ -140,8 +164,15 @@ namespace
 			const auto built = content::CardLibrary::instance().build(
 				std::array{plain_monster, ignition_monster, trigger_monster, plain_spell, self_loop_monster, tribute_monster, zone_locked_monster, no_tribute_monster, external_tribute_monster,
 				           plain_trap, plain_field_spell, counter_trap, grant_summon_spell,
-				           weak_defense_monster, standby_draw_monster, damage_step_monster}
+				           weak_defense_monster, standby_draw_monster, damage_step_monster, summon_negate_trap, own_destroy_trap, direct_attacker, redirect_trap}
 			);
+			if (!built.has_value())
+			{
+				for (const auto& error: built.error())
+				{
+					MESSAGE(error);
+				}
+			}
 			REQUIRE(built.has_value());
 
 			return *built;
@@ -467,14 +498,14 @@ TEST_CASE("flow::Duel 直接攻击造成伤害")
 
 	// 先手进入战斗阶段:直接攻击
 	advance_to(duel, domain::Phase::BATTLE);
-	REQUIRE(duel.can_declare_attack(attacker_card, std::nullopt).has_value());
-	REQUIRE(duel.declare_attack(attacker_card, std::nullopt).has_value());
+	REQUIRE(duel.can_declare_direct_attack(attacker_card).has_value());
+	REQUIRE(duel.declare_direct_attack(attacker_card).has_value());
 
 	CHECK(life_of(duel, domain::Player::SECOND) == 7000);
 	CHECK(life_of(duel, domain::Player::FIRST) == 8000);
 
 	// 同一怪兽本回合不能再次攻击
-	CHECK(duel.can_declare_attack(attacker_card, std::nullopt).error().reason == domain::RejectReason::ALREADY_PERFORMED);
+	CHECK(duel.can_declare_direct_attack(attacker_card).error().reason == domain::RejectReason::ALREADY_PERFORMED);
 }
 
 TEST_CASE("flow::Duel 怪兽互攻同归于尽")
@@ -1498,7 +1529,7 @@ TEST_CASE("flow::Duel 快照恢复清除已产生的胜负")
 	const auto snapshot = duel.snapshot();
 	REQUIRE_FALSE(duel.outcome().has_value());
 
-	REQUIRE(duel.declare_attack(attacker, std::nullopt).has_value());
+	REQUIRE(duel.declare_direct_attack(attacker).has_value());
 	REQUIRE(duel.outcome().has_value());
 	CHECK(life_of(duel, domain::Player::SECOND) <= 0);
 
@@ -1617,8 +1648,8 @@ TEST_CASE("flow::Duel 战斗:召唤当回合可以攻击")
 
 	advance_to(duel, domain::Phase::BATTLE);
 
-	CHECK(duel.can_declare_attack(second, std::nullopt).has_value());
-	REQUIRE(duel.declare_attack(second, std::nullopt).has_value());
+	CHECK(duel.can_declare_direct_attack(second).has_value());
+	REQUIRE(duel.declare_direct_attack(second).has_value());
 	CHECK(life_of(duel, domain::Player::SECOND) == 7000);
 }
 
@@ -1710,7 +1741,7 @@ TEST_CASE("flow::Duel 伤害计算时开启时点")
 	const auto hand_before = hand_of(duel, domain::Player::FIRST).size();
 	const auto deck_before = zone_count(duel, domain::Player::FIRST, domain::Zone::DECK);
 
-	REQUIRE(duel.declare_attack(attacker, std::nullopt).has_value());
+	REQUIRE(duel.declare_direct_attack(attacker).has_value());
 
 	// 伤害计算时触发一次抽卡
 	CHECK(hand_of(duel, domain::Player::FIRST).size() == hand_before + 1);
@@ -1881,7 +1912,11 @@ TEST_CASE("flow::Duel 响应窗口:攻击宣言时对方发动盖放的陷阱")
 	REQUIRE(duel.initialize().has_value());
 
 	const auto first_hand = hand_of(duel, domain::Player::FIRST);
-	const auto trap = std::ranges::find_if(first_hand, [](const state::reference_slot_type card) noexcept -> bool { return card.get().code() == plain_trap; });
+	const auto trap = std::ranges::find_if(first_hand,
+	                                       [](const state::reference_slot_type card) noexcept -> bool
+	                                       {
+		                                       return card.get().code() == plain_trap;
+	                                       });
 	REQUIRE(trap != first_hand.end());
 
 	// 先手:只盖 1 张陷阱(不召唤,场上留空)
@@ -1907,11 +1942,262 @@ TEST_CASE("flow::Duel 响应窗口:攻击宣言时对方发动盖放的陷阱")
 
 	// 攻击宣言的响应窗口:对方(先手)可以发动盖放的陷阱
 	selector.chain_accepts = 1;
-	REQUIRE(duel.declare_attack(attacker, std::nullopt).has_value());
+	REQUIRE(duel.declare_direct_attack(attacker).has_value());
 	CHECK(selector.chain_accepts == 0);
 
 	// 陷阱结算:先手抽 1 并送墓;攻击照常结算
 	CHECK(hand_of(duel, domain::Player::FIRST).size() == hand_before + 1);
 	CHECK(state::zone_of(trap->get()) == domain::Zone::GRAVEYARD);
 	CHECK(life_of(duel, domain::Player::FIRST) == life_before - 1000);
+}
+
+TEST_CASE("flow::Duel 召唤之际:对方无效通常召唤")
+{
+	const Fixture fixture{};
+	TestSelector selector{};
+
+	flow::DuelConfig config{};
+	config.decks[0] = make_deck(10, plain_monster);
+	config.decks[1] = {summon_negate_trap, summon_negate_trap, plain_monster, plain_monster, plain_monster, plain_monster, plain_monster, plain_monster, plain_monster, plain_monster};
+	config.hand_size = 5;
+	config.seed = 91;
+
+	flow::Duel duel{fixture.cards(), selector, config};
+	REQUIRE(duel.initialize().has_value());
+
+	// 先手什么都不做,把回合交给后手
+	advance_to(duel, domain::Phase::END);
+	REQUIRE(duel.advance_phase().has_value());
+	CHECK(duel.turn().turn_player() == domain::Player::SECOND);
+
+	// 后手盖 1 张反击陷阱
+	advance_to(duel, domain::Phase::MAIN_1);
+
+	const auto second_hand = hand_of(duel, domain::Player::SECOND);
+	const auto trap = std::ranges::find_if(
+		second_hand,
+		[](const state::reference_slot_type card) noexcept -> bool
+		{
+			return card.get().code() == summon_negate_trap;
+		}
+	);
+	REQUIRE(trap != second_hand.end());
+
+	constexpr domain::Placement set_placement{domain::SpellTrapPlacement{.column = domain::FieldColumn::C1, .position = domain::Position::FACE_DOWN_DEFENSE}};
+	REQUIRE(duel.set_spell_trap(*trap, set_placement).has_value());
+
+	advance_to(duel, domain::Phase::END);
+	REQUIRE(duel.advance_phase().has_value());
+	CHECK(duel.turn().turn_player() == domain::Player::FIRST);
+
+	// 先手召唤:之际窗口里后手用陷阱无效它
+	advance_to(duel, domain::Phase::MAIN_1);
+
+	const auto monster = hand_of(duel, domain::Player::FIRST).front();
+	selector.chain_accepts = 1;
+	REQUIRE(duel.normal_summon(monster, main_phase_column(), false).has_value());
+	CHECK(selector.chain_accepts == 0);
+
+	// 召唤被无效:怪兽直接送墓,不算登场;召唤权已消耗;陷阱送墓
+	CHECK(state::zone_of(monster.get()) == domain::Zone::GRAVEYARD);
+	CHECK(zone_count(duel, domain::Player::FIRST, domain::Zone::MONSTER) == 0);
+	CHECK(state::zone_of(trap->get()) == domain::Zone::GRAVEYARD);
+	CHECK(duel.can_normal_summon(monster, main_phase_column()).error().reason == domain::RejectReason::ALREADY_PERFORMED);
+
+	// 卡状态:离场即清空"被无效"标记,且不算正规召唤
+	CHECK_FALSE(monster.get().summon_negated());
+	CHECK_FALSE(monster.get().properly_summoned());
+}
+
+TEST_CASE("flow::Duel 攻击卷回:宣言后对象消失改为直接攻击")
+{
+	const Fixture fixture{};
+	TestSelector selector{};
+
+	flow::DuelConfig config{};
+	config.decks[0] = make_deck(10, plain_monster);
+	config.decks[1] = {own_destroy_trap, own_destroy_trap, plain_monster, plain_monster, plain_monster, plain_monster, plain_monster, plain_monster, plain_monster, plain_monster};
+	config.hand_size = 5;
+	config.seed = 93;
+
+	flow::Duel duel{fixture.cards(), selector, config};
+	REQUIRE(duel.initialize().has_value());
+
+	// 先手:召唤 1 只怪兽,结束回合
+	advance_to(duel, domain::Phase::MAIN_1);
+
+	const auto first_monster = hand_of(duel, domain::Player::FIRST).front();
+	REQUIRE(duel.normal_summon(first_monster, main_phase_column(), false).has_value());
+
+	advance_to(duel, domain::Phase::END);
+	REQUIRE(duel.advance_phase().has_value());
+	CHECK(duel.turn().turn_player() == domain::Player::SECOND);
+
+	// 后手:召唤 1 只怪兽 + 盖 1 张"破坏自己怪兽"的陷阱
+	advance_to(duel, domain::Phase::MAIN_1);
+
+	const auto second_hand = hand_of(duel, domain::Player::SECOND);
+	const auto trap = std::ranges::find_if(
+		second_hand,
+		[](const state::reference_slot_type card) noexcept -> bool
+		{
+			return card.get().code() == own_destroy_trap;
+		}
+	);
+	REQUIRE(trap != second_hand.end());
+
+	const auto defender = std::ranges::find_if(
+		second_hand,
+		[](const state::reference_slot_type card) noexcept -> bool
+		{
+			return card.get().code() == plain_monster;
+		}
+	);
+	REQUIRE(defender != second_hand.end());
+
+	REQUIRE(duel.normal_summon(*defender, main_phase_column(), false).has_value());
+
+	constexpr domain::Placement set_placement{domain::SpellTrapPlacement{.column = domain::FieldColumn::C1, .position = domain::Position::FACE_DOWN_DEFENSE}};
+	REQUIRE(duel.set_spell_trap(*trap, set_placement).has_value());
+
+	advance_to(duel, domain::Phase::END);
+	REQUIRE(duel.advance_phase().has_value());
+	CHECK(duel.turn().turn_player() == domain::Player::FIRST);
+
+	// 先手:攻击后手的怪兽;宣言窗口里后手用自己的陷阱破坏那只怪兽 → 卷回
+	advance_to(duel, domain::Phase::BATTLE);
+
+	const auto life_before = life_of(duel, domain::Player::SECOND);
+	selector.chain_accepts = 1;
+	REQUIRE(duel.declare_attack(first_monster, *defender).has_value());
+	CHECK(selector.chain_accepts == 0);
+
+	// 对象已消失且对方空场:卷回后改为直接攻击
+	CHECK(state::zone_of(defender->get()) == domain::Zone::GRAVEYARD);
+	CHECK(life_of(duel, domain::Player::SECOND) == life_before - 1000);
+}
+
+TEST_CASE("flow::Duel 攻击:效果允许直击,但不能直接攻击自己的怪兽")
+{
+	const Fixture fixture{};
+	TestSelector selector{};
+
+	flow::DuelConfig config{};
+	config.decks[0] = {direct_attacker, plain_monster, plain_monster, plain_monster, plain_monster, plain_monster, plain_monster, plain_monster, plain_monster, plain_monster};
+	config.decks[1] = make_deck(10, plain_monster);
+	config.hand_size = 5;
+	config.seed = 101;
+
+	flow::Duel duel{fixture.cards(), selector, config};
+	REQUIRE(duel.initialize().has_value());
+
+	// 先手:召唤"可以直接攻击"的怪兽
+	advance_to(duel, domain::Phase::MAIN_1);
+
+	const auto first_hand = hand_of(duel, domain::Player::FIRST);
+	const auto direct = std::ranges::find_if(
+		first_hand,
+		[](const state::reference_slot_type card) noexcept -> bool
+		{
+			return card.get().code() == direct_attacker;
+		}
+	);
+	REQUIRE(direct != first_hand.end());
+	REQUIRE(duel.normal_summon(*direct, main_phase_column(), false).has_value());
+
+	advance_to(duel, domain::Phase::END);
+	REQUIRE(duel.advance_phase().has_value());
+
+	// 后手:召唤 1 只怪兽(先手场上就会有对方怪兽)
+	advance_to(duel, domain::Phase::MAIN_1);
+	const auto second_monster = hand_of(duel, domain::Player::SECOND).front();
+	REQUIRE(duel.normal_summon(second_monster, main_phase_column(), false).has_value());
+
+	advance_to(duel, domain::Phase::END);
+	REQUIRE(duel.advance_phase().has_value());
+	CHECK(duel.turn().turn_player() == domain::Player::FIRST);
+
+	advance_to(duel, domain::Phase::BATTLE);
+
+	// 对方场上有怪兽,但"可以直接攻击"的效果让它仍然能直击
+	CHECK(duel.can_declare_direct_attack(*direct).has_value());
+
+	// 自己的怪兽永远不能作为宣言对象(攻击对象变更由效果另行处理)
+	CHECK(duel.can_declare_attack(*direct, *direct).error().reason == domain::RejectReason::INVALID_TARGET);
+
+	const auto life_before = life_of(duel, domain::Player::SECOND);
+	REQUIRE(duel.declare_direct_attack(*direct).has_value());
+	CHECK(life_of(duel, domain::Player::SECOND) == life_before - 1000);
+}
+
+TEST_CASE("flow::Duel 攻击对象变更:直接攻击被改成攻击怪兽")
+{
+	const Fixture fixture{};
+	TestSelector selector{};
+
+	flow::DuelConfig config{};
+	config.decks[0] = {direct_attacker, plain_monster, plain_monster, plain_monster, plain_monster, plain_monster, plain_monster, plain_monster, plain_monster, plain_monster};
+	config.decks[1] = {redirect_trap, weak_defense_monster, plain_monster, plain_monster, plain_monster, plain_monster, plain_monster, plain_monster, plain_monster, plain_monster};
+	config.hand_size = 5;
+	config.seed = 113;
+
+	flow::Duel duel{fixture.cards(), selector, config};
+	REQUIRE(duel.initialize().has_value());
+
+	// 先手:召唤"可以直接攻击"的怪兽
+	advance_to(duel, domain::Phase::MAIN_1);
+	const auto first_hand = hand_of(duel, domain::Player::FIRST);
+	const auto attacker = std::ranges::find_if(
+		first_hand,
+		[](const state::reference_slot_type card) noexcept -> bool
+		{
+			return card.get().code() == direct_attacker;
+		}
+	);
+	REQUIRE(attacker != first_hand.end());
+	REQUIRE(duel.normal_summon(*attacker, main_phase_column(), false).has_value());
+	advance_to(duel, domain::Phase::END);
+	REQUIRE(duel.advance_phase().has_value());
+
+	// 后手:召唤弱怪兽 + 盖"攻击对象变更"陷阱
+	advance_to(duel, domain::Phase::MAIN_1);
+	const auto second_hand = hand_of(duel, domain::Player::SECOND);
+	const auto weak = std::ranges::find_if(
+		second_hand,
+		[](const state::reference_slot_type card) noexcept -> bool
+		{
+			return card.get().code() == weak_defense_monster;
+		}
+	);
+	const auto trap = std::ranges::find_if(
+		second_hand,
+		[](const state::reference_slot_type card) noexcept -> bool
+		{
+			return card.get().code() == redirect_trap;
+		}
+	);
+	REQUIRE(weak != second_hand.end());
+	REQUIRE(trap != second_hand.end());
+
+	REQUIRE(duel.normal_summon(*weak, main_phase_column(), false).has_value());
+	constexpr domain::Placement set_placement{domain::SpellTrapPlacement{.column = domain::FieldColumn::C1, .position = domain::Position::FACE_DOWN_DEFENSE}};
+	REQUIRE(duel.set_spell_trap(*trap, set_placement).has_value());
+	advance_to(duel, domain::Phase::END);
+	REQUIRE(duel.advance_phase().has_value());
+	CHECK(duel.turn().turn_player() == domain::Player::FIRST);
+
+	// 先手宣言直接攻击(有直击效果,对方场上有怪兽也可以);
+	// 宣言窗口里后手用陷阱把攻击对象改成自己那只弱怪兽
+	advance_to(duel, domain::Phase::BATTLE);
+	const auto life_before = life_of(duel, domain::Player::SECOND);
+	selector.chain_accepts = 1;
+	REQUIRE(duel.declare_direct_attack(*attacker).has_value());
+	CHECK(selector.chain_accepts == 0);
+
+	// 攻击打到弱怪兽身上:它被战斗破坏,且没有直击伤害
+	CHECK(state::zone_of(weak->get()) == domain::Zone::GRAVEYARD);
+	CHECK(state::zone_of(trap->get()) == domain::Zone::GRAVEYARD);
+	// 战斗伤害按怪兽之间的攻守差(1000 - 500),不是直击的 1000
+	CHECK(life_of(duel, domain::Player::SECOND) == life_before - 500);
+	CHECK(state::zone_of(attacker->get()) == domain::Zone::MONSTER);
 }

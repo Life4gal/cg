@@ -35,6 +35,19 @@ namespace cg::flow
 	class Duel
 	{
 	public:
+		// 一次进行中的攻击(宣言之后、结算之前)
+		// - 生命周期:ATTACK_DECLARED时点 → 响应窗口(可能嵌套) → 卷回 → 结算
+		class PendingAttack
+		{
+		public:
+			// 宣言时的攻击对象(空 = 直接攻击)
+			std::optional<state::reference_slot_type> declared_target;
+			// 当前攻击对象(可被效果变更;空 = 直接攻击)
+			std::optional<state::reference_slot_type> target;
+			// 宣言时对方场上的怪兽数(卷回判定用)
+			std::size_t opponent_monsters;
+		};
+
 		// 一次通常召唤的要求(规则基线 + 效果放宽之后的产物)
 		// - 规则基线按原本等级;dsl::NormalSummonPermission效果的每个适用项各产出一条
 		class NormalSummonRequirement
@@ -112,8 +125,12 @@ namespace cg::flow
 
 		// 正在构筑的连锁(结算完即清空)
 		execution::Chain chain_;
+		// 进行中的攻击(宣言之后、结算之前;空 = 不在攻击流程里)
+		std::optional<PendingAttack> pending_attack_;
 		// 当前优先权窗口(空 = 不在窗口里;发起者/持有者都由它自己回答)
 		std::optional<Priority> priority_;
+		// 当前正在处理的时点事件(判定"发动时点"要用;嵌套时点结束后恢复)
+		execution::EventWindowList current_windows_;
 
 		// ================================================================
 		// 回合内状态 / 胜负
@@ -147,6 +164,8 @@ namespace cg::flow
 		[[nodiscard]] auto normal_summon_checks(state::reference_slot_type card, domain::FieldColumn column) const noexcept -> result_type<>;
 		// 祭品落在哪个来源类别(自己场上/对方场上/手牌/墓地)
 		[[nodiscard]] auto tribute_source_of(state::reference_slot_type card) const noexcept -> std::optional<domain::SummonMaterialSource>;
+		// 召唤被无效:怪兽不算登场,送墓并开"被无效"时点(不触发召唤成功)
+		auto finish_negated_summon(state::reference_slot_type card) noexcept -> result_type<>;
 
 		// ================================================================
 		// ---- 魔陷辅助 ----
@@ -171,7 +190,7 @@ namespace cg::flow
 		auto run_chain_window() noexcept -> result_type<>;
 
 		// 响应窗口:空链起步,双方都可以主动发动快速效果(2 速+)或放过;有人发动则结算并开时点
-		auto run_priority_window(domain::Player first) noexcept -> result_type<>;
+		auto run_priority_window(domain::Player first, std::span<const execution::EventWindow> windows) noexcept -> result_type<>;
 
 		// ================================================================
 		// ---- 结算 ----
@@ -185,10 +204,22 @@ namespace cg::flow
 		auto perform_normal_summon_request(const execution::AdditionalNormalSummonRequestAction& request, execution::EventWindowList& windows) noexcept -> void;
 
 		// ================================================================
+		// ---- 战斗辅助 ----
+		// ================================================================
+
+		// 攻击者可否攻击宣言(阶段/控制者/表侧攻击/本回合未攻击)
+		[[nodiscard]] auto attack_checks(state::reference_slot_type attacker) const noexcept -> result_type<>;
+
+		// ================================================================
 		// ---- 战斗 ----
 		// ================================================================
 
-		// 伤害步骤 5 段 + 伤害计算与破坏
+		// 攻击宣言流程(直接攻击传空目标):标记已攻击 → ATTACK_DECLARED 时点 → 响应窗口 → 卷回 → 结算
+		auto resolve_attack(state::reference_slot_type attacker, std::optional<state::reference_slot_type> target) noexcept -> result_type<>;
+		// 攻击卷回:对方怪兽数量变化 / 对象失效时重问攻方;返回 false = 取消这次攻击
+		[[nodiscard]] auto replay_attack(state::reference_slot_type attacker) noexcept -> bool;
+
+		// 一次攻击的结算:战斗步骤 4 段(伤害步骤 5 段 + 伤害计算与破坏)
 		auto resolve_battle(state::reference_slot_type attacker, std::optional<state::reference_slot_type> target) noexcept -> result_type<>;
 		// 伤害步骤 5 段(里侧翻面、伤害计算与破坏都在这一层)
 		auto resolve_damage_steps(state::reference_slot_type attacker, std::optional<state::reference_slot_type> target) noexcept -> result_type<>;
@@ -299,9 +330,12 @@ namespace cg::flow
 		// 能否上级召唤:存在与祭品数量/来源匹配的召唤形式,且祭品不重复
 		[[nodiscard]] auto can_tribute_summon(state::reference_slot_type card, domain::FieldColumn column, std::span<const state::reference_slot_type> tributes) const noexcept -> result_type<>;
 
-		// 能否宣言攻击:战斗阶段、自己场上的表侧攻击怪兽、本回合未攻击过、本回合未出场,
-		// 目标为空 = 直接攻击(对方场上无怪兽)
-		[[nodiscard]] auto can_declare_attack(state::reference_slot_type attacker, std::optional<state::reference_slot_type> target) const noexcept -> result_type<>;
+		// 能否宣言直接攻击:战斗阶段、自己场上的表侧攻击怪兽、本回合未攻击过;
+		// 对方空场,或该怪兽有"可以直接攻击"的效果
+		[[nodiscard]] auto can_declare_direct_attack(state::reference_slot_type attacker) const noexcept -> result_type<>;
+
+		// 能否宣言攻击某只怪兽:可攻击;目标必须是对方的怪兽
+		[[nodiscard]] auto can_declare_attack(state::reference_slot_type attacker, state::reference_slot_type target) const noexcept -> result_type<>;
 
 		// 能否变更表示形式:主阶段、自己的表侧怪兽、本回合未召唤/反转召唤/变更过、未攻击过
 		[[nodiscard]] auto can_change_position(state::reference_slot_type card, domain::Position position) const noexcept -> result_type<>;
@@ -333,7 +367,10 @@ namespace cg::flow
 		auto change_position(state::reference_slot_type card, domain::Position position) noexcept -> result_type<>;
 		// 反转召唤:里侧守备 → 表侧攻击(不消耗通常召唤权)
 		auto flip_summon(state::reference_slot_type card) noexcept -> result_type<>;
-		auto declare_attack(state::reference_slot_type attacker, std::optional<state::reference_slot_type> target) noexcept -> result_type<>;
+		// 直接攻击(对方空场,或有"可以直接攻击"的效果)
+		auto declare_direct_attack(state::reference_slot_type attacker) noexcept -> result_type<>;
+		// 攻击某只怪兽
+		auto declare_attack(state::reference_slot_type attacker, state::reference_slot_type target) noexcept -> result_type<>;
 		auto activate(state::reference_slot_type source, dsl::EffectRef effect) noexcept -> result_type<>;
 		// 盖放魔法/陷阱(里侧);当回合不能发动
 		auto set_spell_trap(state::reference_slot_type card, domain::Placement placement) noexcept -> result_type<>;
