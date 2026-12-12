@@ -537,6 +537,14 @@ namespace cg::flow
 			return fail(domain::RejectReason::CANNOT_ACTIVATE, "activation failed");
 		}
 
+		// 发动成功即记账;被无效时由 settle_chain 按 RestrictionVerb 撤回
+		if (definition->usage.has_value())
+		{
+			state::Modify modify{state_};
+
+			modify.record_use(modify.acquire(source), source.get().controller(), *definition);
+		}
+
 		chain_.push_back(
 			execution::ChainLink
 			{
@@ -650,6 +658,47 @@ namespace cg::flow
 	{
 		// 逆序结算整条连锁
 		std::ignore = interpreter_.resolve(chain_);
+
+		// 被无效的发动/适用:按 RestrictionVerb 决定是否撤回这次使用
+		// - USE:使用过就算用过,不撤
+		// - ACTIVATE:发动被无效 = 没发动过,撤
+		// - APPLY:效果被无效/改动 = 没适用过,撤
+		for (const auto& link: chain_)
+		{
+			const auto* definition = interpreter_.card_set().find_effect(link.effect_ref());
+			if (definition == nullptr || !definition->usage.has_value())
+			{
+				continue;
+			}
+
+			const auto should_revoke = [&]() noexcept -> bool
+			{
+				switch (definition->usage->verb)
+				{
+					case dsl::RestrictionVerb::USE:
+					{
+						return false;
+					}
+					case dsl::RestrictionVerb::ACTIVATE:
+					{
+						return link.activation_negated();
+					}
+					case dsl::RestrictionVerb::APPLY:
+					{
+						return link.activation_negated() || link.effect_negated();
+					}
+				}
+
+				return false;
+			}();
+
+			if (should_revoke)
+			{
+				state::Modify modify{state_};
+
+				modify.revoke_use(modify.acquire(link.source()), link.controller(), *definition);
+			}
+		}
 
 		// 各链环结算产生的事件
 		const auto events = chain_.collect_event_windows();
@@ -2325,6 +2374,13 @@ namespace cg::flow
 			return fail(domain::RejectReason::INVALID_TARGET, "effect cannot be activated");
 		}
 
+		// 使用次数:一回合一次 / 卡名一次 / 决斗一次(维度由脚本声明,状态层自己按维度判定)
+		if (const state::Query query{state_};
+			!query.can_use(source.get(), *definition))
+		{
+			return fail(domain::RejectReason::ALREADY_PERFORMED, "effect usage limit reached");
+		}
+
 		// 脚本声明的发动区域(空 = 不限制,按卡类型默认)
 		if (!activated->activation_zones.empty() && !activated->activation_zones.contains(zone))
 		{
@@ -3022,38 +3078,49 @@ namespace cg::flow
 		for (const auto card: query.instances())
 		{
 			const auto& instance = card.get();
-			const auto& state = instance.state();
-			const auto& record = state.summon_record;
+			const auto& card_state = instance.state();
 
-			Snapshot::CardState card_state
+			Snapshot::CardState record
 			{
-					.code = state.code,
-					.owner = state.owner,
-					.controller = state.controller,
-					.placement = state.placement,
+					.code = card_state.code,
+					.owner = card_state.owner,
+					.controller = card_state.controller,
+					.placement = card_state.placement,
 					.overlays = instance.overlays() | std::views::transform(to_handle) | std::ranges::to<Snapshot::reference_slots_type>(),
-					.face_up_generation = state.face_up_generation,
-					.permanent_flags = state.permanent_flags,
-					.turn_flags = state.turn_flags,
+					.face_up_generation = card_state.face_up_generation,
+					.permanent_flags = card_state.permanent_flags,
+					.turn_flags = card_state.turn_flags,
 					.move_provenance =
 					{
-							.controller = state.move_provenance.controller,
-							.reason = state.move_provenance.reason,
-							.turn_id = state.move_provenance.turn_id,
-							.placement = state.move_provenance.placement,
-							.effect = state.move_provenance.effect,
+							.controller = card_state.move_provenance.controller,
+							.reason = card_state.move_provenance.reason,
+							.turn_id = card_state.move_provenance.turn_id,
+							.placement = card_state.move_provenance.placement,
+							.effect = card_state.move_provenance.effect,
 					},
 					.summon_record =
 					{
-							.controller = record.controller,
-							.method = record.method,
-							.turn_id = record.turn_id,
-							.from = record.from,
-							.materials = record.materials | std::views::transform(to_handle) | std::ranges::to<Snapshot::reference_slots_type>(),
+							.controller = card_state.summon_record.controller,
+							.method = card_state.summon_record.method,
+							.turn_id = card_state.summon_record.turn_id,
+							.from = card_state.summon_record.from,
+							.materials = card_state.summon_record.materials | std::views::transform(to_handle) | std::ranges::to<Snapshot::reference_slots_type>(),
 					},
+					.effect_uses = [&card_state] noexcept -> std::vector<Snapshot::CardState::EffectUse>
+					{
+						std::vector<Snapshot::CardState::EffectUse> result{};
+						result.reserve(card_state.effect_uses.size());
+
+						for (const auto& [effect, kind, count, user, generation]: card_state.effect_uses)
+						{
+							result.emplace_back(effect, kind, count, user, generation);
+						}
+
+						return result;
+					}(),
 			};
 
-			snapshot.cards.emplace(to_handle(card), std::move(card_state));
+			snapshot.cards.emplace(to_handle(card), std::move(record));
 		}
 
 		return snapshot;
@@ -3130,7 +3197,7 @@ namespace cg::flow
 		modify.set_turn_id(snapshot.turn_id);
 
 		// 5.整体写回每张卡的运行时状态(槽位从句柄换回引用)
-		for (const auto& [handle, card_state]: snapshot.cards)
+		for (const auto& [handle, record]: snapshot.cards)
 		{
 			const auto resolved = handles_.resolve(handle);
 			if (!resolved.has_value())
@@ -3138,35 +3205,47 @@ namespace cg::flow
 				return fail(domain::RejectReason::INVALID_TARGET, "snapshot handle unresolved");
 			}
 
-			state::CardState new_state
+			state::CardState card_state
 			{
-					.code = card_state.code,
-					.owner = card_state.owner,
-					.controller = card_state.controller,
-					.placement = card_state.placement,
+					.code = record.code,
+					.owner = record.owner,
+					.controller = record.controller,
+					.placement = record.placement,
 					.overlays = {},
-					.face_up_generation = card_state.face_up_generation,
-					.permanent_flags = card_state.permanent_flags,
-					.turn_flags = card_state.turn_flags,
+					.face_up_generation = record.face_up_generation,
+					.permanent_flags = record.permanent_flags,
+					.turn_flags = record.turn_flags,
 					.move_provenance =
 					{
-							.controller = card_state.move_provenance.controller,
-							.reason = card_state.move_provenance.reason,
-							.turn_id = card_state.move_provenance.turn_id,
-							.placement = card_state.move_provenance.placement,
-							.effect = card_state.move_provenance.effect,
+							.controller = record.move_provenance.controller,
+							.reason = record.move_provenance.reason,
+							.turn_id = record.move_provenance.turn_id,
+							.placement = record.move_provenance.placement,
+							.effect = record.move_provenance.effect,
 					},
 					.summon_record =
 					{
-							.controller = card_state.summon_record.controller,
-							.method = card_state.summon_record.method,
-							.turn_id = card_state.summon_record.turn_id,
-							.from = card_state.summon_record.from,
+							.controller = record.summon_record.controller,
+							.method = record.summon_record.method,
+							.turn_id = record.summon_record.turn_id,
+							.from = record.summon_record.from,
 							.materials = {},
 					},
+					.effect_uses = [&record] noexcept -> std::vector<state::CardState::EffectUse>
+					{
+						std::vector<state::CardState::EffectUse> result{};
+						result.reserve(record.effect_uses.size());
+
+						for (const auto& [effect, kind, count, user, generation]: record.effect_uses)
+						{
+							result.emplace_back(effect, kind, count, user, generation);
+						}
+
+						return result;
+					}(),
 			};
 
-			for (const auto overlay: card_state.overlays)
+			for (const auto overlay: record.overlays)
 			{
 				const auto reference = handles_.resolve(overlay);
 				if (!reference.has_value())
@@ -3174,10 +3253,10 @@ namespace cg::flow
 					return fail(domain::RejectReason::INVALID_TARGET, "snapshot overlay unresolved");
 				}
 
-				new_state.overlays.push_back(*reference);
+				card_state.overlays.push_back(*reference);
 			}
 
-			for (const auto material: card_state.summon_record.materials)
+			for (const auto material: record.summon_record.materials)
 			{
 				const auto reference = handles_.resolve(material);
 				if (!reference.has_value())
@@ -3185,10 +3264,10 @@ namespace cg::flow
 					return fail(domain::RejectReason::INVALID_TARGET, "snapshot summon material unresolved");
 				}
 
-				new_state.summon_record.materials.push_back(*reference);
+				card_state.summon_record.materials.push_back(*reference);
 			}
 
-			modify.restore(modify.acquire(*resolved), std::move(new_state));
+			modify.restore(modify.acquire(*resolved), std::move(card_state));
 		}
 
 		modify.set_hidden_data(snapshot.hidden_data);

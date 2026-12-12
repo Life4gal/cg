@@ -43,6 +43,8 @@ namespace
 	constexpr domain::CardCode damage_step_trap_prop{70500024};
 	constexpr domain::CardCode negate_attack_trap{70500025};
 	constexpr domain::CardCode unevaluable_spell{70500026};
+	constexpr domain::CardCode limited_monster{70500027};
+	constexpr domain::CardCode limited_spell{70500028};
 
 	constexpr auto plain_monster_script = R"({"identity":{"monster":{"tags":["NORMAL"],"attribute":"EARTH","race":"DRAGON","level":4,"attack":1000,"defense":1000}}})";
 
@@ -111,6 +113,14 @@ namespace
 	// 用来验证"判不出来"不等于"可用"(见 docs-new/15 H10)
 	constexpr auto unevaluable_spell_script =
 			R"({"identity":{"spell":{"tags":["NORMAL"]}},"effects":[{"type":"activated","activation":{"mode":"activation"},"condition":{"call":"event_card","args":{}},"cost":[{"call":"pay_life","args":{"amount":1000}}],"effect":[{"call":"draw","args":{"players":["SELF"],"count":1}}]}]})";
+
+	// 一回合一次(实例维度)
+	constexpr auto limited_monster_script =
+			R"({"identity":{"monster":{"tags":["EFFECT"],"attribute":"EARTH","race":"DRAGON","level":4,"attack":1000,"defense":1000}},"effects":[{"type":"activated","activation":{"mode":"ignition"},"usage":{"kind":"TURN_PER_CARD","count":1},"effect":[{"call":"draw","args":{"players":["SELF"],"count":1}}]}]})";
+
+	// 卡名一回合一次(卡密 + 玩家维度):同名卡之间共享
+	constexpr auto limited_spell_script =
+			R"({"identity":{"spell":{"tags":["NORMAL"]}},"effects":[{"type":"activated","activation":{"mode":"activation"},"usage":{"kind":"TURN_PER_NAME","count":1},"effect":[{"call":"draw","args":{"players":["SELF"],"count":1}}]}]})";
 
 	// 通常陷阱:把进行中的攻击对象改成自己场上指定的怪兽(攻击对象变更)
 	constexpr auto redirect_trap_script =
@@ -181,6 +191,8 @@ namespace
 			write_script(directory_.path(), "70500024.json", damage_step_trap_prop_script);
 			write_script(directory_.path(), "70500025.json", negate_attack_trap_script);
 			write_script(directory_.path(), "70500026.json", unevaluable_spell_script);
+			write_script(directory_.path(), "70500027.json", limited_monster_script);
+			write_script(directory_.path(), "70500028.json", limited_spell_script);
 		}
 
 		[[nodiscard]] auto cards() const -> content::CardSet
@@ -189,7 +201,7 @@ namespace
 				std::array{plain_monster, ignition_monster, trigger_monster, plain_spell, self_loop_monster, tribute_monster, zone_locked_monster, no_tribute_monster, external_tribute_monster,
 				           plain_trap, plain_field_spell, counter_trap, grant_summon_spell,
 				           weak_defense_monster, standby_draw_monster, damage_step_monster, summon_negate_trap, own_destroy_trap, direct_attacker, redirect_trap, damage_step_trap_plain,
-				           damage_step_trap_prop, negate_attack_trap, unevaluable_spell}
+				           damage_step_trap_prop, negate_attack_trap, unevaluable_spell, limited_monster, limited_spell}
 			);
 			if (!built.has_value())
 			{
@@ -2383,4 +2395,104 @@ TEST_CASE("flow::Duel 条件判不出来时不把效果当成可用")
 	CHECK(zone_count(duel, domain::Player::FIRST, domain::Zone::SPELL_TRAP) == 0);
 	CHECK(zone_count(duel, domain::Player::FIRST, domain::Zone::DECK) == 1);
 	CHECK(life_of(duel, domain::Player::FIRST) == 8000);
+}
+
+TEST_CASE("flow::Duel 一回合一次的效果只能用一次")
+{
+	const Fixture fixture{};
+	TestSelector selector{};
+
+	flow::DuelConfig config{};
+	config.decks[0] = make_deck(40, limited_monster);
+	config.decks[1] = make_deck(40, plain_monster);
+	config.seed = 23;
+
+	flow::Duel duel{fixture.cards(), selector, config};
+	REQUIRE(duel.initialize().has_value());
+	advance_to(duel, domain::Phase::MAIN_1);
+
+	const auto source = hand_of(duel, domain::Player::FIRST).front();
+	REQUIRE(duel.normal_summon(source, main_phase_column(), false).has_value());
+
+	constexpr dsl::EffectRef effect{.code = limited_monster, .index = 0};
+	REQUIRE(duel.can_activate(source, effect).has_value());
+	REQUIRE(duel.activate(source, effect).has_value());
+	CHECK(hand_of(duel, domain::Player::FIRST).size() == 5);
+
+	// 快照往返:次数仍在(恢复会作废旧引用,按 handle 重新取)
+	const auto handle = duel.handles().handle_of(source);
+	REQUIRE(handle.has_value());
+
+	const auto snapshot = duel.snapshot();
+	REQUIRE(duel.restore(snapshot).has_value());
+
+	const auto restored = duel.handles().resolve(*handle);
+	REQUIRE(restored.has_value());
+	const auto card = *restored;
+
+	// 同一回合第二次:次数已到上限
+	CHECK_FALSE(duel.can_activate(card, effect).has_value());
+	CHECK_FALSE(duel.activate(card, effect).has_value());
+	CHECK(hand_of(duel, domain::Player::FIRST).size() == 5);
+
+	// 经过对手一个回合后,TURN_PER_CARD 归零
+	advance_to(duel, domain::Phase::END);
+	REQUIRE(duel.advance_phase().has_value());
+	advance_to(duel, domain::Phase::END);
+	REQUIRE(duel.advance_phase().has_value());
+	advance_to(duel, domain::Phase::MAIN_1);
+
+	CHECK(duel.can_activate(card, effect).has_value());
+	REQUIRE(duel.activate(card, effect).has_value());
+	CHECK(hand_of(duel, domain::Player::FIRST).size() == 7);
+}
+
+TEST_CASE("flow::Duel 卡名一回合一次跨同名卡生效")
+{
+	const Fixture fixture{};
+	TestSelector selector{};
+
+	flow::DuelConfig config{};
+	config.decks[0] = make_deck(40, limited_spell);
+	config.decks[1] = make_deck(40, plain_spell);
+	config.hand_size = 2;
+	config.seed = 31;
+
+	flow::Duel duel{fixture.cards(), selector, config};
+	REQUIRE(duel.initialize().has_value());
+	advance_to(duel, domain::Phase::MAIN_1);
+
+	const auto hand = hand_of(duel, domain::Player::FIRST);
+	REQUIRE(hand.size() == 2);
+
+	constexpr dsl::EffectRef effect{.code = limited_spell, .index = 0};
+	const auto first = std::ranges::find_if(
+		hand,
+		[&](const state::reference_slot_type card) noexcept -> bool
+		{
+			return duel.can_activate(card, effect).has_value();
+		}
+	);
+	REQUIRE(first != hand.end());
+	REQUIRE(duel.activate(*first, effect).has_value());
+
+	// 另一张同名卡:卡名维度已经用过,这次不能再发动
+	CHECK(zone_count(duel, domain::Player::FIRST, domain::Zone::HAND) == 2);
+
+	for (const auto card: hand_of(duel, domain::Player::FIRST))
+	{
+		CHECK_FALSE(duel.can_activate(card, effect).has_value());
+		CHECK_FALSE(duel.activate(card, effect).has_value());
+	}
+
+	// 下一回合(回合切换清掉 TURN_PER_NAME)可以再用
+	advance_to(duel, domain::Phase::END);
+	REQUIRE(duel.advance_phase().has_value());
+	advance_to(duel, domain::Phase::END);
+	REQUIRE(duel.advance_phase().has_value());
+	advance_to(duel, domain::Phase::MAIN_1);
+
+	const auto next_hand = hand_of(duel, domain::Player::FIRST);
+	REQUIRE(!next_hand.empty());
+	CHECK(duel.can_activate(next_hand.front(), effect).has_value());
 }

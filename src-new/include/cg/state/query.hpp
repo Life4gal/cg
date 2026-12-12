@@ -13,6 +13,7 @@ namespace cg::state
 		std::reference_wrapper<const State> state_;
 
 		[[nodiscard]] auto get_data() const noexcept -> State::QueryData;
+		[[nodiscard]] auto get_card_state(const CardInstance& card) const noexcept -> const CardState&;
 
 		// 该视角下,指定玩家该区域的"看不到张数"
 		[[nodiscard]] auto count_hidden_card(domain::Player player, domain::Zone zone) const noexcept -> size_type;
@@ -34,6 +35,11 @@ namespace cg::state
 
 		// 所有卡牌实例
 		[[nodiscard]] auto instances() const noexcept -> reference_slots_type;
+
+		// 效果是否还能再使用(脚本声明的每个维度都没到上限)
+		// - 实例维度(TURN_PER_CARD / ONCE_PER_CARD):直接读本卡记录
+		// - 卡名维度(TURN_PER_NAME / ONCE_PER_DUEL):按"同卡密 + 使用时的玩家"聚合全部实例
+		[[nodiscard]] auto can_use(const CardInstance& card, const dsl::Effect& effect) const noexcept -> bool;
 
 		// =========================================================================================================
 		// 状态

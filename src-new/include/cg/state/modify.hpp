@@ -160,6 +160,8 @@ namespace cg::state
 		auto set_code(CardInstance& card, domain::CardCode code) noexcept -> void;
 
 		// 清空所有实例的回合内标记(回合切换时调用)
+		//   清除 TURN_* 维度的效果的使用记录
+		// 不清除 ONCE_* 维度的效果的使用记录
 		auto clear_turn_flags() noexcept -> void;
 
 		// 召唤被无效:置"本次召唤被无效",并清掉正规召唤标记
@@ -193,5 +195,10 @@ namespace cg::state
 			domain::Placement from,
 			reference_slots_type materials
 		) noexcept -> void;
+
+		// 记录一次效果使用:按效果声明的每个维度各记一条
+		auto record_use(CardInstance& card, domain::Player user, const dsl::Effect& effect) noexcept -> void;
+		// 撤回一次效果使用(发动/效果被无效时按 RestrictionVerb 决定要不要撤)
+		auto revoke_use(CardInstance& card, domain::Player user, const dsl::Effect& effect) noexcept -> void;
 	};
 }

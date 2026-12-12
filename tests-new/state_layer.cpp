@@ -215,3 +215,87 @@ TEST_CASE("state:: 场上移动保持控制者")
 	CHECK(query.count_zone_card(domain::Player::SECOND, domain::Zone::MONSTER) == 1);
 	CHECK(query.count_zone_card(domain::Player::FIRST, domain::Zone::MONSTER) == 0);
 }
+
+TEST_CASE("state:: 使用次数:回合维度随回合清空,一次性维度保留")
+{
+	state::State world{};
+	state::Modify modify{world};
+	state::Query query{world};
+
+	constexpr domain::CardCode identity{89631139};
+
+	auto& card = world.create_card(domain::Player::FIRST, identity);
+	modify.move_to_hand(card, {domain::Reason::RULE});
+
+	const auto make_effect = [](const dsl::UsageKind kind) -> dsl::Effect
+	{
+		dsl::Effect effect{};
+		effect.index = 0;
+		effect.usage = dsl::UsageRestriction{.kind = utility::EnumMask<dsl::UsageKind>{kind}, .count = 1, .verb = dsl::RestrictionVerb::USE};
+
+		return effect;
+	};
+
+	const auto turn = make_effect(dsl::UsageKind::TURN_PER_CARD);
+	const auto name = make_effect(dsl::UsageKind::TURN_PER_NAME);
+	const auto duel_once = make_effect(dsl::UsageKind::ONCE_PER_DUEL);
+
+	CHECK(query.can_use(card, turn));
+	modify.record_use(card, domain::Player::FIRST, turn);
+	CHECK_FALSE(query.can_use(card, turn));
+
+	modify.record_use(card, domain::Player::FIRST, name);
+	CHECK_FALSE(query.can_use(card, name));
+
+	modify.record_use(card, domain::Player::FIRST, duel_once);
+	CHECK_FALSE(query.can_use(card, duel_once));
+
+	// 回合切换:只清 TURN_*
+	modify.clear_turn_flags();
+	CHECK(query.can_use(card, turn));
+	CHECK(query.can_use(card, name));
+	CHECK_FALSE(query.can_use(card, duel_once));
+
+	// 撤回(发动被无效)
+	modify.record_use(card, domain::Player::FIRST, name);
+	modify.revoke_use(card, domain::Player::FIRST, name);
+	CHECK(query.can_use(card, name));
+
+	// 卡名维度按"使用时的玩家"记:控制权转移后对方可以用,原控制者仍然不行
+	{
+		auto& first_copy = world.create_card(domain::Player::FIRST, identity);
+		auto& second_copy = world.create_card(domain::Player::FIRST, identity);
+		modify.move_to_hand(first_copy, {domain::Reason::RULE});
+		modify.move_to_hand(second_copy, {domain::Reason::RULE});
+
+		modify.record_use(first_copy, domain::Player::FIRST, name);
+		CHECK_FALSE(query.can_use(second_copy, name));
+
+		// 控制权交给 SECOND:同名限制按玩家算,对方可以用
+		modify.place(second_copy, domain::Player::SECOND, domain::MonsterPlacement{.column = domain::FieldColumn::C1, .position = domain::Position::FACE_UP_ATTACK});
+		CHECK(query.can_use(second_copy, name));
+
+		// 原控制者仍然不能用
+		auto& third_copy = world.create_card(domain::Player::FIRST, identity);
+		modify.move_to_hand(third_copy, {domain::Reason::RULE});
+		CHECK_FALSE(query.can_use(third_copy, name));
+	}
+
+	// 一个效果可以同时声明多个维度:回合维度清了,一次性维度还在
+	{
+		auto both = make_effect(dsl::UsageKind::TURN_PER_CARD);
+		both.usage->kind.add_with(dsl::UsageKind::ONCE_PER_CARD);
+
+		modify.record_use(card, domain::Player::FIRST, both);
+		CHECK_FALSE(query.can_use(card, both));
+
+		modify.clear_turn_flags();
+		CHECK_FALSE(query.can_use(card, both));
+	}
+
+	// 记录进入 State 指纹
+	modify.record_use(card, domain::Player::FIRST, turn);
+	const auto before = world.hash();
+	modify.record_use(card, domain::Player::FIRST, turn);
+	CHECK(world.hash() != before);
+}

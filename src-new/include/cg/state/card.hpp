@@ -12,6 +12,7 @@
 
 #include <cg/state/slot.hpp>
 
+#include <cg/dsl/effect.hpp>
 #include <cg/dsl/effect_ref.hpp>
 
 namespace cg::state
@@ -79,6 +80,34 @@ namespace cg::state
 			reference_slots_type materials;
 		};
 
+		class EffectUse
+		{
+		public:
+			// =======================
+			// dsl::EffectRef
+			// =======================
+
+			// dsl::EffectRef::code == CardState::code
+			// 效果在脚本内的下标
+			// 本来可以不保存下标(CardState::effect_uses的索引即为下标),但是卡牌实例创建时不绑定身份,也就不知道卡牌效果
+			// 所以目前CardState::effect_uses的元素顺序为记录顺序
+			dsl::EffectRef::index_type effect;
+
+			// =======================
+			// dsl::UsageRestriction
+			// =======================
+
+			// 限制维度(多个维度记录多个使用记录)
+			dsl::UsageKind kind;
+			// 已使用次数(TURN_* 维度在回合切换时清空;ONCE_* 维度不清)
+			dsl::UsageRestriction::size_type count;
+
+			// 使用时的控制者(卡名/决斗维度按玩家算;实例维度不读它)
+			domain::Player user;
+			// 记录时的表侧存在周期(ONCE_PER_CARD用;代数变了即视为未使用)
+			std::uint32_t generation;
+		};
+
 		// 卡密;空 = 该视角下不可知(里侧卡)
 		std::optional<domain::CardCode> code;
 
@@ -106,6 +135,8 @@ namespace cg::state
 		MoveProvenance move_provenance;
 		// 最近一次召唤的记录
 		SummonRecord summon_record;
+		// 各效果的使用记录
+		std::vector<EffectUse> effect_uses;
 	};
 
 	// 卡牌实例:不可复制的身份锚点 + 卡牌数据的只读视图
@@ -222,5 +253,12 @@ namespace cg::state
 
 		// 最近一次召唤的记录
 		[[nodiscard]] auto summon_record() const noexcept -> const CardState::SummonRecord&;
+
+		// =====================
+		// 效果使用记录
+		// =====================
+
+		// 各效果的使用记录
+		[[nodiscard]] auto effect_uses() const noexcept -> const std::vector<CardState::EffectUse>&;
 	};
 }

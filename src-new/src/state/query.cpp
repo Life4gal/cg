@@ -12,6 +12,14 @@ namespace cg::state
 		return State::QueryData{state_};
 	}
 
+	auto Query::get_card_state(const CardInstance& card) const noexcept -> const CardState&
+	{
+		// 静默诸如`将成员函数设为static`的提示/警告
+		std::ignore = this;
+
+		return card.state();
+	}
+
 	auto Query::count_hidden_card(const domain::Player player, const domain::Zone zone) const noexcept -> size_type
 	{
 		if (const auto viewer = state_.get().viewer();
@@ -101,11 +109,87 @@ namespace cg::state
 		return instances | std::ranges::to<reference_slots_type>();
 	}
 
-	auto Query::hidden_data() const noexcept -> const HiddenData&
+	auto Query::can_use(const CardInstance& card, const dsl::Effect& effect) const noexcept -> bool
 	{
-		const auto data = get_data();
+		if (!effect.usage.has_value())
+		{
+			return true;
+		}
 
-		return data.hidden_data.get();
+		const auto data = get_data();
+		auto& card_state = get_card_state(card);
+
+		for (const auto kind: effect.usage->kind)
+		{
+			const auto used = [&]() noexcept -> dsl::UsageRestriction::size_type
+			{
+				if (!dsl::is_name_scoped(kind))
+				{
+					const auto it = std::ranges::find_if(
+						card_state.effect_uses,
+						[&effect, kind](const CardState::EffectUse& use) noexcept -> bool
+						{
+							return use.effect == effect.index && use.kind == kind;
+						}
+					);
+
+					// 没记录过?
+					if (it == card_state.effect_uses.end())
+					{
+						return 0;
+					}
+
+					// ONCE_PER_CARD:只在同一个表侧周期内有效
+					if (kind == dsl::UsageKind::ONCE_PER_CARD && it->generation != card.face_up_generation())
+					{
+						return 0;
+					}
+
+					return it->count;
+				}
+
+				const auto code = card.code();
+				if (!code.has_value())
+				{
+					return 0;
+				}
+				const auto controller = card.controller();
+
+				// FIXME(OPT): 将共享效果的实例互相关联可以减少查询次数
+				return std::ranges::fold_left(
+					data.instances.get(),
+					dsl::UsageRestriction::size_type{0},
+					[&effect, kind, code, controller](dsl::UsageRestriction::size_type total, const CardInstance& instance) noexcept -> dsl::UsageRestriction::size_type
+					{
+						// 卡名维度的键是"卡密 + 使用时的玩家"
+						if (instance.code() != code)
+						{
+							return total;
+						}
+
+						std::ranges::for_each(
+							instance.effect_uses(),
+							[&effect, kind, controller, &total](const CardState::EffectUse& use) noexcept -> void
+							{
+								if (use.effect == effect.index && use.kind == kind && use.user == controller)
+								{
+									total += use.count;
+								}
+							}
+						);
+
+						return total;
+					}
+				);
+			}();
+
+			if (used >= effect.usage->count)
+			{
+				return false;
+			}
+		}
+
+		return true;
 	}
 
 	auto Query::turn_id() const noexcept -> domain::TurnId
@@ -114,6 +198,13 @@ namespace cg::state
 		const auto turn_id = data.turn_id.get();
 
 		return turn_id;
+	}
+
+	auto Query::hidden_data() const noexcept -> const HiddenData&
+	{
+		const auto data = get_data();
+
+		return data.hidden_data.get();
 	}
 
 	auto Query::life_points(const domain::Player player) const noexcept -> std::underlying_type_t<domain::AttackDefense>

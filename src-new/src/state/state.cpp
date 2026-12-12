@@ -162,7 +162,19 @@ namespace cg::state
 			mix_placement(summon.from);
 			mix(static_cast<std::uint64_t>(summon.materials.size()));
 			std::ranges::for_each(summon.materials, mix_code, &CardInstance::code);
+			// CardState::effect_uses
+			mix(static_cast<std::uint64_t>(card.effect_uses().size()));
+			// FIXME(OPT): CardState::effect_uses中记录的顺序是否有影响?
+			for (const auto& use: card.effect_uses())
+			{
+				mix(static_cast<std::uint64_t>(use.effect));
+				mix(static_cast<std::uint64_t>(use.kind));
+				mix(static_cast<std::uint64_t>(use.user));
+				mix(static_cast<std::uint64_t>(use.count));
+				mix(static_cast<std::uint64_t>(use.generation));
+			}
 		}
+
 
 		// ---- 区域成员 ----
 

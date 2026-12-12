@@ -30,6 +30,7 @@ namespace cg::state
 				{
 						//
 				},
+				.effect_uses = {},
 		} {}
 
 	auto CardInstance::state() const noexcept -> const CardState&
@@ -136,5 +137,10 @@ namespace cg::state
 	auto CardInstance::summon_record() const noexcept -> const CardState::SummonRecord&
 	{
 		return state_.summon_record;
+	}
+
+	auto CardInstance::effect_uses() const noexcept -> const std::vector<CardState::EffectUse>&
+	{
+		return state_.effect_uses;
 	}
 }

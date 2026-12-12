@@ -18,6 +18,10 @@
 
 namespace cg::dsl
 {
+	// ==================================================================================================================================================================================
+	// 定义
+	// ==================================================================================================================================================================================
+
 	// ===========================================
 	// 激活窗口
 	// ===========================================
@@ -63,69 +67,6 @@ namespace cg::dsl
 	public:
 		using variant::variant;
 	};
-
-	// ===========================================
-	// 咒文速度
-	// ===========================================
-
-	// 由卡类型/子类型与激活窗口推导:
-	// - `CardActivation` = 卡自身的发动(魔法/陷阱),速度由卡类型决定;
-	// - `Ignition` / `Trigger` = 1,`Quick` = 2
-	[[nodiscard]] constexpr auto speed_of(const domain::CardType type, const utility::EnumMask<domain::CardSubtype> subtypes, const ActivationKind& activation) noexcept -> domain::EffectSpeed
-	{
-		return std::visit(
-			utility::Overloaded
-			{
-					[&]([[maybe_unused]] const CardActivation& kind) noexcept -> domain::EffectSpeed
-					{
-						switch (type)
-						{
-							case domain::CardType::MONSTER:
-							{
-								// 怪兽不使用卡自身的"发动"
-								// 怪兽效果见Ignition/Trigger/Quick
-								return domain::EffectSpeed::NONE;
-							}
-							case domain::CardType::SPELL:
-							{
-								if (subtypes.contains(domain::CardSubtype::QUICK_PLAY))
-								{
-									return domain::EffectSpeed::QUICK;
-								}
-
-								return domain::EffectSpeed::NORMAL;
-							}
-							case domain::CardType::TRAP:
-							{
-								if (subtypes.contains(domain::CardSubtype::COUNTER))
-								{
-									return domain::EffectSpeed::COUNTER;
-								}
-
-								return domain::EffectSpeed::QUICK;
-							}
-							default: // NOLINT(clang-diagnostic-covered-switch-default)
-							{
-								std::unreachable();
-							}
-						}
-					},
-					[]([[maybe_unused]] const Ignition& kind) noexcept -> domain::EffectSpeed
-					{
-						return domain::EffectSpeed::NORMAL;
-					},
-					[]([[maybe_unused]] const Trigger& kind) noexcept -> domain::EffectSpeed
-					{
-						return domain::EffectSpeed::NORMAL;
-					},
-					[]([[maybe_unused]] const Quick& kind) noexcept -> domain::EffectSpeed
-					{
-						return domain::EffectSpeed::QUICK;
-					},
-			},
-			activation
-		);
-	}
 
 	// ===========================================
 	// 使用次数限制
@@ -324,4 +265,93 @@ namespace cg::dsl
 	public:
 		using vector::vector;
 	};
+
+	// ==================================================================================================================================================================================
+	// 常量
+	// ==================================================================================================================================================================================
+
+	// ==================================================================================================================================================================================
+	// 函数
+	// ==================================================================================================================================================================================
+
+	// ===========================================
+	// 效果维度
+	// ===========================================
+
+	// 该使用维度是否按回合清空
+	[[nodiscard]] constexpr auto is_turn_scoped(const UsageKind kind) noexcept -> bool
+	{
+		return kind == UsageKind::TURN_PER_CARD || kind == UsageKind::TURN_PER_NAME;
+	}
+
+	// 该使用维度是否按"卡密 + 玩家"计数(而不是按实例)
+	// - 实例维度:控制权转移不重置,换人也不能用
+	// - 卡名维度:控制权转移后对方可以用
+	[[nodiscard]] constexpr auto is_name_scoped(const UsageKind kind) noexcept -> bool
+	{
+		return kind == UsageKind::TURN_PER_NAME || kind == UsageKind::ONCE_PER_DUEL;
+	}
+
+	// ===========================================
+	// 咒文速度
+	// ===========================================
+
+	// 由卡类型/子类型与激活窗口推导:
+	// - `CardActivation` = 卡自身的发动(魔法/陷阱),速度由卡类型决定;
+	// - `Ignition` / `Trigger` = 1,`Quick` = 2
+	[[nodiscard]] constexpr auto speed_of(const domain::CardType type, const utility::EnumMask<domain::CardSubtype> subtypes, const ActivationKind& activation) noexcept -> domain::EffectSpeed
+	{
+		return std::visit(
+			utility::Overloaded
+			{
+					[&]([[maybe_unused]] const CardActivation& kind) noexcept -> domain::EffectSpeed
+					{
+						switch (type)
+						{
+							case domain::CardType::MONSTER:
+							{
+								// 怪兽不使用卡自身的"发动"
+								// 怪兽效果见Ignition/Trigger/Quick
+								return domain::EffectSpeed::NONE;
+							}
+							case domain::CardType::SPELL:
+							{
+								if (subtypes.contains(domain::CardSubtype::QUICK_PLAY))
+								{
+									return domain::EffectSpeed::QUICK;
+								}
+
+								return domain::EffectSpeed::NORMAL;
+							}
+							case domain::CardType::TRAP:
+							{
+								if (subtypes.contains(domain::CardSubtype::COUNTER))
+								{
+									return domain::EffectSpeed::COUNTER;
+								}
+
+								return domain::EffectSpeed::QUICK;
+							}
+							default: // NOLINT(clang-diagnostic-covered-switch-default)
+							{
+								std::unreachable();
+							}
+						}
+					},
+					[]([[maybe_unused]] const Ignition& kind) noexcept -> domain::EffectSpeed
+					{
+						return domain::EffectSpeed::NORMAL;
+					},
+					[]([[maybe_unused]] const Trigger& kind) noexcept -> domain::EffectSpeed
+					{
+						return domain::EffectSpeed::NORMAL;
+					},
+					[]([[maybe_unused]] const Quick& kind) noexcept -> domain::EffectSpeed
+					{
+						return domain::EffectSpeed::QUICK;
+					},
+			},
+			activation
+		);
+	}
 }

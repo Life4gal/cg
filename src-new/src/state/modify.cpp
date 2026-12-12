@@ -1,6 +1,7 @@
 #include <cg/state/modify.hpp>
 
 #include <algorithm>
+#include <limits>
 
 #include <libassert/assert.hpp>
 
@@ -343,7 +344,17 @@ namespace cg::state
 
 		for (auto& instance: data.instances.get())
 		{
-			instance.state().turn_flags = {};
+			auto& card_state = instance.state();
+			card_state.turn_flags = {};
+
+			// 本回合维度的使用的效果次数随回合结束失效;ONCE_*保留
+			std::erase_if(
+				card_state.effect_uses,
+				[](const CardState::EffectUse& use) noexcept -> bool
+				{
+					return dsl::is_turn_scoped(use.kind);
+				}
+			);
 		}
 	}
 
@@ -512,6 +523,98 @@ namespace cg::state
 		if (properly_summoned)
 		{
 			card_state.permanent_flags.add_with(PermanentFlag::PROPERLY_SUMMONED);
+		}
+	}
+
+	auto Modify::record_use(CardInstance& card, const domain::Player user, const dsl::Effect& effect) noexcept -> void
+	{
+		if (!effect.usage.has_value())
+		{
+			return;
+		}
+
+		auto& card_state = get_card_state(card);
+
+		for (const auto kind: effect.usage->kind)
+		{
+			const auto it = std::ranges::find_if(
+				card_state.effect_uses,
+				[&effect, user, kind](const CardState::EffectUse& use) noexcept -> bool
+				{
+					if (use.effect != effect.index || use.kind != kind)
+					{
+						return false;
+					}
+
+					// 卡名/决斗维度按"使用时的玩家"分开记;实例维度不分玩家
+					return !dsl::is_name_scoped(kind) || use.user == user;
+				}
+			);
+
+			auto& use = [&] noexcept -> CardState::EffectUse&
+			{
+				if (it == card_state.effect_uses.end())
+				{
+					// 未记录: 增加记录
+					return card_state.effect_uses.emplace_back(effect.index, kind, 0, user, card_state.face_up_generation);
+				}
+
+				// 已记录: 直接获取
+				return *it;
+			}();
+
+			// ONCE_PER_CARD:表侧周期变了就等于没记过
+			if (kind == dsl::UsageKind::ONCE_PER_CARD && use.generation != card_state.face_up_generation)
+			{
+				use.count = 0;
+				use.generation = card_state.face_up_generation;
+			}
+
+			LIBASSERT_DEBUG_ASSERT(use.count < std::numeric_limits<dsl::UsageRestriction::size_type>::max());
+			use.count += 1;
+		}
+	}
+
+	auto Modify::revoke_use(CardInstance& card, const domain::Player user, const dsl::Effect& effect) noexcept -> void
+	{
+		if (!effect.usage.has_value())
+		{
+			return;
+		}
+
+		auto& card_state = get_card_state(card);
+
+		for (const auto kind: effect.usage->kind)
+		{
+			const auto it = std::ranges::find_if(
+				card_state.effect_uses,
+				[&effect, user, kind](const CardState::EffectUse& use) noexcept -> bool
+				{
+					if (use.effect != effect.index || use.kind != kind)
+					{
+						return false;
+					}
+
+					return !dsl::is_name_scoped(kind) || use.user == user;
+				}
+			);
+
+			// 没记录过?
+			if (it == card_state.effect_uses.end())
+			{
+				continue;
+			}
+
+			// ONCE_PER_CARD:记录已经随表侧周期失效,不必撤回
+			if (kind == dsl::UsageKind::ONCE_PER_CARD && it->generation != card_state.face_up_generation)
+			{
+				continue;
+			}
+
+			if (it->count > 0)
+			{
+				it->count -= 1;
+			}
 		}
 	}
 }
