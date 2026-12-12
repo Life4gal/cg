@@ -48,6 +48,8 @@ namespace
 	constexpr domain::CardCode zero_monster{70500029};
 	constexpr domain::CardCode destroy_attacker_trap{70500030};
 	constexpr domain::CardCode after_calc_trap{70500031};
+	constexpr domain::CardCode end_phase_trap{70500032};
+	constexpr domain::CardCode quick_spell{70500033};
 
 	constexpr auto plain_monster_script = R"({"identity":{"monster":{"tags":["NORMAL"],"attribute":"EARTH","race":"DRAGON","level":4,"attack":1000,"defense":1000}}})";
 
@@ -123,6 +125,14 @@ namespace
 
 	// 卡名一回合一次(卡密 + 玩家维度):同名卡之间共享
 	// 攻击力/守备力都是 0(验证"0 伤害不算受到战斗伤害"与"0 攻打 0 不破坏")
+	// 只能在结束阶段发动(验证"对手在我方结束阶段获得优先权")
+	// 速攻魔法(从手牌发动)
+	constexpr auto quick_spell_script =
+			R"({"identity":{"spell":{"tags":["QUICK_PLAY"]}},"effects":[{"type":"activated","activation":{"mode":"activation"},"effect":[{"call":"draw","args":{"players":["SELF"],"count":1}}]}]})";
+
+	constexpr auto end_phase_trap_script =
+			R"({"identity":{"trap":{"tags":["NORMAL"]}},"effects":[{"type":"activated","activation":{"mode":"activation","source":[{"phase":"END"}]},"effect":[{"call":"draw","args":{"players":["SELF"],"count":1}}]}]})";
+
 	constexpr auto zero_monster_script =
 			R"({"identity":{"monster":{"tags":["NORMAL"],"attribute":"EARTH","race":"DRAGON","level":4,"attack":0,"defense":0}}})";
 
@@ -211,6 +221,8 @@ namespace
 			write_script(directory_.path(), "70500029.json", zero_monster_script);
 			write_script(directory_.path(), "70500030.json", destroy_attacker_trap_script);
 			write_script(directory_.path(), "70500031.json", after_calc_trap_script);
+			write_script(directory_.path(), "70500032.json", end_phase_trap_script);
+			write_script(directory_.path(), "70500033.json", quick_spell_script);
 		}
 
 		[[nodiscard]] auto cards() const -> content::CardSet
@@ -219,7 +231,8 @@ namespace
 				std::array{plain_monster, ignition_monster, trigger_monster, plain_spell, self_loop_monster, tribute_monster, zone_locked_monster, no_tribute_monster, external_tribute_monster,
 				           plain_trap, plain_field_spell, counter_trap, grant_summon_spell,
 				           weak_defense_monster, standby_draw_monster, damage_step_monster, summon_negate_trap, own_destroy_trap, direct_attacker, redirect_trap, damage_step_trap_plain,
-				           damage_step_trap_prop, negate_attack_trap, unevaluable_spell, limited_monster, limited_spell, zero_monster, destroy_attacker_trap, after_calc_trap}
+				           damage_step_trap_prop, negate_attack_trap, unevaluable_spell, limited_monster, limited_spell, zero_monster, destroy_attacker_trap, after_calc_trap, end_phase_trap,
+				           quick_spell}
 			);
 			if (!built.has_value())
 			{
@@ -2732,4 +2745,97 @@ TEST_CASE("flow::Duel 攻击者在宣言窗口离场时战斗不成立")
 
 	CHECK(state::zone_of(attacker.get()) == domain::Zone::GRAVEYARD);
 	CHECK(life_of(duel, domain::Player::SECOND) == 8000);
+}
+
+TEST_CASE("flow::Duel 对手在我方结束阶段获得优先权")
+{
+	const Fixture fixture{};
+	TestSelector selector{};
+
+	flow::DuelConfig config{};
+	config.decks[0] = make_deck(20, plain_monster);
+	// 后手卡组塞满陷阱:任何 5 张起手必定有牌可盖
+	config.decks[1] = make_deck(16, end_phase_trap);
+	config.decks[1].insert(config.decks[1].end(), 4, plain_monster);
+	config.hand_size = 5;
+	config.seed = 71;
+
+	flow::Duel duel{fixture.cards(), selector, config};
+	REQUIRE(duel.initialize().has_value());
+
+	// 先手:直接结束
+	advance_to(duel, domain::Phase::END);
+	REQUIRE(duel.advance_phase().has_value());
+
+	// 后手:盖一张"结束阶段可发动"的陷阱
+	advance_to(duel, domain::Phase::MAIN_1);
+	const auto hand = hand_of(duel, domain::Player::SECOND);
+	const auto trap = std::ranges::find_if(
+		hand,
+		[](const state::reference_slot_type card) noexcept -> bool
+		{
+			return card.get().code() == end_phase_trap;
+		}
+	);
+	REQUIRE(trap != hand.end());
+
+	constexpr domain::Placement set_c1{domain::SpellTrapPlacement{.column = domain::FieldColumn::C1, .position = domain::Position::FACE_DOWN_DEFENSE}};
+	REQUIRE(duel.set_spell_trap(*trap, set_c1).has_value());
+
+	advance_to(duel, domain::Phase::END);
+	REQUIRE(duel.advance_phase().has_value());
+
+	// 先手回合的结束阶段:回合玩家先放弃优先权,对手于是能发动盖放的陷阱
+	advance_to(duel, domain::Phase::MAIN_1);
+	const auto second_hand_before = zone_count(duel, domain::Player::SECOND, domain::Zone::HAND);
+
+	selector.chain_accepts = 1;
+	advance_to(duel, domain::Phase::END);
+
+	CHECK(state::zone_of(trap->get()) == domain::Zone::GRAVEYARD);
+	CHECK(zone_count(duel, domain::Player::SECOND, domain::Zone::HAND) == second_hand_before + 1);
+}
+
+TEST_CASE("flow::Duel 手牌速攻魔法只在主要/战斗阶段的窗口发动")
+{
+	const Fixture fixture{};
+	TestSelector selector{};
+
+	flow::DuelConfig config{};
+	config.decks[0] = make_deck(20, quick_spell);
+	config.decks[1] = make_deck(20, plain_monster);
+	config.hand_size = 3;
+	config.seed = 73;
+
+	flow::Duel duel{fixture.cards(), selector, config};
+	REQUIRE(duel.initialize().has_value());
+
+	// 第一回合没有战斗阶段:过掉双方各一个回合
+	advance_to(duel, domain::Phase::END);
+	REQUIRE(duel.advance_phase().has_value());
+	advance_to(duel, domain::Phase::END);
+	REQUIRE(duel.advance_phase().has_value());
+
+	advance_to(duel, domain::Phase::MAIN_1);
+	constexpr dsl::EffectRef effect{.code = quick_spell, .index = 0};
+	const auto hand = hand_of(duel, domain::Player::FIRST);
+	REQUIRE(hand.size() == 4);
+
+	// 主要阶段:可以发动
+	REQUIRE(duel.can_activate(hand.front(), effect).has_value());
+
+	// 战斗阶段的优先权窗口:发动一张(速攻魔法结算后送墓,效果抽 1)
+	selector.chain_accepts = 1;
+	advance_to(duel, domain::Phase::BATTLE);
+	CHECK(zone_count(duel, domain::Player::FIRST, domain::Zone::GRAVEYARD) == 1);
+	CHECK(zone_count(duel, domain::Player::FIRST, domain::Zone::HAND) == 4);
+
+	// 主阶段 2 的窗口先空过
+	advance_to(duel, domain::Phase::MAIN_2);
+
+	// 结束阶段的窗口:剩下的手牌速攻魔法不能发动
+	selector.chain_accepts = 1;
+	advance_to(duel, domain::Phase::END);
+	CHECK(zone_count(duel, domain::Player::FIRST, domain::Zone::GRAVEYARD) == 1);
+	CHECK(zone_count(duel, domain::Player::FIRST, domain::Zone::HAND) == 4);
 }

@@ -161,7 +161,16 @@ namespace cg::flow
 	{
 		const execution::EventWindow window{dsl::PeriodRef{turn_.phase()}, std::nullopt};
 
-		return open_timing({&window, 1});
+		// 阶段时点:先处理该阶段触发的诱发效果
+		if (auto opened = open_timing({&window, 1});
+			!opened)
+		{
+			return opened;
+		}
+
+		// 阶段进入后的优先权窗口:回合玩家先,放过则交给对手;双方连续放过才继续推进
+		// - 没有这个窗口时,对手在对手回合的准备/战斗/结束阶段发不出任何 2 速效果
+		return run_priority_window(turn_.turn_player(), {&window, 1});
 	}
 
 	auto Duel::enter_draw_phase() noexcept -> result_type<>
@@ -2545,6 +2554,19 @@ namespace cg::flow
 			if (!spell_activation_placement(source).has_value())
 			{
 				return fail(domain::RejectReason::ZONE_OCCUPIED, "no zone for spell activation");
+			}
+
+			// 手牌发动(卡的发动)只能在自己回合的主要阶段/战斗阶段
+			// - 阶段优先权窗口让"非主阶段"也能发动,但手牌速攻魔法不能借此进入准备/结束阶段
+			if (actor != turn_.turn_player() || !(domain::is_main_phase(turn_.phase()) || turn_.phase() == domain::Phase::BATTLE))
+			{
+				return fail(domain::RejectReason::WRONG_PHASE, "hand activation requires your own main or battle phase");
+			}
+
+			// 伤害步骤里不能从手牌发动(盖放的魔陷另由伤害步骤的属性规则决定)
+			if (battle_.is_in_damage_step())
+			{
+				return fail(domain::RejectReason::WRONG_PHASE, "hand activation is not allowed during the damage step");
 			}
 		}
 
