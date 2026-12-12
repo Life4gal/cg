@@ -55,6 +55,7 @@ namespace
 	constexpr domain::CardCode banish_watcher{70500036};
 	constexpr domain::CardCode banish_spell{70500037};
 	constexpr domain::CardCode flip_summon_negate_trap{70500038};
+	constexpr domain::CardCode summon_trigger_trap{70500040};
 
 	[[nodiscard]] auto make_deck(const std::size_t count, const domain::CardCode code) -> std::vector<domain::CardCode>
 	{
@@ -80,7 +81,7 @@ namespace
 				           plain_trap, plain_field_spell, counter_trap, grant_summon_spell,
 				           weak_defense_monster, standby_draw_monster, damage_step_monster, summon_negate_trap, own_destroy_trap, direct_attacker, redirect_trap, damage_step_trap_plain,
 				           damage_step_trap_prop, negate_attack_trap, unevaluable_spell, limited_monster, limited_spell, zero_monster, destroy_attacker_trap, after_calc_trap, end_phase_trap,
-				           quick_spell, damage_watcher, damage_spell, banish_watcher, banish_spell, flip_summon_negate_trap}
+				           quick_spell, damage_watcher, damage_spell, banish_watcher, banish_spell, flip_summon_negate_trap, summon_trigger_trap}
 			);
 			if (!built.has_value())
 			{
@@ -2842,4 +2843,119 @@ TEST_CASE("flow::Duel 反转召唤之际:对方可以无效反转召唤")
 	CHECK(state::zone_of(monster.get()) == domain::Zone::GRAVEYARD);
 	CHECK(zone_count(duel, domain::Player::FIRST, domain::Zone::MONSTER) == 0);
 	CHECK(state::zone_of(trap->get()) == domain::Zone::GRAVEYARD);
+}
+
+TEST_CASE("flow::Duel 里侧表示的怪兽不能发动效果")
+{
+	const Fixture fixture{};
+	TestSelector selector{};
+
+	flow::DuelConfig config{};
+	config.decks[0] = make_deck(20, ignition_monster);
+	config.decks[1] = make_deck(20, plain_monster);
+	config.seed = 101;
+
+	flow::Duel duel{fixture.cards(), selector, config};
+	REQUIRE(duel.initialize().has_value());
+
+	// 第一回合:盖放
+	advance_to(duel, domain::Phase::MAIN_1);
+	const auto monster = hand_of(duel, domain::Player::FIRST).front();
+	REQUIRE(duel.normal_summon(monster, main_phase_column(), true).has_value());
+	REQUIRE(state::is_face_down(monster.get()));
+
+	constexpr dsl::EffectRef effect{.code = ignition_monster, .index = 0};
+
+	// 里侧:不能发动
+	CHECK_FALSE(duel.can_activate(monster, effect).has_value());
+
+	// 过掉双方回合,反转召唤后可以发动
+	advance_to(duel, domain::Phase::END);
+	REQUIRE(duel.advance_phase().has_value());
+	advance_to(duel, domain::Phase::END);
+	REQUIRE(duel.advance_phase().has_value());
+	advance_to(duel, domain::Phase::MAIN_1);
+
+	REQUIRE(duel.flip_summon(monster).has_value());
+	CHECK(state::is_face_up(monster.get()));
+	CHECK(duel.can_activate(monster, effect).has_value());
+}
+
+TEST_CASE("flow::Duel 盖放的魔陷发动后翻到表侧")
+{
+	const Fixture fixture{};
+	TestSelector selector{};
+
+	flow::DuelConfig config{};
+	config.decks[0] = make_deck(20, plain_field_spell);
+	config.decks[1] = make_deck(20, plain_monster);
+	config.seed = 103;
+
+	flow::Duel duel{fixture.cards(), selector, config};
+	REQUIRE(duel.initialize().has_value());
+
+	// 第一回合:盖放场地魔法
+	advance_to(duel, domain::Phase::MAIN_1);
+	const auto spell = hand_of(duel, domain::Player::FIRST).front();
+	constexpr domain::Placement field_slot{domain::FieldSpellPlacement{.position = domain::Position::FACE_DOWN_DEFENSE}};
+	REQUIRE(duel.set_spell_trap(spell, field_slot).has_value());
+	CHECK(state::is_face_down(spell.get()));
+
+	advance_to(duel, domain::Phase::END);
+	REQUIRE(duel.advance_phase().has_value());
+	advance_to(duel, domain::Phase::END);
+	REQUIRE(duel.advance_phase().has_value());
+
+	// 第三回合:发动它 -> 留在场地魔法区且翻到表侧
+	advance_to(duel, domain::Phase::MAIN_1);
+	constexpr dsl::EffectRef effect{.code = plain_field_spell, .index = 0};
+	REQUIRE(duel.activate(spell, effect).has_value());
+
+	CHECK(state::zone_of(spell.get()) == domain::Zone::FIELD_SPELL);
+	CHECK(state::is_face_up(spell.get()));
+}
+
+TEST_CASE("flow::Duel 盖放当回合的魔陷不能诱发")
+{
+	const Fixture fixture{};
+	TestSelector selector{};
+
+	flow::DuelConfig config{};
+	// 手牌恰好两张:一张怪兽 + 一张陷阱
+	config.decks[0] = {plain_monster, summon_trigger_trap};
+	config.decks[1] = make_deck(20, plain_monster);
+	config.hand_size = 2;
+	config.seed = 107;
+
+	flow::Duel duel{fixture.cards(), selector, config};
+	REQUIRE(duel.initialize().has_value());
+	advance_to(duel, domain::Phase::MAIN_1);
+
+	const auto hand = hand_of(duel, domain::Player::FIRST);
+	REQUIRE(hand.size() == 2);
+
+	const auto trap = std::ranges::find_if(
+		hand,
+		[](const state::reference_slot_type card) noexcept -> bool
+		{
+			return card.get().code() == summon_trigger_trap;
+		}
+	);
+	const auto monster = std::ranges::find_if(
+		hand,
+		[](const state::reference_slot_type card) noexcept -> bool
+		{
+			return card.get().code() == plain_monster;
+		}
+	);
+	REQUIRE(trap != hand.end());
+	REQUIRE(monster != hand.end());
+
+	// 同回合:盖陷阱 + 通常召唤 -> "召唤成功时"的陷阱不能发动(盖放当回合)
+	constexpr domain::Placement set_c1{domain::SpellTrapPlacement{.column = domain::FieldColumn::C1, .position = domain::Position::FACE_DOWN_DEFENSE}};
+	REQUIRE(duel.set_spell_trap(*trap, set_c1).has_value());
+	REQUIRE(duel.normal_summon(*monster, main_phase_column(), false).has_value());
+
+	CHECK(state::zone_of(trap->get()) == domain::Zone::SPELL_TRAP);
+	CHECK(zone_count(duel, domain::Player::FIRST, domain::Zone::HAND) == 0);
 }

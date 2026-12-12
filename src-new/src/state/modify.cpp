@@ -323,13 +323,34 @@ namespace cg::state
 		card_state = std::move(new_state);
 	}
 
-	auto Modify::set_code(CardInstance& card, const domain::CardCode code) noexcept -> void
+	auto Modify::face_up(CardInstance& card, const domain::CardCode code) noexcept -> void
 	{
 		auto& card_state = get_card_state(card);
 
-		// 已知卡密不能被改成另一个(允许幂等设置)
+		const auto& placement = card_state.placement;
+		if (!domain::is_field_zone(placement) || !domain::is_face_down(placement))
+		{
+			return;
+		}
+
+		// 翻面即公开身份;已知卡密不能被改成另一个(允许幂等设置)
 		LIBASSERT_DEBUG_ASSERT(!card_state.code.has_value() || *card_state.code == code, "不允许更改卡牌卡密");
 		card_state.code = code;
+
+		card_state.placement = std::visit(
+			[]<typename P>(const P& p) noexcept -> domain::Placement
+			{
+				auto copy = p;
+
+				if constexpr (requires { copy.position; })
+				{
+					copy.position = domain::Position::FACE_UP_ATTACK;
+				}
+
+				return copy;
+			},
+			placement
+		);
 	}
 
 	auto Modify::clear_turn_flags() noexcept -> void

@@ -157,8 +157,9 @@ namespace cg::state
 		// - 场地容器的位置/顺序不在这里处理:那部分由place与卡组顺序重建负责
 		auto restore(CardInstance& card, CardState new_state) noexcept -> void;
 
-		// 公开卡密(里侧转为表侧)
-		auto set_code(CardInstance& card, domain::CardCode code) noexcept -> void;
+		// 把场上的里侧卡翻到表侧,同时公开身份(盖放的魔陷发动时用)
+		// - 只改表示形式与身份,不动场地容器与回合内标记
+		auto face_up(CardInstance& card, domain::CardCode code) noexcept -> void;
 
 		// 清空所有实例的回合内标记(回合切换时调用)
 		//   清除 TURN_* 维度的效果的使用记录

@@ -511,6 +511,13 @@ namespace cg::flow
 
 	auto Duel::append_chain_link(const state::reference_slot_type source, const dsl::EffectRef effect) noexcept -> result_type<>
 	{
+		// 要么卡牌是里侧表示,要么卡牌的code必须等于效果的code
+		if (const auto code = source.get().code();
+			code.has_value())
+		{
+			LIBASSERT_DEBUG_ASSERT(*code == effect.code);
+		}
+
 		const auto* definition = interpreter_.card_set().find_effect(effect);
 		if (definition == nullptr)
 		{
@@ -521,6 +528,14 @@ namespace cg::flow
 		if (activated == nullptr)
 		{
 			return fail(domain::RejectReason::INVALID_TARGET, "effect cannot be activated");
+		}
+
+		// 盖放的魔陷发动时翻到表侧(结算/后续查询都靠表里判定)
+		if (const auto zone = state::zone_of(source);
+			domain::field_zones.contains(zone) && state::is_face_down(source))
+		{
+			state::Modify modify{state_};
+			modify.face_up(modify.acquire(source), effect.code);
 		}
 
 		// 手牌发动的魔法:先落场
@@ -1375,10 +1390,12 @@ namespace cg::flow
 
 	auto Duel::open_timing(const std::span<const execution::EventWindow> windows) noexcept -> result_type<>
 	{
+		const state::Query query{state_};
+
 		// 判定"发动时点"要用当前窗口事件;嵌套时点结束后必须恢复
 		auto saved = std::exchange(current_windows_, execution::EventWindowList{windows.begin(), windows.end()});
 
-		const auto result = [this, windows]() noexcept -> result_type<>
+		const auto result = [this, &query, windows]() noexcept -> result_type<>
 		{
 			execution::EventWindowList pending{windows.begin(), windows.end()};
 
@@ -1390,7 +1407,20 @@ namespace cg::flow
 				}
 
 				const auto turn_player = turn_.turn_player();
-				const auto triggered = interpreter_.collect_triggered(pending, turn_player);
+				auto triggered = interpreter_.collect_triggered(pending, turn_player);
+
+				// 盖放当回合的魔陷不能发动:诱发路径与主动发共用同一条件
+				std::erase_if(
+					triggered,
+					[this, &query](const execution::TriggeredEffect& entry) noexcept -> bool
+					{
+						const auto zone = state::zone_of(entry.instance);
+						const auto anchored = zone == domain::Zone::SPELL_TRAP || zone == domain::Zone::FIELD_SPELL;
+
+						return anchored && state::is_face_down(entry.instance.get()) && query.set_this_turn(entry.instance);
+					}
+				);
+
 				if (triggered.empty())
 				{
 					return {};
@@ -2548,9 +2578,10 @@ namespace cg::flow
 			return fail(domain::RejectReason::INVALID_TARGET, "effect cannot be activated");
 		}
 
+		const state::Query query{state_};
+
 		// 使用次数:一回合一次 / 卡名一次 / 决斗一次(维度由脚本声明,状态层自己按维度判定)
-		if (const state::Query query{state_};
-			!query.can_use(source.get(), *definition))
+		if (!query.can_use(source.get(), *definition))
 		{
 			return fail(domain::RejectReason::ALREADY_PERFORMED, "effect usage limit reached");
 		}
@@ -2594,14 +2625,15 @@ namespace cg::flow
 		}
 
 		// 盖放的魔陷:盖放的当回合不能发动(读移动来源,不额外存状态)
-		if (!from_hand && (zone == domain::Zone::SPELL_TRAP || zone == domain::Zone::FIELD_SPELL) && state::is_face_down(source))
+		if (!from_hand && (zone == domain::Zone::SPELL_TRAP || zone == domain::Zone::FIELD_SPELL) && state::is_face_down(source) && query.set_this_turn(source))
 		{
-			const auto& move = source.get().move_provenance();
+			return fail(domain::RejectReason::CANNOT_ACTIVATE, "spell/trap set this turn cannot be activated");
+		}
 
-			if (move.reason.contains(domain::Reason::SET) && move.turn_id == turn_.turn_id())
-			{
-				return fail(domain::RejectReason::CANNOT_ACTIVATE, "spell/trap set this turn cannot be activated");
-			}
+		// 里侧表示的怪兽不能发动效果(翻面之后才行;翻转触发的收集发生在翻面之后)
+		if (!from_hand && domain::monster_zones.contains(zone) && state::is_face_down(source))
+		{
+			return fail(domain::RejectReason::CANNOT_ACTIVATE, "face-down monster cannot activate its effects");
 		}
 
 		// 起动效果只能在自己回合的主要阶段发动

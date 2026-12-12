@@ -117,7 +117,7 @@ namespace cg::state
 		}
 
 		const auto data = get_data();
-		auto& card_state = get_card_state(card);
+		const auto& card_state = get_card_state(card);
 
 		for (const auto kind: effect.usage->kind)
 		{
@@ -190,6 +190,19 @@ namespace cg::state
 		}
 
 		return true;
+	}
+
+	auto Query::set_this_turn(const reference_slot_type card) const noexcept -> bool
+	{
+		const auto data = get_data();
+		const auto turn_id = data.turn_id.get();
+		const auto& card_state = get_card_state(card);
+
+		return
+				// 被盖放
+				card_state.move_provenance.reason.contains(domain::Reason::SET) &&
+				// 本回合移动
+				card_state.move_provenance.turn_id == turn_id;
 	}
 
 	auto Query::turn_id() const noexcept -> domain::TurnId
