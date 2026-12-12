@@ -42,6 +42,7 @@ namespace
 	constexpr domain::CardCode damage_step_trap_plain{70500023};
 	constexpr domain::CardCode damage_step_trap_prop{70500024};
 	constexpr domain::CardCode negate_attack_trap{70500025};
+	constexpr domain::CardCode unevaluable_spell{70500026};
 
 	constexpr auto plain_monster_script = R"({"identity":{"monster":{"tags":["NORMAL"],"attribute":"EARTH","race":"DRAGON","level":4,"attack":1000,"defense":1000}}})";
 
@@ -105,6 +106,11 @@ namespace
 	// 反击陷阱:无效攻击宣言
 	constexpr auto negate_attack_trap_script =
 			R"({"identity":{"trap":{"tags":["COUNTER"]}},"effects":[{"type":"activated","activation":{"mode":"activation","source":[{"event":"ATTACK_DECLARED"}]},"effect":[{"call":"negate_attack","args":{}}]}]})";
+
+	// 条件求不出值(event_card 在没有事件时返回空):判定落在 UNKNOWN
+	// 用来验证"判不出来"不等于"可用"(见 docs-new/15 H10)
+	constexpr auto unevaluable_spell_script =
+			R"({"identity":{"spell":{"tags":["NORMAL"]}},"effects":[{"type":"activated","activation":{"mode":"activation"},"condition":{"call":"event_card","args":{}},"cost":[{"call":"pay_life","args":{"amount":1000}}],"effect":[{"call":"draw","args":{"players":["SELF"],"count":1}}]}]})";
 
 	// 通常陷阱:把进行中的攻击对象改成自己场上指定的怪兽(攻击对象变更)
 	constexpr auto redirect_trap_script =
@@ -174,6 +180,7 @@ namespace
 			write_script(directory_.path(), "70500023.json", damage_step_trap_plain_script);
 			write_script(directory_.path(), "70500024.json", damage_step_trap_prop_script);
 			write_script(directory_.path(), "70500025.json", negate_attack_trap_script);
+			write_script(directory_.path(), "70500026.json", unevaluable_spell_script);
 		}
 
 		[[nodiscard]] auto cards() const -> content::CardSet
@@ -182,7 +189,7 @@ namespace
 				std::array{plain_monster, ignition_monster, trigger_monster, plain_spell, self_loop_monster, tribute_monster, zone_locked_monster, no_tribute_monster, external_tribute_monster,
 				           plain_trap, plain_field_spell, counter_trap, grant_summon_spell,
 				           weak_defense_monster, standby_draw_monster, damage_step_monster, summon_negate_trap, own_destroy_trap, direct_attacker, redirect_trap, damage_step_trap_plain,
-				           damage_step_trap_prop, negate_attack_trap}
+				           damage_step_trap_prop, negate_attack_trap, unevaluable_spell}
 			);
 			if (!built.has_value())
 			{
@@ -2342,4 +2349,38 @@ TEST_CASE("flow::Duel 伤害步骤限制:只允许声明 DAMAGE_STEP 的效果")
 
 	CHECK(state::zone_of(prop_trap_card->get()) == domain::Zone::GRAVEYARD);
 	CHECK(state::zone_of(plain_trap_card->get()) == domain::Zone::SPELL_TRAP);
+}
+
+TEST_CASE("flow::Duel 条件判不出来时不把效果当成可用")
+{
+	const Fixture fixture{};
+	TestSelector selector{};
+
+	flow::DuelConfig config{};
+	config.decks[0] = {unevaluable_spell, unevaluable_spell};
+	config.decks[1] = {unevaluable_spell, unevaluable_spell};
+	config.hand_size = 1;
+	config.seed = 29;
+
+	flow::Duel duel{fixture.cards(), selector, config};
+	REQUIRE(duel.initialize().has_value());
+	advance_to(duel, domain::Phase::MAIN_1);
+
+	const auto source = hand_of(duel, domain::Player::FIRST).front();
+	constexpr dsl::EffectRef effect{.code = unevaluable_spell, .index = 0};
+
+	// 判不出来 != 可用:拒绝,且不给理由留空(UNKNOWN 不是 INFEASIBLE,但结果一样不可发动)
+	CHECK_FALSE(duel.can_activate(source, effect).has_value());
+
+	// 目录里仍然是"有这条候选、但不可用"
+	const auto activations = duel.expand(flow::CatalogAction::ACTIVATE);
+	REQUIRE(activations.size() == 1);
+	CHECK_FALSE(activations.front().available);
+
+	// 发动被拒:不得先落场再失败(代价也不能付)
+	CHECK_FALSE(duel.activate(source, effect).has_value());
+	CHECK(state::zone_of(source.get()) == domain::Zone::HAND);
+	CHECK(zone_count(duel, domain::Player::FIRST, domain::Zone::SPELL_TRAP) == 0);
+	CHECK(zone_count(duel, domain::Player::FIRST, domain::Zone::DECK) == 1);
+	CHECK(life_of(duel, domain::Player::FIRST) == 8000);
 }

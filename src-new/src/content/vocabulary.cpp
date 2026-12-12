@@ -22,7 +22,12 @@ namespace cg::content
 	) noexcept -> void
 	{
 		const auto primitive = dsl::primitive_of(name);
-		LIBASSERT_DEBUG_ASSERT(primitive != dsl::Primitive::PRIMITIVE_NOT_FOUND);
+		// 名字表必须与枚举同序
+		LIBASSERT_DEBUG_ASSERT(
+			primitive == dsl::Primitive::PRIMITIVE_NOT_FOUND || dsl::primitive_name(primitive) == name,
+			"原语枚举与名字表错位",
+			name
+		);
 
 		definitions_.emplace_back(primitive, std::move(name), kind, mutating, phases, std::move(params), returns, std::move(doc));
 	}

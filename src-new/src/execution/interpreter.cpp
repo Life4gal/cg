@@ -2925,14 +2925,14 @@ namespace cg::execution
 
 	auto Interpreter::activate(const dsl::ActivatedEffect& effect, Context& context) const noexcept -> bool
 	{
-		// 先做只读判定:确定不可行就拒绝
+		// 先做只读判定:不可行、或判不出来,都拒绝
+		// - UNKNOWN(求值失败/缺实现)不能当成可行:执行段没有回滚兜底,付了一半代价再失败会留下半截状态
 		if (const auto check = can_activate(effect, context);
-			check.rejected())
+			!check.feasible())
 		{
 			return false;
 		}
 
-		// FEASIBLE:照常执行;UNKNOWN:只能试运行,失败由流程层回滚兜底
 		return activate_unchecked(effect, context);
 	}
 

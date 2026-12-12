@@ -2482,8 +2482,15 @@ namespace cg::flow
 		}
 
 		const execution::Context context{source.get().controller(), source};
-		if (const auto check = interpreter_.can_activate(*activated, context);
-			check.rejected())
+		const auto check = interpreter_.can_activate(*activated, context);
+
+		// 判不出来(求值失败/缺实现)不等于"可用":拒绝,不把半截状态留给执行段
+		if (check.verdict == execution::Feasibility::UNKNOWN)
+		{
+			return fail(domain::RejectReason::CANNOT_ACTIVATE, "activation check could not be evaluated");
+		}
+
+		if (check.rejected())
 		{
 			return fail(check.reason.value_or(domain::RejectReason::CANNOT_ACTIVATE), "activation check failed");
 		}
