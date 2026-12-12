@@ -225,8 +225,13 @@ namespace cg::flow
 		auto resolve_battle(state::reference_slot_type attacker, std::optional<state::reference_slot_type> target) noexcept -> result_type<>;
 		// 伤害步骤 5 段(里侧翻面、伤害计算与破坏都在这一层)
 		auto resolve_damage_steps(state::reference_slot_type attacker, std::optional<state::reference_slot_type> target) noexcept -> result_type<>;
-		// 伤害计算:破坏与战斗伤害(伤害计算时窗口之后执行)
-		auto apply_battle_result(state::reference_slot_type attacker, std::optional<state::reference_slot_type> target, execution::EventWindowList& windows) noexcept -> void;
+		// 伤害计算:只结算战斗伤害(伤害计算时窗口之后执行)
+		// - 攻击力低:攻击方受差值伤害(守备表示同样适用)
+		// - 守备表示被战破:不产生战斗伤害(无贯穿伤害)
+		// - 0伤害不产生事件
+		auto apply_battle_damage(state::reference_slot_type attacker, std::optional<state::reference_slot_type> target, execution::EventWindowList& windows) noexcept -> void;
+		// 破坏与送墓(计算后窗口之后执行:计算后时点怪兽仍在场上)
+		auto apply_battle_destruction(state::reference_slot_type attacker, std::optional<state::reference_slot_type> target, execution::EventWindowList& windows) noexcept -> void;
 
 		// ================================================================
 		// ---- 时点与 SEGOC ----

@@ -45,6 +45,9 @@ namespace
 	constexpr domain::CardCode unevaluable_spell{70500026};
 	constexpr domain::CardCode limited_monster{70500027};
 	constexpr domain::CardCode limited_spell{70500028};
+	constexpr domain::CardCode zero_monster{70500029};
+	constexpr domain::CardCode destroy_attacker_trap{70500030};
+	constexpr domain::CardCode after_calc_trap{70500031};
 
 	constexpr auto plain_monster_script = R"({"identity":{"monster":{"tags":["NORMAL"],"attribute":"EARTH","race":"DRAGON","level":4,"attack":1000,"defense":1000}}})";
 
@@ -119,6 +122,18 @@ namespace
 			R"({"identity":{"monster":{"tags":["EFFECT"],"attribute":"EARTH","race":"DRAGON","level":4,"attack":1000,"defense":1000}},"effects":[{"type":"activated","activation":{"mode":"ignition"},"usage":{"kind":"TURN_PER_CARD","count":1},"effect":[{"call":"draw","args":{"players":["SELF"],"count":1}}]}]})";
 
 	// 卡名一回合一次(卡密 + 玩家维度):同名卡之间共享
+	// 攻击力/守备力都是 0(验证"0 伤害不算受到战斗伤害"与"0 攻打 0 不破坏")
+	constexpr auto zero_monster_script =
+			R"({"identity":{"monster":{"tags":["NORMAL"],"attribute":"EARTH","race":"DRAGON","level":4,"attack":0,"defense":0}}})";
+
+	// 攻击宣言时破坏攻击方的怪兽(验证"攻击者在宣言窗口离场则战斗不成立")
+	constexpr auto destroy_attacker_trap_script =
+			R"({"identity":{"trap":{"tags":["NORMAL"]}},"effects":[{"type":"activated","activation":{"mode":"activation","source":[{"event":"ATTACK_DECLARED"}]},"effect":[{"call":"destroy","args":{"cards":{"call":"find_cards","args":{"players":["OPPONENT"],"zones":["MONSTER"]}},"reason":"EFFECT"}}]}]})";
+
+	// 伤害计算"后"时点:对方场上仍要有怪兽才发动(验证破坏发生在计算后窗口之后)
+	constexpr auto after_calc_trap_script =
+			R"({"identity":{"trap":{"tags":["NORMAL"]}},"effects":[{"type":"activated","activation":{"mode":"activation","source":[{"damage_step":"AFTER_CALCULATION"}]},"condition":{"call":"exists_matching","args":{"players":["OPPONENT"],"zones":["MONSTER"],"min":1}},"effect":[{"call":"draw","args":{"players":["SELF"],"count":1}}]}]})";
+
 	constexpr auto limited_spell_script =
 			R"({"identity":{"spell":{"tags":["NORMAL"]}},"effects":[{"type":"activated","activation":{"mode":"activation"},"usage":{"kind":"TURN_PER_NAME","count":1},"effect":[{"call":"draw","args":{"players":["SELF"],"count":1}}]}]})";
 
@@ -193,6 +208,9 @@ namespace
 			write_script(directory_.path(), "70500026.json", unevaluable_spell_script);
 			write_script(directory_.path(), "70500027.json", limited_monster_script);
 			write_script(directory_.path(), "70500028.json", limited_spell_script);
+			write_script(directory_.path(), "70500029.json", zero_monster_script);
+			write_script(directory_.path(), "70500030.json", destroy_attacker_trap_script);
+			write_script(directory_.path(), "70500031.json", after_calc_trap_script);
 		}
 
 		[[nodiscard]] auto cards() const -> content::CardSet
@@ -201,7 +219,7 @@ namespace
 				std::array{plain_monster, ignition_monster, trigger_monster, plain_spell, self_loop_monster, tribute_monster, zone_locked_monster, no_tribute_monster, external_tribute_monster,
 				           plain_trap, plain_field_spell, counter_trap, grant_summon_spell,
 				           weak_defense_monster, standby_draw_monster, damage_step_monster, summon_negate_trap, own_destroy_trap, direct_attacker, redirect_trap, damage_step_trap_plain,
-				           damage_step_trap_prop, negate_attack_trap, unevaluable_spell, limited_monster, limited_spell}
+				           damage_step_trap_prop, negate_attack_trap, unevaluable_spell, limited_monster, limited_spell, zero_monster, destroy_attacker_trap, after_calc_trap}
 			);
 			if (!built.has_value())
 			{
@@ -1618,7 +1636,7 @@ TEST_CASE("flow::Duel 战斗:守备被战破不产生战斗伤害")
 	CHECK(zone_count(duel, domain::Player::SECOND, domain::Zone::GRAVEYARD) == 1);
 }
 
-TEST_CASE("flow::Duel 战斗:攻击力低于守备力时双方都不破坏")
+TEST_CASE("flow::Duel 战斗:攻击力低于守备力时攻击方受差值伤害")
 {
 	const Fixture fixture{};
 	TestSelector selector{};
@@ -1649,8 +1667,8 @@ TEST_CASE("flow::Duel 战斗:攻击力低于守备力时双方都不破坏")
 	advance_to(duel, domain::Phase::BATTLE);
 	REQUIRE(duel.declare_attack(attacker, defender).has_value());
 
-	// 500 攻打 1000 守:都不破坏、都不受伤
-	CHECK(life_of(duel, domain::Player::FIRST) == 8000);
+	// 500 攻打 1000 守:双方都不破坏,攻击方受差值战斗伤害(1000 - 500)
+	CHECK(life_of(duel, domain::Player::FIRST) == 7500);
 	CHECK(life_of(duel, domain::Player::SECOND) == 8000);
 	CHECK(zone_count(duel, domain::Player::FIRST, domain::Zone::MONSTER) == 1);
 	CHECK(zone_count(duel, domain::Player::SECOND, domain::Zone::MONSTER) == 1);
@@ -2596,4 +2614,122 @@ TEST_CASE("flow::Duel 快照自相矛盾时拒绝恢复")
 
 	REQUIRE(placed == 2);
 	CHECK_FALSE(duel.restore(snapshot).has_value());
+}
+
+TEST_CASE("flow::Duel 战斗:攻击表示时攻击力低的一方被破坏并受伤")
+{
+	const Fixture fixture{};
+	TestSelector selector{};
+
+	flow::DuelConfig config{};
+	config.decks[0] = {weak_defense_monster, weak_defense_monster};
+	config.decks[1] = {plain_monster, plain_monster};
+	config.hand_size = 1;
+	config.seed = 53;
+
+	flow::Duel duel{fixture.cards(), selector, config};
+	REQUIRE(duel.initialize().has_value());
+
+	advance_to(duel, domain::Phase::MAIN_1);
+	const auto attacker = hand_of(duel, domain::Player::FIRST).front();
+	REQUIRE(duel.normal_summon(attacker, main_phase_column(), false).has_value());
+
+	advance_to(duel, domain::Phase::END);
+	REQUIRE(duel.advance_phase().has_value());
+
+	// 后手用攻击表示出场
+	advance_to(duel, domain::Phase::MAIN_1);
+	const auto defender = hand_of(duel, domain::Player::SECOND).front();
+	REQUIRE(duel.normal_summon(defender, domain::FieldColumn::C1, false).has_value());
+
+	advance_to(duel, domain::Phase::END);
+	REQUIRE(duel.advance_phase().has_value());
+
+	advance_to(duel, domain::Phase::BATTLE);
+	REQUIRE(duel.declare_attack(attacker, defender).has_value());
+
+	// 500 攻打 1000 攻:攻击方破坏,攻击方受差值伤害
+	CHECK(state::zone_of(attacker.get()) == domain::Zone::GRAVEYARD);
+	CHECK(state::zone_of(defender.get()) == domain::Zone::MONSTER);
+	CHECK(life_of(duel, domain::Player::FIRST) == 7500);
+	CHECK(life_of(duel, domain::Player::SECOND) == 8000);
+}
+
+TEST_CASE("flow::Duel 战斗:攻击力 0 的直接攻击不产生战斗伤害")
+{
+	const Fixture fixture{};
+	TestSelector selector{};
+
+	flow::DuelConfig config{};
+	config.decks[0] = make_deck(20, zero_monster);
+	config.decks[1] = make_deck(20, plain_monster);
+	config.seed = 59;
+
+	flow::Duel duel{fixture.cards(), selector, config};
+	REQUIRE(duel.initialize().has_value());
+
+	advance_to(duel, domain::Phase::MAIN_1);
+	const auto attacker = hand_of(duel, domain::Player::FIRST).front();
+	REQUIRE(duel.normal_summon(attacker, main_phase_column(), false).has_value());
+
+	advance_to(duel, domain::Phase::END);
+	REQUIRE(duel.advance_phase().has_value());
+	advance_to(duel, domain::Phase::END);
+	REQUIRE(duel.advance_phase().has_value());
+
+	advance_to(duel, domain::Phase::BATTLE);
+	REQUIRE(duel.declare_direct_attack(attacker).has_value());
+
+	// 0 攻打脸:不产生战斗伤害
+	CHECK(life_of(duel, domain::Player::SECOND) == 8000);
+}
+
+TEST_CASE("flow::Duel 攻击者在宣言窗口离场时战斗不成立")
+{
+	const Fixture fixture{};
+	TestSelector selector{};
+
+	flow::DuelConfig config{};
+	config.decks[0] = make_deck(20, plain_monster);
+	// 后手卡组塞满陷阱:任何 5 张起手必定有牌可盖
+	config.decks[1] = make_deck(16, destroy_attacker_trap);
+	config.decks[1].insert(config.decks[1].end(), 4, plain_monster);
+	config.hand_size = 5;
+	config.seed = 61;
+
+	flow::Duel duel{fixture.cards(), selector, config};
+	REQUIRE(duel.initialize().has_value());
+
+	advance_to(duel, domain::Phase::MAIN_1);
+	const auto attacker = hand_of(duel, domain::Player::FIRST).front();
+	REQUIRE(duel.normal_summon(attacker, main_phase_column(), false).has_value());
+
+	advance_to(duel, domain::Phase::END);
+	REQUIRE(duel.advance_phase().has_value());
+
+	// 后手盖一张"攻击宣言时破坏攻击方"的陷阱
+	advance_to(duel, domain::Phase::MAIN_1);
+	const auto hand = hand_of(duel, domain::Player::SECOND);
+	const auto trap = std::ranges::find_if(
+		hand,
+		[](const state::reference_slot_type card) noexcept -> bool
+		{
+			return card.get().code() == destroy_attacker_trap;
+		}
+	);
+	REQUIRE(trap != hand.end());
+
+	constexpr domain::Placement set_c1{domain::SpellTrapPlacement{.column = domain::FieldColumn::C1, .position = domain::Position::FACE_DOWN_DEFENSE}};
+	REQUIRE(duel.set_spell_trap(*trap, set_c1).has_value());
+
+	advance_to(duel, domain::Phase::END);
+	REQUIRE(duel.advance_phase().has_value());
+
+	// 先手直接攻击:纪念的窗口里攻击者被破坏,战斗不成立
+	advance_to(duel, domain::Phase::BATTLE);
+	selector.chain_accepts = 1;
+	REQUIRE(duel.declare_direct_attack(attacker).has_value());
+
+	CHECK(state::zone_of(attacker.get()) == domain::Zone::GRAVEYARD);
+	CHECK(life_of(duel, domain::Player::SECOND) == 8000);
 }

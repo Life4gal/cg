@@ -968,6 +968,14 @@ namespace cg::flow
 			return {};
 		}
 
+		// 攻击怪兽在宣言窗口里离场:攻击不成立(不进入战斗步骤)
+		if (!domain::monster_zones.contains(state::zone_of(attacker)))
+		{
+			pending_attack_.reset();
+
+			return {};
+		}
+
 		// 卷回:对象失效或对方怪兽数量变化时重新确认
 		const auto proceed = replay_attack(attacker);
 		const auto actual = pending_attack_->target;
@@ -1122,9 +1130,9 @@ namespace cg::flow
 
 			if (step == domain::DamageStep::PERFORM_CALCULATION)
 			{
-				// 伤害计算与破坏
+				// 伤害计算只结算战斗伤害;破坏留到"计算后"
 				execution::EventWindowList aftermath{};
-				apply_battle_result(attacker, target, aftermath);
+				apply_battle_damage(attacker, target, aftermath);
 
 				if (settle_life_points())
 				{
@@ -1138,6 +1146,19 @@ namespace cg::flow
 				}
 			}
 
+			// 计算后窗口里怪兽仍在场上;窗口之后再破坏与送墓
+			if (step == domain::DamageStep::AFTER_CALCULATION)
+			{
+				execution::EventWindowList destroyed{};
+				apply_battle_destruction(attacker, target, destroyed);
+
+				if (auto opened = open_timing(destroyed);
+					!opened)
+				{
+					return opened;
+				}
+			}
+
 			if (!battle_.advance_damage_step())
 			{
 				return {};
@@ -1145,14 +1166,81 @@ namespace cg::flow
 		}
 	}
 
-	auto Duel::apply_battle_result(const state::reference_slot_type attacker, const std::optional<state::reference_slot_type> target, execution::EventWindowList& windows) noexcept -> void
+	auto Duel::apply_battle_damage(const state::reference_slot_type attacker, const std::optional<state::reference_slot_type> target, execution::EventWindowList& windows) noexcept -> void
 	{
+		// 攻击怪兽已经不在了(伤害计算前被除去):这一战不产生伤害
+		if (!domain::monster_zones.contains(state::zone_of(attacker)))
+		{
+			return;
+		}
+
+		state::Modify modify{state_};
+
+		const auto& resolver = interpreter_.state_resolver();
+		const auto attacker_controller = attacker.get().controller();
+
+		const auto battle_damage = [&](const domain::Player player, const std::underlying_type_t<domain::AttackDefense> damage) noexcept -> void
+		{
+			// 0伤害不算"受到战斗伤害"
+			if (damage <= 0)
+			{
+				return;
+			}
+
+			modify.change_life_points(player, -damage);
+
+			windows.emplace_back(domain::EventCode::BATTLE_DAMAGE, attacker, player, damage);
+		};
+
+		const auto attacker_attack = resolver.attack(attacker);
+
+		// 直接攻击:攻击力为 0 时不产生战斗伤害
+		if (!target.has_value())
+		{
+			battle_damage(domain::opponent_of(attacker_controller), attacker_attack);
+
+			return;
+		}
+
+		const auto& defender = target->get();
+		const auto defender_in_attack = state::is_attack(defender);
+		const auto defender_value = defender_in_attack ? resolver.attack(defender) : resolver.defense(defender);
+
+		// 攻击力低:攻击方受差值伤害(守备表示也一样:这就是"撞墙")
+		if (attacker_attack < defender_value)
+		{
+			battle_damage(attacker_controller, defender_value - attacker_attack);
+
+			return;
+		}
+
+		// 攻击力高:只有攻击表示的对象才产生战斗伤害(守备表示没有贯通)
+		if (attacker_attack > defender_value && defender_in_attack)
+		{
+			battle_damage(defender.controller(), attacker_attack - defender_value);
+		}
+	}
+
+	auto Duel::apply_battle_destruction(const state::reference_slot_type attacker, const std::optional<state::reference_slot_type> target, execution::EventWindowList& windows) noexcept -> void
+	{
+		// 直接攻击不破坏任何怪兽
+		if (!target.has_value())
+		{
+			return;
+		}
+
 		state::Modify modify{state_};
 
 		const auto& resolver = interpreter_.state_resolver();
 
 		const auto destroy = [&](const state::reference_slot_type card) noexcept -> void
 		{
+			// 已经不在场的卡不再破坏(伤害计算窗口里可能被除去)
+			if (!domain::monster_zones.contains(state::zone_of(card)))
+			{
+				return;
+			}
+
 			modify.move_to_graveyard(modify.acquire(card), {domain::Reason::BATTLE, domain::Reason::BATTLE_DESTROY});
 
 			windows.emplace_back(domain::EventCode::BATTLE_DESTROYED, card);
@@ -1160,27 +1248,8 @@ namespace cg::flow
 			windows.emplace_back(domain::EventCode::SENT_TO_GRAVEYARD, card);
 		};
 
-		const auto battle_damage = [&](const domain::Player player, const std::underlying_type_t<domain::AttackDefense> damage) noexcept -> void
-		{
-			modify.change_life_points(player, -damage);
-
-			windows.emplace_back(domain::EventCode::BATTLE_DAMAGE, attacker, player, damage);
-		};
-
-		const auto attacker_controller = attacker.get().controller();
-
-		// 直接攻击
-		if (!target.has_value())
-		{
-			battle_damage(domain::opponent_of(attacker_controller), resolver.attack(attacker.get()));
-
-			return;
-		}
-
 		const auto& defender = target->get();
-		const auto defender_controller = defender.controller();
 		const auto defender_in_attack = state::is_attack(defender);
-
 		const auto attacker_attack = resolver.attack(attacker.get());
 		const auto defender_value = defender_in_attack ? resolver.attack(defender) : resolver.defense(defender);
 
@@ -1188,31 +1257,22 @@ namespace cg::flow
 		{
 			destroy(*target);
 
-			// 攻击表示才产生战斗伤害;被战破的守备表示不扣血
-			if (defender_in_attack)
-			{
-				battle_damage(defender_controller, attacker_attack - defender_value);
-			}
-
 			return;
 		}
 
 		if (attacker_attack < defender_value)
 		{
-			// 守备表示:攻守都不破坏、也不产生战斗伤害
-			if (!defender_in_attack)
+			// 守备表示:只有攻击方受伤,双方都不破坏
+			if (defender_in_attack)
 			{
-				return;
+				destroy(attacker);
 			}
-
-			destroy(attacker);
-			battle_damage(attacker_controller, defender_value - attacker_attack);
 
 			return;
 		}
 
-		// 相同:攻击表示同归于尽;守备表示无变化
-		if (defender_in_attack)
+		// 攻击力相同:攻击表示同归于尽;0 攻打 0 守/攻都不破坏;守备表示无变化
+		if (defender_in_attack && attacker_attack != 0)
 		{
 			destroy(*target);
 			destroy(attacker);
