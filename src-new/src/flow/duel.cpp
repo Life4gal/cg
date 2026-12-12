@@ -201,7 +201,7 @@ namespace cg::flow
 		modify.move_to_hand(modify.acquire(drawn), {domain::Reason::DRAW}, domain::Position::FACE_DOWN_DEFENSE);
 
 		std::vector<execution::EventWindow> windows{};
-		windows.emplace_back(dsl::PeriodRef{domain::Phase::DRAW}, std::nullopt);
+		windows.emplace_back(dsl::PeriodRef{domain::Phase::DRAW});
 		windows.emplace_back(domain::EventCode::CARD_DRAWN, drawn, turn_player);
 
 		return open_timing(windows);
@@ -2122,8 +2122,8 @@ namespace cg::flow
 		for (const auto& window: current_windows_)
 		{
 			mix_card(window.card);
-			mix(window.player.has_value() ? static_cast<std::uint64_t>(*window.player) + 1 : 0);
-			mix(window.amount.has_value() ? static_cast<std::uint64_t>(*window.amount) : 0);
+			mix(window.payload.player.has_value() ? static_cast<std::uint64_t>(*window.payload.player) + 1 : 0);
+			mix(window.payload.amount.has_value() ? static_cast<std::uint64_t>(*window.payload.amount) : 0);
 		}
 
 		// ---- 胜负 ----
@@ -3106,7 +3106,9 @@ namespace cg::flow
 			placement
 		);
 
-		return {};
+		// 盖放时点(与盖放怪兽的 MONSTER_SET 对称)
+		const execution::EventWindow window{domain::EventCode::SPELL_TRAP_SET, card};
+		return open_timing({&window, 1});
 	}
 
 	auto Duel::catalog() const noexcept -> std::vector<CatalogAction>

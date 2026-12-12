@@ -285,9 +285,9 @@ namespace cg::execution
 		// 事件玩家:事件窗口显式记录的关联玩家(如 BATTLE_DAMAGE 的受伤方)
 		if (selectors.contains(domain::PlayerSelector::EVENT_PLAYER) &&
 		    context.event.has_value() &&
-		    context.event->player.has_value())
+		    context.event->payload.player.has_value())
 		{
-			players.push_back(*context.event->player);
+			players.push_back(*context.event->payload.player);
 		}
 
 		// 触发玩家:触发源卡当时的控制者;没有触发源卡时退回事件玩家
@@ -298,9 +298,9 @@ namespace cg::execution
 			{
 				players.push_back(context.event->card->get().controller());
 			}
-			else if (context.event->player.has_value())
+			else if (context.event->payload.player.has_value())
 			{
-				players.push_back(*context.event->player);
+				players.push_back(*context.event->payload.player);
 			}
 		}
 
@@ -1533,12 +1533,12 @@ namespace cg::execution
 			return std::nullopt;
 		}
 
-		if (!context.event.has_value() || !context.event->amount.has_value())
+		if (!context.event.has_value() || !context.event->payload.amount.has_value())
 		{
 			return std::nullopt;
 		}
 
-		return Integer{*context.event->amount};
+		return Integer{*context.event->payload.amount};
 	}
 
 	auto Interpreter::event_player(const dsl::PrimitiveDefinition& definition, const dsl::PrimitiveCall& call, Context& context) const noexcept -> std::optional<Value>
@@ -1549,12 +1549,12 @@ namespace cg::execution
 			return std::nullopt;
 		}
 
-		if (!context.event.has_value() || !context.event->player.has_value())
+		if (!context.event.has_value() || !context.event->payload.player.has_value())
 		{
 			return std::nullopt;
 		}
 
-		const auto relative = *context.event->player == context.controller ? 0 : 1;
+		const auto relative = *context.event->payload.player == context.controller ? 0 : 1;
 		return Integer{relative};
 	}
 
@@ -1577,6 +1577,7 @@ namespace cg::execution
 
 	auto Interpreter::equipped_card(const dsl::PrimitiveDefinition& definition, const dsl::PrimitiveCall& call, Context& context) const noexcept -> std::optional<Value>
 	{
+		std::ignore = this;
 		std::ignore = definition;
 		std::ignore = call;
 		std::ignore = context;
@@ -1653,6 +1654,8 @@ namespace cg::execution
 		for (const auto card: *cards)
 		{
 			modify.move_to_hand(modify.acquire(card), {domain::Reason::EFFECT}, domain::Position::FACE_DOWN_DEFENSE);
+
+			context.pending_events.emplace_back(domain::EventCode::RETURNED_TO_HAND, card);
 		}
 
 		return Void{};
@@ -1725,6 +1728,8 @@ namespace cg::execution
 		for (const auto card: *cards)
 		{
 			modify.move_to_banished(modify.acquire(card), {domain::Reason::EFFECT}, position);
+
+			context.pending_events.emplace_back(domain::EventCode::BANISHED, card);
 		}
 
 		return Void{};
@@ -1759,6 +1764,8 @@ namespace cg::execution
 		for (const auto player: players)
 		{
 			modify.change_life_points(player, -value);
+
+			context.pending_events.emplace_back(domain::EventCode::EFFECT_DAMAGE, context.source, EventPayload{.player = player, .amount = static_cast<EventPayload::value_type>(value)});
 		}
 
 		return Void{};
@@ -1793,6 +1800,8 @@ namespace cg::execution
 		for (const auto player: players)
 		{
 			modify.change_life_points(player, value);
+
+			context.pending_events.emplace_back(domain::EventCode::RECOVERED, context.source, EventPayload{.player = player, .amount = static_cast<EventPayload::value_type>(value)});
 		}
 
 		return Void{};

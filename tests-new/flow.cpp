@@ -50,6 +50,10 @@ namespace
 	constexpr domain::CardCode after_calc_trap{70500031};
 	constexpr domain::CardCode end_phase_trap{70500032};
 	constexpr domain::CardCode quick_spell{70500033};
+	constexpr domain::CardCode damage_watcher{70500034};
+	constexpr domain::CardCode damage_spell{70500035};
+	constexpr domain::CardCode banish_watcher{70500036};
+	constexpr domain::CardCode banish_spell{70500037};
 
 	constexpr auto plain_monster_script = R"({"identity":{"monster":{"tags":["NORMAL"],"attribute":"EARTH","race":"DRAGON","level":4,"attack":1000,"defense":1000}}})";
 
@@ -127,6 +131,22 @@ namespace
 	// 攻击力/守备力都是 0(验证"0 伤害不算受到战斗伤害"与"0 攻打 0 不破坏")
 	// 只能在结束阶段发动(验证"对手在我方结束阶段获得优先权")
 	// 速攻魔法(从手牌发动)
+	// 受到效果伤害时抽 1
+	constexpr auto damage_watcher_script =
+			R"({"identity":{"monster":{"tags":["EFFECT"],"attribute":"EARTH","race":"DRAGON","level":4,"attack":1000,"defense":1000}},"effects":[{"type":"activated","activation":{"mode":"trigger","source":[{"event":"EFFECT_DAMAGE"}],"optional":false},"effect":[{"call":"draw","args":{"players":["SELF"],"count":1}}]}]})";
+
+	// 通常魔法:给对方 1000 效果伤害
+	constexpr auto damage_spell_script =
+			R"({"identity":{"spell":{"tags":["NORMAL"]}},"effects":[{"type":"activated","activation":{"mode":"activation"},"effect":[{"call":"effect_damage","args":{"players":["OPPONENT"],"amount":1000}}]}]})";
+
+	// 有卡被除外时抽 1
+	constexpr auto banish_watcher_script =
+			R"({"identity":{"monster":{"tags":["EFFECT"],"attribute":"EARTH","race":"DRAGON","level":4,"attack":1000,"defense":1000}},"effects":[{"type":"activated","activation":{"mode":"trigger","source":[{"event":"BANISHED"}],"optional":false},"effect":[{"call":"draw","args":{"players":["SELF"],"count":1}}]}]})";
+
+	// 通常魔法:除外自己场上的怪兽
+	constexpr auto banish_spell_script =
+			R"({"identity":{"spell":{"tags":["NORMAL"]}},"effects":[{"type":"activated","activation":{"mode":"activation"},"effect":[{"call":"banish","args":{"cards":{"call":"find_cards","args":{"players":["SELF"],"zones":["MONSTER"]}},"face_down":false}}]}]})";
+
 	constexpr auto quick_spell_script =
 			R"({"identity":{"spell":{"tags":["QUICK_PLAY"]}},"effects":[{"type":"activated","activation":{"mode":"activation"},"effect":[{"call":"draw","args":{"players":["SELF"],"count":1}}]}]})";
 
@@ -223,6 +243,10 @@ namespace
 			write_script(directory_.path(), "70500031.json", after_calc_trap_script);
 			write_script(directory_.path(), "70500032.json", end_phase_trap_script);
 			write_script(directory_.path(), "70500033.json", quick_spell_script);
+			write_script(directory_.path(), "70500034.json", damage_watcher_script);
+			write_script(directory_.path(), "70500035.json", damage_spell_script);
+			write_script(directory_.path(), "70500036.json", banish_watcher_script);
+			write_script(directory_.path(), "70500037.json", banish_spell_script);
 		}
 
 		[[nodiscard]] auto cards() const -> content::CardSet
@@ -232,7 +256,7 @@ namespace
 				           plain_trap, plain_field_spell, counter_trap, grant_summon_spell,
 				           weak_defense_monster, standby_draw_monster, damage_step_monster, summon_negate_trap, own_destroy_trap, direct_attacker, redirect_trap, damage_step_trap_plain,
 				           damage_step_trap_prop, negate_attack_trap, unevaluable_spell, limited_monster, limited_spell, zero_monster, destroy_attacker_trap, after_calc_trap, end_phase_trap,
-				           quick_spell}
+				           quick_spell, damage_watcher, damage_spell, banish_watcher, banish_spell}
 			);
 			if (!built.has_value())
 			{
@@ -2838,4 +2862,107 @@ TEST_CASE("flow::Duel 手牌速攻魔法只在主要/战斗阶段的窗口发动
 	advance_to(duel, domain::Phase::END);
 	CHECK(zone_count(duel, domain::Player::FIRST, domain::Zone::GRAVEYARD) == 1);
 	CHECK(zone_count(duel, domain::Player::FIRST, domain::Zone::HAND) == 4);
+}
+
+TEST_CASE("flow::Duel 受到效果伤害时触发")
+{
+	const Fixture fixture{};
+	TestSelector selector{};
+
+	flow::DuelConfig config{};
+	config.decks[0] = make_deck(20, damage_spell);
+	config.decks[1] = make_deck(20, damage_watcher);
+	config.seed = 79;
+
+	flow::Duel duel{fixture.cards(), selector, config};
+	REQUIRE(duel.initialize().has_value());
+
+	// 后手先把"受到效果伤害时"的怪兽摆上场
+	advance_to(duel, domain::Phase::END);
+	REQUIRE(duel.advance_phase().has_value());
+
+	advance_to(duel, domain::Phase::MAIN_1);
+	const auto watcher = hand_of(duel, domain::Player::SECOND).front();
+	REQUIRE(duel.normal_summon(watcher, domain::FieldColumn::C1, false).has_value());
+
+	advance_to(duel, domain::Phase::END);
+	REQUIRE(duel.advance_phase().has_value());
+
+	// 先手发动效果伤害
+	advance_to(duel, domain::Phase::MAIN_1);
+	const auto hand = hand_of(duel, domain::Player::FIRST);
+	const auto spell = std::ranges::find_if(
+		hand,
+		[](const state::reference_slot_type card) noexcept -> bool
+		{
+			return card.get().code() == damage_spell;
+		}
+	);
+	REQUIRE(spell != hand.end());
+
+	constexpr dsl::EffectRef effect{.code = damage_spell, .index = 0};
+	REQUIRE(duel.activate(*spell, effect).has_value());
+
+	// 1000 效果伤害 → 触发抽 1
+	CHECK(life_of(duel, domain::Player::SECOND) == 7000);
+	CHECK(zone_count(duel, domain::Player::SECOND, domain::Zone::HAND) == 6);
+	CHECK(zone_count(duel, domain::Player::SECOND, domain::Zone::DECK) == 13);
+}
+
+TEST_CASE("flow::Duel 有卡被除外时触发")
+{
+	const Fixture fixture{};
+	TestSelector selector{};
+
+	flow::DuelConfig config{};
+	// 起手 5 张里必定同时有怪兽和这张魔法(3 + 3 张里取 5)
+	config.decks[0] = {plain_monster, plain_monster, plain_monster, banish_spell, banish_spell, banish_spell};
+	config.decks[1] = make_deck(20, banish_watcher);
+	config.hand_size = 5;
+	config.seed = 83;
+
+	flow::Duel duel{fixture.cards(), selector, config};
+	REQUIRE(duel.initialize().has_value());
+
+	advance_to(duel, domain::Phase::MAIN_1);
+	const auto first_hand = hand_of(duel, domain::Player::FIRST);
+	const auto monster = std::ranges::find_if(
+		first_hand,
+		[](const state::reference_slot_type card) noexcept -> bool
+		{
+			return card.get().code() == plain_monster;
+		}
+	);
+	REQUIRE(monster != first_hand.end());
+	REQUIRE(duel.normal_summon(*monster, main_phase_column(), false).has_value());
+
+	advance_to(duel, domain::Phase::END);
+	REQUIRE(duel.advance_phase().has_value());
+
+	// 后手摆上"有卡被除外时"的怪兽
+	advance_to(duel, domain::Phase::MAIN_1);
+	const auto watcher = hand_of(duel, domain::Player::SECOND).front();
+	REQUIRE(duel.normal_summon(watcher, domain::FieldColumn::C1, false).has_value());
+
+	advance_to(duel, domain::Phase::END);
+	REQUIRE(duel.advance_phase().has_value());
+
+	// 先手除外自己场上的怪兽
+	advance_to(duel, domain::Phase::MAIN_1);
+	const auto hand = hand_of(duel, domain::Player::FIRST);
+	const auto spell = std::ranges::find_if(
+		hand,
+		[](const state::reference_slot_type card) noexcept -> bool
+		{
+			return card.get().code() == banish_spell;
+		}
+	);
+	REQUIRE(spell != hand.end());
+
+	const auto hand_before = zone_count(duel, domain::Player::SECOND, domain::Zone::HAND);
+	constexpr dsl::EffectRef effect{.code = banish_spell, .index = 0};
+	REQUIRE(duel.activate(*spell, effect).has_value());
+
+	CHECK(zone_count(duel, domain::Player::FIRST, domain::Zone::BANISHED) == 1);
+	CHECK(zone_count(duel, domain::Player::SECOND, domain::Zone::HAND) == hand_before + 1);
 }
