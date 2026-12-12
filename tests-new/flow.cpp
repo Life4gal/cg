@@ -54,6 +54,7 @@ namespace
 	constexpr domain::CardCode damage_spell{70500035};
 	constexpr domain::CardCode banish_watcher{70500036};
 	constexpr domain::CardCode banish_spell{70500037};
+	constexpr domain::CardCode flip_summon_negate_trap{70500038};
 
 	[[nodiscard]] auto make_deck(const std::size_t count, const domain::CardCode code) -> std::vector<domain::CardCode>
 	{
@@ -79,7 +80,7 @@ namespace
 				           plain_trap, plain_field_spell, counter_trap, grant_summon_spell,
 				           weak_defense_monster, standby_draw_monster, damage_step_monster, summon_negate_trap, own_destroy_trap, direct_attacker, redirect_trap, damage_step_trap_plain,
 				           damage_step_trap_prop, negate_attack_trap, unevaluable_spell, limited_monster, limited_spell, zero_monster, destroy_attacker_trap, after_calc_trap, end_phase_trap,
-				           quick_spell, damage_watcher, damage_spell, banish_watcher, banish_spell}
+				           quick_spell, damage_watcher, damage_spell, banish_watcher, banish_spell, flip_summon_negate_trap}
 			);
 			if (!built.has_value())
 			{
@@ -2788,4 +2789,57 @@ TEST_CASE("flow::Duel 有卡被除外时触发")
 
 	CHECK(zone_count(duel, domain::Player::FIRST, domain::Zone::BANISHED) == 1);
 	CHECK(zone_count(duel, domain::Player::SECOND, domain::Zone::HAND) == hand_before + 1);
+}
+
+TEST_CASE("flow::Duel 反转召唤之际:对方可以无效反转召唤")
+{
+	const Fixture fixture{};
+	TestSelector selector{};
+
+	flow::DuelConfig config{};
+	config.decks[0] = make_deck(20, plain_monster);
+	// 后手卡组塞满反击陷阱:任何 5 张起手必定有牌可盖
+	config.decks[1] = make_deck(16, flip_summon_negate_trap);
+	config.decks[1].insert(config.decks[1].end(), 4, plain_monster);
+	config.hand_size = 5;
+	config.seed = 89;
+
+	flow::Duel duel{fixture.cards(), selector, config};
+	REQUIRE(duel.initialize().has_value());
+
+	// 先手:盖放一只怪兽(里侧守备)
+	advance_to(duel, domain::Phase::MAIN_1);
+	const auto monster = hand_of(duel, domain::Player::FIRST).front();
+	REQUIRE(duel.normal_summon(monster, main_phase_column(), true).has_value());
+	REQUIRE(state::is_face_down(monster.get()));
+
+	advance_to(duel, domain::Phase::END);
+	REQUIRE(duel.advance_phase().has_value());
+
+	// 后手:盖放"反转召唤之际无效"的反击陷阱
+	advance_to(duel, domain::Phase::MAIN_1);
+	const auto hand = hand_of(duel, domain::Player::SECOND);
+	const auto trap = std::ranges::find_if(
+		hand,
+		[](const state::reference_slot_type card) noexcept -> bool
+		{
+			return card.get().code() == flip_summon_negate_trap;
+		}
+	);
+	REQUIRE(trap != hand.end());
+
+	constexpr domain::Placement set_c1{domain::SpellTrapPlacement{.column = domain::FieldColumn::C1, .position = domain::Position::FACE_DOWN_DEFENSE}};
+	REQUIRE(duel.set_spell_trap(*trap, set_c1).has_value());
+
+	advance_to(duel, domain::Phase::END);
+	REQUIRE(duel.advance_phase().has_value());
+
+	// 先手反转召唤:之际窗口被无效 -> 怪兽送墓,不开"反转召唤成功"
+	advance_to(duel, domain::Phase::MAIN_1);
+	selector.chain_accepts = 1;
+	REQUIRE(duel.flip_summon(monster).has_value());
+
+	CHECK(state::zone_of(monster.get()) == domain::Zone::GRAVEYARD);
+	CHECK(zone_count(duel, domain::Player::FIRST, domain::Zone::MONSTER) == 0);
+	CHECK(state::zone_of(trap->get()) == domain::Zone::GRAVEYARD);
 }

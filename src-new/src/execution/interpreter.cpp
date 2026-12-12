@@ -2040,6 +2040,8 @@ namespace cg::execution
 			return Void{};
 		}
 
+		// 效果特招在结算到这一环时立刻落地(不另开连锁,也没有可被"无效召唤"的宣言窗口)
+		// - 落地成功的事件进pending_events,由流程层在本条连锁结算完之后开新时点
 		const auto location = selector_.get().select_monster_location(context.controller, *card, candidates);
 		if (!location.has_value() || !std::ranges::contains(candidates, *location))
 		{
@@ -2815,6 +2817,12 @@ namespace cg::execution
 
 				const auto* trigger = std::get_if<dsl::Trigger>(&activated->activation);
 				if (trigger == nullptr)
+				{
+					continue;
+				}
+
+				// 次数已用完的效果不再触发(与主动发动走同一条次数规则)
+				if (!query.can_use(instance, effect))
 				{
 					continue;
 				}

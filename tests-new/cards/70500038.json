@@ -1,0 +1,33 @@
+{
+	"identity": {
+		"trap": {
+			"tags": [
+				"COUNTER"
+			]
+		}
+	},
+	"effects": [
+		{
+			"type": "activated",
+			"activation": {
+				"mode": "activation",
+				"source": [
+					{
+						"event": "FLIP_SUMMON_DECLARED"
+					}
+				]
+			},
+			"effect": [
+				{
+					"call": "negate_summon",
+					"args": {
+						"card": {
+							"call": "event_card",
+							"args": {}
+						}
+					}
+				}
+			]
+		}
+	]
+}

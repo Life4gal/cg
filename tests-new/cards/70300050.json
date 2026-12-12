@@ -1,0 +1,46 @@
+{
+	"identity": {
+		"monster": {
+			"tags": [
+				"EFFECT"
+			],
+			"attribute": "EARTH",
+			"race": "DRAGON",
+			"level": 4,
+			"attack": 1000,
+			"defense": 1000
+		}
+	},
+	"effects": [
+		{
+			"type": "activated",
+			"activation": {
+				"mode": "trigger",
+				"source": [
+					{
+						"event": "SENT_TO_GRAVEYARD"
+					}
+				],
+				"optional": false
+			},
+			"zones": [
+				"GRAVEYARD"
+			],
+			"usage": {
+				"kind": "TURN_PER_CARD",
+				"count": 1
+			},
+			"effect": [
+				{
+					"call": "draw",
+					"args": {
+						"players": [
+							"SELF"
+						],
+						"count": 1
+					}
+				}
+			]
+		}
+	]
+}

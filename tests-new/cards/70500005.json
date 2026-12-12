@@ -84,7 +84,11 @@
 						"position": "FACE_UP_ATTACK"
 					}
 				}
-			]
+			],
+			"usage": {
+				"kind": "TURN_PER_CARD",
+				"count": 1
+			}
 		},
 		{
 			"type": "activated",

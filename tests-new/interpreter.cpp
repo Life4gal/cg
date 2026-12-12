@@ -1046,3 +1046,41 @@ TEST_CASE("execution::Interpreter 判定不消耗玩家决策")
 	CHECK(interpreter.execute(*activated, context));
 	CHECK(selector.calls > 0);
 }
+
+TEST_CASE("execution::Interpreter 次数用尽的诱发效果不再触发")
+{
+	constexpr domain::CardCode source_code{70300050};
+	// 卡定义放在 tests-new/cards,与 flow 测试共用同一份
+	const RootsGuard guard{std::array{std::filesystem::path{CG_TEST_CARDS_DIR}}};
+	auto built = content::CardLibrary::instance().build(std::array{source_code});
+	REQUIRE(built.has_value());
+
+	state::State world{};
+	state::Modify modify{world};
+	TestSelector selector{};
+	std::mt19937_64 random{1234};
+
+	auto& source = world.create_card(domain::Player::FIRST, source_code);
+	modify.move_to_graveyard(source, {domain::Reason::RULE});
+
+	execution::Interpreter interpreter{world, random, selector};
+	interpreter.set_card_set(*std::move(built));
+
+	const auto* script = interpreter.card_set().find_script(source_code);
+	REQUIRE(script != nullptr);
+	REQUIRE(!script->effects.empty());
+	const auto& effect = script->effects.front();
+
+	const execution::EventWindow window{domain::EventCode::SENT_TO_GRAVEYARD, source};
+
+	// 还没用过:可以触发
+	CHECK(interpreter.collect_triggered(window, domain::Player::FIRST).size() == 1);
+
+	// 记一次使用后:次数已到上限,不再触发
+	modify.record_use(source, domain::Player::FIRST, effect);
+	CHECK(interpreter.collect_triggered(window, domain::Player::FIRST).empty());
+
+	// 撤回后又能触发(发动被无效时回滚)
+	modify.revoke_use(source, domain::Player::FIRST, effect);
+	CHECK(interpreter.collect_triggered(window, domain::Player::FIRST).size() == 1);
+}

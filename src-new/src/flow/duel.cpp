@@ -332,14 +332,23 @@ namespace cg::flow
 		return std::nullopt;
 	}
 
-	auto Duel::finish_negated_summon(const state::reference_slot_type card) noexcept -> result_type<>
+	auto Duel::finish_negated_summon(const state::reference_slot_type card, const domain::EventCode negated) noexcept -> result_type<>
 	{
+		LIBASSERT_DEBUG_ASSERT(
+			negated == domain::EventCode::NORMAL_SUMMON_NEGATED ||
+			negated == domain::EventCode::SPECIAL_SUMMON_NEGATED ||
+			negated == domain::EventCode::FLIP_SUMMON_NEGATED
+		);
+
 		// 召唤被无效:怪兽不算登场,直接送墓;召唤权已经消耗,不触发"召唤成功时"
 		state::Modify modify{state_};
 		modify.move_to_graveyard(modify.acquire(card), {domain::Reason::RULE});
 
-		const execution::EventWindow negated{domain::EventCode::NORMAL_SUMMON_NEGATED, card};
-		return open_timing({&negated, 1});
+		execution::EventWindowList windows{};
+		windows.emplace_back(negated, card);
+		windows.emplace_back(domain::EventCode::SENT_TO_GRAVEYARD, card);
+
+		return open_timing(windows);
 	}
 
 	auto Duel::spell_activation_placement(const state::reference_slot_type card) const noexcept -> std::optional<domain::Placement>
@@ -1397,6 +1406,20 @@ namespace cg::flow
 				if (chain_.empty())
 				{
 					return {};
+				}
+
+				// 诱发链建好即记账:诱发发动与主动发动走同一条次数规则
+				// (撤回仍由 settle_chain 按 RestrictionVerb 处理)
+				for (const auto& link: chain_)
+				{
+					const auto* definition = interpreter_.card_set().find_effect(link.effect_ref());
+					if (definition == nullptr || !definition->usage.has_value())
+					{
+						continue;
+					}
+
+					state::Modify modify{state_};
+					modify.record_use(modify.acquire(link.source()), link.controller(), *definition);
 				}
 
 				// 诱发链同样开响应窗口:对手可以连锁 2/3 速效果(如反击陷阱)
@@ -2871,7 +2894,7 @@ namespace cg::flow
 
 		if (card.get().summon_negated())
 		{
-			return finish_negated_summon(card);
+			return finish_negated_summon(card, domain::EventCode::NORMAL_SUMMON_NEGATED);
 		}
 
 		// 表侧出场 = 召唤成功;里侧守备出场 = 盖放,不触发"召唤成功时"
@@ -2950,7 +2973,7 @@ namespace cg::flow
 
 		if (card.get().summon_negated())
 		{
-			return finish_negated_summon(card);
+			return finish_negated_summon(card, domain::EventCode::NORMAL_SUMMON_NEGATED);
 		}
 
 		// 表侧出场 = 召唤成功;里侧守备出场 = 盖放,不触发"召唤成功时"
@@ -3008,11 +3031,40 @@ namespace cg::flow
 			{}
 		);
 
+		// 宣言 → 之际(可被无效) → 成功
+
+		// - 反转召唤在被无效时怪兽送墓(RULE),不开翻转/成功时点
+		const execution::EventWindow declared{domain::EventCode::FLIP_SUMMON_DECLARED, card};
+		if (auto opened = open_timing({&declared, 1});
+			!opened)
+		{
+			return opened;
+		}
+
+		if (auto opened = run_priority_window(domain::opponent_of(turn_.turn_player()), {&declared, 1});
+			!opened)
+		{
+			return opened;
+		}
+
+		if (card.get().summon_negated())
+		{
+			return finish_negated_summon(card, domain::EventCode::FLIP_SUMMON_NEGATED);
+		}
+
 		execution::EventWindowList windows{};
 		windows.emplace_back(domain::EventCode::FLIP, card);
 		windows.emplace_back(domain::EventCode::FLIP_SUMMON_SUCCESS, card);
 
-		return open_timing(windows);
+		if (auto opened = open_timing(windows);
+			!opened)
+		{
+			return opened;
+		}
+
+		// 反转召唤成功的响应窗口:回合玩家先,放过后对方可以发动快速效果
+		const execution::EventWindow window{domain::EventCode::FLIP_SUMMON_SUCCESS, card};
+		return run_priority_window(turn_.turn_player(), {&window, 1});
 	}
 
 	auto Duel::declare_direct_attack(const state::reference_slot_type attacker) noexcept -> result_type<>
