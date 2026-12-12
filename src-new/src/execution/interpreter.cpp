@@ -2960,16 +2960,7 @@ namespace cg::execution
 		chain.build();
 		for (auto& link: chain | std::views::reverse)
 		{
-			// 发动无效 → 不结算;效果无效 → 结算但什么也不做
-			if (link.activation_negated() || link.effect_negated())
-			{
-				continue;
-			}
-
-			const auto* effect = card_set_.find_effect(link.effect_ref());
-			const auto* activated = effect != nullptr ? std::get_if<dsl::ActivatedEffect>(&effect->body) : nullptr;
-
-			if (activated != nullptr && !resolve(*activated, link.context()))
+			if (!resolve_link(link))
 			{
 				// 单个效果处理失败不阻断更早的连锁
 				resolved = false;
@@ -2977,6 +2968,25 @@ namespace cg::execution
 		}
 
 		return resolved;
+	}
+
+	auto Interpreter::resolve_link(ChainLink& link) const noexcept -> bool
+	{
+		// 发动无效 → 不结算;效果无效 → 结算但什么也不做
+		if (link.activation_negated() || link.effect_negated())
+		{
+			return true;
+		}
+
+		const auto* effect = card_set_.find_effect(link.effect_ref());
+		const auto* activated = effect != nullptr ? std::get_if<dsl::ActivatedEffect>(&effect->body) : nullptr;
+		if (activated == nullptr)
+		{
+			// 没有效果体(纯卡的发动)也算结算完成
+			return true;
+		}
+
+		return resolve(*activated, link.context());
 	}
 
 	auto Interpreter::execute(const dsl::ActivatedEffect& effect, Context& context) const noexcept -> bool

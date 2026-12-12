@@ -689,14 +689,30 @@ namespace cg::flow
 
 	auto Duel::settle_chain(execution::EventWindowList& windows) noexcept -> result_type<>
 	{
-		// 逆序结算整条连锁
-		std::ignore = interpreter_.resolve(chain_);
+		// 本条连锁搬到局部变量:结算中可能开嵌套窗口(嵌套连锁要用 chain_),不能动到这一条
+		auto resolving = std::exchange(chain_, execution::Chain{});
+
+		resolving.build();
+
+		// 逆序结算:每环先跑效果体,再落地它产生的待执行动作(仍在本条连锁内,但可开窗口)
+		for (auto& link: resolving | std::views::reverse)
+		{
+			std::ignore = interpreter_.resolve_link(link);
+
+			if (auto performed = perform_pending_actions(link.context().pending_actions, windows);
+				!performed)
+			{
+				return performed;
+			}
+
+			link.context().pending_actions.clear();
+		}
 
 		// 被无效的发动/适用:按 RestrictionVerb 决定是否撤回这次使用
 		// - USE:使用过就算用过,不撤
 		// - ACTIVATE:发动被无效 = 没发动过,撤
 		// - APPLY:效果被无效/改动 = 没适用过,撤
-		for (const auto& link: chain_)
+		for (const auto& link: resolving)
 		{
 			const auto* definition = interpreter_.card_set().find_effect(link.effect_ref());
 			if (definition == nullptr || !definition->usage.has_value())
@@ -733,18 +749,13 @@ namespace cg::flow
 			}
 		}
 
-		// 各链环结算产生的事件
-		const auto events = chain_.collect_event_windows();
+		// 各链环结算产生的事件(动作已在环内落地,事件统一交给调用方开时点)
+		const auto events = resolving.collect_event_windows();
 
 		windows.insert(windows.end(), events.begin(), events.end());
 
-		// 结算产生的待执行动作:结算完再逐个开窗口
-		const auto actions = chain_.collect_actions();
-
-		perform_pending_actions(actions, windows);
-
 		// 使用后的魔陷送墓(永续/装备/场地留场)
-		for (const auto& link: chain_)
+		for (const auto& link: resolving)
 		{
 			const auto card = link.source();
 
@@ -767,18 +778,18 @@ namespace cg::flow
 		return {};
 	}
 
-	auto Duel::perform_pending_actions(const std::span<const execution::PendingAction> actions, execution::EventWindowList& windows) noexcept -> void
+	auto Duel::perform_pending_actions(const std::span<const execution::PendingAction> actions, execution::EventWindowList& windows) noexcept -> result_type<>
 	{
 		for (const auto& action: actions)
 		{
-			std::visit(
+			auto performed = std::visit(
 				utility::Overloaded
 				{
-						[&](const execution::AdditionalNormalSummonRequestAction& request) noexcept -> void
+						[&](const execution::AdditionalNormalSummonRequestAction& request) noexcept -> result_type<>
 						{
-							perform_normal_summon_request(request, windows);
+							return perform_normal_summon_request(request, windows);
 						},
-						[&](const execution::NegateSummonAction& negate) noexcept -> void
+						[&](const execution::NegateSummonAction& negate) noexcept -> result_type<>
 						{
 							// 只有当前时点确实是召唤宣言时,"无效召唤"才成立
 							const auto summoning = std::ranges::any_of(
@@ -810,39 +821,52 @@ namespace cg::flow
 
 							if (!summoning)
 							{
-								return;
+								return {};
 							}
 
 							state::Modify modify{state_};
 							modify.negate_summon(modify.acquire(negate.card));
+
+							return {};
 						},
-						[&](const execution::ChangeAttackTargetAction& change) noexcept -> void
+						[&](const execution::ChangeAttackTargetAction& change) noexcept -> result_type<>
 						{
 							// 只对进行中的攻击生效;新对象必须是场上的怪兽(可以是自己的,这正是"攻击对象变更")
 							if (!pending_attack_.has_value() || !state::is_monster_zone(change.target.get()))
 							{
-								return;
+								return {};
 							}
 
 							pending_attack_->target = change.target;
+
+							return {};
 						},
-						[&](const execution::NegateAttackAction&) noexcept -> void
+						[&](const execution::NegateAttackAction&) noexcept -> result_type<>
 						{
 							// 只对进行中的攻击生效
 							if (!pending_attack_.has_value())
 							{
-								return;
+								return {};
 							}
 
 							pending_attack_->negated = true;
+
+							return {};
 						},
 				},
 				action
 			);
+
+			if (!performed)
+			{
+				return performed;
+			}
 		}
+
+		return {};
 	}
 
-	auto Duel::perform_normal_summon_request(const execution::AdditionalNormalSummonRequestAction& request, execution::EventWindowList& windows) noexcept -> void
+	auto Duel::perform_normal_summon_request(const execution::AdditionalNormalSummonRequestAction& request, execution::EventWindowList& windows) noexcept -> result_type<>
 	{
 		const auto& resolver = interpreter_.state_resolver();
 		const state::Query query{state_};
@@ -884,21 +908,21 @@ namespace cg::flow
 
 		if (candidates.empty())
 		{
-			return;
+			return {};
 		}
 
 		// 可以召唤,也可以不召唤
 		const auto selected = selector_.get().select_cards(request.player, candidates, 0, 1);
 		if (selected.empty())
 		{
-			return;
+			return {};
 		}
 
 		const auto card = *selected.begin();
 		const auto zones = query.collect_monster_empty_zone(request.player);
 		if (zones.empty())
 		{
-			return;
+			return {};
 		}
 
 		const auto from = card.get().placement();
@@ -922,7 +946,35 @@ namespace cg::flow
 			turn_state_.normal_summoned = true;
 		}
 
-		windows.emplace_back(domain::EventCode::NORMAL_SUMMON_SUCCESS, card);
+		// 宣言 → 之际(可被无效) → 成功
+		// - 效果授予的通召同样是"召唤",可以被神之宣告一类无效
+		const execution::EventWindow declared{domain::EventCode::NORMAL_SUMMON_DECLARED, card};
+		if (auto opened = open_timing({&declared, 1});
+			!opened)
+		{
+			return opened;
+		}
+
+		if (auto opened = run_priority_window(domain::opponent_of(turn_.turn_player()), {&declared, 1});
+			!opened)
+		{
+			return opened;
+		}
+
+		if (card.get().summon_negated())
+		{
+			return finish_negated_summon(card, domain::EventCode::NORMAL_SUMMON_NEGATED);
+		}
+
+		const execution::EventWindow success{domain::EventCode::NORMAL_SUMMON_SUCCESS, card};
+		if (auto opened = open_timing({&success, 1});
+			!opened)
+		{
+			return opened;
+		}
+
+		// 召唤成功的响应窗口:回合玩家先,放过后对方可以发动快速效果
+		return run_priority_window(turn_.turn_player(), {&success, 1});
 	}
 
 	auto Duel::attack_checks(const state::reference_slot_type attacker) const noexcept -> result_type<>

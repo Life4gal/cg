@@ -202,9 +202,10 @@ namespace cg::flow
 		// 结算整条连锁;结算中产生的事件通过 windows 回吐(下一轮时点由调用方开启)
 		auto settle_chain(execution::EventWindowList& windows) noexcept -> result_type<>;
 		// 执行结算产生的待执行动作(新种类在分派处加一个分支)
-		auto perform_pending_actions(std::span<const execution::PendingAction> actions, execution::EventWindowList& windows) noexcept -> void;
-		// 追加一次通常召唤:按当时状态再筛候选,问过玩家后执行
-		auto perform_normal_summon_request(const execution::AdditionalNormalSummonRequestAction& request, execution::EventWindowList& windows) noexcept -> void;
+		// - 在"该环效果体跑完、下一环结算之前"执行,所以可以开窗口(嵌套连锁)
+		auto perform_pending_actions(std::span<const execution::PendingAction> actions, execution::EventWindowList& windows) noexcept -> result_type<>;
+		// 追加一次通常召唤:按当时状态再筛候选,问过玩家后走"宣言 → 之际 → 成功/无效"
+		auto perform_normal_summon_request(const execution::AdditionalNormalSummonRequestAction& request, execution::EventWindowList& windows) noexcept -> result_type<>;
 
 		// ================================================================
 		// ---- 战斗辅助 ----

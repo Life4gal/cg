@@ -244,8 +244,12 @@ namespace cg::execution
 		// - 先做只读判定:确定不可行时直接拒绝,不在代价段留下副作用
 		[[nodiscard]] auto activate(const dsl::ActivatedEffect& effect, Context& context) const noexcept -> bool;
 
-		// 逆序结算整条连锁
+		// 逆序结算整条连锁(逐环调用resolve_link)
 		[[nodiscard]] auto resolve(Chain& chain) const noexcept -> bool;
+
+		// 结算单环的效果体(被无效的环直接跳过)
+		// - 流程层需要"结算一环 → 执行它产生的动作 → 再结算下一环",所以拆出入口
+		[[nodiscard]] auto resolve_link(ChainLink& link) const noexcept -> bool;
 
 		// 执行一张发动类效果:condition → cost → target → resolve
 		[[nodiscard]] auto execute(const dsl::ActivatedEffect& effect, Context& context) const noexcept -> bool;

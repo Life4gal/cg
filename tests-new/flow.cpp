@@ -2959,3 +2959,62 @@ TEST_CASE("flow::Duel 盖放当回合的魔陷不能诱发")
 	CHECK(state::zone_of(trap->get()) == domain::Zone::SPELL_TRAP);
 	CHECK(zone_count(duel, domain::Player::FIRST, domain::Zone::HAND) == 0);
 }
+
+TEST_CASE("flow::Duel 效果授予的通召可以被无效")
+{
+	const Fixture fixture{};
+	TestSelector selector{};
+
+	flow::DuelConfig config{};
+	// 起手 5 张(共 6 张牌里取 5):一定有这张魔法,也有怪兽
+	config.decks[0] = {grant_summon_spell, grant_summon_spell, plain_monster, plain_monster, plain_monster, plain_monster};
+	config.decks[1] = make_deck(16, summon_negate_trap);
+	config.decks[1].insert(config.decks[1].end(), 4, plain_monster);
+	config.hand_size = 5;
+	config.seed = 109;
+
+	flow::Duel duel{fixture.cards(), selector, config};
+	REQUIRE(duel.initialize().has_value());
+
+	advance_to(duel, domain::Phase::END);
+	REQUIRE(duel.advance_phase().has_value());
+
+	// 后手:盖放"无效通常召唤"的反击陷阱
+	advance_to(duel, domain::Phase::MAIN_1);
+	const auto hand = hand_of(duel, domain::Player::SECOND);
+	const auto trap = std::ranges::find_if(
+		hand,
+		[](const state::reference_slot_type card) noexcept -> bool
+		{
+			return card.get().code() == summon_negate_trap;
+		}
+	);
+	REQUIRE(trap != hand.end());
+
+	constexpr domain::Placement set_c1{domain::SpellTrapPlacement{.column = domain::FieldColumn::C1, .position = domain::Position::FACE_DOWN_DEFENSE}};
+	REQUIRE(duel.set_spell_trap(*trap, set_c1).has_value());
+
+	advance_to(duel, domain::Phase::END);
+	REQUIRE(duel.advance_phase().has_value());
+
+	// 先手:发动"授予一次通常召唤";召唤宣言之际被无效
+	advance_to(duel, domain::Phase::MAIN_1);
+	const auto first_hand = hand_of(duel, domain::Player::FIRST);
+	const auto spell = std::ranges::find_if(
+		first_hand,
+		[](const state::reference_slot_type card) noexcept -> bool
+		{
+			return card.get().code() == grant_summon_spell;
+		}
+	);
+	REQUIRE(spell != first_hand.end());
+
+	constexpr dsl::EffectRef effect{.code = grant_summon_spell, .index = 0};
+	selector.chain_accepts = 1;
+	REQUIRE(duel.activate(*spell, effect).has_value());
+
+	// 怪兽被无效送墓:场上一只不剩,墓地是"魔法 + 被无效的怪兽"
+	CHECK(zone_count(duel, domain::Player::FIRST, domain::Zone::MONSTER) == 0);
+	CHECK(zone_count(duel, domain::Player::FIRST, domain::Zone::GRAVEYARD) == 2);
+	CHECK(state::zone_of(trap->get()) == domain::Zone::GRAVEYARD);
+}
