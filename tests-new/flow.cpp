@@ -1887,7 +1887,7 @@ TEST_CASE("flow::Battle 步骤机")
 	CHECK(battle.battle_step() == domain::BattleStep::END);
 	CHECK_FALSE(battle.advance_battle_step());
 
-	battle.reset();
+	battle = {};
 	CHECK(battle.battle_step() == domain::BattleStep::START);
 	CHECK_FALSE(battle.is_in_damage_step());
 }
@@ -2495,4 +2495,105 @@ TEST_CASE("flow::Duel 卡名一回合一次跨同名卡生效")
 	const auto next_hand = hand_of(duel, domain::Player::FIRST);
 	REQUIRE(!next_hand.empty());
 	CHECK(duel.can_activate(next_hand.front(), effect).has_value());
+}
+
+TEST_CASE("flow::Duel 快照往返保持全量指纹")
+{
+	const Fixture fixture{};
+	TestSelector selector{};
+
+	flow::DuelConfig config{};
+	config.decks[0] = make_deck(20, plain_monster);
+	config.decks[1] = make_deck(20, plain_monster);
+	config.seed = 41;
+
+	flow::Duel duel{fixture.cards(), selector, config};
+	REQUIRE(duel.initialize().has_value());
+	advance_to(duel, domain::Phase::MAIN_1);
+
+	const auto source = hand_of(duel, domain::Player::FIRST).front();
+	REQUIRE(duel.normal_summon(source, main_phase_column(), false).has_value());
+
+	const auto before = duel.hash();
+
+	const auto snapshot = duel.snapshot();
+	REQUIRE(duel.restore(snapshot).has_value());
+	CHECK(duel.hash() == before);
+
+	// 指纹覆盖阶段:推进后必须变化
+	REQUIRE(duel.advance_phase().has_value());
+	CHECK(duel.hash() != before);
+}
+
+TEST_CASE("flow::Duel 战斗后的快照保留战斗步骤")
+{
+	const Fixture fixture{};
+	TestSelector selector{};
+
+	flow::DuelConfig config{};
+	config.decks[0] = make_deck(20, plain_monster);
+	config.decks[1] = make_deck(20, plain_monster);
+	config.seed = 43;
+
+	flow::Duel duel{fixture.cards(), selector, config};
+	REQUIRE(duel.initialize().has_value());
+	advance_to(duel, domain::Phase::MAIN_1);
+
+	const auto attacker = hand_of(duel, domain::Player::FIRST).front();
+	REQUIRE(duel.normal_summon(attacker, main_phase_column(), false).has_value());
+
+	// 第一回合没有战斗阶段:过掉双方各一个回合
+	advance_to(duel, domain::Phase::END);
+	REQUIRE(duel.advance_phase().has_value());
+	advance_to(duel, domain::Phase::END);
+	REQUIRE(duel.advance_phase().has_value());
+
+	advance_to(duel, domain::Phase::BATTLE);
+	REQUIRE(duel.declare_direct_attack(attacker).has_value());
+
+	// 打完一次攻击:战斗步骤停在 END,快照必须把它带回来
+	const auto before = duel.hash();
+
+	const auto snapshot = duel.snapshot();
+	REQUIRE(duel.restore(snapshot).has_value());
+	CHECK(duel.hash() == before);
+	CHECK(duel.turn().phase() == domain::Phase::BATTLE);
+}
+
+TEST_CASE("flow::Duel 快照自相矛盾时拒绝恢复")
+{
+	const Fixture fixture{};
+	TestSelector selector{};
+
+	flow::DuelConfig config{};
+	config.decks[0] = make_deck(20, plain_monster);
+	config.decks[1] = make_deck(20, plain_monster);
+	config.seed = 47;
+
+	flow::Duel duel{fixture.cards(), selector, config};
+	REQUIRE(duel.initialize().has_value());
+
+	auto snapshot = duel.snapshot();
+
+	// 把两张手牌塞进同一个怪兽区槽位
+	constexpr domain::Placement slot{domain::MonsterPlacement{.column = domain::FieldColumn::C1, .position = domain::Position::FACE_UP_ATTACK}};
+
+	auto placed = 0;
+	for (auto& card: snapshot.cards | std::views::values)
+	{
+		if (!std::holds_alternative<domain::HandPlacement>(card.placement))
+		{
+			continue;
+		}
+
+		card.placement = slot;
+
+		if (++placed == 2)
+		{
+			break;
+		}
+	}
+
+	REQUIRE(placed == 2);
+	CHECK_FALSE(duel.restore(snapshot).has_value());
 }

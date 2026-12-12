@@ -66,7 +66,7 @@ namespace cg::state
 				// AnyMonsterPlacement
 				std::is_same_v<P, domain::AnyMonsterPlacement>
 			)
-		auto place(CardInstance& card, const domain::Player controller, const P placement) noexcept -> void
+		auto place(CardInstance& card, const domain::Player controller, const P placement) noexcept -> optional_slot_type
 		{
 			if constexpr (utility::variant_index_v<P, domain::Placement> != utility::invalid_variant_index)
 			{
@@ -79,7 +79,8 @@ namespace cg::state
 		}
 
 		// 将卡牌实例放置到指定控制者的指定位置(自动从原位置移除)
-		auto place(CardInstance& card, domain::Player controller, domain::Placement placement) noexcept -> void;
+		// 返回被覆盖的卡牌实例(袋区不会覆盖,总是nullptr)
+		auto place(CardInstance& card, domain::Player controller, domain::Placement placement) noexcept -> optional_slot_type;
 
 		// 将卡牌实例放置到指定控制者的指定位置(自动从原位置移除)(袋区只有手牌区允许控制者不为所有者)
 		auto place(CardInstance& card, domain::Player controller, domain::AnyBagPlacement placement, domain::ReturnDeckPlacement rdp) noexcept -> void;
@@ -93,7 +94,7 @@ namespace cg::state
 				// AnyMonsterPlacement
 				std::is_same_v<P, domain::AnyMonsterPlacement>
 			)
-		auto place(CardInstance& card, const P placement) noexcept -> void
+		auto place(CardInstance& card, const P placement) noexcept -> optional_slot_type
 		{
 			if constexpr (utility::variant_index_v<P, domain::Placement> != utility::invalid_variant_index)
 			{
@@ -106,7 +107,7 @@ namespace cg::state
 		}
 
 		// 将卡牌实例放置到其控制者的指定位置(自动从原位置移除)
-		auto place(CardInstance& card, domain::Placement placement) noexcept -> void;
+		auto place(CardInstance& card, domain::Placement placement) noexcept -> optional_slot_type;
 
 		// 将卡牌实例放置到其控制者的指定位置(自动从原位置移除)
 		auto place(CardInstance& card, domain::AnyBagPlacement placement, domain::ReturnDeckPlacement rdp) noexcept -> void;

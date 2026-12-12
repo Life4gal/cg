@@ -6,15 +6,18 @@
 
 namespace cg::flow
 {
-	Battle::Battle() noexcept
-		: battle_step_{domain::BattleStep::START},
-		  damage_step_{domain::DamageStep::START} {}
-
-	auto Battle::reset() noexcept -> void
+	Battle::Battle(const domain::BattleStep battle_step, const domain::DamageStep damage_step) noexcept
+		: battle_step_{battle_step},
+		  damage_step_{damage_step}
 	{
-		battle_step_ = domain::BattleStep::START;
-		damage_step_ = domain::DamageStep::START;
+		if (battle_step_ != domain::BattleStep::DAMAGE)
+		{
+			damage_step_ = domain::DamageStep::START;
+		}
 	}
+
+	Battle::Battle() noexcept
+		: Battle{domain::BattleStep::START, domain::DamageStep::START} {}
 
 	auto Battle::battle_step() const noexcept -> domain::BattleStep
 	{

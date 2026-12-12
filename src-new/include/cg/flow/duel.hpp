@@ -308,6 +308,8 @@ namespace cg::flow
 		[[nodiscard]] auto outcome() const noexcept -> const std::optional<Outcome>&;
 		// 公共投影(含hash,供失步检测/差分)
 		[[nodiscard]] auto projection(domain::Player viewer) const noexcept -> Projection;
+		// 全量状态指纹:状态层 + 流程层(回合/阶段/战斗步骤/连锁/优先权/进行中攻击/胜负)
+		[[nodiscard]] auto hash() const noexcept -> std::uint64_t;
 		// 正在构筑的连锁(结算后为空)
 		[[nodiscard]] auto chain() const noexcept -> const execution::Chain&;
 

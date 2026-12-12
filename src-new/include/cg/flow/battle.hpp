@@ -37,10 +37,11 @@ namespace cg::flow
 		domain::DamageStep damage_step_;
 
 	public:
-		Battle() noexcept;
+		// 从指定战斗步骤和指定伤害步骤构造
+		// - 伤害步骤只在战斗步骤为 DAMAGE 时有意义,其他情况一律取START
+		explicit(false) Battle(domain::BattleStep battle_step, domain::DamageStep damage_step = domain::DamageStep::START) noexcept;
 
-		// 重置步骤信息(一次攻击结算开始时调用)
-		auto reset() noexcept -> void;
+		Battle() noexcept;
 
 		// 当前战斗步骤
 		[[nodiscard]] auto battle_step() const noexcept -> domain::BattleStep;

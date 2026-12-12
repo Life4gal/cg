@@ -140,27 +140,21 @@ namespace cg::state
 		}
 	}
 
-	auto Modify::place(CardInstance& card, const domain::Player controller, const domain::Placement placement) noexcept -> void
+	auto Modify::place(CardInstance& card, const domain::Player controller, const domain::Placement placement) noexcept -> optional_slot_type
 	{
 		const auto data = get_data();
 		auto& field = data.field.get();
 
 		auto& card_state = get_card_state(card);
 		const auto owner = card.owner();
+		const auto target_player = domain::is_bag_zone(placement) ? owner : controller;
 
 		field.remove(card);
 
 		card_state.controller = controller;
 		apply_placement(card, placement);
 
-		if (domain::is_bag_zone(placement))
-		{
-			field.place(owner, card, placement);
-		}
-		else
-		{
-			field.place(controller, card, placement);
-		}
+		return field.place(target_player, card, placement);
 	}
 
 	auto Modify::place(CardInstance& card, const domain::Player controller, const domain::AnyBagPlacement placement, const domain::ReturnDeckPlacement rdp) noexcept -> void
@@ -179,9 +173,9 @@ namespace cg::state
 		field.place(owner, card, placement, rdp);
 	}
 
-	auto Modify::place(CardInstance& card, const domain::Placement placement) noexcept -> void
+	auto Modify::place(CardInstance& card, const domain::Placement placement) noexcept -> optional_slot_type
 	{
-		place(card, card.controller(), placement);
+		return place(card, card.controller(), placement);
 	}
 
 	auto Modify::place(CardInstance& card, const domain::AnyBagPlacement placement, const domain::ReturnDeckPlacement rdp) noexcept -> void

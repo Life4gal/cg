@@ -1052,7 +1052,7 @@ namespace cg::flow
 
 	auto Duel::resolve_battle(const state::reference_slot_type attacker, const std::optional<state::reference_slot_type> target) noexcept -> result_type<>
 	{
-		battle_.reset();
+		battle_ = {};
 
 		// 战斗步骤:开始 -> 战斗 -> 伤害 -> 结束,每段各开时点
 		while (true)
@@ -1984,6 +1984,88 @@ namespace cg::flow
 		projection.hash = hash;
 
 		return projection;
+	}
+
+	auto Duel::hash() const noexcept -> std::uint64_t
+	{
+		constexpr std::uint64_t prime = 1099511628211ull;
+
+		auto result = state_.hash();
+
+		const auto mix = [&result](const std::uint64_t value) noexcept -> void
+		{
+			result ^= value;
+			result *= prime;
+		};
+
+		// 卡牌身份用Handle:快照恢复后逐值不变,不会因为实例地址变化而假性失步
+		const auto mix_card = [this, &mix](const std::optional<state::reference_slot_type>& card) noexcept -> void
+		{
+			const auto handle = card.has_value() ? handles_.handle_of(*card) : std::nullopt;
+
+			mix(handle.has_value() ? static_cast<std::uint64_t>(handle->raw()) + 1 : 0);
+		};
+
+		// ---- 回合与阶段 ----
+		mix(static_cast<std::uint64_t>(turn_.turn_id()));
+		mix(static_cast<std::uint64_t>(turn_.turn_player()));
+		mix(static_cast<std::uint64_t>(turn_.phase()));
+		mix(turn_state_.normal_summoned ? 1ull : 0ull);
+
+		// ---- 战斗步骤 ----
+		mix(static_cast<std::uint64_t>(battle_.battle_step()));
+		mix(static_cast<std::uint64_t>(battle_.is_in_damage_step() ? battle_.damage_step() : domain::DamageStep::START));
+
+		// ---- 连锁 ----
+		mix(static_cast<std::uint64_t>(chain_.size()));
+		for (const auto& link: chain_)
+		{
+			mix(static_cast<std::uint64_t>(link.controller()));
+			mix(static_cast<std::uint64_t>(link.speed()));
+			mix(static_cast<std::uint64_t>(link.effect_ref().code));
+			mix(static_cast<std::uint64_t>(link.effect_ref().index));
+			mix(link.activation_negated() ? 1ull : 0ull);
+			mix(link.effect_negated() ? 1ull : 0ull);
+			mix_card(std::optional{link.source()});
+		}
+
+		// ---- 优先权窗口 ----
+		mix(priority_.has_value() ? 1ull : 0ull);
+		if (priority_.has_value())
+		{
+			mix(static_cast<std::uint64_t>(priority_->holder_player()));
+			mix(static_cast<std::uint64_t>(priority_->holder()));
+			mix(priority_->both_passed() ? 1ull : 0ull);
+		}
+
+		// ---- 进行中的攻击 ----
+		mix(pending_attack_.has_value() ? 1ull : 0ull);
+		if (pending_attack_.has_value())
+		{
+			mix_card(pending_attack_->declared_target);
+			mix_card(pending_attack_->target);
+			mix(static_cast<std::uint64_t>(pending_attack_->opponent_monsters));
+			mix(pending_attack_->negated ? 1ull : 0ull);
+		}
+
+		// ---- 当前窗口事件 ----
+		mix(static_cast<std::uint64_t>(current_windows_.size()));
+		for (const auto& window: current_windows_)
+		{
+			mix_card(window.card);
+			mix(window.player.has_value() ? static_cast<std::uint64_t>(*window.player) + 1 : 0);
+			mix(window.amount.has_value() ? static_cast<std::uint64_t>(*window.amount) : 0);
+		}
+
+		// ---- 胜负 ----
+		mix(outcome_.has_value() ? 1ull : 0ull);
+		if (outcome_.has_value())
+		{
+			mix(static_cast<std::uint64_t>(outcome_->winner));
+			mix(static_cast<std::uint64_t>(outcome_->reason));
+		}
+
+		return result;
 	}
 
 	auto Duel::chain() const noexcept -> const execution::Chain&
@@ -3031,8 +3113,11 @@ namespace cg::flow
 
 	auto Duel::snapshot() const noexcept -> Snapshot
 	{
-		// 连锁不进入快照:只允许在"动作处理完"的安全同步点取快照
+		// 连锁/优先权/进行中攻击/当前窗口都不进入快照:只允许在"动作处理完"的安全同步点取快照
 		LIBASSERT_DEBUG_ASSERT(chain_.empty() && "snapshot requires an idle chain");
+		LIBASSERT_DEBUG_ASSERT(!priority_.has_value() && "snapshot requires no priority window");
+		LIBASSERT_DEBUG_ASSERT(!pending_attack_.has_value() && "snapshot requires no pending attack");
+		LIBASSERT_DEBUG_ASSERT(current_windows_.empty() && "snapshot requires no active event window");
 
 		const state::Query query{state_};
 
@@ -3042,6 +3127,8 @@ namespace cg::flow
 				.turn_id = turn_.turn_id(),
 				.turn_player = turn_.turn_player(),
 				.phase = turn_.phase(),
+				.battle_step = battle_.battle_step(),
+				.damage_step = battle_.is_in_damage_step() ? battle_.damage_step() : domain::DamageStep::START,
 				.normal_summoned = turn_state_.normal_summoned,
 				.outcome = outcome_,
 				.player_boards = {},
@@ -3147,9 +3234,14 @@ namespace cg::flow
 		turn_state_ = TurnState{};
 		turn_state_.normal_summoned = snapshot.normal_summoned;
 
-		// 连锁不进入快照:恢复后必须是空链
+		// 连锁/优先权/进行中攻击/当前窗口都不进入快照:恢复后一律清空
 		chain_.clear();
 		priority_.reset();
+		pending_attack_.reset();
+		current_windows_.clear();
+
+		battle_ = {snapshot.battle_step, snapshot.damage_step};
+		turn_ = {snapshot.turn_player, snapshot.turn_id, snapshot.phase};
 
 		// 1.建实例并恢复handle
 		for (const auto& [handle, card_state]: snapshot.cards)
@@ -3169,7 +3261,12 @@ namespace cg::flow
 				return fail(domain::RejectReason::CANNOT_ACTIVATE, "snapshot handle unresolved");
 			}
 
-			modify.place(modify.acquire(*resolved), card_state.controller, card_state.placement);
+			if (const auto* displaced = modify.place(modify.acquire(*resolved), card_state.controller, card_state.placement);
+				displaced != nullptr)
+			{
+				// 两份记录抢同一个槽位:快照自相矛盾
+				return fail(domain::RejectReason::INVALID_TARGET, "snapshot places two cards in one slot");
+			}
 		}
 
 		// 3.卡组顺序
@@ -3192,8 +3289,6 @@ namespace cg::flow
 		{
 			modify.set_life_points(player, snapshot.player_boards[std::to_underlying(player)].life_points);
 		}
-
-		turn_ = {snapshot.turn_player, snapshot.turn_id, snapshot.phase};
 		modify.set_turn_id(snapshot.turn_id);
 
 		// 5.整体写回每张卡的运行时状态(槽位从句柄换回引用)

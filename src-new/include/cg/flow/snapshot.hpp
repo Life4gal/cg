@@ -138,16 +138,38 @@ namespace cg::flow
 		// std::istringstream >> engine
 		std::string random_sequence;
 
+		// =============
+		// flow::Turn
+		// =============
+
 		// 当前回合ID
 		domain::TurnId turn_id;
 		// 当前回合玩家
 		domain::Player turn_player;
 		// 当前所处阶段
 		domain::Phase phase;
+
+		// =============
+		// flow::Battle
+		// =============
+
+		// 当前战斗步骤
+		domain::BattleStep battle_step;
+		// 当前伤害步骤(仅在战斗步骤为 DAMAGE 时有效)
+		domain::DamageStep damage_step;
+
+		// =============
+		// flow::Duel
+		// =============
+
 		// 当前回合是否已进行通常召唤
 		bool normal_summoned;
 		// 胜负(已结束时保留,否则恢复会把结束的对局救活)
 		std::optional<Outcome> outcome;
+
+		// =============
+		// state::State
+		// =============
 
 		// 双方玩家面板
 		std::array<PlayerBoard, 2> player_boards;
