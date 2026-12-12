@@ -1,0 +1,36 @@
+{
+	"identity": {
+		"spell": {
+			"tags": [
+				"NORMAL"
+			]
+		}
+	},
+	"effects": [
+		{
+			"type": "activated",
+			"activation": {
+				"mode": "activation"
+			},
+			"effect": [
+				{
+					"call": "banish",
+					"args": {
+						"cards": {
+							"call": "find_cards",
+							"args": {
+								"players": [
+									"SELF"
+								],
+								"zones": [
+									"MONSTER"
+								]
+							}
+						},
+						"face_down": false
+					}
+				}
+			]
+		}
+	]
+}

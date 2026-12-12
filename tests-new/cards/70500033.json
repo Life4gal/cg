@@ -1,0 +1,28 @@
+{
+	"identity": {
+		"spell": {
+			"tags": [
+				"QUICK_PLAY"
+			]
+		}
+	},
+	"effects": [
+		{
+			"type": "activated",
+			"activation": {
+				"mode": "activation"
+			},
+			"effect": [
+				{
+					"call": "draw",
+					"args": {
+						"players": [
+							"SELF"
+						],
+						"count": 1
+					}
+				}
+			]
+		}
+	]
+}

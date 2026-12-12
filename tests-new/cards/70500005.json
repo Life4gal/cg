@@ -1,0 +1,125 @@
+{
+	"identity": {
+		"monster": {
+			"tags": [
+				"EFFECT"
+			],
+			"attribute": "EARTH",
+			"race": "DRAGON",
+			"level": 4,
+			"attack": 1000,
+			"defense": 1000
+		}
+	},
+	"effects": [
+		{
+			"type": "activated",
+			"activation": {
+				"mode": "ignition"
+			},
+			"effect": [
+				{
+					"call": "destroy",
+					"args": {
+						"cards": {
+							"call": "find_cards",
+							"args": {
+								"players": [
+									"SELF"
+								],
+								"zones": [
+									"MONSTER"
+								],
+								"filter": {
+									"call": "is_code",
+									"args": {
+										"card": {
+											"call": "$"
+										},
+										"code": 70500005
+									}
+								}
+							}
+						},
+						"reason": "EFFECT"
+					}
+				}
+			]
+		},
+		{
+			"type": "activated",
+			"activation": {
+				"mode": "trigger",
+				"source": [
+					{
+						"event": "SENT_TO_GRAVEYARD"
+					}
+				],
+				"condition": {
+					"eq": [
+						{
+							"call": "event_card",
+							"args": {}
+						},
+						{
+							"call": "this_card",
+							"args": {}
+						}
+					]
+				},
+				"optional": false
+			},
+			"zones": [
+				"GRAVEYARD"
+			],
+			"effect": [
+				{
+					"call": "special_summon",
+					"args": {
+						"card": {
+							"call": "this_card",
+							"args": {}
+						},
+						"method": "EFFECT_SPECIAL",
+						"position": "FACE_UP_ATTACK"
+					}
+				}
+			]
+		},
+		{
+			"type": "activated",
+			"activation": {
+				"mode": "trigger",
+				"source": [
+					{
+						"event": "SPECIAL_SUMMON_SUCCESS"
+					}
+				],
+				"condition": {
+					"eq": [
+						{
+							"call": "event_card",
+							"args": {}
+						},
+						{
+							"call": "this_card",
+							"args": {}
+						}
+					]
+				},
+				"optional": false
+			},
+			"effect": [
+				{
+					"call": "recover_life",
+					"args": {
+						"players": [
+							"SELF"
+						],
+						"amount": 1000
+					}
+				}
+			]
+		}
+	]
+}

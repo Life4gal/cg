@@ -1,0 +1,37 @@
+{
+	"identity": {
+		"monster": {
+			"tags": [
+				"EFFECT"
+			],
+			"attribute": "EARTH",
+			"race": "DRAGON",
+			"level": 4,
+			"attack": 1000,
+			"defense": 1000
+		}
+	},
+	"effects": [
+		{
+			"type": "activated",
+			"activation": {
+				"mode": "ignition"
+			},
+			"usage": {
+				"kind": "TURN_PER_CARD",
+				"count": 1
+			},
+			"effect": [
+				{
+					"call": "draw",
+					"args": {
+						"players": [
+							"SELF"
+						],
+						"count": 1
+					}
+				}
+			]
+		}
+	]
+}

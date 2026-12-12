@@ -1,0 +1,28 @@
+{
+	"identity": {
+		"trap": {
+			"tags": [
+				"COUNTER"
+			]
+		}
+	},
+	"effects": [
+		{
+			"type": "activated",
+			"activation": {
+				"mode": "activation",
+				"source": [
+					{
+						"event": "ATTACK_DECLARED"
+					}
+				]
+			},
+			"effect": [
+				{
+					"call": "negate_attack",
+					"args": {}
+				}
+			]
+		}
+	]
+}

@@ -1,0 +1,36 @@
+{
+	"identity": {
+		"trap": {
+			"tags": [
+				"NORMAL"
+			]
+		}
+	},
+	"effects": [
+		{
+			"type": "activated",
+			"activation": {
+				"mode": "activation",
+				"source": [
+					{
+						"damage_step": "START"
+					}
+				]
+			},
+			"properties": [
+				"DAMAGE_STEP"
+			],
+			"effect": [
+				{
+					"call": "draw",
+					"args": {
+						"players": [
+							"SELF"
+						],
+						"count": 1
+					}
+				}
+			]
+		}
+	]
+}

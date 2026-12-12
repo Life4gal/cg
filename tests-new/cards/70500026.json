@@ -1,0 +1,40 @@
+{
+	"identity": {
+		"spell": {
+			"tags": [
+				"NORMAL"
+			]
+		}
+	},
+	"effects": [
+		{
+			"type": "activated",
+			"activation": {
+				"mode": "activation"
+			},
+			"condition": {
+				"call": "event_card",
+				"args": {}
+			},
+			"cost": [
+				{
+					"call": "pay_life",
+					"args": {
+						"amount": 1000
+					}
+				}
+			],
+			"effect": [
+				{
+					"call": "draw",
+					"args": {
+						"players": [
+							"SELF"
+						],
+						"count": 1
+					}
+				}
+			]
+		}
+	]
+}

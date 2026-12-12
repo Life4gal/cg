@@ -1,0 +1,23 @@
+{
+	"identity": {
+		"trap": {
+			"tags": [
+				"COUNTER"
+			]
+		}
+	},
+	"effects": [
+		{
+			"type": "activated",
+			"activation": {
+				"mode": "activation"
+			},
+			"effect": [
+				{
+					"call": "negate_activation_and_destroy",
+					"args": {}
+				}
+			]
+		}
+	]
+}

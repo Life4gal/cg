@@ -1,0 +1,34 @@
+{
+	"identity": {
+		"trap": {
+			"tags": [
+				"COUNTER"
+			]
+		}
+	},
+	"effects": [
+		{
+			"type": "activated",
+			"activation": {
+				"mode": "activation",
+				"source": [
+					{
+						"event": "NORMAL_SUMMON_DECLARED"
+					}
+				],
+				"timing": "WHEN"
+			},
+			"effect": [
+				{
+					"call": "negate_summon",
+					"args": {
+						"card": {
+							"call": "event_card",
+							"args": {}
+						}
+					}
+				}
+			]
+		}
+	]
+}

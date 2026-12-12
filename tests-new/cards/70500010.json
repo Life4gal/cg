@@ -1,0 +1,28 @@
+{
+	"identity": {
+		"trap": {
+			"tags": [
+				"NORMAL"
+			]
+		}
+	},
+	"effects": [
+		{
+			"type": "activated",
+			"activation": {
+				"mode": "activation"
+			},
+			"effect": [
+				{
+					"call": "draw",
+					"args": {
+						"players": [
+							"SELF"
+						],
+						"count": 1
+					}
+				}
+			]
+		}
+	]
+}

@@ -1,0 +1,34 @@
+{
+	"identity": {
+		"monster": {
+			"tags": [
+				"EFFECT"
+			],
+			"attribute": "EARTH",
+			"race": "DRAGON",
+			"level": 7,
+			"attack": 2500,
+			"defense": 2000
+		}
+	},
+	"effects": [
+		{
+			"type": "normal_summon_permission",
+			"condition": {
+				"not": {
+					"call": "exists_matching",
+					"args": {
+						"players": [
+							"SELF"
+						],
+						"zones": [
+							"MONSTER"
+						],
+						"min": 1
+					}
+				}
+			},
+			"tributes": 0
+		}
+	]
+}

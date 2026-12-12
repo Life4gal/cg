@@ -1,0 +1,44 @@
+{
+	"identity": {
+		"spell": {
+			"tags": [
+				"NORMAL"
+			]
+		}
+	},
+	"effects": [
+		{
+			"type": "activated",
+			"activation": {
+				"mode": "activation"
+			},
+			"effect": [
+				{
+					"call": "grant_normal_summon",
+					"args": {
+						"cards": {
+							"call": "find_cards",
+							"args": {
+								"players": [
+									"SELF"
+								],
+								"zones": [
+									"HAND"
+								],
+								"filter": {
+									"call": "is_card_type",
+									"args": {
+										"card": {
+											"call": "$"
+										},
+										"card_type": "MONSTER"
+									}
+								}
+							}
+						}
+					}
+				}
+			]
+		}
+	]
+}

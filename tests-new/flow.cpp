@@ -55,199 +55,22 @@ namespace
 	constexpr domain::CardCode banish_watcher{70500036};
 	constexpr domain::CardCode banish_spell{70500037};
 
-	constexpr auto plain_monster_script = R"({"identity":{"monster":{"tags":["NORMAL"],"attribute":"EARTH","race":"DRAGON","level":4,"attack":1000,"defense":1000}}})";
-
-	constexpr auto ignition_monster_script =
-			R"({"identity":{"monster":{"tags":["EFFECT"],"attribute":"EARTH","race":"DRAGON","level":4,"attack":1000,"defense":1000}},"effects":[{"type":"activated","activation":{"mode":"ignition"},"effect":[{"call":"draw","args":{"players":["SELF"],"count":1}}]}]})";
-
-	// 召唤成功时抽 1(以自身为事件卡)
-	constexpr auto trigger_monster_script =
-			R"({"identity":{"monster":{"tags":["EFFECT"],"attribute":"EARTH","race":"DRAGON","level":4,"attack":1000,"defense":1000}},"effects":[{"type":"activated","activation":{"mode":"trigger","source":[{"event":"NORMAL_SUMMON_SUCCESS"}],"condition":{"eq":[{"call":"event_card","args":{}},{"call":"this_card","args":{}}]},"optional":false},"effect":[{"call":"draw","args":{"players":["SELF"],"count":1}}]}]})";
-
-	constexpr auto plain_spell_script =
-			R"({"identity":{"spell":{"tags":["NORMAL"]}},"effects":[{"type":"activated","activation":{"mode":"activation"},"effect":[{"call":"draw","args":{"players":["SELF"],"count":1}}]}]})";
-
-	// 只能从魔陷区发动(用来验证 zones 声明)
-	constexpr auto zone_locked_monster_script =
-			R"({"identity":{"monster":{"tags":["EFFECT"],"attribute":"EARTH","race":"DRAGON","level":4,"attack":1000,"defense":1000}},"effects":[{"type":"activated","activation":{"mode":"ignition"},"zones":["SPELL_TRAP"],"effect":[{"call":"draw","args":{"players":["SELF"],"count":1}}]}]})";
-
-	// 7星,但没有祭品也能召唤(时械神式):效果的静态修饰改写了通常召唤要求
-	constexpr auto no_tribute_monster_script =
-			R"({"identity":{"monster":{"tags":["EFFECT"],"attribute":"EARTH","race":"DRAGON","level":7,"attack":2500,"defense":2000}},"effects":[{"type":"normal_summon_permission","condition":{"not":{"call":"exists_matching","args":{"players":["SELF"],"zones":["MONSTER"],"min":1}}},"tributes":0}]})";
-
-	// 7星,可以用对方场上的怪兽作为祭品:效果的静态修饰追加了祭品来源
-	constexpr auto external_tribute_monster_script =
-			R"({"identity":{"monster":{"tags":["EFFECT"],"attribute":"EARTH","race":"DRAGON","level":7,"attack":3000,"defense":2500}},"effects":[{"type":"normal_summon_permission","sources":["OPPONENT_FIELD"]}]})";
-
-	// 守备力低:用来验证"守备被战破不产生战斗伤害"
-	constexpr auto weak_defense_monster_script =
-			R"({"identity":{"monster":{"tags":["NORMAL"],"attribute":"EARTH","race":"DRAGON","level":4,"attack":500,"defense":200}}})";
-
-	// 准备阶段开始时抽 1
-	constexpr auto standby_draw_monster_script =
-			R"({"identity":{"monster":{"tags":["EFFECT"],"attribute":"EARTH","race":"DRAGON","level":4,"attack":1000,"defense":1000}},"effects":[{"type":"activated","activation":{"mode":"trigger","source":[{"phase":"STANDBY"}],"optional":false},"effect":[{"call":"draw","args":{"players":["SELF"],"count":1}}]}]})";
-
-	// 伤害计算时抽 1
-	constexpr auto damage_step_monster_script =
-			R"({"identity":{"monster":{"tags":["EFFECT"],"attribute":"EARTH","race":"DRAGON","level":4,"attack":1000,"defense":1000}},"effects":[{"type":"activated","activation":{"mode":"trigger","source":[{"damage_step":"PERFORM_CALCULATION"}],"optional":false},"effect":[{"call":"draw","args":{"players":["SELF"],"count":1}}]}]})";
-
-	// 通常魔法:结算后可以召唤1只手牌怪兽(不占本回合召唤权)
-	constexpr auto grant_summon_spell_script =
-			R"({"identity":{"spell":{"tags":["NORMAL"]}},"effects":[{"type":"activated","activation":{"mode":"activation"},"effect":[{"call":"grant_normal_summon","args":{"cards":{"call":"find_cards","args":{"players":["SELF"],"zones":["HAND"],"filter":{"call":"is_card_type","args":{"card":{"call":"$"},"card_type":"MONSTER"}}}}}}]}]})";
-
-	// 反击陷阱:使上一环的发动无效并破坏
-	constexpr auto counter_trap_script =
-			R"({"identity":{"trap":{"tags":["COUNTER"]}},"effects":[{"type":"activated","activation":{"mode":"activation"},"effect":[{"call":"negate_activation_and_destroy","args":{}}]}]})";
-
-	// 场地魔法:发动后留在场地魔法区
-	constexpr auto plain_field_spell_script =
-			R"({"identity":{"spell":{"tags":["FIELD"]}},"effects":[{"type":"activated","activation":{"mode":"activation"},"effect":[{"call":"draw","args":{"players":["SELF"],"count":1}}]}]})";
-
-	// 普通陷阱:必须先盖放,不能直接从手牌发动
-	constexpr auto plain_trap_script =
-			R"({"identity":{"trap":{"tags":["NORMAL"]}},"effects":[{"type":"activated","activation":{"mode":"activation"},"effect":[{"call":"draw","args":{"players":["SELF"],"count":1}}]}]})";
-
-	// 陷阱:只在伤害步骤开始时点可发动;一个声明 DAMAGE_STEP、一个不声明(验证伤害步骤限制)
-	constexpr auto damage_step_trap_plain_script =
-			R"({"identity":{"trap":{"tags":["NORMAL"]}},"effects":[{"type":"activated","activation":{"mode":"activation","source":[{"damage_step":"START"}]},"effect":[{"call":"draw","args":{"players":["SELF"],"count":1}}]}]})";
-
-	constexpr auto damage_step_trap_prop_script =
-			R"({"identity":{"trap":{"tags":["NORMAL"]}},"effects":[{"type":"activated","activation":{"mode":"activation","source":[{"damage_step":"START"}]},"properties":["DAMAGE_STEP"],"effect":[{"call":"draw","args":{"players":["SELF"],"count":1}}]}]})";
-
-	// 反击陷阱:无效攻击宣言
-	constexpr auto negate_attack_trap_script =
-			R"({"identity":{"trap":{"tags":["COUNTER"]}},"effects":[{"type":"activated","activation":{"mode":"activation","source":[{"event":"ATTACK_DECLARED"}]},"effect":[{"call":"negate_attack","args":{}}]}]})";
-
-	// 条件求不出值(event_card 在没有事件时返回空):判定落在 UNKNOWN
-	// 用来验证"判不出来"不等于"可用"(见 docs-new/15 H10)
-	constexpr auto unevaluable_spell_script =
-			R"({"identity":{"spell":{"tags":["NORMAL"]}},"effects":[{"type":"activated","activation":{"mode":"activation"},"condition":{"call":"event_card","args":{}},"cost":[{"call":"pay_life","args":{"amount":1000}}],"effect":[{"call":"draw","args":{"players":["SELF"],"count":1}}]}]})";
-
-	// 一回合一次(实例维度)
-	constexpr auto limited_monster_script =
-			R"({"identity":{"monster":{"tags":["EFFECT"],"attribute":"EARTH","race":"DRAGON","level":4,"attack":1000,"defense":1000}},"effects":[{"type":"activated","activation":{"mode":"ignition"},"usage":{"kind":"TURN_PER_CARD","count":1},"effect":[{"call":"draw","args":{"players":["SELF"],"count":1}}]}]})";
-
-	// 卡名一回合一次(卡密 + 玩家维度):同名卡之间共享
-	// 攻击力/守备力都是 0(验证"0 伤害不算受到战斗伤害"与"0 攻打 0 不破坏")
-	// 只能在结束阶段发动(验证"对手在我方结束阶段获得优先权")
-	// 速攻魔法(从手牌发动)
-	// 受到效果伤害时抽 1
-	constexpr auto damage_watcher_script =
-			R"({"identity":{"monster":{"tags":["EFFECT"],"attribute":"EARTH","race":"DRAGON","level":4,"attack":1000,"defense":1000}},"effects":[{"type":"activated","activation":{"mode":"trigger","source":[{"event":"EFFECT_DAMAGE"}],"optional":false},"effect":[{"call":"draw","args":{"players":["SELF"],"count":1}}]}]})";
-
-	// 通常魔法:给对方 1000 效果伤害
-	constexpr auto damage_spell_script =
-			R"({"identity":{"spell":{"tags":["NORMAL"]}},"effects":[{"type":"activated","activation":{"mode":"activation"},"effect":[{"call":"effect_damage","args":{"players":["OPPONENT"],"amount":1000}}]}]})";
-
-	// 有卡被除外时抽 1
-	constexpr auto banish_watcher_script =
-			R"({"identity":{"monster":{"tags":["EFFECT"],"attribute":"EARTH","race":"DRAGON","level":4,"attack":1000,"defense":1000}},"effects":[{"type":"activated","activation":{"mode":"trigger","source":[{"event":"BANISHED"}],"optional":false},"effect":[{"call":"draw","args":{"players":["SELF"],"count":1}}]}]})";
-
-	// 通常魔法:除外自己场上的怪兽
-	constexpr auto banish_spell_script =
-			R"({"identity":{"spell":{"tags":["NORMAL"]}},"effects":[{"type":"activated","activation":{"mode":"activation"},"effect":[{"call":"banish","args":{"cards":{"call":"find_cards","args":{"players":["SELF"],"zones":["MONSTER"]}},"face_down":false}}]}]})";
-
-	constexpr auto quick_spell_script =
-			R"({"identity":{"spell":{"tags":["QUICK_PLAY"]}},"effects":[{"type":"activated","activation":{"mode":"activation"},"effect":[{"call":"draw","args":{"players":["SELF"],"count":1}}]}]})";
-
-	constexpr auto end_phase_trap_script =
-			R"({"identity":{"trap":{"tags":["NORMAL"]}},"effects":[{"type":"activated","activation":{"mode":"activation","source":[{"phase":"END"}]},"effect":[{"call":"draw","args":{"players":["SELF"],"count":1}}]}]})";
-
-	constexpr auto zero_monster_script =
-			R"({"identity":{"monster":{"tags":["NORMAL"],"attribute":"EARTH","race":"DRAGON","level":4,"attack":0,"defense":0}}})";
-
-	// 攻击宣言时破坏攻击方的怪兽(验证"攻击者在宣言窗口离场则战斗不成立")
-	constexpr auto destroy_attacker_trap_script =
-			R"({"identity":{"trap":{"tags":["NORMAL"]}},"effects":[{"type":"activated","activation":{"mode":"activation","source":[{"event":"ATTACK_DECLARED"}]},"effect":[{"call":"destroy","args":{"cards":{"call":"find_cards","args":{"players":["OPPONENT"],"zones":["MONSTER"]}},"reason":"EFFECT"}}]}]})";
-
-	// 伤害计算"后"时点:对方场上仍要有怪兽才发动(验证破坏发生在计算后窗口之后)
-	constexpr auto after_calc_trap_script =
-			R"({"identity":{"trap":{"tags":["NORMAL"]}},"effects":[{"type":"activated","activation":{"mode":"activation","source":[{"damage_step":"AFTER_CALCULATION"}]},"condition":{"call":"exists_matching","args":{"players":["OPPONENT"],"zones":["MONSTER"],"min":1}},"effect":[{"call":"draw","args":{"players":["SELF"],"count":1}}]}]})";
-
-	constexpr auto limited_spell_script =
-			R"({"identity":{"spell":{"tags":["NORMAL"]}},"effects":[{"type":"activated","activation":{"mode":"activation"},"usage":{"kind":"TURN_PER_NAME","count":1},"effect":[{"call":"draw","args":{"players":["SELF"],"count":1}}]}]})";
-
-	// 通常陷阱:把进行中的攻击对象改成自己场上指定的怪兽(攻击对象变更)
-	constexpr auto redirect_trap_script =
-			R"({"identity":{"trap":{"tags":["NORMAL"]}},"effects":[{"type":"activated","activation":{"mode":"activation"},"effect":[{"call":"change_attack_target","args":{"card":{"call":"sole_card","args":{"group":{"call":"find_cards","args":{"players":["SELF"],"zones":["MONSTER"],"filter":{"call":"is_code","args":{"card":{"call":"$"},"code":70500015}}}}}}}}]}]})";
-
-	// 可以直接攻击(对方场上有怪兽也能直击)
-	constexpr auto direct_attacker_script =
-			R"({"identity":{"monster":{"tags":["EFFECT"],"attribute":"EARTH","race":"DRAGON","level":4,"attack":1000,"defense":1000}},"effects":[{"type":"static","apply_to":{"call":"is_code","args":{"card":{"call":"$"},"code":70500020}},"modifiers":[{"call":"can_attack_directly","args":{}}]}]})";
-
-	// 通常陷阱:破坏自己场上的怪兽(用来制造攻击卷回)
-	constexpr auto own_destroy_trap_script =
-			R"({"identity":{"trap":{"tags":["NORMAL"]}},"effects":[{"type":"activated","activation":{"mode":"activation"},"effect":[{"call":"destroy","args":{"cards":{"call":"find_cards","args":{"players":["SELF"],"zones":["MONSTER"],"filter":{"call":"is_card_type","args":{"card":{"call":"$"},"card_type":"MONSTER"}}}},"reason":"EFFECT"}}]}]})";
-
-	// 反击陷阱:无效通常召唤(神之宣告式,效果调用 negate_summon 原语)
-	constexpr auto summon_negate_trap_script =
-			R"({"identity":{"trap":{"tags":["COUNTER"]}},"effects":[{"type":"activated","activation":{"mode":"activation","source":[{"event":"NORMAL_SUMMON_DECLARED"}],"timing":"WHEN"},"effect":[{"call":"negate_summon","args":{"card":{"call":"event_card","args":{}}}}]}]})";
-
-	// 7星:需要2只祭品才能上级召唤
-	constexpr auto tribute_monster_script =
-			R"({"identity":{"monster":{"tags":["NORMAL"],"attribute":"EARTH","race":"DRAGON","level":7,"attack":2500,"defense":2000}}})";
-
-	// 链路:启动效果破坏自身 → 送墓触发特招回场 → 特招成功触发回复(两轮时点)
-	constexpr auto self_loop_monster_script =
-			R"({"identity":{"monster":{"tags":["EFFECT"],"attribute":"EARTH","race":"DRAGON","level":4,"attack":1000,"defense":1000}},"effects":[
-				{"type":"activated","activation":{"mode":"ignition"},"effect":[{"call":"destroy","args":{"cards":{"call":"find_cards","args":{"players":["SELF"],"zones":["MONSTER"],"filter":{"call":"is_code","args":{"card":{"call":"$"},"code":70500005}}}},"reason":"EFFECT"}}]},
-				{"type":"activated","activation":{"mode":"trigger","source":[{"event":"SENT_TO_GRAVEYARD"}],"condition":{"eq":[{"call":"event_card","args":{}},{"call":"this_card","args":{}}]},"optional":false},"zones":["GRAVEYARD"],"effect":[{"call":"special_summon","args":{"card":{"call":"this_card","args":{}},"method":"EFFECT_SPECIAL","position":"FACE_UP_ATTACK"}}]},
-				{"type":"activated","activation":{"mode":"trigger","source":[{"event":"SPECIAL_SUMMON_SUCCESS"}],"condition":{"eq":[{"call":"event_card","args":{}},{"call":"this_card","args":{}}]},"optional":false},"effect":[{"call":"recover_life","args":{"players":["SELF"],"amount":1000}}]}
-			]})";
-
 	[[nodiscard]] auto make_deck(const std::size_t count, const domain::CardCode code) -> std::vector<domain::CardCode>
 	{
 		return std::vector<domain::CardCode>(count, code);
 	}
 
-	// 临时脚本目录 + 卡集
+	// 卡集夹具
+	// - 测试用卡定义统一放在 tests-new/cards(CG_TEST_CARDS_DIR),不再每次写临时文件
+	// - 各测试单元共用同一份定义,改脚本不用重编
 	class Fixture
 	{
 	private:
-		TempDirectory directory_;
 		RootsGuard guard_;
 
 	public:
 		Fixture()
-			: directory_{"cg-flow-cards"},
-			  guard_{std::array{directory_.path()}}
-		{
-			write_script(directory_.path(), "70500001.json", plain_monster_script);
-			write_script(directory_.path(), "70500002.json", ignition_monster_script);
-			write_script(directory_.path(), "70500003.json", trigger_monster_script);
-			write_script(directory_.path(), "70500004.json", plain_spell_script);
-			write_script(directory_.path(), "70500005.json", self_loop_monster_script);
-			write_script(directory_.path(), "70500006.json", tribute_monster_script);
-			write_script(directory_.path(), "70500007.json", zone_locked_monster_script);
-			write_script(directory_.path(), "70500008.json", no_tribute_monster_script);
-			write_script(directory_.path(), "70500009.json", external_tribute_monster_script);
-			write_script(directory_.path(), "70500010.json", plain_trap_script);
-			write_script(directory_.path(), "70500011.json", plain_field_spell_script);
-			write_script(directory_.path(), "70500012.json", counter_trap_script);
-			write_script(directory_.path(), "70500013.json", grant_summon_spell_script);
-			write_script(directory_.path(), "70500015.json", weak_defense_monster_script);
-			write_script(directory_.path(), "70500016.json", standby_draw_monster_script);
-			write_script(directory_.path(), "70500017.json", damage_step_monster_script);
-			write_script(directory_.path(), "70500018.json", summon_negate_trap_script);
-			write_script(directory_.path(), "70500019.json", own_destroy_trap_script);
-			write_script(directory_.path(), "70500020.json", direct_attacker_script);
-			write_script(directory_.path(), "70500022.json", redirect_trap_script);
-			write_script(directory_.path(), "70500023.json", damage_step_trap_plain_script);
-			write_script(directory_.path(), "70500024.json", damage_step_trap_prop_script);
-			write_script(directory_.path(), "70500025.json", negate_attack_trap_script);
-			write_script(directory_.path(), "70500026.json", unevaluable_spell_script);
-			write_script(directory_.path(), "70500027.json", limited_monster_script);
-			write_script(directory_.path(), "70500028.json", limited_spell_script);
-			write_script(directory_.path(), "70500029.json", zero_monster_script);
-			write_script(directory_.path(), "70500030.json", destroy_attacker_trap_script);
-			write_script(directory_.path(), "70500031.json", after_calc_trap_script);
-			write_script(directory_.path(), "70500032.json", end_phase_trap_script);
-			write_script(directory_.path(), "70500033.json", quick_spell_script);
-			write_script(directory_.path(), "70500034.json", damage_watcher_script);
-			write_script(directory_.path(), "70500035.json", damage_spell_script);
-			write_script(directory_.path(), "70500036.json", banish_watcher_script);
-			write_script(directory_.path(), "70500037.json", banish_spell_script);
-		}
+			: guard_{std::array{std::filesystem::path{CG_TEST_CARDS_DIR}}} {}
 
 		[[nodiscard]] auto cards() const -> content::CardSet
 		{

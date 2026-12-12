@@ -1,0 +1,51 @@
+{
+	"identity": {
+		"monster": {
+			"tags": [
+				"EFFECT"
+			],
+			"attribute": "EARTH",
+			"race": "DRAGON",
+			"level": 4,
+			"attack": 1000,
+			"defense": 1000
+		}
+	},
+	"effects": [
+		{
+			"type": "activated",
+			"activation": {
+				"mode": "trigger",
+				"source": [
+					{
+						"event": "NORMAL_SUMMON_SUCCESS"
+					}
+				],
+				"condition": {
+					"eq": [
+						{
+							"call": "event_card",
+							"args": {}
+						},
+						{
+							"call": "this_card",
+							"args": {}
+						}
+					]
+				},
+				"optional": false
+			},
+			"effect": [
+				{
+					"call": "draw",
+					"args": {
+						"players": [
+							"SELF"
+						],
+						"count": 1
+					}
+				}
+			]
+		}
+	]
+}

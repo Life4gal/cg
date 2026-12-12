@@ -1,0 +1,22 @@
+{
+	"identity": {
+		"monster": {
+			"tags": [
+				"EFFECT"
+			],
+			"attribute": "EARTH",
+			"race": "DRAGON",
+			"level": 7,
+			"attack": 3000,
+			"defense": 2500
+		}
+	},
+	"effects": [
+		{
+			"type": "normal_summon_permission",
+			"sources": [
+				"OPPONENT_FIELD"
+			]
+		}
+	]
+}

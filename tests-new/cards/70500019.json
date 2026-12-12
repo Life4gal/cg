@@ -1,0 +1,45 @@
+{
+	"identity": {
+		"trap": {
+			"tags": [
+				"NORMAL"
+			]
+		}
+	},
+	"effects": [
+		{
+			"type": "activated",
+			"activation": {
+				"mode": "activation"
+			},
+			"effect": [
+				{
+					"call": "destroy",
+					"args": {
+						"cards": {
+							"call": "find_cards",
+							"args": {
+								"players": [
+									"SELF"
+								],
+								"zones": [
+									"MONSTER"
+								],
+								"filter": {
+									"call": "is_card_type",
+									"args": {
+										"card": {
+											"call": "$"
+										},
+										"card_type": "MONSTER"
+									}
+								}
+							}
+						},
+						"reason": "EFFECT"
+					}
+				}
+			]
+		}
+	]
+}

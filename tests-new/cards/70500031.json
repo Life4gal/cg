@@ -1,0 +1,45 @@
+{
+	"identity": {
+		"trap": {
+			"tags": [
+				"NORMAL"
+			]
+		}
+	},
+	"effects": [
+		{
+			"type": "activated",
+			"activation": {
+				"mode": "activation",
+				"source": [
+					{
+						"damage_step": "AFTER_CALCULATION"
+					}
+				]
+			},
+			"condition": {
+				"call": "exists_matching",
+				"args": {
+					"players": [
+						"OPPONENT"
+					],
+					"zones": [
+						"MONSTER"
+					],
+					"min": 1
+				}
+			},
+			"effect": [
+				{
+					"call": "draw",
+					"args": {
+						"players": [
+							"SELF"
+						],
+						"count": 1
+					}
+				}
+			]
+		}
+	]
+}

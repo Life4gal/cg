@@ -1,0 +1,41 @@
+{
+	"identity": {
+		"trap": {
+			"tags": [
+				"NORMAL"
+			]
+		}
+	},
+	"effects": [
+		{
+			"type": "activated",
+			"activation": {
+				"mode": "activation",
+				"source": [
+					{
+						"event": "ATTACK_DECLARED"
+					}
+				]
+			},
+			"effect": [
+				{
+					"call": "destroy",
+					"args": {
+						"cards": {
+							"call": "find_cards",
+							"args": {
+								"players": [
+									"OPPONENT"
+								],
+								"zones": [
+									"MONSTER"
+								]
+							}
+						},
+						"reason": "EFFECT"
+					}
+				}
+			]
+		}
+	]
+}
