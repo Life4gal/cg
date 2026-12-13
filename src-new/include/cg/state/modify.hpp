@@ -18,6 +18,9 @@ namespace cg::state
 	public:
 		explicit Modify(State& state) noexcept;
 
+		// 仅测试用
+		auto test_set_hidden_data(const HiddenData& new_hidden_data) noexcept -> void;
+
 		// ==================================================================================
 		// 卡牌实例访问
 		// ==================================================================================
@@ -33,6 +36,14 @@ namespace cg::state
 		// 设置当前回合ID
 		auto set_turn_id(domain::TurnId new_turn_id) noexcept -> void;
 
+		// 整体覆盖实例和场地以外的状态(快照恢复)
+		auto restore(
+			domain::TurnId new_turn_id,
+			const HiddenData& new_hidden_data,
+			std::array<ScriptStatePerPlayerList, 2> new_player_states,
+			LingeringModifierList new_lingering_modifiers
+		) noexcept -> void;
+
 		// =========================================================================================================
 		// 场地
 		// =========================================================================================================
@@ -45,14 +56,9 @@ namespace cg::state
 		// 切洗指定玩家的卡组
 		auto shuffle_deck(domain::Player player, std::mt19937_64& random) noexcept -> void;
 
-		// 设置隐藏数据
-		auto set_hidden_data(const HiddenData& new_data) noexcept -> void;
-
 		// =======================
 		// 脚本状态(玩家级)
 		// =======================
-
-		auto set_player_states(const std::array<State::script_per_player_states_type, 2>& new_states) noexcept -> void;
 
 	private:
 		auto set_player_state(domain::Player player, const ScriptStatePerPlayer& state) noexcept -> void;
@@ -65,6 +71,16 @@ namespace cg::state
 
 		// 按寿命清点脚本状态(玩家级+所有实例;回合结束/连锁结束一类由流程层调用)
 		auto clear_states(dsl::StateLifetime lifetime) noexcept -> void;
+
+		// =======================
+		// 持续修饰
+		// =======================
+
+		// 添加持续修饰
+		auto add_lingering_modifier(LingeringModifier modifier) noexcept -> void;
+
+		// 按寿命清点持续修饰
+		auto clear_lingerings(dsl::StateLifetime lifetime) noexcept -> void;
 
 		// ==================================================================================
 		// 卡牌实例位置变换

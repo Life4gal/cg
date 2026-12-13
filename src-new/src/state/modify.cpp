@@ -26,6 +26,14 @@ namespace cg::state
 	Modify::Modify(State& state) noexcept
 		: state_{state} {}
 
+	auto Modify::test_set_hidden_data(const HiddenData& new_hidden_data) noexcept -> void
+	{
+		const auto data = get_data();
+		auto& hidden_data = data.hidden_data.get();
+
+		hidden_data = new_hidden_data;
+	}
+
 	auto Modify::acquire(const reference_slot_type card) noexcept -> CardInstance&
 	{
 		const auto data = get_data();
@@ -43,6 +51,25 @@ namespace cg::state
 		auto& turn_id = data.turn_id.get();
 
 		turn_id = new_turn_id;
+	}
+
+	auto Modify::restore(
+		const domain::TurnId new_turn_id,
+		const HiddenData& new_hidden_data,
+		std::array<ScriptStatePerPlayerList, 2> new_player_states,
+		LingeringModifierList new_lingering_modifiers
+	) noexcept -> void
+	{
+		const auto data = get_data();
+		auto& turn_id = data.turn_id.get();
+		auto& hidden_data = data.hidden_data.get();
+		auto& player_states = data.player_states.get();
+		auto& lingering_modifiers = data.lingering_modifiers.get();
+
+		turn_id = new_turn_id;
+		hidden_data = new_hidden_data;
+		player_states = std::move(new_player_states);
+		lingering_modifiers = std::move(new_lingering_modifiers);
 	}
 
 	auto Modify::set_life_points(const domain::Player player, const std::underlying_type_t<domain::AttackDefense> value) noexcept -> void
@@ -67,22 +94,6 @@ namespace cg::state
 		auto& field = data.field.get();
 
 		field.shuffle_deck(player, random);
-	}
-
-	auto Modify::set_hidden_data(const HiddenData& new_data) noexcept -> void
-	{
-		const auto data = get_data();
-		auto& hidden_data = data.hidden_data.get();
-
-		hidden_data = new_data;
-	}
-
-	auto Modify::set_player_states(const std::array<State::script_per_player_states_type, 2>& new_states) noexcept -> void
-	{
-		const auto data = get_data();
-		auto& player_states = data.player_states.get();
-
-		player_states = new_states;
 	}
 
 	auto Modify::set_player_state(const domain::Player player, const ScriptStatePerPlayer& state) noexcept -> void
@@ -154,9 +165,32 @@ namespace cg::state
 		}
 	}
 
+	auto Modify::add_lingering_modifier(LingeringModifier modifier) noexcept -> void
+	{
+		const auto data = get_data();
+		auto& lingering_modifiers = data.lingering_modifiers.get();
+
+		lingering_modifiers.push_back(std::move(modifier));
+	}
+
+	auto Modify::clear_lingerings(const dsl::StateLifetime lifetime) noexcept -> void
+	{
+		const auto data = get_data();
+		auto& lingering_modifiers = data.lingering_modifiers.get();
+
+		std::erase_if(
+			lingering_modifiers,
+			[lifetime](const LingeringModifier& entry) noexcept -> bool
+			{
+				return entry.lifetime == lifetime;
+			}
+		);
+	}
 
 	auto Modify::apply_placement(CardInstance& card, const domain::Placement placement) noexcept -> void
 	{
+		const auto data = get_data();
+		auto& lingering_modifiers = data.lingering_modifiers.get();
 		auto& card_state = get_card_state(card);
 
 		const auto old_placement = card_state.placement;
@@ -200,16 +234,29 @@ namespace cg::state
 			}
 		}
 
-		// 离场或翻成里侧:FACE_UP_ONLY寿命的脚本状态随之失效
+		// 离场或翻成里侧:除 PERMANENT/MANUAL 外的脚本状态与持续修饰一起失效
 		if (domain::is_field_zone(old_placement))
 		{
 			const auto clear = [&] noexcept -> void
 			{
+				// 只有 PERMANENT/MANUAL 例外
 				std::erase_if(
 					card_state.script_states,
 					[](const ScriptStatePerCard& entry) noexcept -> bool
 					{
-						return entry.lifetime == dsl::StateLifetime::FACE_UP_ONLY;
+						return entry.lifetime != dsl::StateLifetime::PERMANENT && entry.lifetime != dsl::StateLifetime::MANUAL;
+					}
+				);
+
+				// 挂在它身上的持续修饰同样失效
+				std::erase_if(
+					lingering_modifiers,
+					[&card](const LingeringModifier& entry) noexcept -> bool
+					{
+						return
+								entry.target == card &&
+								entry.lifetime != dsl::StateLifetime::PERMANENT &&
+								entry.lifetime != dsl::StateLifetime::MANUAL;
 					}
 				);
 			};
@@ -435,6 +482,7 @@ namespace cg::state
 	auto Modify::clear_turn_flags() noexcept -> void
 	{
 		const auto data = get_data();
+		auto& lingering_modifiers = data.lingering_modifiers.get();
 
 		for (auto& instance: data.instances.get())
 		{
@@ -460,7 +508,7 @@ namespace cg::state
 			);
 		}
 
-		// 玩家级状态同理
+		// 玩家级状态:本回合寿命的
 		for (auto& states: data.player_states.get())
 		{
 			std::erase_if(
@@ -471,6 +519,15 @@ namespace cg::state
 				}
 			);
 		}
+
+		// 持续修饰:本回合寿命的
+		std::erase_if(
+			lingering_modifiers,
+			[](const LingeringModifier& entry) noexcept -> bool
+			{
+				return entry.lifetime == dsl::StateLifetime::UNTIL_END_OF_TURN;
+			}
+		);
 	}
 
 	auto Modify::face_up(CardInstance& card, const domain::CardCode code) noexcept -> void

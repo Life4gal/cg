@@ -119,6 +119,9 @@ namespace cg::content
 		do_register("protection", dsl::ValueClass::ENUM, make_resolver<domain::Protection>());
 		// domain/event.hpp
 		do_register("event_code", dsl::ValueClass::ENUM, make_resolver<domain::EventCode>());
+
+		// dsl/state.hpp
+		do_register("state_lifetime", dsl::ValueClass::ENUM, make_resolver<dsl::StateLifetime>());
 	}
 
 	auto TypeRegistry::instance() noexcept -> const TypeRegistry&

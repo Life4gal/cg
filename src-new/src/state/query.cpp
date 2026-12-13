@@ -265,7 +265,7 @@ namespace cg::state
 		return data.hidden_data.get();
 	}
 
-	auto Query::player_states() const noexcept -> const std::array<State::script_per_player_states_type, 2>&
+	auto Query::player_states() const noexcept -> const std::array<ScriptStatePerPlayerList, 2>&
 	{
 		const auto data = get_data();
 
@@ -294,6 +294,13 @@ namespace cg::state
 		}
 
 		return it->value;
+	}
+
+	auto Query::lingering_modifiers() const noexcept -> const LingeringModifierList&
+	{
+		const auto& data = get_data();
+
+		return data.lingering_modifiers.get();
 	}
 
 	auto Query::life_points(const domain::Player player) const noexcept -> std::underlying_type_t<domain::AttackDefense>

@@ -1,0 +1,52 @@
+{
+	"identity": {
+		"monster": {
+			"tags": [
+				"EFFECT"
+			],
+			"attribute": "EARTH",
+			"race": "DRAGON",
+			"level": 4,
+			"attack": 1000,
+			"defense": 1000
+		}
+	},
+	"effects": [
+		{
+			"type": "activated",
+			"activation": {
+				"mode": "ignition"
+			},
+			"effect": [
+				{
+					"call": "grant_numeric_property",
+					"args": {
+						"cards": {
+							"call": "find_cards",
+							"args": {
+								"players": [
+									"SELF"
+								],
+								"zones": [
+									"MONSTER"
+								],
+								"filter": {
+									"call": "is_code",
+									"args": {
+										"card": {
+											"call": "$"
+										},
+										"code": 70300062
+									}
+								}
+							}
+						},
+						"property": "ATTACK",
+						"amount": 1000,
+						"lifetime": "UNTIL_END_OF_TURN"
+					}
+				}
+			]
+		}
+	]
+}

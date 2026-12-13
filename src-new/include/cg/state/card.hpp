@@ -76,6 +76,29 @@ namespace cg::state
 		reference_slots_type materials;
 	};
 
+	class ScriptStatePerCard
+	{
+	public:
+		// 脚本私有状态:键 + 寿命 + 载荷
+		// - 寿命由声明决定,随条目一起存:清点时不依赖content层的注册表,快照也自包含
+		// - 载荷要么是整数值(标记/计数/投币结果),要么是"关于哪张卡"(实例引用)
+
+		// execution::Integer::value_type
+		using value_type = std::int64_t;
+		using payload_type = std::variant<value_type, reference_slot_type>;
+
+		dsl::StateKey key;
+		dsl::StateLifetime lifetime;
+
+		payload_type payload;
+	};
+
+	class ScriptStatePerCardList : public std::vector<ScriptStatePerCard>
+	{
+	public:
+		using vector::vector;
+	};
+
 	class EffectUse
 	{
 	public:
@@ -104,21 +127,10 @@ namespace cg::state
 		std::uint32_t generation;
 	};
 
-	class ScriptStatePerCard
+	class EffectUseList : public std::vector<EffectUse>
 	{
 	public:
-		// 脚本私有状态:键 + 寿命 + 载荷
-		// - 寿命由声明决定,随条目一起存:清点时不依赖content层的注册表,快照也自包含
-		// - 载荷要么是整数值(标记/计数/投币结果),要么是"关于哪张卡"(实例引用)
-
-		// execution::Integer::value_type
-		using value_type = std::int64_t;
-		using payload_type = std::variant<value_type, reference_slot_type>;
-
-		dsl::StateKey key;
-		dsl::StateLifetime lifetime;
-
-		payload_type payload;
+		using vector::vector;
 	};
 
 	// 卡牌数据
@@ -153,9 +165,9 @@ namespace cg::state
 		// 最近一次召唤的记录
 		SummonRecord summon_record;
 		// 脚本私有状态
-		std::vector<ScriptStatePerCard> script_states;
+		ScriptStatePerCardList script_states;
 		// 各效果的使用记录
-		std::vector<EffectUse> effect_uses;
+		EffectUseList effect_uses;
 	};
 
 	class Modify;
@@ -277,13 +289,13 @@ namespace cg::state
 		// =====================
 
 		// 当前实例绑定的脚本私有状态
-		[[nodiscard]] auto script_states() const noexcept -> const std::vector<ScriptStatePerCard>&;
+		[[nodiscard]] auto script_states() const noexcept -> const ScriptStatePerCardList&;
 
 		// =====================
 		// 效果使用记录
 		// =====================
 
 		// 当前效果的使用记录
-		[[nodiscard]] auto effect_uses() const noexcept -> const std::vector<EffectUse>&;
+		[[nodiscard]] auto effect_uses() const noexcept -> const EffectUseList&;
 	};
 }

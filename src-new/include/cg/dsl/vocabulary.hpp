@@ -111,6 +111,7 @@ namespace cg::dsl
 		SET_PLAYER_STATE,
 		HAS_PLAYER_STATE,
 		PLAYER_STATE,
+		GRANT_NUMERIC_PROPERTY,
 
 		// ---------------- 不存在(找不到名字代表的原语) ----------------
 
@@ -317,6 +318,9 @@ namespace cg::dsl
 				"set_player_state"sv,
 				"has_player_state"sv,
 				"player_state"sv,
+				"grant_numeric_property"sv,
+
+				// ----------------  ----------------
 		};
 	}();
 

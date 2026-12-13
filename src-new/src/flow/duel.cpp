@@ -771,6 +771,7 @@ namespace cg::flow
 
 		// 连锁结束:本连锁寿命的脚本状态失效
 		modify.clear_states(dsl::StateLifetime::UNTIL_CHAIN_END);
+		modify.clear_lingerings(dsl::StateLifetime::UNTIL_CHAIN_END);
 
 		if (settle_life_points())
 		{
@@ -3460,6 +3461,25 @@ namespace cg::flow
 						}(),
 						.hidden_data = query.hidden_data(),
 						.player_states = query.player_states(),
+						.lingering_modifiers = [&]() noexcept -> Snapshot::State::LingeringModifierList
+						{
+							return
+									query.lingering_modifiers() |
+									std::views::transform(
+										[&](const state::LingeringModifier& modifier) noexcept -> Snapshot::State::LingeringModifier
+										{
+											return
+											{
+													.source = to_handle(modifier.source),
+													.target = to_handle(modifier.target),
+													.primitive = modifier.primitive,
+													.lifetime = modifier.lifetime,
+													.args = modifier.args
+											};
+										}
+									) |
+									std::ranges::to<Snapshot::State::LingeringModifierList>();
+						}(),
 				},
 		};
 	}
@@ -3612,30 +3632,31 @@ namespace cg::flow
 							.from = record.summon_record.from,
 							.materials = {},
 					},
-					.script_states = [&]() noexcept -> std::vector<state::ScriptStatePerCard>
+					.script_states = [&]() noexcept -> state::ScriptStatePerCardList
 					{
-						std::vector<state::ScriptStatePerCard> result{};
+						state::ScriptStatePerCardList result{};
 						result.reserve(record.script_states.size());
 
 						for (const auto& [key, lifetime, payload]: record.script_states)
 						{
 							std::visit(
 								utility::Overloaded
-								{[&](const Snapshot::CardState::ScriptStatePerCard::value_type& value) noexcept -> void
-								 {
-									 result.emplace_back(key, lifetime, value);
-								 },
-								 [&](const Handle& target) noexcept -> void
-								 {
-									 const auto reference = handles_.resolve(target);
-									 LIBASSERT_DEBUG_ASSERT(reference.has_value());
+								{
+										[&](const Snapshot::CardState::ScriptStatePerCard::value_type& value) noexcept -> void
+										{
+											result.emplace_back(key, lifetime, value);
+										},
+										[&](const Handle& target) noexcept -> void
+										{
+											const auto reference = handles_.resolve(target);
+											LIBASSERT_DEBUG_ASSERT(reference.has_value());
 
-									 result.emplace_back(key, lifetime, *reference);
-								 },
-								 []([[maybe_unused]] const auto& unhandled) noexcept -> void
-								 {
-									 std::unreachable();
-								 }
+											result.emplace_back(key, lifetime, *reference);
+										},
+										[]([[maybe_unused]] const auto& unhandled) noexcept -> void
+										{
+											std::unreachable();
+										}
 								},
 								payload
 							);
@@ -3643,9 +3664,9 @@ namespace cg::flow
 
 						return result;
 					}(),
-					.effect_uses = [&record] noexcept -> std::vector<state::EffectUse>
+					.effect_uses = [&record] noexcept -> state::EffectUseList
 					{
-						std::vector<state::EffectUse> result{};
+						state::EffectUseList result{};
 						result.reserve(record.effect_uses.size());
 
 						for (const auto& [effect, kind, count, user, generation]: record.effect_uses)
@@ -3683,23 +3704,37 @@ namespace cg::flow
 		}
 
 		// ========================
-		// Snapshot::state.hidden_data ==> State
+		// Snapshot::state.hidden_data + Snapshot::state.player_states + Snapshot::state.lingering_modifiers  ==> State
 		// ========================
 
-		modify.set_hidden_data(snapshot.state.hidden_data);
+		{
+			auto lingering_modifiers =
+					snapshot.state.lingering_modifiers |
+					std::views::transform(
+						[&](const Snapshot::State::LingeringModifier& modifier) noexcept -> state::LingeringModifier
+						{
+							const auto source = handles_.resolve(modifier.source);
+							const auto target = handles_.resolve(modifier.target);
+							LIBASSERT_DEBUG_ASSERT(source.has_value() && target.has_value());
 
-		// ========================
-		// Snapshot::state.player_states ==> State
-		// ========================
+							return
+							{
+									.source = *source,
+									.target = *target,
+									.primitive = modifier.primitive,
+									.lifetime = modifier.lifetime,
+									.args = modifier.args
+							};
+						}
+					) |
+					std::ranges::to<state::LingeringModifierList>();
 
-		modify.set_player_states(snapshot.state.player_states);
+			modify.restore(snapshot.turn_id, snapshot.state.hidden_data, snapshot.state.player_states, std::move(lingering_modifiers));
+		}
 
 		// ========================
 		// 收尾
 		// ========================
-
-		// 必须在`state_.reset()`之后
-		modify.set_turn_id(snapshot.turn_id);
 
 		// 连锁/优先权/进行中攻击/当前窗口都不进入快照:恢复后一律清空
 		chain_.clear();

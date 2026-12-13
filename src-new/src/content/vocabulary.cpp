@@ -380,6 +380,19 @@ namespace cg::content
 			"读玩家级脚本状态;没写过为 0"
 		);
 		do_register(
+			"grant_numeric_property",
+			dsl::PrimitiveKind::ACTION,
+			{dsl::Phase::RESOLVE},
+			{
+					{.name = "cards", .kind = dsl::ParamDefinition::Value{.type = type_id("group")}, .required = true},
+					{.name = "property", .kind = dsl::ParamDefinition::Value{.type = type_id("numeric_property")}, .required = true},
+					{.name = "amount", .kind = dsl::ParamDefinition::Value{.type = type_id("int")}, .required = true},
+					{.name = "lifetime", .kind = dsl::ParamDefinition::Value{.type = type_id("state_lifetime")}, .required = true},
+			},
+			type_id("void"),
+			"在有限期内给卡附加数值修饰(攻击力/守备力等)"
+		);
+		do_register(
 			"attack",
 			dsl::PrimitiveKind::QUERY,
 			all_phases,

@@ -115,7 +115,7 @@ TEST_CASE("state:: HiddenCount:对手私有区域只给张数")
 		auto& mine = client.create_card(domain::Player::FIRST, identity);
 		modify.place(mine, domain::HandPlacement{});
 
-		modify.set_hidden_data(state::HiddenData{.opponent_deck = 35, .opponent_extra_deck = 3, .opponent_hand = 4, .opponent_banished = 2});
+		modify.test_set_hidden_data(state::HiddenData{.opponent_deck = 35, .opponent_extra_deck = 3, .opponent_hand = 4, .opponent_banished = 2});
 
 		CHECK(query.count_zone_card(domain::Player::FIRST, domain::Zone::HAND) == 1);
 		CHECK(query.count_zone_card(domain::Player::SECOND, domain::Zone::HAND) == 4);
@@ -131,7 +131,7 @@ TEST_CASE("state:: HiddenCount:对手私有区域只给张数")
 		state::Query query{server};
 		state::Modify modify{server};
 
-		modify.set_hidden_data(state::HiddenData{.opponent_deck = 35, .opponent_extra_deck = 3, .opponent_hand = 4, .opponent_banished = 2});
+		modify.test_set_hidden_data(state::HiddenData{.opponent_deck = 35, .opponent_extra_deck = 3, .opponent_hand = 4, .opponent_banished = 2});
 
 		CHECK(query.count_zone_card(domain::Player::SECOND, domain::Zone::HAND) == 0);
 	}

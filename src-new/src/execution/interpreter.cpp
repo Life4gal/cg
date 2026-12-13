@@ -234,12 +234,13 @@ namespace cg::execution
 		write(dsl::Primitive::BANISH, &Interpreter::banish);
 		write(dsl::Primitive::SET_STATE, &Interpreter::set_state);
 		write(dsl::Primitive::SET_STATE_CARD, &Interpreter::set_state_card);
-		write(dsl::Primitive::STATE, &Interpreter::state);
 		write(dsl::Primitive::HAS_STATE, &Interpreter::has_state);
+		write(dsl::Primitive::STATE, &Interpreter::state);
 		write(dsl::Primitive::STATE_CARD, &Interpreter::state_card);
 		write(dsl::Primitive::SET_PLAYER_STATE, &Interpreter::set_player_state);
-		write(dsl::Primitive::PLAYER_STATE, &Interpreter::player_state);
 		write(dsl::Primitive::HAS_PLAYER_STATE, &Interpreter::has_player_state);
+		write(dsl::Primitive::PLAYER_STATE, &Interpreter::player_state);
+		write(dsl::Primitive::GRANT_NUMERIC_PROPERTY, &Interpreter::grant_numeric_property);
 		write(dsl::Primitive::CHANGE_POSITION, &Interpreter::change_position);
 		write(dsl::Primitive::PREVENT_ATTACK_THIS_TURN, &Interpreter::prevent_attack_this_turn);
 		write(dsl::Primitive::GRANT_NORMAL_SUMMON, &Interpreter::grant_normal_summon);
@@ -2193,6 +2194,50 @@ namespace cg::execution
 		}
 
 		modify.set_player_state(state_player, state_key, declaration->lifetime, static_cast<std::int32_t>(*value));
+
+		return Void{};
+	}
+
+	auto Interpreter::grant_numeric_property(const dsl::PrimitiveDefinition& definition, const dsl::PrimitiveCall& call, Context& context) const noexcept -> std::optional<Value>
+	{
+		state::Modify modify{state_};
+
+		const auto args = evaluate_arguments(definition, call, context);
+		if (!args.has_value() || args->size() != 4)
+		{
+			return std::nullopt;
+		}
+
+		const auto* cards = as_argument<dsl::ValueClass::GROUP>(*args, 0);
+		const auto* property = as_argument<dsl::ValueClass::INT>(*args, 1);
+		const auto* amount = as_argument<dsl::ValueClass::INT>(*args, 2);
+		const auto* lifetime = as_argument<dsl::ValueClass::INT>(*args, 3);
+		if (cards == nullptr || property == nullptr || amount == nullptr || lifetime == nullptr)
+		{
+			return std::nullopt;
+		}
+
+		if (context.mode == InvokeMode::DRY_RUN)
+		{
+			return Void{};
+		}
+
+		for (const auto card: *cards)
+		{
+			const auto property_value = static_cast<state::LingeringModifier::value_type>(*property);
+			const auto amount_value = static_cast<state::LingeringModifier::value_type>(*amount);
+			const auto lifetime_value = static_cast<dsl::StateLifetime>(static_cast<std::underlying_type_t<dsl::StateLifetime>>(*lifetime));
+
+			modify.add_lingering_modifier(
+				{
+						.source = context.source,
+						.target = card,
+						.primitive = dsl::Primitive::ADD_NUMERIC_PROPERTY,
+						.lifetime = lifetime_value,
+						.args = {property_value, amount_value},
+				}
+			);
+		}
 
 		return Void{};
 	}

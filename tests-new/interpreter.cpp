@@ -1254,3 +1254,52 @@ TEST_CASE("execution::Interpreter 玩家级脚本状态:写入可读,回合结�
 	modify.clear_player_state(domain::Player::SECOND, key);
 	CHECK_FALSE(query.has_player_state(domain::Player::SECOND, key));
 }
+
+TEST_CASE("execution::Interpreter 持续修饰:到期/离场后失效")
+{
+	constexpr domain::CardCode source_code{70300062};
+	const RootsGuard guard{std::array{std::filesystem::path{CG_TEST_CARDS_DIR}}};
+	auto built = content::CardLibrary::instance().build(std::array{source_code});
+	REQUIRE(built.has_value());
+
+	state::State world{};
+	state::Modify modify{world};
+	state::Query query{world};
+	TestSelector selector{};
+	std::mt19937_64 random{1234};
+
+	auto& source = world.create_card(domain::Player::FIRST, source_code);
+	modify.place(source, domain::MonsterPlacement{.column = domain::FieldColumn::C1, .position = domain::Position::FACE_UP_ATTACK});
+
+	execution::Interpreter interpreter{world, random, selector};
+	interpreter.set_card_set(*std::move(built));
+
+	const auto* script = interpreter.card_set().find_script(source_code);
+	REQUIRE(script != nullptr);
+	REQUIRE(script->effects.size() == 1);
+
+	const auto* effect = std::get_if<dsl::ActivatedEffect>(&script->effects.front().body);
+	REQUIRE(effect != nullptr);
+
+	const auto& resolver = interpreter.state_resolver();
+	CHECK(resolver.attack(source) == 1000);
+
+	// 授予:攻击力 +1000,直到回合结束
+	execution::Context context{domain::Player::FIRST, source};
+	REQUIRE(interpreter.execute(*effect, context));
+	CHECK(query.lingering_modifiers().size() == 1);
+	CHECK(resolver.attack(source) == 2000);
+
+	// 回合结束:持续修饰失效
+	const auto hash_with_modifier = world.hash();
+	modify.clear_turn_flags();
+	CHECK(query.lingering_modifiers().empty());
+	CHECK(resolver.attack(source) == 1000);
+	CHECK(world.hash() != hash_with_modifier);
+
+	// 再授予一次,离场:失效
+	REQUIRE(interpreter.execute(*effect, context));
+	CHECK(resolver.attack(source) == 2000);
+	modify.move_to_graveyard(source, {domain::Reason::RULE});
+	CHECK(query.lingering_modifiers().empty());
+}

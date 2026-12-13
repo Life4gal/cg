@@ -105,6 +105,29 @@ namespace cg::flow
 				// 其他区域无需特别保存,因为这些区域的卡牌顺序无所谓,直接按位置恢复即可
 			};
 
+			class LingeringModifier
+			{
+			public:
+				using value_type = state::LingeringModifier::value_type;
+
+				// 效果施加者
+				Handle source;
+				// 效果目标
+				Handle target;
+				// 原语
+				dsl::Primitive primitive;
+				// 生命周期
+				dsl::StateLifetime lifetime;
+				// 参数
+				std::vector<value_type> args;
+			};
+
+			class LingeringModifierList : public std::vector<LingeringModifier>
+			{
+			public:
+				using vector::vector;
+			};
+
 			// 所有卡牌实例(直接按卡牌实例位置恢复即可)
 			// 包含:
 			// 主要怪兽区
@@ -122,7 +145,9 @@ namespace cg::flow
 			// 未知信息
 			state::HiddenData hidden_data;
 			// 双方玩家的玩家级脚本状态
-			std::array<state::State::script_per_player_states_type, 2> player_states;
+			std::array<state::ScriptStatePerPlayerList, 2> player_states;
+			// 持续修饰
+			LingeringModifierList lingering_modifiers;
 		};
 
 		// 随机数源当前状态

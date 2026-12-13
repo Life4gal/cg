@@ -44,12 +44,42 @@ namespace cg::state
 		value_type value;
 	};
 
+	class ScriptStatePerPlayerList : public std::vector<ScriptStatePerPlayer>
+	{
+	public:
+		using vector::vector;
+	};
+
+	// 持续修饰:效果在有限期内给某张卡附加的修饰(直到回合结束/离场…)
+	class LingeringModifier
+	{
+	public:
+		// TODO: 参数类型?
+		using value_type = ScriptStatePerPlayer::value_type;
+
+		// 效果施加者
+		reference_slot_type source;
+		// 效果目标
+		reference_slot_type target;
+		// 原语
+		dsl::Primitive primitive;
+		// 生命周期
+		dsl::StateLifetime lifetime;
+		// 参数
+		std::vector<value_type> args;
+	};
+
+	class LingeringModifierList : public std::vector<LingeringModifier>
+	{
+	public:
+		using vector::vector;
+	};
+
 	class State
 	{
 	public:
 		using instances_type = std::deque<CardInstance>;
 		using size_type = instances_type::size_type;
-		using script_per_player_states_type = std::vector<ScriptStatePerPlayer>;
 
 		class QueryData
 		{
@@ -60,7 +90,8 @@ namespace cg::state
 			std::reference_wrapper<const domain::TurnId> turn_id;
 			std::reference_wrapper<const Field> field;
 			std::reference_wrapper<const HiddenData> hidden_data;
-			std::reference_wrapper<const std::array<script_per_player_states_type, 2>> player_states;
+			std::reference_wrapper<const std::array<ScriptStatePerPlayerList, 2>> player_states;
+			std::reference_wrapper<const LingeringModifierList> lingering_modifiers;
 
 		private:
 			explicit QueryData(const State& state) noexcept;
@@ -84,7 +115,8 @@ namespace cg::state
 			std::reference_wrapper<domain::TurnId> turn_id;
 			std::reference_wrapper<Field> field;
 			std::reference_wrapper<HiddenData> hidden_data;
-			std::reference_wrapper<std::array<script_per_player_states_type, 2>> player_states;
+			std::reference_wrapper<std::array<ScriptStatePerPlayerList, 2>> player_states;
+			std::reference_wrapper<LingeringModifierList> lingering_modifiers;
 
 		private:
 			explicit ModifyData(State& state) noexcept;
@@ -111,11 +143,15 @@ namespace cg::state
 
 		// 游戏场地
 		Field field_;
+
 		// 隐藏数据
 		HiddenData hidden_data_;
 
 		// 玩家级脚本状态
-		std::array<script_per_player_states_type, 2> player_states_;
+		std::array<ScriptStatePerPlayerList, 2> player_states_;
+
+		// 持续修饰
+		LingeringModifierList lingering_modifiers_;
 
 	public:
 		explicit State(std::optional<domain::Player> viewer = std::nullopt) noexcept;

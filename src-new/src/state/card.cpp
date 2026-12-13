@@ -30,6 +30,7 @@ namespace cg::state
 				{
 						//
 				},
+				.script_states = {},
 				.effect_uses = {},
 		} {}
 
@@ -139,12 +140,12 @@ namespace cg::state
 		return state_.summon_record;
 	}
 
-	auto CardInstance::script_states() const noexcept -> const std::vector<ScriptStatePerCard>&
+	auto CardInstance::script_states() const noexcept -> const ScriptStatePerCardList&
 	{
 		return state_.script_states;
 	}
 
-	auto CardInstance::effect_uses() const noexcept -> const std::vector<EffectUse>&
+	auto CardInstance::effect_uses() const noexcept -> const EffectUseList&
 	{
 		return state_.effect_uses;
 	}

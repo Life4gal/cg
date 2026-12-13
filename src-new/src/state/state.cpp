@@ -16,14 +16,16 @@ namespace cg::state
 		  turn_id{state.turn_id_},
 		  field{state.field_},
 		  hidden_data{state.hidden_data_},
-		  player_states{state.player_states_} {}
+		  player_states{state.player_states_},
+		  lingering_modifiers{state.lingering_modifiers_} {}
 
 	State::ModifyData::ModifyData(State& state) noexcept
 		: instances{state.instances_},
 		  turn_id{state.turn_id_},
 		  field{state.field_},
 		  hidden_data{state.hidden_data_},
-		  player_states{state.player_states_} {}
+		  player_states{state.player_states_},
+		  lingering_modifiers{state.lingering_modifiers_} {}
 
 	State::State(const std::optional<domain::Player> viewer) noexcept
 		: viewer_{viewer},
@@ -56,6 +58,8 @@ namespace cg::state
 		// 重置玩家级脚本状态
 		player_states_[std::to_underlying(domain::Player::FIRST)].clear();
 		player_states_[std::to_underlying(domain::Player::SECOND)].clear();
+		// 重置持续修饰
+		lingering_modifiers_.clear();
 	}
 
 	auto State::create_card(const domain::Player owner, const std::optional<domain::CardCode> code) noexcept -> CardInstance&
@@ -121,6 +125,7 @@ namespace cg::state
 		mix(static_cast<std::uint64_t>(hidden_data_.opponent_hand));
 		mix(static_cast<std::uint64_t>(hidden_data_.opponent_banished));
 
+		// 玩家级脚本状态
 		for (const auto& states: player_states_)
 		{
 			mix(static_cast<std::uint64_t>(states.size()));
@@ -129,6 +134,21 @@ namespace cg::state
 				mix(static_cast<std::uint64_t>(entry.key.raw()));
 				mix(static_cast<std::uint64_t>(entry.lifetime));
 				mix(static_cast<std::uint64_t>(entry.value));
+			}
+		}
+
+		// 持续修饰(按 source/target 的卡密混合:引用本身不稳定)
+		mix(static_cast<std::uint64_t>(lingering_modifiers_.size()));
+		for (const auto& modifier: lingering_modifiers_)
+		{
+			mix_code(modifier.source.get().code());
+			mix_code(modifier.target.get().code());
+			mix(static_cast<std::uint64_t>(modifier.primitive));
+			mix(static_cast<std::uint64_t>(modifier.lifetime));
+			mix(static_cast<std::uint64_t>(modifier.args.size()));
+			for (const auto arg: modifier.args)
+			{
+				mix(static_cast<std::uint64_t>(arg));
 			}
 		}
 

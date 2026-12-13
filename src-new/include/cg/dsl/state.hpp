@@ -14,6 +14,7 @@ namespace cg::dsl
 	};
 
 	// 寿命:引擎在各个边界上清点,脚本在声明处选定
+	// - 除 PERMANENT/MANUAL 外,"离开场上/翻成里侧"一律失效
 	enum class StateLifetime : std::uint8_t
 	{
 		// 离开场上或翻成里侧即失效

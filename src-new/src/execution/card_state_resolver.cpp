@@ -357,6 +357,30 @@ namespace cg::execution
 			}
 		}
 
+		const state::Query query{state_};
+
+		// 持续修饰:同样按"属性+数值"叠加
+		for (const auto& modifier: query.lingering_modifiers())
+		{
+			if (modifier.primitive != dsl::Primitive::ADD_NUMERIC_PROPERTY || modifier.args.size() != 2)
+			{
+				continue;
+			}
+
+			if (modifier.target.get() != card)
+			{
+				continue;
+			}
+
+
+			const auto property_value = static_cast<domain::NumericProperty>(modifier.args[0]);
+			const auto amount = static_cast<Integer::value_type>(modifier.args[1]);
+			if (property_value == property)
+			{
+				total += amount;
+			}
+		}
+
 		return total;
 	}
 

@@ -63,12 +63,15 @@ namespace cg::state
 		[[nodiscard]] auto hidden_data() const noexcept -> const HiddenData&;
 
 		// 获取玩家级脚本状态
-		[[nodiscard]] auto player_states() const noexcept -> const std::array<State::script_per_player_states_type, 2>&;
+		[[nodiscard]] auto player_states() const noexcept -> const std::array<ScriptStatePerPlayerList, 2>&;
 
 		// 玩家身上有没有这个键
 		[[nodiscard]] auto has_player_state(domain::Player player, dsl::StateKey key) const noexcept -> bool;
 		// 玩家级脚本状态;没写过返回0
 		[[nodiscard]] auto player_state(domain::Player player, dsl::StateKey key) const noexcept -> ScriptStatePerPlayer::value_type;
+
+		// 获取持续修饰
+		[[nodiscard]] auto lingering_modifiers() const noexcept -> const LingeringModifierList&;
 
 		// =========================================================================================================
 		// 场地

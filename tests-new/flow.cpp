@@ -56,6 +56,7 @@ namespace
 	constexpr domain::CardCode banish_spell{70500037};
 	constexpr domain::CardCode flip_summon_negate_trap{70500038};
 	constexpr domain::CardCode summon_trigger_trap{70500040};
+	constexpr domain::CardCode lingering_attack_monster{70300062};
 
 	[[nodiscard]] auto make_deck(const std::size_t count, const domain::CardCode code) -> std::vector<domain::CardCode>
 	{
@@ -81,7 +82,7 @@ namespace
 				           plain_trap, plain_field_spell, counter_trap, grant_summon_spell,
 				           weak_defense_monster, standby_draw_monster, damage_step_monster, summon_negate_trap, own_destroy_trap, direct_attacker, redirect_trap, damage_step_trap_plain,
 				           damage_step_trap_prop, negate_attack_trap, unevaluable_spell, limited_monster, limited_spell, zero_monster, destroy_attacker_trap, after_calc_trap, end_phase_trap,
-				           quick_spell, damage_watcher, damage_spell, banish_watcher, banish_spell, flip_summon_negate_trap, summon_trigger_trap}
+				           quick_spell, damage_watcher, damage_spell, banish_watcher, banish_spell, flip_summon_negate_trap, summon_trigger_trap, lingering_attack_monster}
 			);
 			if (!built.has_value())
 			{
@@ -3020,4 +3021,37 @@ TEST_CASE("flow::Duel 效果授予的通召可以被无效")
 	CHECK(zone_count(duel, domain::Player::FIRST, domain::Zone::MONSTER) == 0);
 	CHECK(zone_count(duel, domain::Player::FIRST, domain::Zone::GRAVEYARD) == 2);
 	CHECK(state::zone_of(trap->get()) == domain::Zone::GRAVEYARD);
+}
+
+TEST_CASE("flow::Duel 快照保留持续修饰")
+{
+	const Fixture fixture{};
+	TestSelector selector{};
+
+	flow::DuelConfig config{};
+	config.decks[0] = make_deck(20, lingering_attack_monster);
+	config.decks[1] = make_deck(20, plain_monster);
+	config.seed = 43;
+
+	flow::Duel duel{fixture.cards(), selector, config};
+	REQUIRE(duel.initialize().has_value());
+	advance_to(duel, domain::Phase::MAIN_1);
+
+	const state::Query query{duel.state()};
+
+	const auto card = hand_of(duel, domain::Player::FIRST).front();
+	REQUIRE(duel.normal_summon(card, main_phase_column(), false).has_value());
+
+	constexpr dsl::EffectRef effect{.code = lingering_attack_monster, .index = 0};
+	REQUIRE(duel.activate(card, effect).has_value());
+	REQUIRE(query.lingering_modifiers().size() == 1);
+
+	const auto before = duel.hash();
+
+	const auto snapshot = duel.snapshot();
+	REQUIRE(duel.restore(snapshot).has_value());
+
+	// 持续修饰必须随快照回来(指纹覆盖它)
+	CHECK(duel.hash() == before);
+	CHECK(query.lingering_modifiers().size() == 1);
 }
