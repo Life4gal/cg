@@ -15,13 +15,15 @@ namespace cg::state
 		: instances{state.instances_},
 		  turn_id{state.turn_id_},
 		  field{state.field_},
-		  hidden_data{state.hidden_data_} {}
+		  hidden_data{state.hidden_data_},
+		  player_states{state.player_states_} {}
 
 	State::ModifyData::ModifyData(State& state) noexcept
 		: instances{state.instances_},
 		  turn_id{state.turn_id_},
 		  field{state.field_},
-		  hidden_data{state.hidden_data_} {}
+		  hidden_data{state.hidden_data_},
+		  player_states{state.player_states_} {}
 
 	State::State(const std::optional<domain::Player> viewer) noexcept
 		: viewer_{viewer},
@@ -51,6 +53,9 @@ namespace cg::state
 				.opponent_hand = 0,
 				.opponent_banished = 0,
 		};
+		// 重置玩家级脚本状态
+		player_states_[std::to_underlying(domain::Player::FIRST)].clear();
+		player_states_[std::to_underlying(domain::Player::SECOND)].clear();
 	}
 
 	auto State::create_card(const domain::Player owner, const std::optional<domain::CardCode> code) noexcept -> CardInstance&
@@ -116,6 +121,17 @@ namespace cg::state
 		mix(static_cast<std::uint64_t>(hidden_data_.opponent_hand));
 		mix(static_cast<std::uint64_t>(hidden_data_.opponent_banished));
 
+		for (const auto& states: player_states_)
+		{
+			mix(static_cast<std::uint64_t>(states.size()));
+			for (const auto& entry: states)
+			{
+				mix(static_cast<std::uint64_t>(entry.key.raw()));
+				mix(static_cast<std::uint64_t>(entry.lifetime));
+				mix(static_cast<std::uint64_t>(entry.value));
+			}
+		}
+
 		for (const auto player: {domain::Player::FIRST, domain::Player::SECOND})
 		{
 			mix(static_cast<std::uint64_t>(query.life_points(player)));
@@ -175,8 +191,8 @@ namespace cg::state
 			}
 
 			// CardState::states(已按 key 升序)
-			mix(static_cast<std::uint64_t>(card.states().size()));
-			for (const auto& entry: card.states())
+			mix(static_cast<std::uint64_t>(card.script_states().size()));
+			for (const auto& entry: card.script_states())
 			{
 				mix(static_cast<std::uint64_t>(entry.key.raw()));
 				mix(static_cast<std::uint64_t>(entry.lifetime));
@@ -185,7 +201,7 @@ namespace cg::state
 				std::visit(
 					utility::Overloaded
 					{
-							[&](const StateEntry::value_type& value) noexcept -> void
+							[&](const ScriptStatePerCard::value_type& value) noexcept -> void
 							{
 								mix(value);
 							},
@@ -202,7 +218,6 @@ namespace cg::state
 				);
 			}
 		}
-
 
 		// ---- 区域成员 ----
 

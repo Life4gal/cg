@@ -1,0 +1,67 @@
+{
+	"identity": {
+		"monster": {
+			"tags": [
+				"EFFECT"
+			],
+			"attribute": "EARTH",
+			"race": "DRAGON",
+			"level": 4,
+			"attack": 1000,
+			"defense": 1000
+		}
+	},
+	"states": {
+		"player_guard": {
+			"lifetime": "UNTIL_END_OF_TURN",
+			"scope": "PLAYER"
+		}
+	},
+	"effects": [
+		{
+			"type": "activated",
+			"activation": {
+				"mode": "ignition"
+			},
+			"effect": [
+				{
+					"call": "set_player_state",
+					"args": {
+						"player": "SELF",
+						"key": "player_guard",
+						"value": 1
+					}
+				}
+			]
+		},
+		{
+			"type": "activated",
+			"activation": {
+				"mode": "ignition"
+			},
+			"condition": {
+				"eq": [
+					{
+						"call": "player_state",
+						"args": {
+							"player": "SELF",
+							"key": "player_guard"
+						}
+					},
+					1
+				]
+			},
+			"effect": [
+				{
+					"call": "draw",
+					"args": {
+						"players": [
+							"SELF"
+						],
+						"count": 1
+					}
+				}
+			]
+		}
+	]
+}

@@ -77,6 +77,84 @@ namespace cg::state
 		hidden_data = new_data;
 	}
 
+	auto Modify::set_player_states(const std::array<State::script_per_player_states_type, 2>& new_states) noexcept -> void
+	{
+		const auto data = get_data();
+		auto& player_states = data.player_states.get();
+
+		player_states = new_states;
+	}
+
+	auto Modify::set_player_state(const domain::Player player, const ScriptStatePerPlayer& state) noexcept -> void
+	{
+		const auto data = get_data();
+		auto& player_states = data.player_states.get();
+		auto& player_state = player_states[std::to_underlying(player)];
+
+		// 已存在: 覆盖
+		if (const auto it = std::ranges::find(player_state, state.key, &ScriptStatePerPlayer::key);
+			it != player_state.end())
+		{
+			it->lifetime = state.lifetime;
+			it->value = state.value;
+		}
+
+		// 保持按key升序:指纹与快照不依赖写入顺序
+		const auto it = std::ranges::upper_bound(player_state, state.key, {}, &ScriptStatePerPlayer::key);
+		player_state.insert(it, state);
+	}
+
+	auto Modify::set_player_state(const domain::Player player, const dsl::StateKey key, const dsl::StateLifetime lifetime, const ScriptStatePerPlayer::value_type value) noexcept -> void
+	{
+		set_player_state(player, {.key = key, .lifetime = lifetime, .value = value});
+	}
+
+	auto Modify::clear_player_state(const domain::Player player, const dsl::StateKey key) noexcept -> void
+	{
+		const auto data = get_data();
+		auto& player_states = data.player_states.get();
+		auto& player_state = player_states[std::to_underlying(player)];
+
+		std::erase_if(
+			player_state,
+			[key](const ScriptStatePerPlayer& state) noexcept -> bool
+			{
+				return state.key == key;
+			}
+		);
+	}
+
+	auto Modify::clear_states(const dsl::StateLifetime lifetime) noexcept -> void
+	{
+		const auto data = get_data();
+		auto& player_states = data.player_states.get();
+
+		for (auto& instance: data.instances.get())
+		{
+			auto& card_state = instance.state();
+
+			std::erase_if(
+				card_state.script_states,
+				[lifetime](const ScriptStatePerCard& entry) noexcept -> bool
+				{
+					return entry.lifetime == lifetime;
+				}
+			);
+		}
+
+		for (auto& player_state: player_states)
+		{
+			std::erase_if(
+				player_state,
+				[lifetime](const ScriptStatePerPlayer& entry) noexcept -> bool
+				{
+					return entry.lifetime == lifetime;
+				}
+			);
+		}
+	}
+
+
 	auto Modify::apply_placement(CardInstance& card, const domain::Placement placement) noexcept -> void
 	{
 		auto& card_state = get_card_state(card);
@@ -128,8 +206,8 @@ namespace cg::state
 			const auto clear = [&] noexcept -> void
 			{
 				std::erase_if(
-					card_state.states,
-					[](const StateEntry& entry) noexcept -> bool
+					card_state.script_states,
+					[](const ScriptStatePerCard& entry) noexcept -> bool
 					{
 						return entry.lifetime == dsl::StateLifetime::FACE_UP_ONLY;
 					}
@@ -354,6 +432,47 @@ namespace cg::state
 		card_state = std::move(new_state);
 	}
 
+	auto Modify::clear_turn_flags() noexcept -> void
+	{
+		const auto data = get_data();
+
+		for (auto& instance: data.instances.get())
+		{
+			auto& card_state = instance.state();
+			card_state.turn_flags = {};
+
+			// 本回合维度的使用的效果次数随回合结束失效;ONCE_*保留
+			std::erase_if(
+				card_state.effect_uses,
+				[](const EffectUse& use) noexcept -> bool
+				{
+					return dsl::is_turn_scoped(use.kind);
+				}
+			);
+
+			// 本回合寿命的脚本状态一并清除
+			std::erase_if(
+				card_state.script_states,
+				[](const ScriptStatePerCard& entry) noexcept -> bool
+				{
+					return entry.lifetime == dsl::StateLifetime::UNTIL_END_OF_TURN;
+				}
+			);
+		}
+
+		// 玩家级状态同理
+		for (auto& states: data.player_states.get())
+		{
+			std::erase_if(
+				states,
+				[](const ScriptStatePerPlayer& entry) noexcept -> bool
+				{
+					return entry.lifetime == dsl::StateLifetime::UNTIL_END_OF_TURN;
+				}
+			);
+		}
+	}
+
 	auto Modify::face_up(CardInstance& card, const domain::CardCode code) noexcept -> void
 	{
 		auto& card_state = get_card_state(card);
@@ -384,101 +503,6 @@ namespace cg::state
 		);
 	}
 
-	auto Modify::set_state(CardInstance& card, const StateEntry& entry) noexcept -> void
-	{
-		auto& card_state = get_card_state(card);
-
-		// 已存在: 覆盖
-		if (const auto it = std::ranges::find(card_state.states, entry.key, &StateEntry::key); it != card_state.states.end())
-		{
-			it->lifetime = entry.lifetime;
-			it->payload = entry.payload;
-
-			return;
-		}
-
-		// 保持按key升序:指纹与快照不依赖写入顺序
-		const auto it = std::ranges::upper_bound(card_state.states, entry.key, {}, &StateEntry::key);
-		card_state.states.insert(it, entry);
-	}
-
-	auto Modify::set_state(CardInstance& card, const dsl::StateKey key, const dsl::StateLifetime lifetime, const StateEntry::value_type value) noexcept -> void
-	{
-		set_state(card, {.key = key, .lifetime = lifetime, .payload = value});
-	}
-
-	auto Modify::set_state(CardInstance& card, const dsl::StateKey key, const dsl::StateLifetime lifetime, const reference_slot_type target) noexcept -> void
-	{
-		set_state(card, {.key = key, .lifetime = lifetime, .payload = target});
-	}
-
-	auto Modify::clear_state(CardInstance& card, const dsl::StateKey key) noexcept -> void
-	{
-		auto& card_state = get_card_state(card);
-
-		std::erase_if(
-			card_state.states,
-			[key](const StateEntry& entry) noexcept -> bool
-			{
-				return entry.key == key;
-			}
-		);
-	}
-
-	auto Modify::clear_states(const dsl::StateLifetime lifetime) noexcept -> void
-	{
-		const auto data = get_data();
-
-		for (auto& instance: data.instances.get())
-		{
-			std::erase_if(
-				instance.state().states,
-				[lifetime](const StateEntry& entry) noexcept -> bool
-				{
-					return entry.lifetime == lifetime;
-				}
-			);
-		}
-	}
-
-	auto Modify::clear_turn_flags() noexcept -> void
-	{
-		const auto data = get_data();
-
-		for (auto& instance: data.instances.get())
-		{
-			auto& card_state = instance.state();
-			card_state.turn_flags = {};
-
-			// 本回合维度的使用的效果次数随回合结束失效;ONCE_*保留
-			std::erase_if(
-				card_state.effect_uses,
-				[](const EffectUse& use) noexcept -> bool
-				{
-					return dsl::is_turn_scoped(use.kind);
-				}
-			);
-
-			// 本回合寿命的脚本状态一并清除
-			std::erase_if(
-				card_state.states,
-				[](const StateEntry& entry) noexcept -> bool
-				{
-					return entry.lifetime == dsl::StateLifetime::UNTIL_END_OF_TURN;
-				}
-			);
-		}
-	}
-
-	auto Modify::negate_summon(CardInstance& card) noexcept -> void
-	{
-		auto& card_state = get_card_state(card);
-
-		card_state.permanent_flags.add_with(PermanentFlag::SUMMON_NEGATED);
-		// 召唤没成立,原先记下的"正规召唤"也不成立
-		card_state.permanent_flags.remove_with(PermanentFlag::PROPERLY_SUMMONED);
-	}
-
 	auto Modify::change_position(CardInstance& card, const domain::Position position) noexcept -> bool
 	{
 		const auto flipped = is_face_down(card);
@@ -494,6 +518,15 @@ namespace cg::state
 		);
 
 		return flipped && is_face_up(card);
+	}
+
+	auto Modify::negate_summon(CardInstance& card) noexcept -> void
+	{
+		auto& card_state = get_card_state(card);
+
+		card_state.permanent_flags.add_with(PermanentFlag::SUMMON_NEGATED);
+		// 召唤没成立,原先记下的"正规召唤"也不成立
+		card_state.permanent_flags.remove_with(PermanentFlag::PROPERLY_SUMMONED);
 	}
 
 	auto Modify::flip_summon(CardInstance& card) noexcept -> bool
@@ -636,6 +669,48 @@ namespace cg::state
 		{
 			card_state.permanent_flags.add_with(PermanentFlag::PROPERLY_SUMMONED);
 		}
+	}
+
+	auto Modify::set_state(CardInstance& card, const ScriptStatePerCard& state) noexcept -> void
+	{
+		auto& card_state = get_card_state(card);
+
+		// 已存在: 覆盖
+		if (const auto it = std::ranges::find(card_state.script_states, state.key, &ScriptStatePerCard::key);
+			it != card_state.script_states.end())
+		{
+			it->lifetime = state.lifetime;
+			it->payload = state.payload;
+
+			return;
+		}
+
+		// 保持按key升序:指纹与快照不依赖写入顺序
+		const auto it = std::ranges::upper_bound(card_state.script_states, state.key, {}, &ScriptStatePerCard::key);
+		card_state.script_states.insert(it, state);
+	}
+
+	auto Modify::set_state(CardInstance& card, const dsl::StateKey key, const dsl::StateLifetime lifetime, const ScriptStatePerCard::value_type value) noexcept -> void
+	{
+		set_state(card, {.key = key, .lifetime = lifetime, .payload = value});
+	}
+
+	auto Modify::set_state(CardInstance& card, const dsl::StateKey key, const dsl::StateLifetime lifetime, const reference_slot_type target) noexcept -> void
+	{
+		set_state(card, {.key = key, .lifetime = lifetime, .payload = target});
+	}
+
+	auto Modify::clear_state(CardInstance& card, const dsl::StateKey key) noexcept -> void
+	{
+		auto& card_state = get_card_state(card);
+
+		std::erase_if(
+			card_state.script_states,
+			[key](const ScriptStatePerCard& state) noexcept -> bool
+			{
+				return state.key == key;
+			}
+		);
 	}
 
 	auto Modify::record_use(CardInstance& card, const domain::Player user, const dsl::Effect& effect) noexcept -> void

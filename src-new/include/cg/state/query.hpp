@@ -48,7 +48,7 @@ namespace cg::state
 		[[nodiscard]] auto has_state(const CardInstance& card, dsl::StateKey key) const noexcept -> bool;
 		// 脚本私有状态
 		// - 整数载荷;没写过或载荷不是整数时返回0
-		[[nodiscard]] auto state(const CardInstance& card, dsl::StateKey key) const noexcept -> StateEntry::value_type;
+		[[nodiscard]] auto state(const CardInstance& card, dsl::StateKey key) const noexcept -> ScriptStatePerCard::value_type;
 		// 这个键的载荷是否就是target(没写过、或载荷不是卡时返回false)
 		[[nodiscard]] auto state_card(const CardInstance& card, dsl::StateKey key, const CardInstance& target) const noexcept -> bool;
 
@@ -61,6 +61,14 @@ namespace cg::state
 
 		// 获取隐藏数据(该视角下看不到的张数)
 		[[nodiscard]] auto hidden_data() const noexcept -> const HiddenData&;
+
+		// 获取玩家级脚本状态
+		[[nodiscard]] auto player_states() const noexcept -> const std::array<State::script_per_player_states_type, 2>&;
+
+		// 玩家身上有没有这个键
+		[[nodiscard]] auto has_player_state(domain::Player player, dsl::StateKey key) const noexcept -> bool;
+		// 玩家级脚本状态;没写过返回0
+		[[nodiscard]] auto player_state(domain::Player player, dsl::StateKey key) const noexcept -> ScriptStatePerPlayer::value_type;
 
 		// =========================================================================================================
 		// 场地

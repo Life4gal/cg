@@ -209,20 +209,20 @@ namespace cg::state
 	{
 		const auto& card_state = get_card_state(card);
 
-		return std::ranges::contains(card_state.states, key, &StateEntry::key);
+		return std::ranges::contains(card_state.script_states, key, &ScriptStatePerCard::key);
 	}
 
-	auto Query::state(const CardInstance& card, const dsl::StateKey key) const noexcept -> StateEntry::value_type
+	auto Query::state(const CardInstance& card, const dsl::StateKey key) const noexcept -> ScriptStatePerCard::value_type
 	{
 		const auto& card_state = get_card_state(card);
 
-		const auto it = std::ranges::find(card_state.states, key, &StateEntry::key);
-		if (it == card_state.states.end())
+		const auto it = std::ranges::find(card_state.script_states, key, &ScriptStatePerCard::key);
+		if (it == card_state.script_states.end())
 		{
 			return 0;
 		}
 
-		const auto* value = std::get_if<StateEntry::value_type>(&it->payload);
+		const auto* value = std::get_if<ScriptStatePerCard::value_type>(&it->payload);
 		if (value == nullptr)
 		{
 			return 0;
@@ -235,8 +235,8 @@ namespace cg::state
 	{
 		const auto& card_state = get_card_state(card);
 
-		const auto it = std::ranges::find(card_state.states, key, &StateEntry::key);
-		if (it == card_state.states.end())
+		const auto it = std::ranges::find(card_state.script_states, key, &ScriptStatePerCard::key);
+		if (it == card_state.script_states.end())
 		{
 			return false;
 		}
@@ -263,6 +263,37 @@ namespace cg::state
 		const auto data = get_data();
 
 		return data.hidden_data.get();
+	}
+
+	auto Query::player_states() const noexcept -> const std::array<State::script_per_player_states_type, 2>&
+	{
+		const auto data = get_data();
+
+		return data.player_states.get();
+	}
+
+	auto Query::has_player_state(const domain::Player player, const dsl::StateKey key) const noexcept -> bool
+	{
+		const auto& data = get_data();
+		const auto& player_states = data.player_states.get();
+		const auto& player_state = player_states[std::to_underlying(player)];
+
+		return std::ranges::contains(player_state, key, &ScriptStatePerPlayer::key);
+	}
+
+	auto Query::player_state(const domain::Player player, const dsl::StateKey key) const noexcept -> ScriptStatePerPlayer::value_type
+	{
+		const auto& data = get_data();
+		const auto& player_states = data.player_states.get();
+		const auto& player_state = player_states[std::to_underlying(player)];
+
+		const auto it = std::ranges::find(player_state, key, &ScriptStatePerPlayer::key);
+		if (it == player_state.end())
+		{
+			return 0;
+		}
+
+		return it->value;
 	}
 
 	auto Query::life_points(const domain::Player player) const noexcept -> std::underlying_type_t<domain::AttackDefense>

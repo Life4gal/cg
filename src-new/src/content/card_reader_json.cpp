@@ -3283,9 +3283,9 @@ namespace cg::content
 		{
 			auto item_path = std::format("{}.{}", path, name);
 
-			if (!declaration.is_object() || !only_specified_keys(declaration, {"lifetime"}))
+			if (!declaration.is_object() || !only_specified_keys(declaration, {"lifetime", "scope"}))
 			{
-				fail(std::move(item_path), "allows only `lifetime`");
+				fail(std::move(item_path), "allows only `lifetime` / `scope`");
 				return std::nullopt;
 			}
 
@@ -3304,15 +3304,44 @@ namespace cg::content
 				return std::nullopt;
 			}
 
-			const auto key = StateRegistry::instance().declare(name, {.lifetime = *lifetime});
-			if (!key.has_value())
+			auto scope = dsl::StateScope::CARD;
+			if (const auto scope_it = declaration.find("scope");
+				scope_it != declaration.end())
+			{
+				if (!scope_it.value().is_string())
+				{
+					fail(std::move(item_path), "`scope` must be a string");
+					return std::nullopt;
+				}
+
+				const auto& scope_text = scope_it.value().get_ref<const nlohmann::json::string_t&>();
+				const auto parsed_scope = utility::from_string<dsl::StateScope>(scope_text);
+				if (!parsed_scope.has_value())
+				{
+					fail(std::move(item_path), std::format("unknown scope `{}`", scope_text));
+					return std::nullopt;
+				}
+
+				scope = *parsed_scope;
+			}
+
+			// 玩家身上没有"离场/翻里侧/连锁"这些概念
+			if (scope == dsl::StateScope::PLAYER && (*lifetime == dsl::StateLifetime::FACE_UP_ONLY || *lifetime == dsl::StateLifetime::UNTIL_CHAIN_END))
+			{
+				fail(std::move(item_path), "player state allows only UNTIL_END_OF_TURN / PERMANENT / MANUAL");
+				return std::nullopt;
+			}
+
+			const dsl::StateDeclaration d{.lifetime = *lifetime, .scope = scope};
+			if (const auto key = StateRegistry::instance().declare(name, d);
+				!key.has_value())
 			{
 				// 同名但寿命不同:什么时候失效说不清,直接拒绝
 				fail(std::move(item_path), "state name declared elsewhere with a different lifetime");
 				return std::nullopt;
 			}
 
-			list.emplace_back(*lifetime);
+			list.emplace_back(d);
 		}
 
 		return list;
@@ -3392,7 +3421,6 @@ namespace cg::content
 			summons = *std::move(list);
 		}
 
-		// FIXME(OPT): `type->symbol_resolver.symbol(text)`会依赖StateDeclaration,所以需要先读取
 		dsl::StateDeclarationList states;
 		if (const auto it = json.find("states");
 			it != json.end())
@@ -3457,6 +3485,6 @@ namespace cg::content
 			identity->subtypes.add_with(has_effects ? domain::CardSubtype::EFFECT : domain::CardSubtype::NORMAL);
 		}
 
-		return dsl::CardScript{.identity = *std::move(identity), .summons = std::move(summons), .effects = std::move(effects), .states = std::move(states)};
+		return dsl::CardScript{.identity = *std::move(identity), .summons = std::move(summons), .states = std::move(states), .effects = std::move(effects)};
 	}
 }

@@ -16,9 +16,9 @@
 #include <cg/execution/chain.hpp>
 #include <cg/execution/decision.hpp>
 #include <cg/execution/interpreter.hpp>
+#include <cg/content/card_reader_json.hpp>
 #include <cg/content/state_registry.hpp>
 #include <cg/content/card_library.hpp>
-#include <cg/content/card_reader_json.hpp>
 
 #include "support.hpp"
 
@@ -1156,4 +1156,101 @@ TEST_CASE("execution::Interpreter 脚本私有状态:写入可读,按寿命清�
 	// 离场:STANDARD 消失
 	modify.move_to_graveyard(source, {domain::Reason::RULE});
 	CHECK_FALSE(query.has_state(source, marked_key));
+}
+
+TEST_CASE("state::Modify FACE_UP_ONLY 状态只在离场或翻里侧时失效")
+{
+	constexpr domain::CardCode source_code{70300060};
+	const RootsGuard guard{std::array{std::filesystem::path{CG_TEST_CARDS_DIR}}};
+	auto built = content::CardLibrary::instance().build(std::array{source_code});
+	REQUIRE(built.has_value());
+
+	state::State world{};
+	state::Modify modify{world};
+	state::Query query{world};
+
+	auto& card = world.create_card(domain::Player::FIRST, source_code);
+	modify.place(card, domain::MonsterPlacement{.column = domain::FieldColumn::C1, .position = domain::Position::FACE_UP_ATTACK});
+
+	const auto key = content::StateRegistry::instance().find("marked_card");
+	REQUIRE(key.valid());
+
+	modify.set_state(card, key, dsl::StateLifetime::FACE_UP_ONLY, 1);
+	REQUIRE(query.has_state(card, key));
+
+	// 表侧 -> 表侧(攻/守变更):不该失效
+	modify.change_position(card, domain::Position::FACE_UP_DEFENSE);
+	CHECK(query.has_state(card, key));
+
+	// 表侧 -> 里侧:失效
+	modify.change_position(card, domain::Position::FACE_DOWN_DEFENSE);
+	CHECK_FALSE(query.has_state(card, key));
+
+	// 再写上,离场:失效
+	modify.set_state(card, key, dsl::StateLifetime::FACE_UP_ONLY, 1);
+	REQUIRE(query.has_state(card, key));
+	modify.move_to_graveyard(card, {domain::Reason::RULE});
+	CHECK_FALSE(query.has_state(card, key));
+}
+
+TEST_CASE("execution::Interpreter 玩家级脚本状态:写入可读,回合结束清除")
+{
+	constexpr domain::CardCode source_code{70300061};
+	const RootsGuard guard{std::array{std::filesystem::path{CG_TEST_CARDS_DIR}}};
+	auto built = content::CardLibrary::instance().build(std::array{source_code});
+	REQUIRE(built.has_value());
+
+	state::State world{};
+	state::Modify modify{world};
+	state::Query query{world};
+	TestSelector selector{};
+	std::mt19937_64 random{1234};
+
+	auto& source = world.create_card(domain::Player::FIRST, source_code);
+	modify.place(source, domain::MonsterPlacement{.column = domain::FieldColumn::C1, .position = domain::Position::FACE_UP_ATTACK});
+
+	execution::Interpreter interpreter{world, random, selector};
+	interpreter.set_card_set(*std::move(built));
+
+	const auto* script = interpreter.card_set().find_script(source_code);
+	REQUIRE(script != nullptr);
+	REQUIRE(script->effects.size() == 2);
+
+	const auto* setter = std::get_if<dsl::ActivatedEffect>(&script->effects[0].body);
+	const auto* reader = std::get_if<dsl::ActivatedEffect>(&script->effects[1].body);
+	REQUIRE(setter != nullptr);
+	REQUIRE(reader != nullptr);
+
+	const auto key = content::StateRegistry::instance().find("player_guard");
+	REQUIRE(key.valid());
+	REQUIRE(content::StateRegistry::instance().declaration_of(key)->scope == dsl::StateScope::PLAYER);
+
+	execution::Context context{domain::Player::FIRST, source};
+
+	CHECK(query.player_state(domain::Player::FIRST, key) == 0);
+	CHECK_FALSE(query.has_player_state(domain::Player::FIRST, key));
+	CHECK_FALSE(interpreter.can_activate(*reader, context).feasible());
+
+	REQUIRE(interpreter.execute(*setter, context));
+	CHECK(query.player_state(domain::Player::FIRST, key) == 1);
+	CHECK(query.has_player_state(domain::Player::FIRST, key));
+	CHECK(interpreter.can_activate(*reader, context).feasible());
+
+	// 玩家级状态挂在玩家身上,不挂在卡上
+	CHECK_FALSE(query.has_state(source, key));
+
+	// 指纹覆盖玩家级状态
+	const auto before = world.hash();
+	modify.set_player_state(domain::Player::FIRST, key, dsl::StateLifetime::UNTIL_END_OF_TURN, 2);
+	CHECK(world.hash() != before);
+
+	// 回合结束:UNTIL_END_OF_TURN 清除
+	modify.clear_turn_flags();
+	CHECK_FALSE(query.has_player_state(domain::Player::FIRST, key));
+
+	// 手动清除
+	modify.set_player_state(domain::Player::SECOND, key, dsl::StateLifetime::MANUAL, 3);
+	CHECK(query.player_state(domain::Player::SECOND, key) == 3);
+	modify.clear_player_state(domain::Player::SECOND, key);
+	CHECK_FALSE(query.has_player_state(domain::Player::SECOND, key));
 }

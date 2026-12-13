@@ -1,6 +1,8 @@
 #pragma once
 
+#include <array>
 #include <deque>
+#include <vector>
 
 #include <cg/domain/phase.hpp>
 #include <cg/domain/player.hpp>
@@ -30,11 +32,24 @@ namespace cg::state
 		size_type opponent_banished;
 	};
 
+	// 玩家级脚本状态
+	class ScriptStatePerPlayer
+	{
+	public:
+		using value_type = ScriptStatePerCard::value_type;
+
+		dsl::StateKey key;
+		dsl::StateLifetime lifetime;
+
+		value_type value;
+	};
+
 	class State
 	{
 	public:
 		using instances_type = std::deque<CardInstance>;
 		using size_type = instances_type::size_type;
+		using script_per_player_states_type = std::vector<ScriptStatePerPlayer>;
 
 		class QueryData
 		{
@@ -45,6 +60,7 @@ namespace cg::state
 			std::reference_wrapper<const domain::TurnId> turn_id;
 			std::reference_wrapper<const Field> field;
 			std::reference_wrapper<const HiddenData> hidden_data;
+			std::reference_wrapper<const std::array<script_per_player_states_type, 2>> player_states;
 
 		private:
 			explicit QueryData(const State& state) noexcept;
@@ -68,6 +84,7 @@ namespace cg::state
 			std::reference_wrapper<domain::TurnId> turn_id;
 			std::reference_wrapper<Field> field;
 			std::reference_wrapper<HiddenData> hidden_data;
+			std::reference_wrapper<std::array<script_per_player_states_type, 2>> player_states;
 
 		private:
 			explicit ModifyData(State& state) noexcept;
@@ -96,6 +113,9 @@ namespace cg::state
 		Field field_;
 		// 隐藏数据
 		HiddenData hidden_data_;
+
+		// 玩家级脚本状态
+		std::array<script_per_player_states_type, 2> player_states_;
 
 	public:
 		explicit State(std::optional<domain::Player> viewer = std::nullopt) noexcept;

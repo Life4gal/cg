@@ -29,24 +29,6 @@ namespace cg::flow
 		class CardState
 		{
 		public:
-			// 某些结构体理论上可以直接使用state::CardState的定义
-			// 但是部分不行,保持一致性,全部重新定义
-
-			class MoveProvenance
-			{
-			public:
-				// 移动前的控制者
-				domain::Player controller;
-				// 移动原因
-				utility::EnumMask<domain::Reason> reason;
-				// 移动发生的回合
-				domain::TurnId turn_id;
-				// 移动前位置
-				domain::Placement placement;
-				// 导致移动的效果(卡密 + 脚本内下标);非效果导致的移动为空
-				std::optional<dsl::EffectRef> effect;
-			};
-
 			class SummonRecord
 			{
 			public:
@@ -62,38 +44,10 @@ namespace cg::flow
 				reference_slots_type materials;
 			};
 
-			class EffectUse
+			class ScriptStatePerCard
 			{
 			public:
-				// =======================
-				// dsl::EffectRef
-				// =======================
-
-				// dsl::EffectRef::code == CardState::code
-				// 效果在脚本内的下标
-				// 本来可以不保存下标(CardState::effect_uses的索引即为下标),但是卡牌实例创建时不绑定身份,也就不知道卡牌效果
-				// 所以目前CardState::effect_uses的元素顺序为记录顺序
-				dsl::EffectRef::index_type effect;
-
-				// =======================
-				// dsl::UsageRestriction
-				// =======================
-
-				// 限制维度(多个维度记录多个使用记录)
-				dsl::UsageKind kind;
-				// 已使用次数(TURN_* 维度在回合切换时清空;ONCE_* 维度不清)
-				dsl::UsageRestriction::size_type count;
-
-				// 使用时的控制者(卡名/决斗维度按玩家算;实例维度不读它)
-				domain::Player user;
-				// 记录时的表侧存在周期(ONCE_PER_CARD用;代数变了即视为未使用)
-				std::uint32_t generation;
-			};
-
-			class StateEntry
-			{
-			public:
-				using value_type = std::int64_t;
+				using value_type = state::ScriptStatePerCard::value_type;
 				using payload_type = std::variant<value_type, Handle>;
 
 				dsl::StateKey key;
@@ -126,25 +80,49 @@ namespace cg::flow
 			utility::EnumMask<state::TurnFlag> turn_flags;
 
 			// 最近一次移动前的快照
-			MoveProvenance move_provenance;
+			state::MoveProvenance move_provenance;
 			// 最近一次召唤的记录
 			SummonRecord summon_record;
-			// 各效果的使用记录
-			std::vector<EffectUse> effect_uses;
 			// 脚本私有状态
-			std::vector<StateEntry> states;
+			std::vector<ScriptStatePerCard> script_states;
+			// 各效果的使用记录
+			std::vector<state::EffectUse> effect_uses;
 		};
 
-		// state::PlayerBoard
-		class PlayerBoard
+		// state::State
+		class State
 		{
 		public:
-			// 生命值
-			std::underlying_type_t<domain::AttackDefense> life_points;
+			// state::PlayerBoard
+			class PlayerBoard
+			{
+			public:
+				// 生命值
+				std::underlying_type_t<domain::AttackDefense> life_points;
 
-			// 卡组需要保证顺序一致
-			reference_slots_type deck_zones;
-			// 其他区域无需特别保存,因为这些区域的卡牌顺序无所谓,直接按位置恢复即可
+				// 卡组需要保证顺序一致
+				reference_slots_type deck_zones;
+				// 其他区域无需特别保存,因为这些区域的卡牌顺序无所谓,直接按位置恢复即可
+			};
+
+			// 所有卡牌实例(直接按卡牌实例位置恢复即可)
+			// 包含:
+			// 主要怪兽区
+			// 魔陷区
+			// 场地魔法区
+			// 卡组
+			// 额外卡组
+			// 手牌
+			// 墓地
+			// 除外区
+			// 额外怪兽区
+			std::map<Handle, CardState> cards;
+			// 双方玩家的面板
+			std::array<PlayerBoard, 2> player_boards;
+			// 未知信息
+			state::HiddenData hidden_data;
+			// 双方玩家的玩家级脚本状态
+			std::array<state::State::script_per_player_states_type, 2> player_states;
 		};
 
 		// 随机数源当前状态
@@ -185,21 +163,6 @@ namespace cg::flow
 		// state::State
 		// =============
 
-		// 双方玩家面板
-		std::array<PlayerBoard, 2> player_boards;
-		// 所有卡牌实例(直接按卡牌实例位置恢复即可)
-		// 包含:
-		// 主要怪兽区
-		// 魔陷区
-		// 场地魔法区
-		// 卡组
-		// 额外卡组
-		// 手牌
-		// 墓地
-		// 除外区
-		// 额外怪兽区
-		std::map<Handle, CardState> cards;
-		// 未知信息
-		state::HiddenData hidden_data;
+		State state;
 	};
 }

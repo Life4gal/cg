@@ -312,17 +312,6 @@ namespace cg::content
 			"写脚本私有状态(卡实例引用,如'这个标记是关于哪张卡的')"
 		);
 		do_register(
-			"state",
-			dsl::PrimitiveKind::QUERY,
-			all_phases,
-			{
-					{.name = "card", .kind = dsl::ParamDefinition::Value{.type = type_id("card")}, .required = true},
-					{.name = "key", .kind = dsl::ParamDefinition::Value{.type = type_id("state_key")}, .required = true},
-			},
-			type_id("int"),
-			"读脚本私有状态;没写过或载荷不是整数时0"
-		);
-		do_register(
 			"has_state",
 			dsl::PrimitiveKind::PREDICATE,
 			all_phases,
@@ -332,6 +321,17 @@ namespace cg::content
 			},
 			type_id("bool"),
 			"有没有这个脚本私有状态(不看载荷)"
+		);
+		do_register(
+			"state",
+			dsl::PrimitiveKind::QUERY,
+			all_phases,
+			{
+					{.name = "card", .kind = dsl::ParamDefinition::Value{.type = type_id("card")}, .required = true},
+					{.name = "key", .kind = dsl::ParamDefinition::Value{.type = type_id("state_key")}, .required = true},
+			},
+			type_id("int"),
+			"读脚本私有状态;没写过或载荷不是整数时0"
 		);
 		do_register(
 			"state_card",
@@ -344,6 +344,40 @@ namespace cg::content
 			},
 			type_id("bool"),
 			"这个状态的载荷是否就是target"
+		);
+		do_register(
+			"set_player_state",
+			dsl::PrimitiveKind::ACTION,
+			{dsl::Phase::COST, dsl::Phase::RESOLVE},
+			{
+					{.name = "player", .kind = dsl::ParamDefinition::Value{.type = type_id("player")}, .required = true},
+					{.name = "key", .kind = dsl::ParamDefinition::Value{.type = type_id("state_key")}, .required = true},
+					{.name = "value", .kind = dsl::ParamDefinition::Value{.type = type_id("int")}, .required = true},
+			},
+			type_id("void"),
+			"写玩家级脚本状态;寿命取自声明"
+		);
+		do_register(
+			"has_player_state",
+			dsl::PrimitiveKind::PREDICATE,
+			all_phases,
+			{
+					{.name = "player", .kind = dsl::ParamDefinition::Value{.type = type_id("player")}, .required = true},
+					{.name = "key", .kind = dsl::ParamDefinition::Value{.type = type_id("state_key")}, .required = true},
+			},
+			type_id("bool"),
+			"玩家身上有没有这个脚本状态"
+		);
+		do_register(
+			"player_state",
+			dsl::PrimitiveKind::QUERY,
+			all_phases,
+			{
+					{.name = "player", .kind = dsl::ParamDefinition::Value{.type = type_id("player")}, .required = true},
+					{.name = "key", .kind = dsl::ParamDefinition::Value{.type = type_id("state_key")}, .required = true},
+			},
+			type_id("int"),
+			"读玩家级脚本状态;没写过为 0"
 		);
 		do_register(
 			"attack",

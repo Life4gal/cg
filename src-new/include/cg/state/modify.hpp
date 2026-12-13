@@ -48,6 +48,24 @@ namespace cg::state
 		// 设置隐藏数据
 		auto set_hidden_data(const HiddenData& new_data) noexcept -> void;
 
+		// =======================
+		// 脚本状态(玩家级)
+		// =======================
+
+		auto set_player_states(const std::array<State::script_per_player_states_type, 2>& new_states) noexcept -> void;
+
+	private:
+		auto set_player_state(domain::Player player, const ScriptStatePerPlayer& state) noexcept -> void;
+
+	public:
+		// 设置玩家级脚本状态(载荷只有整数)
+		auto set_player_state(domain::Player player, dsl::StateKey key, dsl::StateLifetime lifetime, ScriptStatePerPlayer::value_type value) noexcept -> void;
+		// 手动清除一个键
+		auto clear_player_state(domain::Player player, dsl::StateKey key) noexcept -> void;
+
+		// 按寿命清点脚本状态(玩家级+所有实例;回合结束/连锁结束一类由流程层调用)
+		auto clear_states(dsl::StateLifetime lifetime) noexcept -> void;
+
 		// ==================================================================================
 		// 卡牌实例位置变换
 		// ==================================================================================
@@ -157,24 +175,40 @@ namespace cg::state
 		// - 场地容器的位置/顺序不在这里处理:那部分由place与卡组顺序重建负责
 		auto restore(CardInstance& card, CardState new_state) noexcept -> void;
 
-		// 把场上的里侧卡翻到表侧,同时公开身份(盖放的魔陷发动时用)
-		// - 只改表示形式与身份,不动场地容器与回合内标记
-		auto face_up(CardInstance& card, domain::CardCode code) noexcept -> void;
+		// =======================
+		// 清空标记
+		// =======================
 
 		// 清空所有实例的回合内标记(回合切换时调用)
 		//   清除 TURN_* 维度的效果的使用记录
 		// 不清除 ONCE_* 维度的效果的使用记录
 		auto clear_turn_flags() noexcept -> void;
 
-		// 召唤被无效:置"本次召唤被无效",并清掉正规召唤标记
-		auto negate_summon(CardInstance& card) noexcept -> void;
+		// =======================
+		// 改变表示形式
+		// =======================
+
+		// 把场上的里侧卡翻到表侧,同时公开身份(盖放的魔陷发动时用)
+		// - 只改表示形式与身份,不动场地容器与回合内标记
+		auto face_up(CardInstance& card, domain::CardCode code) noexcept -> void;
 
 		// 变更表示形式
 		// 返回是否翻面(里侧→表侧)
 		auto change_position(CardInstance& card, domain::Position position) noexcept -> bool;
 
+		// =======================
+		// 召唤
+		// =======================
+
+		// 召唤被无效:置"本次召唤被无效",并清掉正规召唤标记
+		auto negate_summon(CardInstance& card) noexcept -> void;
+
 		// 反转召唤(里侧守备 → 表侧攻击)
 		auto flip_summon(CardInstance& card) noexcept -> bool;
+
+		// =======================
+		// 攻击
+		// =======================
 
 		// 禁止该卡牌实例在当前回合攻击(离场或重新召唤时清除)
 		auto prevent_attack(CardInstance& card) noexcept -> void;
@@ -182,10 +216,18 @@ namespace cg::state
 		// 记录该卡牌实例已在当前回合宣言攻击
 		auto mark_attacked(CardInstance& card) noexcept -> void;
 
+		// =======================
+		// 超量素材
+		// =======================
+
 		// 添加卡牌实例的超量素材
 		auto add_overlay(CardInstance& card, const CardInstance& material) noexcept -> void;
 		// 移除卡牌实例的超量素材
 		auto remove_overlay(CardInstance& card, const CardInstance& material) noexcept -> void;
+
+		// =======================
+		// 召唤记录
+		// =======================
 
 		// 记录卡牌实例召唤信息
 		// 记录召唤(回合ID取当前回合)
@@ -198,22 +240,28 @@ namespace cg::state
 			reference_slots_type materials
 		) noexcept -> void;
 
-		// 记录一次效果使用:按效果声明的每个维度各记一条
-		auto record_use(CardInstance& card, domain::Player user, const dsl::Effect& effect) noexcept -> void;
-		// 撤回一次效果使用(发动/效果被无效时按 RestrictionVerb 决定要不要撤)
-		auto revoke_use(CardInstance& card, domain::Player user, const dsl::Effect& effect) noexcept -> void;
+		// =======================
+		// 脚本状态(实例级)
+		// =======================
 
 	private:
-		auto set_state(CardInstance& card, const StateEntry& entry) noexcept -> void;
+		auto set_state(CardInstance& card, const ScriptStatePerCard& state) noexcept -> void;
 
 	public:
 		// 设置脚本私有数据(不存在则插入;已存在则覆盖;回合范围取并集)
-		auto set_state(CardInstance& card, dsl::StateKey key, dsl::StateLifetime lifetime, StateEntry::value_type value) noexcept -> void;
+		auto set_state(CardInstance& card, dsl::StateKey key, dsl::StateLifetime lifetime, ScriptStatePerCard::value_type value) noexcept -> void;
 		// 设置脚本私有数据(不存在则插入;已存在则覆盖;回合范围取并集)
 		auto set_state(CardInstance& card, dsl::StateKey key, dsl::StateLifetime lifetime, reference_slot_type target) noexcept -> void;
 		// 手动清除一个键
 		auto clear_state(CardInstance& card, dsl::StateKey key) noexcept -> void;
-		// 按寿命清点(所有实例;回合结束/连锁结束一类由流程层调用)
-		auto clear_states(dsl::StateLifetime lifetime) noexcept -> void;
+
+		// =======================
+		// 效果记录
+		// =======================
+
+		// 记录一次效果使用:按效果声明的每个维度各记一条
+		auto record_use(CardInstance& card, domain::Player user, const dsl::Effect& effect) noexcept -> void;
+		// 撤回一次效果使用(发动/效果被无效时按 RestrictionVerb 决定要不要撤)
+		auto revoke_use(CardInstance& card, domain::Player user, const dsl::Effect& effect) noexcept -> void;
 	};
 }

@@ -139,13 +139,13 @@ namespace cg::state
 		return state_.summon_record;
 	}
 
+	auto CardInstance::script_states() const noexcept -> const std::vector<ScriptStatePerCard>&
+	{
+		return state_.script_states;
+	}
+
 	auto CardInstance::effect_uses() const noexcept -> const std::vector<EffectUse>&
 	{
 		return state_.effect_uses;
-	}
-
-	auto CardInstance::states() const noexcept -> const std::vector<StateEntry>&
-	{
-		return state_.states;
 	}
 }

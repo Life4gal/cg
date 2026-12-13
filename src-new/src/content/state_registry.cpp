@@ -19,8 +19,8 @@ namespace cg::content
 			LIBASSERT_DEBUG_ASSERT(it->second.raw() < states_.size());
 			const auto& state = states_[it->second.raw()];
 
-			// 同名必须是同一个寿命,否则"什么时候失效"就说不清了
-			if (state.declaration.lifetime != declaration.lifetime)
+			// 同名必须是同一个寿命/作用域,否则"什么时候失效"就说不清了;相同则幂等
+			if (state.declaration != declaration)
 			{
 				return std::nullopt;
 			}

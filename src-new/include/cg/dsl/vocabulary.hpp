@@ -105,9 +105,12 @@ namespace cg::dsl
 		CAN_ATTACK_DIRECTLY,
 		SET_STATE,
 		SET_STATE_CARD,
-		STATE,
 		HAS_STATE,
+		STATE,
 		STATE_CARD,
+		SET_PLAYER_STATE,
+		HAS_PLAYER_STATE,
+		PLAYER_STATE,
 
 		// ---------------- 不存在(找不到名字代表的原语) ----------------
 
@@ -308,9 +311,12 @@ namespace cg::dsl
 				"can_attack_directly"sv,
 				"set_state"sv,
 				"set_state_card"sv,
-				"state"sv,
 				"has_state"sv,
+				"state"sv,
 				"state_card"sv,
+				"set_player_state"sv,
+				"has_player_state"sv,
+				"player_state"sv,
 		};
 	}();
 

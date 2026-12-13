@@ -28,10 +28,22 @@ namespace cg::dsl
 		MANUAL,
 	};
 
+	// 状态挂在谁身上
+	enum class StateScope : std::uint8_t
+	{
+		// 一张卡(默认如此)
+		CARD,
+		// 一名玩家
+		PLAYER,
+	};
+
 	class StateDeclaration
 	{
 	public:
 		StateLifetime lifetime;
+		StateScope scope;
+
+		[[nodiscard]] constexpr auto operator==(const StateDeclaration&) const noexcept -> bool = default;
 	};
 
 	class StateDeclarationList : public std::vector<StateDeclaration>

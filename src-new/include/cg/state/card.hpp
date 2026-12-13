@@ -104,7 +104,7 @@ namespace cg::state
 		std::uint32_t generation;
 	};
 
-	class StateEntry
+	class ScriptStatePerCard
 	{
 	public:
 		// 脚本私有状态:键 + 寿命 + 载荷
@@ -152,10 +152,10 @@ namespace cg::state
 		MoveProvenance move_provenance;
 		// 最近一次召唤的记录
 		SummonRecord summon_record;
+		// 脚本私有状态
+		std::vector<ScriptStatePerCard> script_states;
 		// 各效果的使用记录
 		std::vector<EffectUse> effect_uses;
-		// 脚本私有状态
-		std::vector<StateEntry> states;
 	};
 
 	class Modify;
@@ -273,17 +273,17 @@ namespace cg::state
 		[[nodiscard]] auto summon_record() const noexcept -> const SummonRecord&;
 
 		// =====================
+		// 脚本私有状态
+		// =====================
+
+		// 当前实例绑定的脚本私有状态
+		[[nodiscard]] auto script_states() const noexcept -> const std::vector<ScriptStatePerCard>&;
+
+		// =====================
 		// 效果使用记录
 		// =====================
 
 		// 当前效果的使用记录
 		[[nodiscard]] auto effect_uses() const noexcept -> const std::vector<EffectUse>&;
-
-		// =====================
-		// 脚本私有状态
-		// =====================
-
-		// 当前实例绑定的脚本私有状态
-		[[nodiscard]] auto states() const noexcept -> const std::vector<StateEntry>&;
 	};
 }

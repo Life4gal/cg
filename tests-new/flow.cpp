@@ -1117,13 +1117,16 @@ TEST_CASE("flow::Duel 合法动作目录与判定一致")
 				REQUIRE(card.has_value());
 
 				const auto check = duel.can_normal_summon(*card, column);
-				CHECK(check.has_value() == entry.available);
+				const auto available = check.has_value();
 
-				if (entry.available)
+				CAPTURE(std::to_underlying(card->get().code().value_or(domain::CardCode{0})));
+				CHECK(available == entry.available);
+
+				if (available)
 				{
 					total += 1;
 				}
-				else
+				else if (!entry.available)
 				{
 					REQUIRE(entry.reason.has_value());
 					CHECK(entry.reason == check.error().reason);
@@ -2459,7 +2462,7 @@ TEST_CASE("flow::Duel 快照自相矛盾时拒绝恢复")
 	constexpr domain::Placement slot{domain::MonsterPlacement{.column = domain::FieldColumn::C1, .position = domain::Position::FACE_UP_ATTACK}};
 
 	auto placed = 0;
-	for (auto& card: snapshot.cards | std::views::values)
+	for (auto& card: snapshot.state.cards | std::views::values)
 	{
 		if (!std::holds_alternative<domain::HandPlacement>(card.placement))
 		{

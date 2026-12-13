@@ -237,6 +237,9 @@ namespace cg::execution
 		write(dsl::Primitive::STATE, &Interpreter::state);
 		write(dsl::Primitive::HAS_STATE, &Interpreter::has_state);
 		write(dsl::Primitive::STATE_CARD, &Interpreter::state_card);
+		write(dsl::Primitive::SET_PLAYER_STATE, &Interpreter::set_player_state);
+		write(dsl::Primitive::PLAYER_STATE, &Interpreter::player_state);
+		write(dsl::Primitive::HAS_PLAYER_STATE, &Interpreter::has_player_state);
 		write(dsl::Primitive::CHANGE_POSITION, &Interpreter::change_position);
 		write(dsl::Primitive::PREVENT_ATTACK_THIS_TURN, &Interpreter::prevent_attack_this_turn);
 		write(dsl::Primitive::GRANT_NORMAL_SUMMON, &Interpreter::grant_normal_summon);
@@ -1657,6 +1660,50 @@ namespace cg::execution
 		return Boolean{query.state_card(*card, state_key, *target)};
 	}
 
+	auto Interpreter::has_player_state(const dsl::PrimitiveDefinition& definition, const dsl::PrimitiveCall& call, Context& context) const noexcept -> std::optional<Value>
+	{
+		const auto args = evaluate_arguments(definition, call, context);
+		if (!args.has_value())
+		{
+			return std::nullopt;
+		}
+
+		const auto* player = as_argument<dsl::ValueClass::INT>(*args, 0);
+		const auto* key = as_argument<dsl::ValueClass::INT>(*args, 1);
+		if (player == nullptr || key == nullptr)
+		{
+			return std::nullopt;
+		}
+
+		const state::Query query{state_};
+		const auto state_player = static_cast<domain::Player>(static_cast<std::underlying_type_t<domain::Player>>(*player));
+		const auto state_key = dsl::StateKey{static_cast<dsl::StateKey::value_type>(*key)};
+
+		return Boolean{query.has_player_state(state_player, state_key)};
+	}
+
+	auto Interpreter::player_state(const dsl::PrimitiveDefinition& definition, const dsl::PrimitiveCall& call, Context& context) const noexcept -> std::optional<Value>
+	{
+		const auto args = evaluate_arguments(definition, call, context);
+		if (!args.has_value())
+		{
+			return std::nullopt;
+		}
+
+		const auto* player = as_argument<dsl::ValueClass::INT>(*args, 0);
+		const auto* key = as_argument<dsl::ValueClass::INT>(*args, 1);
+		if (player == nullptr || key == nullptr)
+		{
+			return std::nullopt;
+		}
+
+		const state::Query query{state_};
+		const auto state_player = static_cast<domain::Player>(static_cast<std::underlying_type_t<domain::Player>>(*player));
+		const auto state_key = dsl::StateKey{static_cast<dsl::StateKey::value_type>(*key)};
+
+		return Integer{query.player_state(state_player, state_key)};
+	}
+
 	auto Interpreter::draw(const dsl::PrimitiveDefinition& definition, const dsl::PrimitiveCall& call, Context& context) const noexcept -> std::optional<Value>
 	{
 		const state::Query query{state_};
@@ -2060,8 +2107,9 @@ namespace cg::execution
 
 		const auto state_key = dsl::StateKey{static_cast<dsl::StateKey::value_type>(*key)};
 		const auto* declaration = content::StateRegistry::instance().declaration_of(state_key);
-		if (declaration == nullptr)
+		if (declaration == nullptr || declaration->scope != dsl::StateScope::CARD)
 		{
+			// 声明的作用域必须和原语一致(卡级键不能写玩家表,反之亦然)
 			return std::nullopt;
 		}
 
@@ -2096,8 +2144,9 @@ namespace cg::execution
 
 		const auto state_key = dsl::StateKey{static_cast<dsl::StateKey::value_type>(*key)};
 		const auto* declaration = content::StateRegistry::instance().declaration_of(state_key);
-		if (declaration == nullptr)
+		if (declaration == nullptr || declaration->scope != dsl::StateScope::CARD)
 		{
+			// 声明的作用域必须和原语一致(卡级键不能写玩家表,反之亦然)
 			return std::nullopt;
 		}
 
@@ -2107,6 +2156,43 @@ namespace cg::execution
 		}
 
 		modify.set_state(modify.acquire(*card), state_key, declaration->lifetime, *value);
+
+		return Void{};
+	}
+
+	auto Interpreter::set_player_state(const dsl::PrimitiveDefinition& definition, const dsl::PrimitiveCall& call, Context& context) const noexcept -> std::optional<Value>
+	{
+		state::Modify modify{state_};
+
+		const auto args = evaluate_arguments(definition, call, context);
+		if (!args.has_value())
+		{
+			return std::nullopt;
+		}
+
+		const auto* player = as_argument<dsl::ValueClass::INT>(*args, 0);
+		const auto* key = as_argument<dsl::ValueClass::INT>(*args, 1);
+		const auto* value = as_argument<dsl::ValueClass::INT>(*args, 2);
+		if (player == nullptr || key == nullptr || value == nullptr)
+		{
+			return std::nullopt;
+		}
+
+		const auto state_player = static_cast<domain::Player>(static_cast<std::underlying_type_t<domain::Player>>(*player));
+		const auto state_key = dsl::StateKey{static_cast<dsl::StateKey::value_type>(*key)};
+		const auto* declaration = content::StateRegistry::instance().declaration_of(state_key);
+		if (declaration == nullptr || declaration->scope != dsl::StateScope::PLAYER)
+		{
+			// 声明的作用域必须和原语一致(卡级键不能写玩家表,反之亦然)
+			return std::nullopt;
+		}
+
+		if (context.mode == InvokeMode::DRY_RUN)
+		{
+			return Void{};
+		}
+
+		modify.set_player_state(state_player, state_key, declaration->lifetime, static_cast<std::int32_t>(*value));
 
 		return Void{};
 	}
