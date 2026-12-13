@@ -2635,6 +2635,12 @@ namespace cg::flow
 
 		const state::Query query{state_};
 
+		// 不能发动效果
+		if (query.cannot_activate_effects(source))
+		{
+			return fail(domain::RejectReason::CANNOT_ACTIVATE, "effects cannot be activated");
+		}
+
 		// 使用次数:一回合一次 / 卡名一次 / 决斗一次(维度由脚本声明,状态层自己按维度判定)
 		if (!query.can_use(source.get(), *definition))
 		{

@@ -241,6 +241,8 @@ namespace cg::execution
 		write(dsl::Primitive::HAS_PLAYER_STATE, &Interpreter::has_player_state);
 		write(dsl::Primitive::PLAYER_STATE, &Interpreter::player_state);
 		write(dsl::Primitive::GRANT_NUMERIC_PROPERTY, &Interpreter::grant_numeric_property);
+		write(dsl::Primitive::NEGATE_EFFECTS, &Interpreter::negate_effects);
+		write(dsl::Primitive::CANNOT_ACTIVATE_EFFECTS, &Interpreter::cannot_activate_effects);
 		write(dsl::Primitive::CHANGE_POSITION, &Interpreter::change_position);
 		write(dsl::Primitive::PREVENT_ATTACK_THIS_TURN, &Interpreter::prevent_attack_this_turn);
 		write(dsl::Primitive::GRANT_NORMAL_SUMMON, &Interpreter::grant_normal_summon);
@@ -2242,6 +2244,86 @@ namespace cg::execution
 		return Void{};
 	}
 
+	auto Interpreter::negate_effects(const dsl::PrimitiveDefinition& definition, const dsl::PrimitiveCall& call, Context& context) const noexcept -> std::optional<Value>
+	{
+		state::Modify modify{state_};
+
+		const auto args = evaluate_arguments(definition, call, context);
+		if (!args.has_value() || args->size() != 2)
+		{
+			return std::nullopt;
+		}
+
+		const auto* cards = as_argument<dsl::ValueClass::GROUP>(*args, 0);
+		const auto* lifetime = as_argument<dsl::ValueClass::INT>(*args, 1);
+		if (cards == nullptr || lifetime == nullptr)
+		{
+			return std::nullopt;
+		}
+
+		if (context.mode == InvokeMode::DRY_RUN)
+		{
+			return Void{};
+		}
+
+		for (const auto card: *cards)
+		{
+			const auto lifetime_value = static_cast<dsl::StateLifetime>(static_cast<std::underlying_type_t<dsl::StateLifetime>>(*lifetime));
+
+			modify.add_lingering_modifier(
+				{
+						.source = context.source,
+						.target = card,
+						.primitive = dsl::Primitive::NEGATE_EFFECTS,
+						.lifetime = lifetime_value,
+						.args = {},
+				}
+			);
+		}
+
+		return Void{};
+	}
+
+	auto Interpreter::cannot_activate_effects(const dsl::PrimitiveDefinition& definition, const dsl::PrimitiveCall& call, Context& context) const noexcept -> std::optional<Value>
+	{
+		state::Modify modify{state_};
+
+		const auto args = evaluate_arguments(definition, call, context);
+		if (!args.has_value() || args->size() != 2)
+		{
+			return std::nullopt;
+		}
+
+		const auto* cards = as_argument<dsl::ValueClass::GROUP>(*args, 0);
+		const auto* lifetime = as_argument<dsl::ValueClass::INT>(*args, 1);
+		if (cards == nullptr || lifetime == nullptr)
+		{
+			return std::nullopt;
+		}
+
+		if (context.mode == InvokeMode::DRY_RUN)
+		{
+			return Void{};
+		}
+
+		for (const auto card: *cards)
+		{
+			const auto lifetime_value = static_cast<dsl::StateLifetime>(static_cast<std::underlying_type_t<dsl::StateLifetime>>(*lifetime));
+
+			modify.add_lingering_modifier(
+				{
+						.source = context.source,
+						.target = card,
+						.primitive = dsl::Primitive::CANNOT_ACTIVATE_EFFECTS,
+						.lifetime = lifetime_value,
+						.args = {},
+				}
+			);
+		}
+
+		return Void{};
+	}
+
 	auto Interpreter::special_summon(const dsl::PrimitiveDefinition& definition, const dsl::PrimitiveCall& call, Context& context) const noexcept -> std::optional<Value>
 	{
 		const state::Query query{state_};
@@ -3079,6 +3161,12 @@ namespace cg::execution
 				continue;
 			}
 
+			// 不能发动效果:不收集(与"效果无效"是两回事:后者仍会触发,只是结算为空)
+			if (query.cannot_activate_effects(instance.get()))
+			{
+				continue;
+			}
+
 			for (const auto& effect: script->effects)
 			{
 				const auto* activated = std::get_if<dsl::ActivatedEffect>(&effect.body);
@@ -3246,6 +3334,14 @@ namespace cg::execution
 	{
 		// 发动无效 → 不结算;效果无效 → 结算但什么也不做
 		if (link.activation_negated() || link.effect_negated())
+		{
+			return true;
+		}
+
+		state::Query query{state_};
+
+		// 这张卡的效果被无效化:发动成立、连锁照常推进,但结算什么都不做
+		if (query.effects_negated(link.source().get()))
 		{
 			return true;
 		}

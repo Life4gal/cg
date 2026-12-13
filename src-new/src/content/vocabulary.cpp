@@ -393,6 +393,28 @@ namespace cg::content
 			"在有限期内给卡附加数值修饰(攻击力/守备力等)"
 		);
 		do_register(
+			"negate_effects",
+			dsl::PrimitiveKind::ACTION,
+			{dsl::Phase::RESOLVE},
+			{
+					{.name = "cards", .kind = dsl::ParamDefinition::Value{.type = type_id("group")}, .required = true},
+					{.name = "lifetime", .kind = dsl::ParamDefinition::Value{.type = type_id("state_lifetime")}, .required = true},
+			},
+			type_id("void"),
+			"在有限期内让卡的效果无效:发动仍可进行,但结算时什么都不做;持续/静态效果停止适用"
+		);
+		do_register(
+			"cannot_activate_effects",
+			dsl::PrimitiveKind::ACTION,
+			{dsl::Phase::RESOLVE},
+			{
+					{.name = "cards", .kind = dsl::ParamDefinition::Value{.type = type_id("group")}, .required = true},
+					{.name = "lifetime", .kind = dsl::ParamDefinition::Value{.type = type_id("state_lifetime")}, .required = true},
+			},
+			type_id("void"),
+			"在有限期内让卡不能发动效果(与效果无效是两回事)"
+		);
+		do_register(
 			"attack",
 			dsl::PrimitiveKind::QUERY,
 			all_phases,

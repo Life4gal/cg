@@ -44,6 +44,12 @@ namespace cg::state
 		// 该卡是否"本回合盖放"(盖放当回合不能发动;主动与诱发共用)
 		[[nodiscard]] auto set_this_turn(reference_slot_type card) const noexcept -> bool;
 
+		// 该卡的效果是否被无效化(例如被`效果遮蔽者`影响)
+		[[nodiscard]] auto effects_negated(const CardInstance& card) const noexcept -> bool;
+
+		// 该卡是否无法发动效果(例如被`真龙皇 法·王·兽`影响)(奠)
+		[[nodiscard]] auto cannot_activate_effects(const CardInstance& card) const noexcept -> bool;
+
 		// 有没有这个键(不看载荷)
 		[[nodiscard]] auto has_state(const CardInstance& card, dsl::StateKey key) const noexcept -> bool;
 		// 脚本私有状态

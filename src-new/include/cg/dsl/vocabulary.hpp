@@ -112,6 +112,8 @@ namespace cg::dsl
 		HAS_PLAYER_STATE,
 		PLAYER_STATE,
 		GRANT_NUMERIC_PROPERTY,
+		NEGATE_EFFECTS,
+		CANNOT_ACTIVATE_EFFECTS,
 
 		// ---------------- 不存在(找不到名字代表的原语) ----------------
 
@@ -319,6 +321,8 @@ namespace cg::dsl
 				"has_player_state"sv,
 				"player_state"sv,
 				"grant_numeric_property"sv,
+				"negate_effects"sv,
+				"cannot_activate_effects"sv,
 
 				// ----------------  ----------------
 		};

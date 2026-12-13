@@ -57,6 +57,12 @@ namespace cg::execution
 				continue;
 			}
 
+			// 效果被无效化:这张卡的静态效果不再适用
+			if (query.effects_negated(instance.get()))
+			{
+				continue;
+			}
+
 			for (const auto zone = state::zone_of(instance);
 			     const auto& effect: script->effects)
 			{

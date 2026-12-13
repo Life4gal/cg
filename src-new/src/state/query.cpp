@@ -205,6 +205,34 @@ namespace cg::state
 				card_state.move_provenance.turn_id == turn_id;
 	}
 
+	auto Query::effects_negated(const CardInstance& card) const noexcept -> bool
+	{
+		const auto data = get_data();
+		const auto& lingering_modifiers = data.lingering_modifiers.get();
+
+		return std::ranges::any_of(
+			lingering_modifiers,
+			[&card](const LingeringModifier& entry) noexcept -> bool
+			{
+				return entry.primitive == dsl::Primitive::NEGATE_EFFECTS && entry.target == card;
+			}
+		);
+	}
+
+	auto Query::cannot_activate_effects(const CardInstance& card) const noexcept -> bool
+	{
+		const auto data = get_data();
+		const auto& lingering_modifiers = data.lingering_modifiers.get();
+
+		return std::ranges::any_of(
+			lingering_modifiers,
+			[&card](const LingeringModifier& entry) noexcept -> bool
+			{
+				return entry.primitive == dsl::Primitive::CANNOT_ACTIVATE_EFFECTS && entry.target == card;
+			}
+		);
+	}
+
 	auto Query::has_state(const CardInstance& card, const dsl::StateKey key) const noexcept -> bool
 	{
 		const auto& card_state = get_card_state(card);

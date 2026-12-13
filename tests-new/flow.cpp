@@ -57,6 +57,9 @@ namespace
 	constexpr domain::CardCode flip_summon_negate_trap{70500038};
 	constexpr domain::CardCode summon_trigger_trap{70500040};
 	constexpr domain::CardCode lingering_attack_monster{70300062};
+	constexpr domain::CardCode disabled_effect_monster{70300063};
+	constexpr domain::CardCode negate_effects_spell{70300064};
+	constexpr domain::CardCode cannot_activate_spell{70300065};
 
 	[[nodiscard]] auto make_deck(const std::size_t count, const domain::CardCode code) -> std::vector<domain::CardCode>
 	{
@@ -82,7 +85,8 @@ namespace
 				           plain_trap, plain_field_spell, counter_trap, grant_summon_spell,
 				           weak_defense_monster, standby_draw_monster, damage_step_monster, summon_negate_trap, own_destroy_trap, direct_attacker, redirect_trap, damage_step_trap_plain,
 				           damage_step_trap_prop, negate_attack_trap, unevaluable_spell, limited_monster, limited_spell, zero_monster, destroy_attacker_trap, after_calc_trap, end_phase_trap,
-				           quick_spell, damage_watcher, damage_spell, banish_watcher, banish_spell, flip_summon_negate_trap, summon_trigger_trap, lingering_attack_monster}
+				           quick_spell, damage_watcher, damage_spell, banish_watcher, banish_spell, flip_summon_negate_trap, summon_trigger_trap, lingering_attack_monster, disabled_effect_monster,
+				           negate_effects_spell, cannot_activate_spell}
 			);
 			if (!built.has_value())
 			{
@@ -3054,4 +3058,107 @@ TEST_CASE("flow::Duel 快照保留持续修饰")
 	// 持续修饰必须随快照回来(指纹覆盖它)
 	CHECK(duel.hash() == before);
 	CHECK(query.lingering_modifiers().size() == 1);
+}
+
+TEST_CASE("flow::Duel 效果被无效后仍可发动,但结算什么都不做")
+{
+	const Fixture fixture{};
+	TestSelector selector{};
+
+	flow::DuelConfig config{};
+	config.decks[0] = {negate_effects_spell, negate_effects_spell, disabled_effect_monster, disabled_effect_monster, disabled_effect_monster, disabled_effect_monster};
+	config.decks[1] = make_deck(20, plain_monster);
+	config.hand_size = 5;
+	config.seed = 47;
+
+	flow::Duel duel{fixture.cards(), selector, config};
+	REQUIRE(duel.initialize().has_value());
+	advance_to(duel, domain::Phase::MAIN_1);
+
+	const state::Query query{duel.state()};
+
+	const auto hand = hand_of(duel, domain::Player::FIRST);
+	const auto monster = std::ranges::find_if(
+		hand,
+		[](const state::reference_slot_type card) noexcept -> bool
+		{
+			return card.get().code() == disabled_effect_monster;
+		}
+	);
+	const auto spell = std::ranges::find_if(
+		hand,
+		[](const state::reference_slot_type card) noexcept -> bool
+		{
+			return card.get().code() == negate_effects_spell;
+		}
+	);
+	REQUIRE(monster != hand.end());
+	REQUIRE(spell != hand.end());
+
+	REQUIRE(duel.normal_summon(*monster, main_phase_column(), false).has_value());
+
+	constexpr dsl::EffectRef monster_effect{.code = disabled_effect_monster, .index = 0};
+	constexpr dsl::EffectRef spell_effect{.code = negate_effects_spell, .index = 0};
+
+	// 无效化
+	REQUIRE(duel.activate(*spell, spell_effect).has_value());
+	CHECK(query.effects_negated(monster->get()));
+
+	// 发动本身仍然允许(无效的是效果,不是发动)
+	CHECK(duel.can_activate(*monster, monster_effect).has_value());
+
+	// 但结算什么都不做:手牌不变
+	const auto hand_before = zone_count(duel, domain::Player::FIRST, domain::Zone::HAND);
+	REQUIRE(duel.activate(*monster, monster_effect).has_value());
+	CHECK(zone_count(duel, domain::Player::FIRST, domain::Zone::HAND) == hand_before);
+}
+
+TEST_CASE("flow::Duel 不能发动效果时被拒")
+{
+	const Fixture fixture{};
+	TestSelector selector{};
+
+	flow::DuelConfig config{};
+	config.decks[0] = {cannot_activate_spell, cannot_activate_spell, disabled_effect_monster, disabled_effect_monster, disabled_effect_monster, disabled_effect_monster};
+	config.decks[1] = make_deck(20, plain_monster);
+	config.hand_size = 5;
+	config.seed = 53;
+
+	flow::Duel duel{fixture.cards(), selector, config};
+	REQUIRE(duel.initialize().has_value());
+	advance_to(duel, domain::Phase::MAIN_1);
+
+	const state::Query query{duel.state()};
+
+	const auto hand = hand_of(duel, domain::Player::FIRST);
+	const auto monster = std::ranges::find_if(
+		hand,
+		[](const state::reference_slot_type card) noexcept -> bool
+		{
+			return card.get().code() == disabled_effect_monster;
+		}
+	);
+	const auto spell = std::ranges::find_if(
+		hand,
+		[](const state::reference_slot_type card) noexcept -> bool
+		{
+			return card.get().code() == cannot_activate_spell;
+		}
+	);
+	REQUIRE(monster != hand.end());
+	REQUIRE(spell != hand.end());
+
+	REQUIRE(duel.normal_summon(*monster, main_phase_column(), false).has_value());
+
+	constexpr dsl::EffectRef monster_effect{.code = disabled_effect_monster, .index = 0};
+	constexpr dsl::EffectRef spell_effect{.code = cannot_activate_spell, .index = 0};
+
+	REQUIRE(duel.can_activate(*monster, monster_effect).has_value());
+	REQUIRE(duel.activate(*spell, spell_effect).has_value());
+
+	CHECK(query.cannot_activate_effects(monster->get()));
+
+	const auto rejected = duel.can_activate(*monster, monster_effect);
+	REQUIRE_FALSE(rejected.has_value());
+	CHECK(rejected.error().reason == domain::RejectReason::CANNOT_ACTIVATE);
 }

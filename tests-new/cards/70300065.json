@@ -1,0 +1,45 @@
+{
+	"identity": {
+		"spell": {
+			"tags": [
+				"NORMAL"
+			]
+		}
+	},
+	"effects": [
+		{
+			"type": "activated",
+			"activation": {
+				"mode": "activation"
+			},
+			"effect": [
+				{
+					"call": "cannot_activate_effects",
+					"args": {
+						"cards": {
+							"call": "find_cards",
+							"args": {
+								"players": [
+									"SELF"
+								],
+								"zones": [
+									"MONSTER"
+								],
+								"filter": {
+									"call": "is_code",
+									"args": {
+										"card": {
+											"call": "$"
+										},
+										"code": 70300063
+									}
+								}
+							}
+						},
+						"lifetime": "UNTIL_END_OF_TURN"
+					}
+				}
+			]
+		}
+	]
+}
