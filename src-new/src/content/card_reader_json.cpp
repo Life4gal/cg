@@ -7,6 +7,7 @@
 #include <cg/dsl/expression_names.hpp>
 #include <cg/content/archetype.hpp>
 #include <cg/content/types.hpp>
+#include <cg/content/state_registry.hpp>
 
 #include <libassert/assert.hpp>
 
@@ -3264,6 +3265,59 @@ namespace cg::content
 		return result;
 	}
 
+	auto CardReaderJson::read_state_list(
+		const nlohmann::json::const_iterator& states,
+		const std::string_view path
+	) noexcept -> std::optional<dsl::StateDeclarationList>
+	{
+		if (!states.value().is_object())
+		{
+			fail(path, "must be an object");
+			return std::nullopt;
+		}
+
+		dsl::StateDeclarationList list{};
+		list.reserve(states.value().size());
+
+		for (const auto& [name, declaration]: states.value().items())
+		{
+			auto item_path = std::format("{}.{}", path, name);
+
+			if (!declaration.is_object() || !only_specified_keys(declaration, {"lifetime"}))
+			{
+				fail(std::move(item_path), "allows only `lifetime`");
+				return std::nullopt;
+			}
+
+			const auto lifetime_it = declaration.find("lifetime");
+			if (lifetime_it == declaration.end() || !lifetime_it.value().is_string())
+			{
+				fail(std::move(item_path), "missing `lifetime`");
+				return std::nullopt;
+			}
+
+			const auto& lifetime_text = lifetime_it.value().get_ref<const nlohmann::json::string_t&>();
+			const auto lifetime = utility::from_string<dsl::StateLifetime>(lifetime_text);
+			if (!lifetime.has_value())
+			{
+				fail(std::move(item_path), std::format("unknown lifetime `{}`", lifetime_text));
+				return std::nullopt;
+			}
+
+			const auto key = StateRegistry::instance().declare(name, {.lifetime = *lifetime});
+			if (!key.has_value())
+			{
+				// 同名但寿命不同:什么时候失效说不清,直接拒绝
+				fail(std::move(item_path), "state name declared elsewhere with a different lifetime");
+				return std::nullopt;
+			}
+
+			list.emplace_back(*lifetime);
+		}
+
+		return list;
+	}
+
 	CardReaderJson::CardReaderJson() noexcept
 		: binding_id_{1}
 	{
@@ -3298,9 +3352,9 @@ namespace cg::content
 			return std::nullopt;
 		}
 
-		if (!only_specified_keys(json, {"identity", "summons", "effects"}))
+		if (!only_specified_keys(json, {"identity", "summons", "effects", "states"}))
 		{
-			fail(path, "card script allows only `identity` / `summons` / `effects`");
+			fail(path, "card script allows only `identity` / `summons` / `effects` / `states`");
 			return std::nullopt;
 		}
 
@@ -3336,6 +3390,22 @@ namespace cg::content
 			}
 
 			summons = *std::move(list);
+		}
+
+		// FIXME(OPT): `type->symbol_resolver.symbol(text)`会依赖StateDeclaration,所以需要先读取
+		dsl::StateDeclarationList states;
+		if (const auto it = json.find("states");
+			it != json.end())
+		{
+			const auto item_path = std::format("{}.states", path);
+
+			auto list = read_state_list(it, item_path);
+			if (!list.has_value())
+			{
+				return std::nullopt;
+			}
+
+			states = *std::move(list);
 		}
 
 		dsl::EffectList effects;
@@ -3387,6 +3457,6 @@ namespace cg::content
 			identity->subtypes.add_with(has_effects ? domain::CardSubtype::EFFECT : domain::CardSubtype::NORMAL);
 		}
 
-		return dsl::CardScript{.identity = *std::move(identity), .summons = std::move(summons), .effects = std::move(effects)};
+		return dsl::CardScript{.identity = *std::move(identity), .summons = std::move(summons), .effects = std::move(effects), .states = std::move(states)};
 	}
 }

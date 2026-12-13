@@ -122,6 +122,37 @@ namespace cg::state
 			}
 		}
 
+		// 离场或翻成里侧:FACE_UP_ONLY寿命的脚本状态随之失效
+		if (domain::is_field_zone(old_placement))
+		{
+			const auto clear = [&] noexcept -> void
+			{
+				std::erase_if(
+					card_state.states,
+					[](const StateEntry& entry) noexcept -> bool
+					{
+						return entry.lifetime == dsl::StateLifetime::FACE_UP_ONLY;
+					}
+				);
+			};
+
+			if (!domain::is_field_zone(new_placement))
+			{
+				// 离场
+				clear();
+			}
+			else
+			{
+				// 未离场
+
+				// 表侧->里侧
+				if (domain::is_face_up(old_placement) && domain::is_face_down(new_placement))
+				{
+					clear();
+				}
+			}
+		}
+
 		card_state.placement = new_placement;
 
 		if (const auto zone = domain::zone_of(new_placement); zone == domain::Zone::DECK || zone == domain::Zone::EXTRA_DECK || zone == domain::Zone::HAND)
@@ -353,6 +384,63 @@ namespace cg::state
 		);
 	}
 
+	auto Modify::set_state(CardInstance& card, const StateEntry& entry) noexcept -> void
+	{
+		auto& card_state = get_card_state(card);
+
+		// 已存在: 覆盖
+		if (const auto it = std::ranges::find(card_state.states, entry.key, &StateEntry::key); it != card_state.states.end())
+		{
+			it->lifetime = entry.lifetime;
+			it->payload = entry.payload;
+
+			return;
+		}
+
+		// 保持按key升序:指纹与快照不依赖写入顺序
+		const auto it = std::ranges::upper_bound(card_state.states, entry.key, {}, &StateEntry::key);
+		card_state.states.insert(it, entry);
+	}
+
+	auto Modify::set_state(CardInstance& card, const dsl::StateKey key, const dsl::StateLifetime lifetime, const StateEntry::value_type value) noexcept -> void
+	{
+		set_state(card, {.key = key, .lifetime = lifetime, .payload = value});
+	}
+
+	auto Modify::set_state(CardInstance& card, const dsl::StateKey key, const dsl::StateLifetime lifetime, const reference_slot_type target) noexcept -> void
+	{
+		set_state(card, {.key = key, .lifetime = lifetime, .payload = target});
+	}
+
+	auto Modify::clear_state(CardInstance& card, const dsl::StateKey key) noexcept -> void
+	{
+		auto& card_state = get_card_state(card);
+
+		std::erase_if(
+			card_state.states,
+			[key](const StateEntry& entry) noexcept -> bool
+			{
+				return entry.key == key;
+			}
+		);
+	}
+
+	auto Modify::clear_states(const dsl::StateLifetime lifetime) noexcept -> void
+	{
+		const auto data = get_data();
+
+		for (auto& instance: data.instances.get())
+		{
+			std::erase_if(
+				instance.state().states,
+				[lifetime](const StateEntry& entry) noexcept -> bool
+				{
+					return entry.lifetime == lifetime;
+				}
+			);
+		}
+	}
+
 	auto Modify::clear_turn_flags() noexcept -> void
 	{
 		const auto data = get_data();
@@ -365,9 +453,18 @@ namespace cg::state
 			// 本回合维度的使用的效果次数随回合结束失效;ONCE_*保留
 			std::erase_if(
 				card_state.effect_uses,
-				[](const CardState::EffectUse& use) noexcept -> bool
+				[](const EffectUse& use) noexcept -> bool
 				{
 					return dsl::is_turn_scoped(use.kind);
+				}
+			);
+
+			// 本回合寿命的脚本状态一并清除
+			std::erase_if(
+				card_state.states,
+				[](const StateEntry& entry) noexcept -> bool
+				{
+					return entry.lifetime == dsl::StateLifetime::UNTIL_END_OF_TURN;
 				}
 			);
 		}
@@ -554,7 +651,7 @@ namespace cg::state
 		{
 			const auto it = std::ranges::find_if(
 				card_state.effect_uses,
-				[&effect, user, kind](const CardState::EffectUse& use) noexcept -> bool
+				[&effect, user, kind](const EffectUse& use) noexcept -> bool
 				{
 					if (use.effect != effect.index || use.kind != kind)
 					{
@@ -566,7 +663,7 @@ namespace cg::state
 				}
 			);
 
-			auto& use = [&] noexcept -> CardState::EffectUse&
+			auto& use = [&] noexcept -> EffectUse&
 			{
 				if (it == card_state.effect_uses.end())
 				{
@@ -603,7 +700,7 @@ namespace cg::state
 		{
 			const auto it = std::ranges::find_if(
 				card_state.effect_uses,
-				[&effect, user, kind](const CardState::EffectUse& use) noexcept -> bool
+				[&effect, user, kind](const EffectUse& use) noexcept -> bool
 				{
 					if (use.effect != effect.index || use.kind != kind)
 					{

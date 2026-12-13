@@ -176,6 +176,16 @@ namespace cg::content
 		[[nodiscard]] auto read_effect_usage_restriction(const nlohmann::json::const_iterator& usage, std::string_view path) noexcept -> std::optional<dsl::UsageRestriction>;
 		[[nodiscard]] auto read_effect_properties(const nlohmann::json& json, std::string_view path) noexcept -> std::optional<utility::EnumMask<dsl::EffectProperty>>;
 
+		// =====================================================================================
+		// dsl::CardScript::states
+		// =====================================================================================
+
+		[[nodiscard]] auto read_state_list(const nlohmann::json::const_iterator& states, std::string_view path) noexcept -> std::optional<dsl::StateDeclarationList>;
+
+		// =====================================================================================
+		// 
+		// =====================================================================================
+
 		CardReaderJson() noexcept;
 
 		// 仅内部移动

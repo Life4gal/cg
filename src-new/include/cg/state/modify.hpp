@@ -202,5 +202,18 @@ namespace cg::state
 		auto record_use(CardInstance& card, domain::Player user, const dsl::Effect& effect) noexcept -> void;
 		// 撤回一次效果使用(发动/效果被无效时按 RestrictionVerb 决定要不要撤)
 		auto revoke_use(CardInstance& card, domain::Player user, const dsl::Effect& effect) noexcept -> void;
+
+	private:
+		auto set_state(CardInstance& card, const StateEntry& entry) noexcept -> void;
+
+	public:
+		// 设置脚本私有数据(不存在则插入;已存在则覆盖;回合范围取并集)
+		auto set_state(CardInstance& card, dsl::StateKey key, dsl::StateLifetime lifetime, StateEntry::value_type value) noexcept -> void;
+		// 设置脚本私有数据(不存在则插入;已存在则覆盖;回合范围取并集)
+		auto set_state(CardInstance& card, dsl::StateKey key, dsl::StateLifetime lifetime, reference_slot_type target) noexcept -> void;
+		// 手动清除一个键
+		auto clear_state(CardInstance& card, dsl::StateKey key) noexcept -> void;
+		// 按寿命清点(所有实例;回合结束/连锁结束一类由流程层调用)
+		auto clear_states(dsl::StateLifetime lifetime) noexcept -> void;
 	};
 }

@@ -3,6 +3,7 @@
 #include <cg/dsl/identity.hpp>
 #include <cg/dsl/effect.hpp>
 #include <cg/dsl/summon_procedure.hpp>
+#include <cg/dsl/state.hpp>
 
 namespace cg::dsl
 {
@@ -19,5 +20,7 @@ namespace cg::dsl
 		SummonProcedureList summons;
 		// 效果
 		EffectList effects;
+		// 脚本声明的私有状态键
+		StateDeclarationList states;
 	};
 }

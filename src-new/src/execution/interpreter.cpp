@@ -11,6 +11,7 @@
 #include <cg/state/modify.hpp>
 #include <cg/execution/decision.hpp>
 #include <cg/content/vocabulary.hpp>
+#include <cg/content/state_registry.hpp>
 
 #include <libassert/assert.hpp>
 
@@ -231,6 +232,11 @@ namespace cg::execution
 		write(dsl::Primitive::DRAW, &Interpreter::draw);
 		write(dsl::Primitive::ADD_TO_HAND, &Interpreter::add_to_hand);
 		write(dsl::Primitive::BANISH, &Interpreter::banish);
+		write(dsl::Primitive::SET_STATE, &Interpreter::set_state);
+		write(dsl::Primitive::SET_STATE_CARD, &Interpreter::set_state_card);
+		write(dsl::Primitive::STATE, &Interpreter::state);
+		write(dsl::Primitive::HAS_STATE, &Interpreter::has_state);
+		write(dsl::Primitive::STATE_CARD, &Interpreter::state_card);
 		write(dsl::Primitive::CHANGE_POSITION, &Interpreter::change_position);
 		write(dsl::Primitive::PREVENT_ATTACK_THIS_TURN, &Interpreter::prevent_attack_this_turn);
 		write(dsl::Primitive::GRANT_NORMAL_SUMMON, &Interpreter::grant_normal_summon);
@@ -1587,6 +1593,70 @@ namespace cg::execution
 		return std::nullopt;
 	}
 
+	auto Interpreter::has_state(const dsl::PrimitiveDefinition& definition, const dsl::PrimitiveCall& call, Context& context) const noexcept -> std::optional<Value>
+	{
+		const auto args = evaluate_arguments(definition, call, context);
+		if (!args.has_value())
+		{
+			return std::nullopt;
+		}
+
+		const auto* card = as_argument<dsl::ValueClass::CARD>(*args, 0);
+		const auto* key = as_argument<dsl::ValueClass::INT>(*args, 1);
+		if (card == nullptr || key == nullptr)
+		{
+			return std::nullopt;
+		}
+
+		const state::Query query{state_};
+		const auto state_key = dsl::StateKey{static_cast<dsl::StateKey::value_type>(*key)};
+
+		return Boolean{query.has_state(*card, state_key)};
+	}
+
+	auto Interpreter::state(const dsl::PrimitiveDefinition& definition, const dsl::PrimitiveCall& call, Context& context) const noexcept -> std::optional<Value>
+	{
+		const auto args = evaluate_arguments(definition, call, context);
+		if (!args.has_value())
+		{
+			return std::nullopt;
+		}
+
+		const auto* card = as_argument<dsl::ValueClass::CARD>(*args, 0);
+		const auto* key = as_argument<dsl::ValueClass::INT>(*args, 1);
+		if (card == nullptr || key == nullptr)
+		{
+			return std::nullopt;
+		}
+
+		const state::Query query{state_};
+		const auto state_key = dsl::StateKey{static_cast<dsl::StateKey::value_type>(*key)};
+
+		return Integer{query.state(*card, state_key)};
+	}
+
+	auto Interpreter::state_card(const dsl::PrimitiveDefinition& definition, const dsl::PrimitiveCall& call, Context& context) const noexcept -> std::optional<Value>
+	{
+		const auto args = evaluate_arguments(definition, call, context);
+		if (!args.has_value())
+		{
+			return std::nullopt;
+		}
+
+		const auto* card = as_argument<dsl::ValueClass::CARD>(*args, 0);
+		const auto* key = as_argument<dsl::ValueClass::INT>(*args, 1);
+		const auto* target = as_argument<dsl::ValueClass::CARD>(*args, 2);
+		if (card == nullptr || key == nullptr || target == nullptr)
+		{
+			return std::nullopt;
+		}
+
+		const state::Query query{state_};
+		const auto state_key = dsl::StateKey{static_cast<dsl::StateKey::value_type>(*key)};
+
+		return Boolean{query.state_card(*card, state_key, *target)};
+	}
+
 	auto Interpreter::draw(const dsl::PrimitiveDefinition& definition, const dsl::PrimitiveCall& call, Context& context) const noexcept -> std::optional<Value>
 	{
 		const state::Query query{state_};
@@ -1966,6 +2036,77 @@ namespace cg::execution
 		}
 
 		modify.prevent_attack(modify.acquire(*card));
+
+		return Void{};
+	}
+
+	auto Interpreter::set_state(const dsl::PrimitiveDefinition& definition, const dsl::PrimitiveCall& call, Context& context) const noexcept -> std::optional<Value>
+	{
+		state::Modify modify{state_};
+
+		const auto args = evaluate_arguments(definition, call, context);
+		if (!args.has_value())
+		{
+			return std::nullopt;
+		}
+
+		const auto* card = as_argument<dsl::ValueClass::CARD>(*args, 0);
+		const auto* key = as_argument<dsl::ValueClass::INT>(*args, 1);
+		const auto* value = as_argument<dsl::ValueClass::INT>(*args, 2);
+		if (card == nullptr || key == nullptr || value == nullptr)
+		{
+			return std::nullopt;
+		}
+
+		const auto state_key = dsl::StateKey{static_cast<dsl::StateKey::value_type>(*key)};
+		const auto* declaration = content::StateRegistry::instance().declaration_of(state_key);
+		if (declaration == nullptr)
+		{
+			return std::nullopt;
+		}
+
+		// 干跑:校验已过,不落地副作用
+		if (context.mode == InvokeMode::DRY_RUN)
+		{
+			return Void{};
+		}
+
+		modify.set_state(modify.acquire(*card), state_key, declaration->lifetime, *value);
+
+		return Void{};
+	}
+
+	auto Interpreter::set_state_card(const dsl::PrimitiveDefinition& definition, const dsl::PrimitiveCall& call, Context& context) const noexcept -> std::optional<Value>
+	{
+		state::Modify modify{state_};
+
+		const auto args = evaluate_arguments(definition, call, context);
+		if (!args.has_value())
+		{
+			return std::nullopt;
+		}
+
+		const auto* card = as_argument<dsl::ValueClass::CARD>(*args, 0);
+		const auto* key = as_argument<dsl::ValueClass::INT>(*args, 1);
+		const auto* value = as_argument<dsl::ValueClass::CARD>(*args, 2);
+		if (card == nullptr || key == nullptr || value == nullptr)
+		{
+			return std::nullopt;
+		}
+
+		const auto state_key = dsl::StateKey{static_cast<dsl::StateKey::value_type>(*key)};
+		const auto* declaration = content::StateRegistry::instance().declaration_of(state_key);
+		if (declaration == nullptr)
+		{
+			return std::nullopt;
+		}
+
+		if (context.mode == InvokeMode::DRY_RUN)
+		{
+			return Void{};
+		}
+
+		modify.set_state(modify.acquire(*card), state_key, declaration->lifetime, *value);
 
 		return Void{};
 	}

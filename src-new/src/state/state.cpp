@@ -173,6 +173,34 @@ namespace cg::state
 				mix(static_cast<std::uint64_t>(use.count));
 				mix(static_cast<std::uint64_t>(use.generation));
 			}
+
+			// CardState::states(已按 key 升序)
+			mix(static_cast<std::uint64_t>(card.states().size()));
+			for (const auto& entry: card.states())
+			{
+				mix(static_cast<std::uint64_t>(entry.key.raw()));
+				mix(static_cast<std::uint64_t>(entry.lifetime));
+
+				mix(entry.payload.index());
+				std::visit(
+					utility::Overloaded
+					{
+							[&](const StateEntry::value_type& value) noexcept -> void
+							{
+								mix(value);
+							},
+							[&](const reference_slot_type& reference) noexcept -> void
+							{
+								mix_code(reference.get().code());
+							},
+							[]([[maybe_unused]] const auto& unhandled) noexcept -> void
+							{
+								std::unreachable();
+							}
+					},
+					entry.payload
+				);
+			}
 		}
 
 

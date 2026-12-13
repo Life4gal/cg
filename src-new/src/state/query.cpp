@@ -127,7 +127,7 @@ namespace cg::state
 				{
 					const auto it = std::ranges::find_if(
 						card_state.effect_uses,
-						[&effect, kind](const CardState::EffectUse& use) noexcept -> bool
+						[&effect, kind](const EffectUse& use) noexcept -> bool
 						{
 							return use.effect == effect.index && use.kind == kind;
 						}
@@ -169,7 +169,7 @@ namespace cg::state
 
 						std::ranges::for_each(
 							instance.effect_uses(),
-							[&effect, kind, controller, &total](const CardState::EffectUse& use) noexcept -> void
+							[&effect, kind, controller, &total](const EffectUse& use) noexcept -> void
 							{
 								if (use.effect == effect.index && use.kind == kind && use.user == controller)
 								{
@@ -203,6 +203,51 @@ namespace cg::state
 				card_state.move_provenance.reason.contains(domain::Reason::SET) &&
 				// 本回合移动
 				card_state.move_provenance.turn_id == turn_id;
+	}
+
+	auto Query::has_state(const CardInstance& card, const dsl::StateKey key) const noexcept -> bool
+	{
+		const auto& card_state = get_card_state(card);
+
+		return std::ranges::contains(card_state.states, key, &StateEntry::key);
+	}
+
+	auto Query::state(const CardInstance& card, const dsl::StateKey key) const noexcept -> StateEntry::value_type
+	{
+		const auto& card_state = get_card_state(card);
+
+		const auto it = std::ranges::find(card_state.states, key, &StateEntry::key);
+		if (it == card_state.states.end())
+		{
+			return 0;
+		}
+
+		const auto* value = std::get_if<StateEntry::value_type>(&it->payload);
+		if (value == nullptr)
+		{
+			return 0;
+		}
+
+		return *value;
+	}
+
+	auto Query::state_card(const CardInstance& card, const dsl::StateKey key, const CardInstance& target) const noexcept -> bool
+	{
+		const auto& card_state = get_card_state(card);
+
+		const auto it = std::ranges::find(card_state.states, key, &StateEntry::key);
+		if (it == card_state.states.end())
+		{
+			return false;
+		}
+
+		const auto* ref = std::get_if<reference_slot_type>(&it->payload);
+		if (ref == nullptr)
+		{
+			return false;
+		}
+
+		return *ref == target;
 	}
 
 	auto Query::turn_id() const noexcept -> domain::TurnId

@@ -1,6 +1,7 @@
 #pragma once
 
 #include <optional>
+#include <variant>
 #include <vector>
 
 #include <cg/domain/card.hpp>
@@ -13,12 +14,11 @@
 #include <cg/state/slot.hpp>
 
 #include <cg/dsl/effect.hpp>
+#include <cg/dsl/state.hpp>
 #include <cg/dsl/effect_ref.hpp>
 
 namespace cg::state
 {
-	class Modify;
-
 	enum class PermanentFlag : std::uint8_t
 	{
 		// 是否是衍生物
@@ -46,68 +46,85 @@ namespace cg::state
 		CANNOT_ATTACK,
 	};
 
+	class MoveProvenance
+	{
+	public:
+		// 移动前的控制者
+		domain::Player controller;
+		// 移动原因
+		utility::EnumMask<domain::Reason> reason;
+		// 移动发生的回合
+		domain::TurnId turn_id;
+		// 移动前位置
+		domain::Placement placement;
+		// 导致移动的效果(卡密 + 脚本内下标);非效果导致的移动为空
+		std::optional<dsl::EffectRef> effect;
+	};
+
+	class SummonRecord
+	{
+	public:
+		// 当前控制者
+		domain::Player controller;
+		// 召唤方式
+		domain::SummonMethod method;
+		// 召唤发生的回合
+		domain::TurnId turn_id;
+		// 召唤前的位置
+		domain::Placement from;
+		// 召唤使用的素材
+		reference_slots_type materials;
+	};
+
+	class EffectUse
+	{
+	public:
+		// =======================
+		// dsl::EffectRef
+		// =======================
+
+		// dsl::EffectRef::code == CardState::code
+		// 效果在脚本内的下标
+		// 本来可以不保存下标(CardState::effect_uses的索引即为下标),但是卡牌实例创建时不绑定身份,也就不知道卡牌效果
+		// 所以目前CardState::effect_uses的元素顺序为记录顺序
+		dsl::EffectRef::index_type effect;
+
+		// =======================
+		// dsl::UsageRestriction
+		// =======================
+
+		// 限制维度(多个维度记录多个使用记录)
+		dsl::UsageKind kind;
+		// 已使用次数(TURN_* 维度在回合切换时清空;ONCE_* 维度不清)
+		dsl::UsageRestriction::size_type count;
+
+		// 使用时的控制者(卡名/决斗维度按玩家算;实例维度不读它)
+		domain::Player user;
+		// 记录时的表侧存在周期(ONCE_PER_CARD用;代数变了即视为未使用)
+		std::uint32_t generation;
+	};
+
+	class StateEntry
+	{
+	public:
+		// 脚本私有状态:键 + 寿命 + 载荷
+		// - 寿命由声明决定,随条目一起存:清点时不依赖content层的注册表,快照也自包含
+		// - 载荷要么是整数值(标记/计数/投币结果),要么是"关于哪张卡"(实例引用)
+
+		// execution::Integer::value_type
+		using value_type = std::int64_t;
+		using payload_type = std::variant<value_type, reference_slot_type>;
+
+		dsl::StateKey key;
+		dsl::StateLifetime lifetime;
+
+		payload_type payload;
+	};
+
 	// 卡牌数据
 	class CardState
 	{
 	public:
-		class MoveProvenance
-		{
-		public:
-			// 移动前的控制者
-			domain::Player controller;
-			// 移动原因
-			utility::EnumMask<domain::Reason> reason;
-			// 移动发生的回合
-			domain::TurnId turn_id;
-			// 移动前位置
-			domain::Placement placement;
-			// 导致移动的效果(卡密 + 脚本内下标);非效果导致的移动为空
-			std::optional<dsl::EffectRef> effect;
-		};
-
-		class SummonRecord
-		{
-		public:
-			// 当前控制者
-			domain::Player controller;
-			// 召唤方式
-			domain::SummonMethod method;
-			// 召唤发生的回合
-			domain::TurnId turn_id;
-			// 召唤前的位置
-			domain::Placement from;
-			// 召唤使用的素材
-			reference_slots_type materials;
-		};
-
-		class EffectUse
-		{
-		public:
-			// =======================
-			// dsl::EffectRef
-			// =======================
-
-			// dsl::EffectRef::code == CardState::code
-			// 效果在脚本内的下标
-			// 本来可以不保存下标(CardState::effect_uses的索引即为下标),但是卡牌实例创建时不绑定身份,也就不知道卡牌效果
-			// 所以目前CardState::effect_uses的元素顺序为记录顺序
-			dsl::EffectRef::index_type effect;
-
-			// =======================
-			// dsl::UsageRestriction
-			// =======================
-
-			// 限制维度(多个维度记录多个使用记录)
-			dsl::UsageKind kind;
-			// 已使用次数(TURN_* 维度在回合切换时清空;ONCE_* 维度不清)
-			dsl::UsageRestriction::size_type count;
-
-			// 使用时的控制者(卡名/决斗维度按玩家算;实例维度不读它)
-			domain::Player user;
-			// 记录时的表侧存在周期(ONCE_PER_CARD用;代数变了即视为未使用)
-			std::uint32_t generation;
-		};
-
 		// 卡密;空 = 该视角下不可知(里侧卡)
 		std::optional<domain::CardCode> code;
 
@@ -137,12 +154,13 @@ namespace cg::state
 		SummonRecord summon_record;
 		// 各效果的使用记录
 		std::vector<EffectUse> effect_uses;
+		// 脚本私有状态
+		std::vector<StateEntry> states;
 	};
 
+	class Modify;
+
 	// 卡牌实例:不可复制的身份锚点 + 卡牌数据的只读视图
-	// - 数据本身是 CardState(值语义);
-	// - 读:直接调实例上的 getter 或 state();
-	// - 写:一律走 Modify(它同时负责场地容器,单独开一条写入口只会让两边不一致)
 	class CardInstance
 	{
 		friend Modify;
@@ -245,20 +263,27 @@ namespace cg::state
 		// =====================
 
 		// 最近一次移动前的快照
-		[[nodiscard]] auto move_provenance() const noexcept -> const CardState::MoveProvenance&;
+		[[nodiscard]] auto move_provenance() const noexcept -> const MoveProvenance&;
 
 		// =====================
 		// 召唤记录
 		// =====================
 
 		// 最近一次召唤的记录
-		[[nodiscard]] auto summon_record() const noexcept -> const CardState::SummonRecord&;
+		[[nodiscard]] auto summon_record() const noexcept -> const SummonRecord&;
 
 		// =====================
 		// 效果使用记录
 		// =====================
 
-		// 各效果的使用记录
-		[[nodiscard]] auto effect_uses() const noexcept -> const std::vector<CardState::EffectUse>&;
+		// 当前效果的使用记录
+		[[nodiscard]] auto effect_uses() const noexcept -> const std::vector<EffectUse>&;
+
+		// =====================
+		// 脚本私有状态
+		// =====================
+
+		// 当前实例绑定的脚本私有状态
+		[[nodiscard]] auto states() const noexcept -> const std::vector<StateEntry>&;
 	};
 }

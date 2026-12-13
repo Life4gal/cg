@@ -103,6 +103,11 @@ namespace cg::dsl
 		ADD_NUMERIC_PROPERTY,
 		ADD_PROTECTION,
 		CAN_ATTACK_DIRECTLY,
+		SET_STATE,
+		SET_STATE_CARD,
+		STATE,
+		HAS_STATE,
+		STATE_CARD,
 
 		// ---------------- 不存在(找不到名字代表的原语) ----------------
 
@@ -301,6 +306,11 @@ namespace cg::dsl
 				"add_numeric_property"sv,
 				"add_protection"sv,
 				"can_attack_directly"sv,
+				"set_state"sv,
+				"set_state_card"sv,
+				"state"sv,
+				"has_state"sv,
+				"state_card"sv,
 		};
 	}();
 

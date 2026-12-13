@@ -44,6 +44,14 @@ namespace cg::state
 		// 该卡是否"本回合盖放"(盖放当回合不能发动;主动与诱发共用)
 		[[nodiscard]] auto set_this_turn(reference_slot_type card) const noexcept -> bool;
 
+		// 有没有这个键(不看载荷)
+		[[nodiscard]] auto has_state(const CardInstance& card, dsl::StateKey key) const noexcept -> bool;
+		// 脚本私有状态
+		// - 整数载荷;没写过或载荷不是整数时返回0
+		[[nodiscard]] auto state(const CardInstance& card, dsl::StateKey key) const noexcept -> StateEntry::value_type;
+		// 这个键的载荷是否就是target(没写过、或载荷不是卡时返回false)
+		[[nodiscard]] auto state_card(const CardInstance& card, dsl::StateKey key, const CardInstance& target) const noexcept -> bool;
+
 		// =========================================================================================================
 		// 状态
 		// =========================================================================================================

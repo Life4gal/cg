@@ -90,6 +90,18 @@ namespace cg::flow
 				std::uint32_t generation;
 			};
 
+			class StateEntry
+			{
+			public:
+				using value_type = std::int64_t;
+				using payload_type = std::variant<value_type, Handle>;
+
+				dsl::StateKey key;
+				dsl::StateLifetime lifetime;
+
+				payload_type payload;
+			};
+
 			// 卡密;空 = 该视角下不可知(里侧卡)
 			std::optional<domain::CardCode> code;
 
@@ -119,6 +131,8 @@ namespace cg::flow
 			SummonRecord summon_record;
 			// 各效果的使用记录
 			std::vector<EffectUse> effect_uses;
+			// 脚本私有状态
+			std::vector<StateEntry> states;
 		};
 
 		// state::PlayerBoard

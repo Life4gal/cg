@@ -13,6 +13,7 @@
 #include <cg/domain/event.hpp>
 
 #include <cg/content/archetype.hpp>
+#include <cg/content/state_registry.hpp>
 
 namespace cg::content
 {
@@ -61,6 +62,29 @@ namespace cg::content
 				{
 					const auto v = static_cast<dsl::ArchetypeId::value_type>(symbol);
 					return ArchetypeRegistry::instance().name_of(dsl::ArchetypeId{v});
+				}
+			)
+		);
+
+		// 脚本私有状态的键:开放名域(名字在加载期intern成整数)
+		do_register(
+			"state_key",
+			dsl::ValueClass::SYMBOL,
+			make_resolver(
+				[](const std::string_view name) noexcept -> std::optional<symbol_underlying_type>
+				{
+					const auto key = StateRegistry::instance().find(name);
+					if (!key.valid())
+					{
+						return std::nullopt;
+					}
+
+					return key.raw();
+				},
+				[](const symbol_underlying_type symbol) noexcept -> std::string_view
+				{
+					const auto v = static_cast<dsl::StateKey::value_type>(symbol);
+					return StateRegistry::instance().name_of(dsl::StateKey{v});
 				}
 			)
 		);

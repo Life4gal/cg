@@ -1,0 +1,85 @@
+{
+	"identity": {
+		"monster": {
+			"tags": [
+				"EFFECT"
+			],
+			"attribute": "EARTH",
+			"race": "DRAGON",
+			"level": 4,
+			"attack": 1000,
+			"defense": 1000
+		}
+	},
+	"effects": [
+		{
+			"type": "activated",
+			"activation": {
+				"mode": "ignition"
+			},
+			"effect": [
+				{
+					"call": "set_state",
+					"args": {
+						"card": {
+							"call": "this_card"
+						},
+						"key": "guard_active",
+						"value": 1
+					}
+				},
+				{
+					"call": "set_state_card",
+					"args": {
+						"card": {
+							"call": "this_card"
+						},
+						"key": "marked_card",
+						"value": {
+							"call": "this_card"
+						}
+					}
+				}
+			]
+		},
+		{
+			"type": "activated",
+			"activation": {
+				"mode": "ignition"
+			},
+			"condition": {
+				"eq": [
+					{
+						"call": "state",
+						"args": {
+							"card": {
+								"call": "this_card"
+							},
+							"key": "guard_active"
+						}
+					},
+					1
+				]
+			},
+			"effect": [
+				{
+					"call": "draw",
+					"args": {
+						"players": [
+							"SELF"
+						],
+						"count": 1
+					}
+				}
+			]
+		}
+	],
+	"states": {
+		"guard_active": {
+			"lifetime": "UNTIL_END_OF_TURN"
+		},
+		"marked_card": {
+			"lifetime": "FACE_UP_ONLY"
+		}
+	}
+}

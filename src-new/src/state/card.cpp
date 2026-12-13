@@ -129,18 +129,23 @@ namespace cg::state
 		return turn_flags().contains(TurnFlag::CANNOT_ATTACK);
 	}
 
-	auto CardInstance::move_provenance() const noexcept -> const CardState::MoveProvenance&
+	auto CardInstance::move_provenance() const noexcept -> const MoveProvenance&
 	{
 		return state_.move_provenance;
 	}
 
-	auto CardInstance::summon_record() const noexcept -> const CardState::SummonRecord&
+	auto CardInstance::summon_record() const noexcept -> const SummonRecord&
 	{
 		return state_.summon_record;
 	}
 
-	auto CardInstance::effect_uses() const noexcept -> const std::vector<CardState::EffectUse>&
+	auto CardInstance::effect_uses() const noexcept -> const std::vector<EffectUse>&
 	{
 		return state_.effect_uses;
+	}
+
+	auto CardInstance::states() const noexcept -> const std::vector<StateEntry>&
+	{
+		return state_.states;
 	}
 }

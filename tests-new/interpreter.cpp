@@ -16,6 +16,7 @@
 #include <cg/execution/chain.hpp>
 #include <cg/execution/decision.hpp>
 #include <cg/execution/interpreter.hpp>
+#include <cg/content/state_registry.hpp>
 #include <cg/content/card_library.hpp>
 #include <cg/content/card_reader_json.hpp>
 
@@ -1083,4 +1084,76 @@ TEST_CASE("execution::Interpreter 次数用尽的诱发效果不再触发")
 	// 撤回后又能触发(发动被无效时回滚)
 	modify.revoke_use(source, domain::Player::FIRST, effect);
 	CHECK(interpreter.collect_triggered(window, domain::Player::FIRST).size() == 1);
+}
+
+TEST_CASE("execution::Interpreter 脚本私有状态:写入可读,按寿命清点")
+{
+	constexpr domain::CardCode source_code{70300060};
+	const RootsGuard guard{std::array{std::filesystem::path{CG_TEST_CARDS_DIR}}};
+	auto built = content::CardLibrary::instance().build(std::array{source_code});
+	REQUIRE(built.has_value());
+
+	state::State world{};
+	state::Modify modify{world};
+	state::Query query{world};
+	TestSelector selector{};
+	std::mt19937_64 random{1234};
+
+	auto& source = world.create_card(domain::Player::FIRST, source_code);
+	auto& other = world.create_card(domain::Player::FIRST, source_code);
+	modify.place(source, domain::MonsterPlacement{.column = domain::FieldColumn::C1, .position = domain::Position::FACE_UP_ATTACK});
+	modify.move_to_deck_top(other, {domain::Reason::RULE});
+
+	execution::Interpreter interpreter{world, random, selector};
+	interpreter.set_card_set(*std::move(built));
+
+	const auto* script = interpreter.card_set().find_script(source_code);
+	REQUIRE(script != nullptr);
+	REQUIRE(script->effects.size() == 2);
+
+	const auto* setter = std::get_if<dsl::ActivatedEffect>(&script->effects[0].body);
+	const auto* reader = std::get_if<dsl::ActivatedEffect>(&script->effects[1].body);
+	REQUIRE(setter != nullptr);
+	REQUIRE(reader != nullptr);
+
+	const auto guard_key = content::StateRegistry::instance().find("guard_active");
+	const auto marked_key = content::StateRegistry::instance().find("marked_card");
+	REQUIRE(guard_key.valid());
+	REQUIRE(marked_key.valid());
+
+	execution::Context context{domain::Player::FIRST, source};
+
+	// 还没写:读 0、没有键、条件不成立
+	CHECK(query.state(source, guard_key) == 0);
+	CHECK_FALSE(query.has_state(source, marked_key));
+	CHECK_FALSE(interpreter.can_activate(*reader, context).feasible());
+
+	// 写入(干跑不落地)
+	REQUIRE(interpreter.activate(*reader, context) == false);
+	CHECK_FALSE(query.has_state(source, guard_key));
+
+	REQUIRE(interpreter.execute(*setter, context));
+	CHECK(query.state(source, guard_key) == 1);
+	CHECK(query.has_state(source, marked_key));
+
+	// "这个标记是关于哪张卡的":比实例身份,不是比卡密
+	CHECK(query.state_card(source, marked_key, source));
+	CHECK_FALSE(query.state_card(source, marked_key, other));
+
+	// 条件现在成立
+	CHECK(interpreter.can_activate(*reader, context).feasible());
+
+	// 指纹覆盖状态
+	const auto before = world.hash();
+	modify.set_state(source, guard_key, dsl::StateLifetime::UNTIL_END_OF_TURN, 2);
+	CHECK(world.hash() != before);
+
+	// 回合结束:UNTIL_END_OF_TURN 消失,STANDARD 还在
+	modify.clear_turn_flags();
+	CHECK_FALSE(query.has_state(source, guard_key));
+	CHECK(query.has_state(source, marked_key));
+
+	// 离场:STANDARD 消失
+	modify.move_to_graveyard(source, {domain::Reason::RULE});
+	CHECK_FALSE(query.has_state(source, marked_key));
 }

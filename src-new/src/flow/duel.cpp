@@ -689,6 +689,8 @@ namespace cg::flow
 
 	auto Duel::settle_chain(execution::EventWindowList& windows) noexcept -> result_type<>
 	{
+		state::Modify modify{state_};
+
 		// 本条连锁搬到局部变量:结算中可能开嵌套窗口(嵌套连锁要用 chain_),不能动到这一条
 		auto resolving = std::exchange(chain_, execution::Chain{});
 
@@ -743,8 +745,6 @@ namespace cg::flow
 
 			if (should_revoke)
 			{
-				state::Modify modify{state_};
-
 				modify.revoke_use(modify.acquire(link.source()), link.controller(), *definition);
 			}
 		}
@@ -764,11 +764,13 @@ namespace cg::flow
 				continue;
 			}
 
-			state::Modify modify{state_};
 			modify.move_to_graveyard(modify.acquire(card), {domain::Reason::RULE});
 
 			windows.emplace_back(domain::EventCode::SENT_TO_GRAVEYARD, card);
 		}
+
+		// 连锁结束:本连锁寿命的脚本状态失效
+		modify.clear_states(dsl::StateLifetime::UNTIL_CHAIN_END);
 
 		if (settle_life_points())
 		{
@@ -3425,6 +3427,35 @@ namespace cg::flow
 
 						return result;
 					}(),
+					.states = [&]() noexcept -> std::vector<Snapshot::CardState::StateEntry>
+					{
+						std::vector<Snapshot::CardState::StateEntry> result{};
+						result.reserve(card_state.states.size());
+
+						for (const auto& [key, lifetime, payload]: card_state.states)
+						{
+							std::visit(
+								utility::Overloaded
+								{
+										[&](const state::StateEntry::value_type& value) noexcept -> void
+										{
+											result.emplace_back(key, lifetime, value);
+										},
+										[&](const state::reference_slot_type& target) noexcept -> void
+										{
+											result.emplace_back(key, lifetime, to_handle(target));
+										},
+										[]([[maybe_unused]] const auto& unhandled) noexcept-> void
+										{
+											std::unreachable();
+										}
+								},
+								payload
+							);
+						}
+
+						return result;
+					}(),
 			};
 
 			snapshot.cards.emplace(to_handle(card), std::move(record));
@@ -3546,14 +3577,45 @@ namespace cg::flow
 							.from = record.summon_record.from,
 							.materials = {},
 					},
-					.effect_uses = [&record] noexcept -> std::vector<state::CardState::EffectUse>
+					.effect_uses = [&record] noexcept -> std::vector<state::EffectUse>
 					{
-						std::vector<state::CardState::EffectUse> result{};
+						std::vector<state::EffectUse> result{};
 						result.reserve(record.effect_uses.size());
 
 						for (const auto& [effect, kind, count, user, generation]: record.effect_uses)
 						{
 							result.emplace_back(effect, kind, count, user, generation);
+						}
+
+						return result;
+					}(),
+					.states = [&]() noexcept -> std::vector<state::StateEntry>
+					{
+						std::vector<state::StateEntry> result{};
+						result.reserve(record.states.size());
+
+						for (const auto& [key, lifetime, payload]: record.states)
+						{
+							std::visit(
+								utility::Overloaded
+								{[&](const Snapshot::CardState::StateEntry::value_type& value) noexcept -> void
+								 {
+									 result.emplace_back(key, lifetime, value);
+								 },
+								 [&](const Handle& target) noexcept -> void
+								 {
+									 const auto reference = handles_.resolve(target);
+									 LIBASSERT_DEBUG_ASSERT(reference.has_value());
+
+									 result.emplace_back(key, lifetime, *reference);
+								 },
+								 []([[maybe_unused]] const auto& unhandled) noexcept -> void
+								 {
+									 std::unreachable();
+								 }
+								},
+								payload
+							);
 						}
 
 						return result;
