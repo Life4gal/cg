@@ -1,0 +1,15 @@
+{
+	"identity": {
+		"spell": {"tags": ["NORMAL"]}
+	},
+	"effects": [
+		{
+			"type": "activated",
+			"activation": {"mode": "activation"},
+			"effect": [
+				{"call": "effect_damage", "args": {"players": ["SELF"], "amount": 1000}},
+				{"conjunction": "THEN", "call": "draw", "args": {"players": ["SELF", "OPPONENT"], "count": 5}}
+			]
+		}
+	]
+}

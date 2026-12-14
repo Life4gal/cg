@@ -30,7 +30,7 @@ namespace cg::flow
 {
 	// 最小决斗驱动:状态 + 回合/阶段/战斗 + 核心动作 + 卡脚本执行
 	// - 引擎内部一律用state::reference_slot_type;Handle只在边界(投影/快照)
-	// - 动作入口"先判后做":判定通过后执行段不会失败,失败不留副作用
+	// - 动作入口先判定再执行,发动后的结算错误由settle_chain单独上报,不自动回滚
 	class Duel
 	{
 	public:
@@ -198,10 +198,9 @@ namespace cg::flow
 		// ---- 结算 ----
 		// ================================================================
 
-		// 结算整条连锁;结算中产生的事件通过 windows 回吐(下一轮时点由调用方开启)
+		// 连锁正常结束后通过windows交回事件,中途决胜则不再开启下一轮时点
 		auto settle_chain(execution::EventWindowList& windows) noexcept -> result_type<>;
-		// 执行结算产生的待执行动作(新种类在分派处加一个分支)
-		// - 在"该环效果体跑完、下一环结算之前"执行,所以可以开窗口(嵌套连锁)
+		// 本环未决胜时,在下一环结算前执行待办动作(可能开启嵌套连锁)
 		auto perform_pending_actions(std::span<const execution::PendingAction> actions, execution::EventWindowList& windows) noexcept -> result_type<>;
 		// 追加一次通常召唤:按当时状态再筛候选,问过玩家后走"宣言 → 之际 → 成功/无效"
 		auto perform_normal_summon_request(const execution::AdditionalNormalSummonRequestAction& request, execution::EventWindowList& windows) noexcept -> result_type<>;
@@ -251,8 +250,8 @@ namespace cg::flow
 
 		// LP归零判定(有结果时由调用方提前返回)
 		auto settle_life_points() noexcept -> bool;
-		// 记录胜负(winner为null-opt表示DRAW)
-		auto set_winner(std::optional<domain::Player> winner, domain::WinReason reason) noexcept -> void;
+		// 败方集合为空时返回false,否则记录胜方或平局并返回true
+		auto settle_losses(utility::EnumMask<domain::Player> losers, domain::WinReason reason) noexcept -> bool;
 
 		// ================================================================
 		// ---- 目录辅助 ----

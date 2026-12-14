@@ -339,6 +339,21 @@ namespace cg::state
 		return field.life_points(player);
 	}
 
+	auto Query::players_without_life_points() const noexcept -> utility::EnumMask<domain::Player>
+	{
+		utility::EnumMask<domain::Player> players{};
+		for (const auto player: {domain::Player::FIRST, domain::Player::SECOND})
+		{
+			if (const auto lp = life_points(player);
+				lp <= 0)
+			{
+				players.add_with(player);
+			}
+		}
+
+		return players;
+	}
+
 	auto Query::is_zone_empty(const domain::Player player, const domain::Zone zone) const noexcept -> bool
 	{
 		return count_zone_card(player, zone) == 0;

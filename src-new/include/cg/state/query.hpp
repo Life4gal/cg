@@ -85,6 +85,8 @@ namespace cg::state
 
 		// 获取指定玩家的生命值
 		[[nodiscard]] auto life_points(domain::Player player) const noexcept -> std::underlying_type_t<domain::AttackDefense>;
+		// 一次返回所有LP <= 0的玩家,供效果伤害和战斗伤害判定双方是否同时败北
+		[[nodiscard]] auto players_without_life_points() const noexcept -> utility::EnumMask<domain::Player>;
 
 		// ================================================================
 		// 区域统计

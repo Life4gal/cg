@@ -218,9 +218,11 @@ TEST_CASE("execution::Interpreter 抽两张取卡组顶部的两个实例")
 	REQUIRE(interpreter.execute(*activated, probe));
 	CHECK(world.hash() == before);
 	CHECK(probe.pending_events.empty());
+	CHECK(probe.pending_actions.empty());
 
 	execution::Context context{domain::Player::FIRST, source};
 	REQUIRE(interpreter.execute(*activated, context));
+	CHECK(context.pending_actions.empty());
 
 	CHECK(state::zone_of(top) == domain::Zone::HAND);
 	CHECK(state::zone_of(middle) == domain::Zone::HAND);
@@ -260,8 +262,21 @@ TEST_CASE("execution::Interpreter 抽两张取卡组顶部的两个实例")
 	REQUIRE(single.has_value());
 	CHECK(std::get<execution::Group>(*single) == execution::Group{state::reference_slots_type{source}});
 
+	// 只剩一张时直接执行效果体,模拟合法发动后卡组余量发生变化
+	// - 干跑不判负,实跑先抽走余牌并记录败方,再次抽卡时连抽卡事件也没有
+	const auto dry_run = interpreter.execute(activated->effect, probe);
+	REQUIRE(dry_run.has_value());
+	CHECK(dry_run->losers.empty());
+	CHECK(probe.pending_actions.empty());
+	CHECK(probe.pending_events.empty());
+	CHECK(state::zone_of(bottom) == domain::Zone::DECK);
+
 	execution::Context partial{domain::Player::FIRST, source};
-	REQUIRE(interpreter.execute(activated->effect, partial));
+	const auto partial_result = interpreter.execute(activated->effect, partial);
+	REQUIRE(partial_result.has_value());
+	CHECK(partial_result->losers == utility::EnumMask{domain::Player::FIRST});
+	CHECK(partial_result->reason == domain::WinReason::DECK_OUT);
+	CHECK(partial.pending_actions.empty());
 	REQUIRE(partial.pending_events.size() == 1);
 	const execution::EventWindow remaining{partial.pending_events.front()};
 	CHECK(remaining.payload.player == domain::Player::FIRST);
@@ -272,8 +287,449 @@ TEST_CASE("execution::Interpreter 抽两张取卡组顶部的两个实例")
 	CHECK(remaining.payload.cards.front() == bottom);
 
 	execution::Context empty{domain::Player::FIRST, source};
-	REQUIRE(interpreter.execute(activated->effect, empty));
+	const auto empty_result = interpreter.execute(activated->effect, empty);
+	REQUIRE(empty_result.has_value());
+	CHECK(empty_result->losers == utility::EnumMask{domain::Player::FIRST});
+	CHECK(empty_result->reason == domain::WinReason::DECK_OUT);
+	CHECK(empty.pending_actions.empty());
 	CHECK(empty.pending_events.empty());
+}
+
+TEST_CASE("execution::Interpreter 变形壶返回同时抽卡不足的双方")
+{
+	constexpr domain::CardCode jar{33508719};
+	const RootsGuard guard{std::array{std::filesystem::path{CG_CARDS_NEW_DIR}}};
+	const auto cards = content::CardLibrary::instance().build(std::array{jar});
+	REQUIRE(cards.has_value());
+	const auto* effect = cards->find_effect({.code = jar, .index = 0});
+	REQUIRE(effect != nullptr);
+	const auto* activated = std::get_if<dsl::ActivatedEffect>(&effect->body);
+	REQUIRE(activated != nullptr);
+
+	state::State world{};
+	state::Modify modify{world};
+	TestSelector selector{};
+	execution::Interpreter interpreter{world, g_random, selector};
+	interpreter.set_card_set(*cards);
+	auto& source = world.create_card(domain::Player::FIRST, jar);
+	auto& top = world.create_card(domain::Player::SECOND, jar);
+	// 先手零张、后手一张:只有后手产生抽卡事件,但败方集合必须包含双方
+	modify.move_to_deck_top(top, {domain::Reason::RULE});
+	execution::Context context{domain::Player::FIRST, source};
+	const auto result = interpreter.execute(activated->effect, context);
+	REQUIRE(result.has_value());
+	CHECK(result->losers == utility::EnumMask{domain::Player::FIRST, domain::Player::SECOND});
+	CHECK(result->reason == domain::WinReason::DECK_OUT);
+	CHECK(context.pending_actions.empty());
+	REQUIRE(context.pending_events.size() == 1);
+	const auto& drawn = context.pending_events.front();
+	CHECK(drawn.code == domain::EventCode::CARD_DRAWN);
+	CHECK(drawn.payload.player == domain::Player::SECOND);
+	CHECK(drawn.payload.sole_card() == &top);
+}
+
+TEST_CASE("execution::Interpreter 抽卡不足后不再结算可以补牌的连锁一")
+{
+	constexpr domain::CardCode refill{70500048};
+	constexpr domain::CardCode draw_two{70500044};
+	constexpr auto first = domain::Player::FIRST;
+	constexpr auto second = domain::Player::SECOND;
+	const RootsGuard guard{std::array{std::filesystem::path{CG_TEST_CARDS_DIR}}};
+	const auto cards = content::CardLibrary::instance().build(std::array{refill, draw_two});
+	REQUIRE(cards.has_value());
+
+	// 直接构造连锁二开始结算时的局面,省略先前消耗卡组的连锁三
+	// - 连锁二要求抽二,只有恰好抽足时才轮到连锁一将墓地五张放回卡组再抽一张
+	for (const auto remaining: {0uz, 1uz, 2uz})
+	{
+		CAPTURE(remaining);
+		state::State world{};
+		state::Modify modify{world};
+		const state::Query query{world};
+		TestSelector selector{};
+		execution::Interpreter interpreter{world, g_random, selector};
+		interpreter.set_card_set(*cards);
+		auto& spell = world.create_card(first, refill);
+		auto& trap = world.create_card(second, draw_two);
+		for (auto index = 0uz; index < 5; ++index)
+		{
+			modify.move_to_graveyard(world.create_card(first, refill), {domain::Reason::RULE});
+		}
+		for (auto index = 0uz; index < remaining; ++index)
+		{
+			modify.move_to_deck_top(world.create_card(first, refill), {domain::Reason::RULE});
+		}
+		execution::Chain chain{};
+		chain.emplace_back(first, domain::EffectSpeed::NORMAL, spell, dsl::EffectRef{.code = refill, .index = 0}, execution::Context{first, spell});
+		chain.emplace_back(second, domain::EffectSpeed::QUICK, trap, dsl::EffectRef{.code = draw_two, .index = 0}, execution::Context{second, trap});
+		const auto resolved = interpreter.resolve(chain);
+		REQUIRE(resolved.has_value());
+		if (remaining == 2)
+		{
+			CHECK(resolved->losers.empty());
+			CHECK(query.count_zone_card(first, domain::Zone::GRAVEYARD) == 0);
+			CHECK(query.count_zone_card(first, domain::Zone::DECK) == 4);
+			CHECK(query.count_zone_card(first, domain::Zone::HAND) == 3);
+			continue;
+		}
+		CHECK(resolved->losers == utility::EnumMask{first});
+		CHECK(resolved->reason == domain::WinReason::DECK_OUT);
+		CHECK(chain.front().context().pending_events.empty());
+		CHECK(query.count_zone_card(first, domain::Zone::GRAVEYARD) == 5);
+		CHECK(query.count_zone_card(first, domain::Zone::DECK) == 0);
+		CHECK(query.count_zone_card(first, domain::Zone::HAND) == remaining);
+	}
+}
+
+TEST_CASE("execution::Interpreter 结算选择空组只跳过依赖选卡的分支")
+{
+	constexpr domain::CardCode code{70100004};
+	constexpr auto player = domain::Player::FIRST;
+	// 在送墓分支外追加回复,区分空组与提前结束整个效果
+	const auto script = read_inline_script(code, trigger_monster(R"(
+		{"call":"pick_resolution","args":{"players":["SELF"],"zones":["DECK"],"min":1,"max":1},"bind":"selected"},
+		{"if":{"gt":[{"call":"group_size","args":{"group":{"var":"selected"}}},0]},"then":[
+			{"call":"send_to_graveyard","args":{"cards":{"var":"selected"}}}
+		]},
+		{"call":"recover_life","args":{"players":["SELF"],"amount":1000}}
+	)", false));
+	REQUIRE(script.has_value());
+	const auto* activated = first_activated(*script);
+	REQUIRE(activated != nullptr);
+	state::State world{};
+	state::Modify modify{world};
+	const state::Query query{world};
+	TestSelector selector{};
+	execution::Interpreter interpreter{world, g_random, selector};
+	execution::Context context{player, world.create_card(player, code)};
+	modify.set_life_points(player, 8000);
+	SUBCASE("无候选时不询问")
+	{
+		REQUIRE(interpreter.execute(activated->effect, context));
+		CHECK(selector.calls == 0);
+		CHECK(query.count_zone_card(player, domain::Zone::GRAVEYARD) == 0);
+	}
+	SUBCASE("有候选时只询问一次")
+	{
+		auto& candidate = world.create_card(player, code);
+		modify.move_to_deck_top(candidate, {domain::Reason::RULE});
+		SUBCASE("必须选一张却返回空组是错误")
+		{
+			selector.decline_selection = true;
+			CHECK_FALSE(interpreter.execute(activated->effect, context));
+			CHECK(selector.calls == 1);
+			CHECK(state::zone_of(candidate) == domain::Zone::DECK);
+			CHECK(query.life_points(player) == 8000);
+			return;
+		}
+		SUBCASE("选到的卡送墓")
+		{
+			REQUIRE(interpreter.execute(activated->effect, context));
+			CHECK(selector.calls == 1);
+			CHECK(state::zone_of(candidate) == domain::Zone::GRAVEYARD);
+		}
+	}
+	CHECK(query.life_points(player) == 9000);
+}
+
+TEST_CASE("execution::Interpreter 空组与单张及多张的数量查询")
+{
+	constexpr domain::CardCode code{70100005};
+	constexpr auto player = domain::Player::FIRST;
+	const auto script = read_inline_script(code, trigger_monster(R"(
+		{"call":"pick_resolution","args":{"players":["SELF"],"zones":["DECK"],"min":0,"max":2}},
+		{"call":"recover_life","args":{"players":["SELF"],"amount":{"call":"group_size","args":{"group":{"call":"find_cards","args":{"players":["SELF"],"zones":["DECK"]}}}}}}
+	)", false));
+	REQUIRE(script.has_value());
+	const auto* activated = first_activated(*script);
+	REQUIRE(activated != nullptr);
+	state::State world{};
+	state::Modify modify{world};
+	const state::Query query{world};
+	TestSelector selector{};
+	execution::Interpreter interpreter{world, g_random, selector};
+	auto& source = world.create_card(player, code);
+	for (auto count = 0; count <= 2; ++count)
+	{
+		CAPTURE(count);
+		if (count != 0)
+		{
+			modify.move_to_deck_top(world.create_card(player, code), {domain::Reason::RULE});
+		}
+		modify.set_life_points(player, 8000);
+		selector.calls = 0;
+		execution::Context context{player, source};
+		REQUIRE(interpreter.execute(activated->effect, context));
+		CHECK(query.life_points(player) == 8000 + count);
+		CHECK(selector.calls == (count == 0 ? 0 : 1));
+	}
+}
+
+TEST_CASE("execution::Interpreter 嵌套条件求值失败向上传播")
+{
+	constexpr domain::CardCode code{70100006};
+	// 绑定的实抽数是整数,不能当成卡片组
+	const auto script = read_inline_script(code, trigger_monster(R"(
+		{"call":"draw","args":{"players":["SELF"],"count":1},"bind":"drawn"},
+		{"if":true,"then":[{"guard":{"gt":[{"call":"group_size","args":{"group":{"var":"drawn"}}},0]}}]}
+	)", false));
+	REQUIRE(script.has_value());
+	const auto* activated = first_activated(*script);
+	REQUIRE(activated != nullptr);
+	state::State world{};
+	TestSelector selector{};
+	execution::Interpreter interpreter{world, g_random, selector};
+	execution::Context context{domain::Player::FIRST, world.create_card(domain::Player::FIRST, code)};
+	CHECK_FALSE(interpreter.execute(activated->effect, context));
+}
+
+TEST_CASE("execution::Interpreter 循环内提前返回保留此前抽卡不足的结果")
+{
+	constexpr domain::CardCode code{70100007};
+	constexpr auto player = domain::Player::FIRST;
+	// 卡组只剩一张,应抽二。相同绑定比较两次,循环第二次返回,第三次和循环后都不再回复
+	const auto script = read_inline_script(code, trigger_monster(R"(
+		{"call":"draw","args":{"players":["SELF"],"count":2},"bind":"drawn"},
+		{"if":{"gt":[{"var":"drawn"},0]},"then":[
+			{"foreach":{"call":"find_cards","args":{"players":["SELF"],"zones":["HAND"]}},"as":"item","do":[
+				{"call":"recover_life","args":{"players":["SELF"],"amount":100}},
+				{"if":{"eq":[{"var":"drawn"},1]},"then":[
+					{"guard":{"not":{"call":"is_code","args":{"card":{"var":"item"},"code":70100008}}}}
+				]}
+			]}
+		]},
+		{"call":"recover_life","args":{"players":["SELF"],"amount":1000}}
+	)", false));
+	REQUIRE(script.has_value());
+	const auto* activated = first_activated(*script);
+	REQUIRE(activated != nullptr);
+	state::State world{};
+	state::Modify modify{world};
+	const state::Query query{world};
+	TestSelector selector{};
+	execution::Interpreter interpreter{world, g_random, selector};
+	auto& source = world.create_card(player, code);
+	modify.set_life_points(player, 8000);
+	modify.move_to_hand(world.create_card(player, code), {domain::Reason::RULE});
+	modify.move_to_hand(world.create_card(player, domain::CardCode{70100008}), {domain::Reason::RULE});
+	modify.move_to_deck_top(world.create_card(player, code), {domain::Reason::RULE});
+	execution::Context probe{player, source};
+	probe.mode = execution::InvokeMode::DRY_RUN;
+	const auto dry_run = interpreter.execute(activated->effect, probe);
+	REQUIRE(dry_run.has_value());
+	CHECK(dry_run->losers.empty());
+	REQUIRE(probe.frame.bindings.size() == 1);
+	CHECK(std::get<execution::Integer>(probe.frame.bindings.begin()->second) == execution::Integer{0});
+	CHECK(query.life_points(player) == 8000);
+	CHECK(probe.pending_events.empty());
+	execution::Context context{player, source};
+	const auto result = interpreter.execute(activated->effect, context);
+	REQUIRE(result.has_value());
+	CHECK(result->losers == utility::EnumMask{player});
+	CHECK(result->reason == domain::WinReason::DECK_OUT);
+	CHECK(query.life_points(player) == 8200);
+	CHECK(query.count_zone_card(player, domain::Zone::HAND) == 3);
+}
+
+TEST_CASE("execution::Interpreter 下一轮迭代正常返回保留上一轮的败方")
+{
+	constexpr domain::CardCode code{70100009};
+	constexpr auto player = domain::Player::FIRST;
+	// 第一轮抽不足一张,第二轮不再抽卡。用回复次数确认Guard返回的位置
+	const auto script = read_inline_script(code, trigger_monster(R"(
+		{"foreach":{"call":"find_cards","args":{"players":["SELF"],"zones":["HAND"]}},"as":"item","do":[
+			{"call":"recover_life","args":{"players":["SELF"],"amount":100}},
+			{"guard":{"call":"is_code","args":{"card":{"var":"item"},"code":70100009}}},
+			{"call":"draw","args":{"players":["SELF"],"count":1}}
+		]},
+		{"call":"recover_life","args":{"players":["SELF"],"amount":1000}}
+	)", false));
+	REQUIRE(script.has_value());
+	const auto* activated = first_activated(*script);
+	REQUIRE(activated != nullptr);
+	state::State world{};
+	state::Modify modify{world};
+	const state::Query query{world};
+	TestSelector selector{};
+	execution::Interpreter interpreter{world, g_random, selector};
+	execution::Context context{player, world.create_card(player, code)};
+	modify.set_life_points(player, 8000);
+	modify.move_to_hand(world.create_card(player, code), {domain::Reason::RULE});
+	modify.move_to_hand(world.create_card(player, domain::CardCode{70100008}), {domain::Reason::RULE});
+	const auto result = interpreter.execute(activated->effect, context);
+	REQUIRE(result.has_value());
+	CHECK(result->losers == utility::EnumMask{player});
+	CHECK(result->reason == domain::WinReason::DECK_OUT);
+	CHECK(query.life_points(player) == 8200);
+}
+
+TEST_CASE("execution::Interpreter 无法表示的混合败因不按最后一条语句判胜")
+{
+	// 只测试解释器对未支持组合的报错,不以该夹具推断实卡胜负
+	constexpr domain::CardCode code{70100012};
+	const auto script = read_inline_script(code, trigger_monster(R"(
+		{"call":"draw","args":{"players":["SELF"],"count":1}},
+		{"call":"effect_damage","args":{"players":["OPPONENT"],"amount":1000}}
+	)", false));
+	REQUIRE(script.has_value());
+	const auto* activated = first_activated(*script);
+	REQUIRE(activated != nullptr);
+	state::State world{};
+	state::Modify modify{world};
+	TestSelector selector{};
+	execution::Interpreter interpreter{world, g_random, selector};
+	execution::Context context{domain::Player::FIRST, world.create_card(domain::Player::FIRST, code)};
+	modify.set_life_points(domain::Player::FIRST, 8000);
+	modify.set_life_points(domain::Player::SECOND, 1000);
+	CHECK_FALSE(interpreter.execute(activated->effect, context));
+	CHECK(state::Query{world}.life_points(domain::Player::SECOND) == 0);
+}
+
+TEST_CASE("execution::Interpreter 龙之灵庙先检查第一组再决定是否继续选卡")
+{
+	constexpr domain::CardCode shrine{41620959};
+	constexpr domain::CardCode dragon{89631139};
+	constexpr auto player = domain::Player::FIRST;
+	const RootsGuard guard{std::array{std::filesystem::path{CG_CARDS_NEW_DIR}}};
+	const auto cards = content::CardLibrary::instance().build(std::array{shrine, dragon});
+	REQUIRE(cards.has_value());
+	const auto* effect = cards->find_effect({.code = shrine, .index = 0});
+	REQUIRE(effect != nullptr);
+	const auto* activated = std::get_if<dsl::ActivatedEffect>(&effect->body);
+	REQUIRE(activated != nullptr);
+
+	// 发动时有两只青眼白龙,在效果处理前移走零至两只。仅当还有第二只时才询问追加送墓
+	for (const auto remaining: {0uz, 1uz, 2uz})
+	{
+		CAPTURE(remaining);
+		state::State world{};
+		state::Modify modify{world};
+		const state::Query query{world};
+		TestSelector selector{};
+		execution::Interpreter interpreter{world, g_random, selector};
+		interpreter.set_card_set(*cards);
+		execution::Context context{player, world.create_card(player, shrine)};
+		auto& first = world.create_card(player, dragon);
+		auto& second = world.create_card(player, dragon);
+		modify.move_to_deck_top(first, {domain::Reason::RULE});
+		modify.move_to_deck_top(second, {domain::Reason::RULE});
+		REQUIRE(interpreter.activate(*activated, context));
+		if (remaining < 2)
+		{
+			modify.move_to_hand(second, {domain::Reason::RULE});
+		}
+		if (remaining == 0)
+		{
+			modify.move_to_hand(first, {domain::Reason::RULE});
+		}
+		const auto result = interpreter.execute(activated->effect, context);
+		REQUIRE(result.has_value());
+		CHECK(result->losers.empty());
+		CHECK(selector.calls == remaining);
+		CHECK(query.count_zone_card(player, domain::Zone::GRAVEYARD) == remaining);
+		CHECK(query.count_zone_card(player, domain::Zone::DECK) == 0);
+	}
+}
+
+TEST_CASE("execution::Interpreter 连锁抽完卡组后愚蠢的埋葬没有候选也能正常结束")
+{
+	constexpr domain::CardCode burial{81439173};
+	constexpr domain::CardCode draw_two{70500044};
+	constexpr domain::CardCode monster{70500045};
+	constexpr auto first = domain::Player::FIRST;
+	constexpr auto second = domain::Player::SECOND;
+	const RootsGuard guard{std::array{std::filesystem::path{CG_TEST_CARDS_DIR}, std::filesystem::path{CG_CARDS_NEW_DIR}}};
+	const auto cards = content::CardLibrary::instance().build(std::array{burial, draw_two, monster});
+	REQUIRE(cards.has_value());
+	constexpr dsl::EffectRef effect{.code = burial, .index = 0};
+	const auto* definition = cards->find_effect(effect);
+	REQUIRE(definition != nullptr);
+	const auto* activated = std::get_if<dsl::ActivatedEffect>(&definition->body);
+	REQUIRE(activated != nullptr);
+
+	// 发动时都有怪兽可选,连锁二抽走两张后分别剩零只和一只
+	// - 前者不询问,后者选择一次并送墓,两组都应正常结算
+	for (const auto count: {2uz, 3uz})
+	{
+		CAPTURE(count);
+		state::State world{};
+		state::Modify modify{world};
+		const state::Query query{world};
+		TestSelector selector{};
+		execution::Interpreter interpreter{world, g_random, selector};
+		interpreter.set_card_set(*cards);
+		auto& spell = world.create_card(first, burial);
+		auto& trap = world.create_card(second, draw_two);
+		for (auto index = 0uz; index < count; ++index)
+		{
+			modify.move_to_deck_top(world.create_card(first, monster), {domain::Reason::RULE});
+		}
+		execution::Context context{first, spell};
+		REQUIRE(interpreter.activate(*activated, context));
+		execution::Chain chain{};
+		chain.emplace_back(first, domain::EffectSpeed::NORMAL, spell, effect, std::move(context));
+		chain.emplace_back(second, domain::EffectSpeed::QUICK, trap, dsl::EffectRef{.code = draw_two, .index = 0}, execution::Context{second, trap});
+		const auto resolved = interpreter.resolve(chain);
+		REQUIRE(resolved.has_value());
+		CHECK(resolved->losers.empty());
+		CHECK(selector.calls == count - 2);
+		CHECK(query.count_zone_card(first, domain::Zone::DECK) == 0);
+		CHECK(query.count_zone_card(first, domain::Zone::HAND) == 2);
+		CHECK(query.count_zone_card(first, domain::Zone::GRAVEYARD) == count - 2);
+	}
+}
+
+TEST_CASE("execution::Interpreter 抽二魔法在支付弃牌代价前检查卡组余量")
+{
+	constexpr domain::CardCode trade_in{38120068};
+	constexpr domain::CardCode consonance{39701395};
+	// 抵价购物要求等级8,用岩石族验证没有额外的龙族限制
+	constexpr domain::CardCode level_eight{70500045};
+	constexpr domain::CardCode tuner{71039903};
+	const RootsGuard guard{std::array{std::filesystem::path{CG_TEST_CARDS_DIR}, std::filesystem::path{CG_CARDS_NEW_DIR}}};
+	const auto cards = content::CardLibrary::instance().build(std::array{trade_in, consonance, level_eight, tuner});
+	REQUIRE(cards.has_value());
+
+	for (const auto spell: {trade_in, consonance})
+	{
+		const auto* effect = cards->find_effect({.code = spell, .index = 0});
+		REQUIRE(effect != nullptr);
+		const auto* activated = std::get_if<dsl::ActivatedEffect>(&effect->body);
+		REQUIRE(activated != nullptr);
+		state::State world{};
+		state::Modify modify{world};
+		TestSelector selector{};
+		execution::Interpreter interpreter{world, g_random, selector};
+		interpreter.set_card_set(*cards);
+		constexpr auto player = domain::Player::FIRST;
+		auto& source = world.create_card(player, spell);
+		auto& cost = world.create_card(player, spell == trade_in ? level_eight : tuner);
+		auto& bottom = world.create_card(player, spell);
+		auto& top = world.create_card(player, spell);
+		modify.move_to_hand(source, {domain::Reason::RULE});
+		modify.move_to_hand(cost, {domain::Reason::RULE});
+		modify.move_to_deck_top(bottom, {domain::Reason::RULE});
+		execution::Context context{player, source};
+		const auto before = world.hash();
+		CHECK_FALSE(interpreter.can_activate(*activated, context).feasible());
+		CHECK_FALSE(interpreter.activate(*activated, context));
+		CHECK(selector.calls == 0);
+		CHECK(context.pending_events.empty());
+		CHECK(world.hash() == before);
+
+		// 余量补足后单独移走代价,确认pick_cost的干跑仍会拦住无法支付的发动
+		modify.move_to_deck_top(top, {domain::Reason::RULE});
+		modify.move_to_graveyard(cost, {domain::Reason::RULE});
+		CHECK_FALSE(interpreter.can_activate(*activated, context).feasible());
+		modify.move_to_hand(cost, {domain::Reason::RULE});
+		REQUIRE(interpreter.can_activate(*activated, context).feasible());
+		CHECK(selector.calls == 0);
+		REQUIRE(interpreter.execute(*activated, context));
+		CHECK(selector.calls == 1);
+		CHECK(state::zone_of(cost) == domain::Zone::GRAVEYARD);
+		CHECK(state::zone_of(top) == domain::Zone::HAND);
+		CHECK(state::zone_of(bottom) == domain::Zone::HAND);
+	}
 }
 
 TEST_CASE("execution::Interpreter 造成伤害/回复生命/抽卡")
@@ -421,7 +877,7 @@ TEST_CASE("execution::Interpreter 按布尔条件决定能否发动")
 		execution::Interpreter interpreter{world, random, selector};
 		execution::Context context{domain::Player::FIRST, source};
 
-		return interpreter.execute(*activated, context);
+		return interpreter.execute(*activated, context).has_value();
 	};
 
 	// 对手有怪兽、自己没有 -> 条件成立
@@ -616,7 +1072,7 @@ TEST_CASE("execution::Interpreter 解放怪兽作为代价")
 			CHECK(world_query.count_zone_card(domain::Player::FIRST, domain::Zone::DECK) == 0);
 		}
 
-		return executed;
+		return executed.has_value();
 	};
 
 	// 有素材 -> 解放后抽卡
@@ -844,7 +1300,7 @@ TEST_CASE("execution::Interpreter 比较两个组")
 		execution::Interpreter interpreter{world, random, selector};
 		execution::Context context{domain::Player::FIRST, source};
 
-		return interpreter.execute(*activated, context);
+		return interpreter.execute(*activated, context).has_value();
 	};
 
 	// 同一区域两次查询 -> 两个组相同
@@ -895,7 +1351,7 @@ TEST_CASE("execution::Interpreter 条件不成立时判定为不可行且不改�
 	// 判定期间零副作用
 	CHECK(query.count_zone_card(domain::Player::FIRST, domain::Zone::HAND) == 1);
 	CHECK(query.count_zone_card(domain::Player::FIRST, domain::Zone::DECK) == 1);
-	CHECK(interpreter.execute(*activated, context) == false);
+	CHECK_FALSE(interpreter.execute(*activated, context).has_value());
 	CHECK(query.count_zone_card(domain::Player::FIRST, domain::Zone::HAND) == 1);
 }
 
@@ -952,7 +1408,7 @@ TEST_CASE("execution::Interpreter 后续代价付不出时前面的代价不落�
 	CHECK(query.count_zone_card(domain::Player::FIRST, domain::Zone::GRAVEYARD) == 0);
 
 	// 真实执行同样不留脏状态
-	CHECK(interpreter.execute(*activated, context) == false);
+	CHECK_FALSE(interpreter.execute(*activated, context).has_value());
 	CHECK(state::zone_of(fodder) == domain::Zone::HAND);
 	CHECK(query.count_zone_card(domain::Player::FIRST, domain::Zone::GRAVEYARD) == 0);
 }

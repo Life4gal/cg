@@ -31,5 +31,7 @@ namespace cg::domain
 		CANCELLED,
 		// 超时
 		TIMEOUT,
+		// 已经发动,但结算时脚本执行失败(如抽卡张数无法求值)
+		RESOLUTION_FAILED,
 	};
 }

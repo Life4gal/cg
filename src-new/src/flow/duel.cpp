@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <array>
+#include <format>
 #include <ranges>
 #include <set>
 #include <sstream>
@@ -183,7 +184,7 @@ namespace cg::flow
 		const auto peek_result = query.deck_peek(turn_player, 1);
 		if (peek_result.insufficient())
 		{
-			set_winner(domain::opponent_of(turn_player), domain::WinReason::DECK_OUT);
+			settle_losses({turn_player}, domain::WinReason::DECK_OUT);
 
 			return {};
 		}
@@ -689,10 +690,27 @@ namespace cg::flow
 
 		resolving.build();
 
-		// 逆序结算:每环先跑效果体,再落地它产生的待执行动作(仍在本条连锁内,但可开窗口)
+		// 逆序结算:效果体 → 确认胜负 → 待办动作 → 下一环
 		for (auto& link: resolving | std::views::reverse)
 		{
-			std::ignore = interpreter_.resolve_link(link);
+			const auto resolved = interpreter_.resolve_link(link);
+			if (!resolved.has_value())
+			{
+				// 本环执行失败时报告具体效果,已执行的语句和已支付的代价不会自动回滚
+				const auto effect = link.effect_ref();
+				return fail(
+					domain::RejectReason::RESOLUTION_FAILED,
+					std::format("failed to resolve card {} effect {}", std::to_underlying(effect.code), effect.index)
+				);
+			}
+
+			// 本环已决胜时,即使下一环能将卡放回卡组也不再结算
+			// - 直接返回以保留决胜时的场面,跳过通常的连锁结束送墓和事件收集
+			if (settle_losses(resolved->losers, resolved->reason) || settle_life_points())
+			{
+				windows.clear();
+				return {};
+			}
 
 			if (auto performed = perform_pending_actions(link.context().pending_actions, windows);
 				!performed)
@@ -700,11 +718,11 @@ namespace cg::flow
 				return performed;
 			}
 
-			link.context().pending_actions.clear();
-
-			if (outcome_.has_value() || settle_life_points())
+			// 追加召唤等动作可能在嵌套连锁中决胜,外层连锁也要在此停止
+			if (outcome_.has_value())
 			{
-				break;
+				windows.clear();
+				return {};
 			}
 		}
 
@@ -768,11 +786,6 @@ namespace cg::flow
 		// 连锁结束:本连锁寿命的脚本状态失效
 		modify.clear_states(dsl::StateLifetime::UNTIL_CHAIN_END);
 		modify.clear_lingerings(dsl::StateLifetime::UNTIL_CHAIN_END);
-
-		if (outcome_.has_value())
-		{
-			windows.clear();
-		}
 
 		return {};
 	}
@@ -1530,6 +1543,11 @@ namespace cg::flow
 
 				chain_.clear();
 
+				if (outcome_.has_value())
+				{
+					return {};
+				}
+
 				pending = std::move(next);
 			}
 
@@ -1544,28 +1562,26 @@ namespace cg::flow
 	auto Duel::settle_life_points() noexcept -> bool
 	{
 		const state::Query query{state_};
-		const auto first_lost = query.life_points(domain::Player::FIRST) <= 0;
-		const auto second_lost = query.life_points(domain::Player::SECOND) <= 0;
 
-		if (!first_lost && !second_lost)
+		return settle_losses(query.players_without_life_points(), domain::WinReason::LIFE_POINTS);
+	}
+
+	auto Duel::settle_losses(const utility::EnumMask<domain::Player> losers, const domain::WinReason reason) noexcept -> bool
+	{
+		if (losers.empty())
 		{
 			return false;
 		}
 
 		std::optional<domain::Player> winner{};
-		if (first_lost != second_lost)
+		if (losers.size() == 1)
 		{
-			winner = first_lost ? domain::Player::SECOND : domain::Player::FIRST;
+			winner = domain::opponent_of(*losers.begin());
 		}
 
-		set_winner(winner, domain::WinReason::LIFE_POINTS);
+		outcome_ = Outcome{.winner = winner, .reason = reason};
 
 		return true;
-	}
-
-	auto Duel::set_winner(const std::optional<domain::Player> winner, const domain::WinReason reason) noexcept -> void
-	{
-		outcome_ = Outcome{.winner = winner, .reason = reason};
 	}
 
 	auto Duel::record_check(CatalogEntry& entry, const result_type<>& check) noexcept -> void

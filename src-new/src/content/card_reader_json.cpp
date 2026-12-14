@@ -269,6 +269,7 @@ namespace cg::content
 	auto CardReaderJson::read_call_statement_body(const nlohmann::json& json, const dsl::Phase phase, const std::string_view path) noexcept -> std::optional<dsl::ActionCall>
 	{
 		LIBASSERT_DEBUG_ASSERT(json.contains("call"));
+		LIBASSERT_DEBUG_ASSERT(TypeRegistry::instance().contains("void"));
 
 		if (!only_specified_keys(json, {"call", "args", "bind", "conjunction"}))
 		{
@@ -316,6 +317,13 @@ namespace cg::content
 			it != json.end())
 		{
 			auto binding_path = std::format("{}.bind", path);
+
+			// 无返回值的动作不会在效果帧中写入绑定,读取时就拒绝这类引用
+			if (def->returns == TypeRegistry::instance().find("void")->id)
+			{
+				fail(std::move(binding_path), std::format("cannot bind the void result of `{}`", text));
+				return std::nullopt;
+			}
 
 			if (!it.value().is_string())
 			{

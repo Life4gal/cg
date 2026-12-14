@@ -6,6 +6,10 @@
 		{
 			"type": "activated",
 			"activation": {"mode": "activation"},
+			"condition": {
+				"call": "exists_matching",
+				"args": {"players": ["SELF"], "zones": ["DECK"], "min": 2}
+			},
 			"effect": [
 				{
 					"call": "draw",

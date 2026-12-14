@@ -3,6 +3,10 @@
 #include <variant>
 #include <vector>
 
+#include <cg/utility/enum.hpp>
+
+#include <cg/domain/player.hpp>
+
 #include <cg/state/slot.hpp>
 
 namespace cg::execution
@@ -187,7 +191,20 @@ namespace cg::execution
 		[[nodiscard]] constexpr auto operator==(const EnumMask&) const noexcept -> bool = default;
 	};
 
-	// 表达式求值结果
+	// 一次抽卡可能涉及双方,脚本只绑定实抽总数,未抽足者由语句层接收
+	// FIXME: 有没有更好的设计?
+	class DrawResult
+	{
+	public:
+		// 抽取的数量
+		Integer::value_type drawn;
+		// 无法抽取的玩家
+		utility::EnumMask<domain::Player> insufficient;
+
+		[[nodiscard]] constexpr auto operator==(const DrawResult&) const noexcept -> bool = default;
+	};
+
+	// 表达式求值与原语调用结果
 	class Value : public std::variant<
 				// dsl::ValueClass::VOID
 				Void,
@@ -200,7 +217,9 @@ namespace cg::execution
 				// dsl::ValueClass::GROUP
 				Group,
 				// dsl::ValueClass::ENUM_SET
-				EnumMask
+				EnumMask,
+				// 仅用于原语返回,不直接写入脚本绑定
+				DrawResult
 			>
 	{
 	public:

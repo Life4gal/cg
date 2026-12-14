@@ -1,0 +1,18 @@
+{
+	"identity": {
+		"trap": {"tags": ["NORMAL"]}
+	},
+	"effects": [
+		{
+			"type": "activated",
+			"activation": {"mode": "activation"},
+			"condition": {
+				"call": "exists_matching",
+				"args": {"players": ["OPPONENT"], "zones": ["DECK"], "min": 2}
+			},
+			"effect": [
+				{"call": "draw", "args": {"players": ["OPPONENT"], "count": 2}}
+			]
+		}
+	]
+}

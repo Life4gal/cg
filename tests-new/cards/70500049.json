@@ -1,0 +1,14 @@
+{
+	"identity": {
+		"spell": {"tags": ["NORMAL"]}
+	},
+	"effects": [
+		{
+			"type": "activated",
+			"activation": {"mode": "activation"},
+			"effect": [
+				{"call": "draw", "args": {"players": ["SELF"], "count": {"call": "event_amount", "args": {}}}}
+			]
+		}
+	]
+}

@@ -158,6 +158,25 @@ namespace cg::execution
 		}
 	}
 
+	auto Interpreter::StatementResult::append(const StatementResult& next) noexcept -> bool
+	{
+		// 后续普通语句和Guard的正常返回都不能抹去此前的抽卡不足
+		if (!next.resolution.losers.empty())
+		{
+			// 尚无混合败因的裁定,不能按语句先后覆盖已有结果
+			if (!resolution.losers.empty() && resolution.reason != next.resolution.reason)
+			{
+				return false;
+			}
+
+			resolution.reason = next.resolution.reason;
+			resolution.losers.unite_with(next.resolution.losers);
+		}
+
+		flow = next.flow;
+		return true;
+	}
+
 	auto Interpreter::make_invoke_handlers() noexcept -> std::vector<primitive_handler_type>
 	{
 		std::vector<primitive_handler_type> handlers{};
@@ -198,6 +217,7 @@ namespace cg::execution
 		write(dsl::Primitive::ORIGIN_DEFENSE, &Interpreter::origin_defense);
 		write(dsl::Primitive::LEVEL, &Interpreter::level);
 		write(dsl::Primitive::ORIGIN_LEVEL, &Interpreter::origin_level);
+		write(dsl::Primitive::GROUP_SIZE, &Interpreter::group_size);
 		write(dsl::Primitive::SOLE_CARD, &Interpreter::sole_card);
 		write(dsl::Primitive::THIS_CARD, &Interpreter::this_card);
 		write(dsl::Primitive::CANDIDATE_CARD, &Interpreter::candidate_card);
@@ -415,13 +435,16 @@ namespace cg::execution
 			return std::nullopt;
 		}
 
+		// 表中只保存成员函数指针,调用时才绑定当前解释器,所有对局共用一份
+		const static auto invoke_handlers = make_invoke_handlers();
+
 		const auto index = static_cast<std::size_t>(std::to_underlying(call.primitive));
-		if (index >= invoke_handlers_.size())
+		if (index >= invoke_handlers.size())
 		{
 			return std::nullopt;
 		}
 
-		const auto handler = invoke_handlers_[index];
+		const auto handler = invoke_handlers[index];
 		if (handler == nullptr)
 		{
 			// 该原语没有实现:交给调用方按"未实现"处理
@@ -431,10 +454,9 @@ namespace cg::execution
 
 		// 干跑由原语自己处理:先做完整校验,再在写状态前提前返回
 		//
-		// 单点兜底:干跑必须零副作用,不依赖每个原语都记得写守卫。
-		// 判定能否发动时要跑完整段condition/cost/target,一旦有原语漏判就会静默改状态,
-		// 目录与实际执行随之分叉。这里在唯一漏斗上前后各取一次状态指纹比对。
-		// 只在Debug构建生效,Release零成本。
+		// 判定能否发动时要跑完整段condition/cost/target,一旦有原语漏判就会静默改状态,目录与实际执行随之分叉
+		// 这里在唯一漏斗上前后各取一次状态指纹比对
+		// 只在Debug构建生效
 #ifndef NDEBUG
 		const auto dry_run_before = context.mode == InvokeMode::DRY_RUN ? state_.get().hash() : std::uint64_t{0};
 #endif
@@ -451,119 +473,143 @@ namespace cg::execution
 		return value;
 	}
 
-	auto Interpreter::execute_action(const dsl::ActionCall& call, Context& context) const noexcept -> bool
+	auto Interpreter::execute_action(const dsl::ActionCall& call, Context& context) const noexcept -> std::optional<StatementResult>
 	{
 		const dsl::PrimitiveCall primitive{.primitive = call.primitive, .args = call.args};
 		auto value = invoke(primitive, context);
 		if (!value.has_value())
 		{
-			return false;
+			return std::nullopt;
 		}
 
-		if (call.binding.has_value() && !std::holds_alternative<Void>(*value))
+		// 向脚本绑定实抽张数,未抽足者随本环返回
+		if (call.primitive == dsl::Primitive::DRAW)
+		{
+			LIBASSERT_DEBUG_ASSERT(std::holds_alternative<DrawResult>(*value));
+			const auto& draw_result = std::get<DrawResult>(*value);
+
+			if (call.binding.has_value())
+			{
+				context.frame.bindings.insert_or_assign(*call.binding, Integer{draw_result.drawn});
+			}
+
+			// 即使未抽足,本环仍可能需要按实抽数继续选卡
+			return StatementResult{.flow = StatementFlow::CONTINUE, .resolution = {.losers = draw_result.insufficient, .reason = domain::WinReason::DECK_OUT}};
+		}
+
+		// 同一次效果伤害先处理所有玩家,双方LP同时归零时保留双方败北的结果
+		if (call.primitive == dsl::Primitive::EFFECT_DAMAGE && context.mode != InvokeMode::DRY_RUN)
+		{
+			const state::Query query{state_};
+
+			if (const auto losers = query.players_without_life_points();
+				!losers.empty())
+			{
+				return StatementResult{.flow = StatementFlow::RETURN, .resolution = {.losers = losers, .reason = domain::WinReason::LIFE_POINTS}};
+			}
+		}
+
+		if (call.binding.has_value())
 		{
 			context.frame.bindings.insert_or_assign(*call.binding, *std::move(value));
 		}
 
-		return true;
+		return StatementResult{};
 	}
 
-	auto Interpreter::execute_statements(const dsl::StatementList& statements, Context& context) const noexcept -> bool
+	auto Interpreter::execute_statements(const dsl::StatementList& statements, Context& context) const noexcept -> std::optional<StatementResult>
 	{
+		StatementResult result{};
 		for (const auto& statement: statements)
 		{
-			const auto result = std::visit(
+			const auto next = std::visit(
 				utility::Overloaded
 				{
-						[&](const dsl::ActionCall& call) noexcept -> std::optional<bool>
+						[&](const dsl::ActionCall& call) noexcept -> std::optional<StatementResult>
 						{
-							if (!execute_action(call, context))
-							{
-								return false;
-							}
-
-							return std::nullopt;
+							return execute_action(call, context);
 						},
-						[&](const dsl::Guard& guard) noexcept -> std::optional<bool>
+						[&](const dsl::Guard& guard) noexcept -> std::optional<StatementResult>
 						{
 							const auto value = evaluate(guard.condition, context);
 							if (!value.has_value())
 							{
-								return false;
+								return std::nullopt;
 							}
 
-							const auto condition = as<dsl::ValueClass::BOOL>(*value);
+							const auto* condition = as<dsl::ValueClass::BOOL>(*value);
 							if (condition == nullptr)
 							{
-								return false;
+								return std::nullopt;
 							}
 
-							if (!*condition)
-							{
-								// 中止剩余处理
-								return true;
-							}
-
-							return std::nullopt;
+							return StatementResult{.flow = *condition ? StatementFlow::CONTINUE : StatementFlow::RETURN, .resolution = {}};
 						},
-						[&](const dsl::If& i) noexcept -> std::optional<bool>
+						[&](const dsl::If& selection) noexcept -> std::optional<StatementResult>
 						{
-							const auto value = evaluate(i.condition, context);
+							const auto value = evaluate(selection.condition, context);
 							if (!value.has_value())
 							{
-								return false;
+								return std::nullopt;
 							}
 
-							const auto condition = as<dsl::ValueClass::BOOL>(*value);
+							const auto* condition = as<dsl::ValueClass::BOOL>(*value);
 							if (condition == nullptr)
 							{
-								return false;
+								return std::nullopt;
 							}
 
-							const auto& branch = *condition ? i.then_body : i.else_body;
-							return execute_statements(branch, context) ? std::nullopt : std::optional{false};
+							const auto& branch = *condition ? selection.then_body : selection.else_body;
+							return execute_statements(branch, context);
 						},
-						[&](const dsl::ForEach& for_each) noexcept -> std::optional<bool>
+						[&](const dsl::ForEach& for_each) noexcept -> std::optional<StatementResult>
 						{
 							const auto value = evaluate(for_each.group, context);
 							if (!value.has_value())
 							{
-								return false;
+								return std::nullopt;
 							}
 
-							const auto group = as<dsl::ValueClass::GROUP>(*value);
+							const auto* group = as<dsl::ValueClass::GROUP>(*value);
 							if (group == nullptr)
 							{
-								return false;
+								return std::nullopt;
 							}
 
+							StatementResult loop{.flow = StatementFlow::CONTINUE, .resolution = {}};
 							for (const auto card: *group)
 							{
 								context.frame.bindings.insert_or_assign(for_each.binding, Card{card});
-								if (!execute_statements(for_each.body, context))
+								if (const auto iteration = execute_statements(for_each.body, context);
+									!iteration || !loop.append(*iteration))
 								{
-									return false;
+									return std::nullopt;
+								}
+
+								if (loop.flow == StatementFlow::RETURN)
+								{
+									return loop;
 								}
 							}
 
-							return std::nullopt;
+							return loop;
 						},
 				},
 				statement.body
 			);
 
-			if (result.has_value())
+			if (!next || !result.append(*next))
 			{
-				return *result;
+				return std::nullopt;
+			}
+
+			if (result.flow == StatementFlow::RETURN)
+			{
+				return result;
 			}
 		}
 
-		return true;
-	}
-
-	auto Interpreter::resolve(const dsl::ActivatedEffect& effect, Context& context) const noexcept -> bool
-	{
-		return execute_statements(effect.effect, context);
+		return result;
 	}
 
 	auto Interpreter::activate_unchecked(const dsl::ActivatedEffect& effect, Context& context) const noexcept -> bool
@@ -583,12 +629,13 @@ namespace cg::execution
 			}
 		}
 
-		if (!execute_statements(effect.cost, context))
+		if (!execute(effect.cost, context))
 		{
 			return false;
 		}
 
-		return execute_statements(effect.target, context);
+		const auto result = execute(effect.target, context);
+		return result.has_value();
 	}
 
 	auto Interpreter::find_cards(const dsl::PrimitiveDefinition& definition, const dsl::PrimitiveCall& call, Context& context) const noexcept -> std::optional<Value>
@@ -642,20 +689,32 @@ namespace cg::execution
 
 		const auto players = players_of(context, *players_mask);
 		const auto zones = to_enum_mask<domain::Zone>(*zones_mask);
-		auto candidates = collect(players, zones);
-
-		if (call.args.size() > 3)
+		const auto required = static_cast<Group::size_type>(*min);
+		// 无filter时只关心张数(如发动抽二魔法前检查卡组余量),无需收集所有实例
+		if (call.args.size() == 3)
 		{
-			auto filtered = filter(call.args[3], candidates, context);
-			if (!filtered.has_value())
-			{
-				return std::nullopt;
-			}
+			const state::Query query{state_};
 
-			candidates = *std::move(filtered);
+			const auto count = std::ranges::fold_left(
+				players,
+				Group::size_type{0},
+				[&](const Group::size_type total, const domain::Player player) noexcept -> Group::size_type
+				{
+					return total + query.count_zones_card(player, zones);
+				}
+			);
+
+			return Boolean{count >= required};
 		}
 
-		return Boolean{std::cmp_greater_equal(candidates.size(), static_cast<Group::size_type>(*min))};
+		const auto candidates = collect(players, zones);
+		const auto filtered = filter(call.args[3], candidates, context);
+		if (!filtered.has_value())
+		{
+			return std::nullopt;
+		}
+
+		return Boolean{filtered->size() >= required};
 	}
 
 	auto Interpreter::pick(const dsl::PrimitiveDefinition& definition, const dsl::PrimitiveCall& call, Context& context) const noexcept -> std::optional<Value>
@@ -697,6 +756,19 @@ namespace cg::execution
 			{
 				std::erase(candidates.operator Group::value_type&(), context.source);
 			}
+		}
+
+		if (*min < 0 || *min > *max)
+		{
+			return std::nullopt;
+		}
+
+		// 结算时可能已无候选,不询问玩家
+		// 返回空组后由脚本决定哪些步骤仍可处理
+		// - 发动时的代价和对象仍须满足最低张数,玩家的非法答复也不能当成空组
+		if (definition.primitive == dsl::Primitive::PICK_RESOLUTION && (candidates.empty() || *max == 0))
+		{
+			return Group{};
 		}
 
 		auto selected = select(context, candidates, static_cast<std::size_t>(*min), static_cast<std::size_t>(*max));
@@ -1588,6 +1660,23 @@ namespace cg::execution
 		return Integer{relative};
 	}
 
+	auto Interpreter::group_size(const dsl::PrimitiveDefinition& definition, const dsl::PrimitiveCall& call, Context& context) const noexcept -> std::optional<Value>
+	{
+		const auto args = evaluate_arguments(definition, call, context);
+		if (!args.has_value())
+		{
+			return std::nullopt;
+		}
+
+		const auto* group = as_argument<dsl::ValueClass::GROUP>(*args, 0);
+		if (group == nullptr)
+		{
+			return std::nullopt;
+		}
+
+		return Integer{static_cast<Integer::value_type>(group->size())};
+	}
+
 	auto Interpreter::sole_card(const dsl::PrimitiveDefinition& definition, const dsl::PrimitiveCall& call, Context& context) const noexcept -> std::optional<Value>
 	{
 		const auto args = evaluate_arguments(definition, call, context);
@@ -1743,27 +1832,39 @@ namespace cg::execution
 		// 干跑:校验已过,不落地副作用
 		if (context.mode == InvokeMode::DRY_RUN || *count <= 0)
 		{
-			return Void{};
+			return DrawResult{};
 		}
 
 		const state::Query query{state_};
 		state::Modify modify{state_};
 
+		DrawResult result{};
+
 		for (const auto players = players_of(context, *players_mask);
 		     const auto player: players)
 		{
 			const auto peek_result = query.deck_peek(player, static_cast<state::Query::size_type>(*count));
+			// 必须抽的张数超过余量才判负,恰好抽完仍可继续决斗
+			// - 先记录败方,即使一张也抽不到,仍要处理同时抽卡的另一方(如变形壶)
+			if (peek_result.insufficient())
+			{
+				result.insufficient.add_with(player);
+			}
+
 			if (peek_result.cards.empty())
 			{
 				continue;
 			}
 
 			auto cards = modify.draw_available_cards(peek_result);
+			result.drawn = result.drawn + static_cast<Integer::value_type>(cards.size());
+
 			const auto amount = static_cast<EventPayload::value_type>(cards.size());
 			context.pending_events.emplace_back(domain::EventCode::CARD_DRAWN, std::move(cards), player, amount);
 		}
 
-		return Void{};
+		// 如`星云新宇侠`部分抽到且有候选时仍要选卡,流程层在本环返回后检查败方
+		return result;
 	}
 
 	auto Interpreter::add_to_hand(const dsl::PrimitiveDefinition& definition, const dsl::PrimitiveCall& call, Context& context) const noexcept -> std::optional<Value>
@@ -2824,7 +2925,6 @@ namespace cg::execution
 		: state_{state},
 		  random_{random},
 		  selector_{selector},
-		  invoke_handlers_{make_invoke_handlers()},
 		  card_set_{},
 		  state_resolver_{*this, state_, card_set_} {}
 
@@ -3086,9 +3186,15 @@ namespace cg::execution
 		return value;
 	}
 
-	auto Interpreter::execute(const dsl::StatementList& statements, Context& context) const noexcept -> bool
+	auto Interpreter::execute(const dsl::StatementList& statements, Context& context) const noexcept -> std::optional<Resolution>
 	{
-		return execute_statements(statements, context);
+		const auto result = execute_statements(statements, context);
+		if (!result)
+		{
+			return std::nullopt;
+		}
+
+		return result->resolution;
 	}
 
 	auto Interpreter::filter(const dsl::Expression& predicate, const Group& candidates, Context& context) const noexcept -> std::optional<Group>
@@ -3301,12 +3407,12 @@ namespace cg::execution
 				}
 			}
 
-			if (!execute_statements(effect.cost, scratch))
+			if (!execute(effect.cost, scratch))
 			{
 				return {.verdict = Feasibility::INFEASIBLE, .reason = domain::RejectReason::CANNOT_ACTIVATE};
 			}
 
-			if (!execute_statements(effect.target, scratch))
+			if (!execute(effect.target, scratch))
 			{
 				return {.verdict = Feasibility::INFEASIBLE, .reason = domain::RejectReason::INVALID_TARGET};
 			}
@@ -3330,29 +3436,27 @@ namespace cg::execution
 		return activate_unchecked(effect, context);
 	}
 
-	auto Interpreter::resolve(Chain& chain) const noexcept -> bool
+	auto Interpreter::resolve(Chain& chain) const noexcept -> std::optional<Resolution>
 	{
-		auto resolved = true;
-
 		chain.build();
 		for (auto& link: chain | std::views::reverse)
 		{
-			if (!resolve_link(link))
+			if (const auto resolved = resolve_link(link);
+				!resolved || !resolved->losers.empty())
 			{
-				// 单个效果处理失败不阻断更早的连锁
-				resolved = false;
+				return resolved;
 			}
 		}
 
-		return resolved;
+		return Resolution{};
 	}
 
-	auto Interpreter::resolve_link(ChainLink& link) const noexcept -> bool
+	auto Interpreter::resolve_link(ChainLink& link) const noexcept -> std::optional<Resolution>
 	{
 		// 发动无效 → 不结算;效果无效 → 结算但什么也不做
 		if (link.activation_negated() || link.effect_negated())
 		{
-			return true;
+			return Resolution{};
 		}
 
 		state::Query query{state_};
@@ -3360,7 +3464,7 @@ namespace cg::execution
 		// 这张卡的效果被无效化:发动成立、连锁照常推进,但结算什么都不做
 		if (query.effects_negated(link.source().get()))
 		{
-			return true;
+			return Resolution{};
 		}
 
 		const auto* effect = card_set_.find_effect(link.effect_ref());
@@ -3368,20 +3472,20 @@ namespace cg::execution
 		if (activated == nullptr)
 		{
 			// 没有效果体(纯卡的发动)也算结算完成
-			return true;
+			return Resolution{};
 		}
 
-		return resolve(*activated, link.context());
+		return execute(activated->effect, link.context());
 	}
 
-	auto Interpreter::execute(const dsl::ActivatedEffect& effect, Context& context) const noexcept -> bool
+	auto Interpreter::execute(const dsl::ActivatedEffect& effect, Context& context) const noexcept -> std::optional<Resolution>
 	{
 		if (!activate(effect, context))
 		{
-			return false;
+			return std::nullopt;
 		}
 
-		return resolve(effect, context);
+		return execute(effect.effect, context);
 	}
 
 	auto Interpreter::make_link(const TriggeredEffect& entry) const noexcept -> std::optional<ChainLink>

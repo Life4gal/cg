@@ -1,0 +1,12 @@
+{
+	"identity": {
+		"monster": {
+			"tags": ["NORMAL"],
+			"attribute": "EARTH",
+			"race": "ROCK",
+			"level": 8,
+			"attack": 2000,
+			"defense": 2000
+		}
+	}
+}

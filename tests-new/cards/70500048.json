@@ -1,0 +1,18 @@
+{
+	"identity": {
+		"spell": {"tags": ["NORMAL"]}
+	},
+	"effects": [
+		{
+			"type": "activated",
+			"activation": {"mode": "activation"},
+			"effect": [
+				{
+					"call": "return_to_deck",
+					"args": {"cards": {"call": "find_cards", "args": {"players": ["SELF"], "zones": ["GRAVEYARD"]}}}
+				},
+				{"call": "draw", "args": {"players": ["SELF"], "count": 1}}
+			]
+		}
+	]
+}

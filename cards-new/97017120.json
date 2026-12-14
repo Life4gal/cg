@@ -60,6 +60,7 @@
 					},
 					"bind": "monster"
 				},
+				{"guard": {"eq": [{"call": "group_size", "args": {"group": {"var": "monster"}}}, 1]}},
 				{
 					"call": "special_summon",
 					"args": {

@@ -50,9 +50,19 @@
 					},
 					"bind": "first"
 				},
+				{"guard": {"eq": [{"call": "group_size", "args": {"group": {"var": "first"}}}, 1]}},
 				{
 					"call": "send_to_graveyard",
 					"args": {"cards": {"var": "first"}}
+				},
+				{
+					"guard": {
+						"call": "is_in_zone",
+						"args": {
+							"card": {"call": "sole_card", "args": {"group": {"var": "first"}}},
+							"zones": ["GRAVEYARD"]
+						}
+					}
 				},
 				{
 					"if": {

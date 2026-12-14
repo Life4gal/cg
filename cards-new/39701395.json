@@ -8,33 +8,7 @@
 			"activation": {"mode": "activation"},
 			"condition": {
 				"call": "exists_matching",
-				"args": {
-					"players": ["SELF"],
-					"zones": ["HAND"],
-					"min": 1,
-					"filter": {
-						"and": [
-							{
-								"call": "is_card_type",
-								"args": {"card": {"call": "$"}, "card_type": "MONSTER"}
-							},
-							{
-								"call": "is_race",
-								"args": {"card": {"call": "$"}, "race": "DRAGON"}
-							},
-							{
-								"call": "is_card_subtype",
-								"args": {"card": {"call": "$"}, "subtype": "TUNER"}
-							},
-							{
-								"le": [
-									{"call": "origin_attack", "args": {"card": {"call": "$"}}},
-									1000
-								]
-							}
-						]
-					}
-				}
+				"args": {"players": ["SELF"], "zones": ["DECK"], "min": 2}
 			},
 			"cost": [
 				{

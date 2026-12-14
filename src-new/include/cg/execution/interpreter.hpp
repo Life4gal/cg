@@ -6,6 +6,7 @@
 #include <cg/utility/inline_vector.hpp>
 
 #include <cg/domain/field.hpp>
+#include <cg/domain/win.hpp>
 
 #include <cg/execution/value.hpp>
 #include <cg/execution/effect.hpp>
@@ -58,6 +59,33 @@ namespace cg::execution
 		using argument_list_type = utility::InlineVector<std::optional<Value>, 6>;
 
 	private:
+		enum class StatementFlow : std::uint8_t
+		{
+			CONTINUE,
+			RETURN,
+		};
+
+		// 解释器将本次处理产生的败方交给流程层,由Duel记录最终胜负
+		class Resolution
+		{
+		public:
+			// 空集表示本次处理未决胜,双方同时败北则为平局
+			utility::EnumMask<domain::Player> losers;
+			// 仅当losers非空时有意义
+			domain::WinReason reason;
+		};
+
+		// 控制流与胜负相互独立:Guard可以正常返回,抽卡不足仍可按实抽数继续处理
+		class StatementResult
+		{
+		public:
+			StatementFlow flow;
+			Resolution resolution;
+
+			// 同一段只支持一种败因,无法合并时交由调用方报告结算错误
+			[[nodiscard]] auto append(const StatementResult& next) noexcept -> bool;
+		};
+
 		using primitive_handler_type = auto (Interpreter::*)(const dsl::PrimitiveDefinition&, const dsl::PrimitiveCall&, Context&) const noexcept -> std::optional<Value>;
 
 		// Primitive -> 处理函数
@@ -69,9 +97,6 @@ namespace cg::execution
 		std::reference_wrapper<std::mt19937_64> random_;
 		// 引用创建flow::Duel时指定的Selector
 		std::reference_wrapper<Selector> selector_;
-
-		// 原语分发表
-		std::vector<primitive_handler_type> invoke_handlers_;
 
 		// 当前用到的所有脚本
 		content::CardSet card_set_;
@@ -86,11 +111,10 @@ namespace cg::execution
 		[[nodiscard]] auto evaluate_arguments(const dsl::PrimitiveDefinition& definition, const dsl::PrimitiveCall& call, Context& context) const noexcept -> std::optional<argument_list_type>;
 		[[nodiscard]] auto invoke(const dsl::PrimitiveCall& call, Context& context) const noexcept -> std::optional<Value>;
 
-		[[nodiscard]] auto execute_action(const dsl::ActionCall& call, Context& context) const noexcept -> bool;
-		[[nodiscard]] auto execute_statements(const dsl::StatementList& statements, Context& context) const noexcept -> bool;
-
-		// 结算(仅效果处理段);由 resolve(Chain&) / execute 内部使用
-		[[nodiscard]] auto resolve(const dsl::ActivatedEffect& effect, Context& context) const noexcept -> bool;
+		// null-opt表示执行失败,RETURN逐层传到本段入口,不影响下一段或下一环
+		[[nodiscard]] auto execute_action(const dsl::ActionCall& call, Context& context) const noexcept -> std::optional<StatementResult>;
+		// null-opt表示执行失败,RETURN逐层传到本段入口,不影响下一段或下一环
+		[[nodiscard]] auto execute_statements(const dsl::StatementList& statements, Context& context) const noexcept -> std::optional<StatementResult>;
 
 		// 真实执行三段,不做可行性检查
 		[[nodiscard]] auto activate_unchecked(const dsl::ActivatedEffect& effect, Context& context) const noexcept -> bool;
@@ -144,6 +168,7 @@ namespace cg::execution
 		[[nodiscard]] auto event_cards(const dsl::PrimitiveDefinition& definition, const dsl::PrimitiveCall& call, Context& context) const noexcept -> std::optional<Value>;
 		[[nodiscard]] auto event_amount(const dsl::PrimitiveDefinition& definition, const dsl::PrimitiveCall& call, Context& context) const noexcept -> std::optional<Value>;
 		[[nodiscard]] auto event_player(const dsl::PrimitiveDefinition& definition, const dsl::PrimitiveCall& call, Context& context) const noexcept -> std::optional<Value>;
+		[[nodiscard]] auto group_size(const dsl::PrimitiveDefinition& definition, const dsl::PrimitiveCall& call, Context& context) const noexcept -> std::optional<Value>;
 		[[nodiscard]] auto sole_card(const dsl::PrimitiveDefinition& definition, const dsl::PrimitiveCall& call, Context& context) const noexcept -> std::optional<Value>;
 		[[nodiscard]] auto equipped_card(const dsl::PrimitiveDefinition& definition, const dsl::PrimitiveCall& call, Context& context) const noexcept -> std::optional<Value>;
 		[[nodiscard]] auto has_state(const dsl::PrimitiveDefinition& definition, const dsl::PrimitiveCall& call, Context& context) const noexcept -> std::optional<Value>;
@@ -218,8 +243,9 @@ namespace cg::execution
 
 		[[nodiscard]] auto evaluate_scoped(const dsl::Expression& expression, state::reference_slot_type element, Context& context) const noexcept -> std::optional<Value>;
 
-		// flow 侧执行 procedure 的 cost/条件语句
-		[[nodiscard]] auto execute(const dsl::StatementList& statements, Context& context) const noexcept -> bool;
+		// 执行一段语句(如cost/target/effect),返回null-opt表示执行失败
+		// - 正常执行包括提前停止和决胜,调用方通过Resolution::losers判断是否决胜
+		[[nodiscard]] auto execute(const dsl::StatementList& statements, Context& context) const noexcept -> std::optional<Resolution>;
 
 		// 用当前上下文筛选候选卡;`$` 绑定候选(召唤素材等)
 		[[nodiscard]] auto filter(const dsl::Expression& predicate, const Group& candidates, Context& context) const noexcept -> std::optional<Group>;
@@ -256,15 +282,15 @@ namespace cg::execution
 		// - 先做只读判定:确定不可行时直接拒绝,不在代价段留下副作用
 		[[nodiscard]] auto activate(const dsl::ActivatedEffect& effect, Context& context) const noexcept -> bool;
 
-		// 逆序结算整条连锁(逐环调用resolve_link)
-		[[nodiscard]] auto resolve(Chain& chain) const noexcept -> bool;
+		// 逆序结算整条连锁,遇到执行失败或决胜时直接返回该环的结果
+		[[nodiscard]] auto resolve(Chain& chain) const noexcept -> std::optional<Resolution>;
 
-		// 结算单环的效果体(被无效的环直接跳过)
-		// - 流程层需要"结算一环 → 执行它产生的动作 → 再结算下一环",所以拆出入口
-		[[nodiscard]] auto resolve_link(ChainLink& link) const noexcept -> bool;
+		// 只处理已发动的效果体,不重新检查发动条件(如发动后卡组余量可能已改变)
+		// - 被无效的环返回空败方集合,流程层确认未决胜后才执行待办动作并继续下一环
+		[[nodiscard]] auto resolve_link(ChainLink& link) const noexcept -> std::optional<Resolution>;
 
 		// 执行一张发动类效果:condition → cost → target → resolve
-		[[nodiscard]] auto execute(const dsl::ActivatedEffect& effect, Context& context) const noexcept -> bool;
+		[[nodiscard]] auto execute(const dsl::ActivatedEffect& effect, Context& context) const noexcept -> std::optional<Resolution>;
 
 		// 构造单个连锁环(激活 + Context);SEGOC/选择/usage 由 Duel 负责
 		[[nodiscard]] auto make_link(const TriggeredEffect& entry) const noexcept -> std::optional<ChainLink>;

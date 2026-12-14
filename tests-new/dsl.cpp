@@ -220,6 +220,13 @@ TEST_CASE("dsl::speed_of matches the official classification")
 	CHECK_FALSE(domain::is_fast_effect(EffectSpeed::NONE));
 }
 
+TEST_CASE("content::CardReaderJson 拒绝绑定没有返回值的动作")
+{
+	const auto result = read_card(make_card("true", R"([{"call":"recover_life","args":{"players":["SELF"],"amount":100},"bind":"amount"}])"));
+	CHECK_FALSE(result.script.has_value());
+	CHECK(contains_message(result.diagnostics, "void"));
+}
+
 TEST_CASE("content::CardReaderJson enforces statement phases")
 {
 	const auto make_activated = [](const std::string_view cost, const std::string_view target, const std::string_view effect) noexcept -> nlohmann::json

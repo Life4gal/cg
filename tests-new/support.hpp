@@ -107,6 +107,8 @@ namespace cg::test
 	public:
 		// select_cards 被调用次数(验证"判定不消耗玩家决策")
 		std::size_t calls{0};
+		// 模拟玩家返回空组,包括必须选卡时的非法答复
+		bool decline_selection{false};
 
 		// 连锁窗口:接受前 N 次;同时记录每次的候选
 		std::size_t chain_accepts{0};
@@ -120,6 +122,10 @@ namespace cg::test
 		) noexcept -> execution::Group override
 		{
 			calls += 1;
+			if (decline_selection)
+			{
+				return {};
+			}
 
 			// 至少要 min 张;可选(min == 0)时测试默认"接受"
 			const auto wanted = candidates.empty() ? std::size_t{0} : std::max(min, std::size_t{1});

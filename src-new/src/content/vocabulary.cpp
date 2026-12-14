@@ -475,6 +475,16 @@ namespace cg::content
 			"原本卡的等级/阶级(原本值 + 静态修饰)"
 		);
 		do_register(
+			"group_size",
+			dsl::PrimitiveKind::QUERY,
+			all_phases,
+			{
+					{.name = "group", .kind = dsl::ParamDefinition::Value{.type = type_id("group")}, .required = true},
+			},
+			type_id("int"),
+			"组内的卡片数量(空组为0)"
+		);
+		do_register(
 			"sole_card",
 			dsl::PrimitiveKind::QUERY,
 			all_phases,
@@ -592,7 +602,7 @@ namespace cg::content
 					{.name = "filter", .kind = dsl::ParamDefinition::Scoped{.element = type_id("card"), .type = type_id("bool")}, .required = false},
 			},
 			type_id("group"),
-			"结算时在指定玩家范围/区域中选择(不取对象)"
+			"结算时在指定玩家范围/区域中选择(不取对象),无候选时返回空组"
 		);
 
 		// ---------------- 动作 ----------------
@@ -743,8 +753,8 @@ namespace cg::content
 					{.name = "players", .kind = dsl::ParamDefinition::Value{.type = type_id("players")}, .required = true},
 					{.name = "count", .kind = dsl::ParamDefinition::Value{.type = type_id("int")}, .required = true},
 			},
-			type_id("void"),
-			"各指定玩家抽 count 张卡"
+			type_id("int"),
+			"各指定玩家抽 count 张卡，返回实际抽取的总张数"
 		);
 		do_register(
 			"add_to_hand",
