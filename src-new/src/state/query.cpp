@@ -487,6 +487,21 @@ namespace cg::state
 		return field.collect_zones_card(zones);
 	}
 
+	auto Query::deck_top(const domain::Player player) const noexcept -> optional_slot_type
+	{
+		const auto data = get_data();
+		const auto& field = data.field.get();
+		const auto& player_board = field.player_board(player);
+		const auto& deck_zones = player_board.deck_zones;
+
+		if (deck_zones.empty())
+		{
+			return nullptr;
+		}
+
+		return &deck_zones.top().get();
+	}
+
 	auto Query::is_location_empty(const domain::Location location) const noexcept -> bool
 	{
 		const auto data = get_data();

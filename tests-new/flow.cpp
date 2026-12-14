@@ -350,6 +350,39 @@ TEST_CASE("flow::Turn 第一回合阶段顺序与回合切换")
 	CHECK(turn.available_phase_order().size() == 6);
 }
 
+TEST_CASE("flow::Duel 双方起手从洗切后的卡组顶部抽取")
+{
+	const Fixture fixture{};
+	TestSelector selector{};
+
+	flow::DuelConfig config{};
+	config.decks[0] = {plain_monster, ignition_monster, plain_spell, tribute_monster, plain_trap};
+	config.decks[1] = config.decks[0];
+	config.hand_size = 0;
+	config.seed = 5;
+
+	flow::Duel shuffled{fixture.cards(), selector, config};
+	REQUIRE(shuffled.initialize().has_value());
+
+	config.hand_size = 2;
+	flow::Duel duel{fixture.cards(), selector, config};
+	REQUIRE(duel.initialize().has_value());
+
+	const auto code_of = [](const state::reference_slot_type card) noexcept -> std::optional<domain::CardCode>
+	{
+		return card.get().code();
+	};
+
+	for (const auto player: {domain::Player::FIRST, domain::Player::SECOND})
+	{
+		const auto& before = state::Query{shuffled.state()}.test_player_board(player).deck_zones;
+		const auto& after = state::Query{duel.state()}.test_player_board(player).deck_zones;
+		REQUIRE(before.size() == 5);
+		CHECK(std::ranges::is_permutation(hand_of(duel, player), before.select_all().last(config.hand_size), {}, code_of, code_of));
+		CHECK(std::ranges::equal(after.select_all(), before.select_all().first(before.size() - config.hand_size), {}, code_of, code_of));
+	}
+}
+
 TEST_CASE("flow::Duel 抽卡阶段与卡组耗尽")
 {
 	const Fixture fixture{};
@@ -369,8 +402,10 @@ TEST_CASE("flow::Duel 抽卡阶段与卡组耗尽")
 
 	// 结束先手回合 → 后手回合入场抽 1
 	advance_to(duel, domain::Phase::END);
+	const auto top = state::Query{duel.state()}.test_player_board(domain::Player::SECOND).deck_zones.top();
 	REQUIRE(duel.advance_phase().has_value());
 	CHECK(duel.turn().turn_player() == domain::Player::SECOND);
+	CHECK(state::zone_of(top.get()) == domain::Zone::HAND);
 	CHECK(hand_of(duel, domain::Player::SECOND).size() == 6);
 	CHECK(zone_count(duel, domain::Player::SECOND, domain::Zone::DECK) == 34);
 
@@ -502,7 +537,7 @@ TEST_CASE("flow::Duel 手牌魔法可以发动")
 	TestSelector selector{};
 
 	flow::DuelConfig config{};
-	config.decks[0] = {plain_spell, plain_spell};
+	config.decks[0] = {plain_spell, plain_spell, plain_spell};
 	config.decks[1] = {plain_spell, plain_spell};
 	config.hand_size = 1;
 	config.seed = 19;
@@ -521,6 +556,7 @@ TEST_CASE("flow::Duel 手牌魔法可以发动")
 	CHECK(std::get<flow::ActivateAction>(activations.front().action).card == *duel.handles().handle_of(source));
 
 	// 手牌魔法:落场 → 发动 → 结算 → 送墓
+	const auto top = state::Query{duel.state()}.test_player_board(domain::Player::FIRST).deck_zones.top();
 	REQUIRE(duel.can_activate(source, effect).has_value());
 	REQUIRE(duel.activate(source, effect).has_value());
 
@@ -529,8 +565,9 @@ TEST_CASE("flow::Duel 手牌魔法可以发动")
 	CHECK(zone_count(duel, domain::Player::FIRST, domain::Zone::GRAVEYARD) == 1);
 
 	// 效果抽1:手牌仍是1张,卡组少1张
+	CHECK(state::zone_of(top.get()) == domain::Zone::HAND);
 	CHECK(hand_of(duel, domain::Player::FIRST).size() == 1);
-	CHECK(zone_count(duel, domain::Player::FIRST, domain::Zone::DECK) == 0);
+	CHECK(zone_count(duel, domain::Player::FIRST, domain::Zone::DECK) == 1);
 }
 
 TEST_CASE("flow::Duel 手牌陷阱不能直接发动")
@@ -2008,7 +2045,7 @@ TEST_CASE("flow::Duel 攻击:效果允许直击,但不能直接攻击自己的�
 	TestSelector selector{};
 
 	flow::DuelConfig config{};
-	config.decks[0] = {direct_attacker, plain_monster, plain_monster, plain_monster, plain_monster, plain_monster, plain_monster, plain_monster, plain_monster, plain_monster};
+	config.decks[0] = {direct_attacker, direct_attacker, plain_monster, plain_monster, plain_monster, plain_monster};
 	config.decks[1] = make_deck(10, plain_monster);
 	config.hand_size = 5;
 	config.seed = 101;
@@ -2061,8 +2098,8 @@ TEST_CASE("flow::Duel 攻击对象变更:直接攻击被改成攻击怪兽")
 	TestSelector selector{};
 
 	flow::DuelConfig config{};
-	config.decks[0] = {direct_attacker, plain_monster, plain_monster, plain_monster, plain_monster, plain_monster, plain_monster, plain_monster, plain_monster, plain_monster};
-	config.decks[1] = {redirect_trap, weak_defense_monster, plain_monster, plain_monster, plain_monster, plain_monster, plain_monster, plain_monster, plain_monster, plain_monster};
+	config.decks[0] = {direct_attacker, direct_attacker, plain_monster, plain_monster, plain_monster, plain_monster};
+	config.decks[1] = {redirect_trap, weak_defense_monster, plain_monster, plain_monster, plain_monster, plain_monster};
 	config.hand_size = 5;
 	config.seed = 113;
 

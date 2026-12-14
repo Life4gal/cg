@@ -131,13 +131,14 @@ namespace cg::flow
 		{
 			for (std::size_t count = 0; count < config_.hand_size; ++count)
 			{
-				const auto deck = query.collect_zone_card(player, domain::Zone::DECK);
-				if (deck.empty())
+				const auto* drawn = query.deck_top(player);
+				if (drawn == nullptr)
 				{
+					// FIXME: 理论上不可能起始数量都不够
 					break;
 				}
 
-				modify.move_to_hand(modify.acquire(deck.front()), {domain::Reason::DRAW}, domain::Position::FACE_DOWN_DEFENSE);
+				modify.move_to_hand(modify.acquire(*drawn), {domain::Reason::DRAW}, domain::Position::FACE_DOWN_DEFENSE);
 			}
 		}
 	}
@@ -187,22 +188,19 @@ namespace cg::flow
 		const auto turn_player = turn_.turn_player();
 		const auto turn_opponent_player = domain::opponent_of(turn_player);
 
-		if (query.count_zone_card(turn_player, domain::Zone::DECK) == 0)
+		const auto* drawn = query.deck_top(turn_player);
+		if (drawn == nullptr)
 		{
 			set_winner(turn_opponent_player, domain::WinReason::DECK_OUT);
 
 			return {};
 		}
 
-		// collect_zone_card 的顺序是"底部→顶部":抽的是顶部那张
-		const auto deck = query.collect_zone_card(turn_player, domain::Zone::DECK);
-		const auto drawn = deck.back();
-
-		modify.move_to_hand(modify.acquire(drawn), {domain::Reason::DRAW}, domain::Position::FACE_DOWN_DEFENSE);
+		modify.move_to_hand(modify.acquire(*drawn), {domain::Reason::DRAW}, domain::Position::FACE_DOWN_DEFENSE);
 
 		std::vector<execution::EventWindow> windows{};
 		windows.emplace_back(dsl::PeriodRef{domain::Phase::DRAW});
-		windows.emplace_back(domain::EventCode::CARD_DRAWN, drawn, turn_player);
+		windows.emplace_back(domain::EventCode::CARD_DRAWN, *drawn, turn_player);
 
 		return open_timing(windows);
 	}

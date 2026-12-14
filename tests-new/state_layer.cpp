@@ -13,24 +13,29 @@ TEST_CASE("state:: 卡组顺序与移动")
 
 	constexpr domain::CardCode identity{89631139};
 
-	auto& a = world.create_card(domain::Player::FIRST, identity);
-	auto& b = world.create_card(domain::Player::FIRST, identity);
+	auto& bottom = world.create_card(domain::Player::FIRST, identity);
+	auto& middle = world.create_card(domain::Player::FIRST, identity);
+	auto& top = world.create_card(domain::Player::FIRST, identity);
 
-	modify.move_to_deck_top(a, {domain::Reason::RULE});
-	modify.move_to_deck_top(b, {domain::Reason::RULE});
+	CHECK(query.deck_top(domain::Player::FIRST) == nullptr);
+	modify.move_to_deck_top(bottom, {domain::Reason::RULE});
+	modify.move_to_deck_top(middle, {domain::Reason::RULE});
+	modify.move_to_deck_top(top, {domain::Reason::RULE});
 
 	// 后放顶部的在顶部
 	const auto& deck = query.test_player_board(domain::Player::FIRST).deck_zones;
-	REQUIRE(deck.size() == 2);
-	CHECK(deck.top() == b);
-	CHECK(deck.select(0) == a);
+	REQUIRE(deck.size() == 3);
+	CHECK(deck.top() == top);
+	CHECK(deck.select(0) == bottom);
+	CHECK(query.deck_top(domain::Player::FIRST) == &top);
 
 	// 顶部 -> 手牌
-	modify.move_to_hand(b, {domain::Reason::DRAW});
-	CHECK(state::zone_of(b) == domain::Zone::HAND);
+	modify.move_to_hand(top, {domain::Reason::DRAW});
+	CHECK(state::zone_of(top) == domain::Zone::HAND);
 	CHECK(query.count_zone_card(domain::Player::FIRST, domain::Zone::HAND) == 1);
-	CHECK(query.count_zone_card(domain::Player::FIRST, domain::Zone::DECK) == 1);
-	CHECK(b.move_provenance().reason.contains(domain::Reason::DRAW));
+	CHECK(query.count_zone_card(domain::Player::FIRST, domain::Zone::DECK) == 2);
+	CHECK(query.deck_top(domain::Player::FIRST) == &middle);
+	CHECK(top.move_provenance().reason.contains(domain::Reason::DRAW));
 }
 
 TEST_CASE("state:: 场上放置/覆盖/取出")

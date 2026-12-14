@@ -180,9 +180,44 @@ TEST_CASE("execution::Interpreter 先付代价再结算")
 	CHECK(state::zone_of(fodder) == domain::Zone::GRAVEYARD);
 	CHECK(state::zone_of(source) == domain::Zone::HAND);
 	// 效果:抽一张
+	CHECK(state::zone_of(filler_b) == domain::Zone::HAND);
+	CHECK(state::zone_of(filler_a) == domain::Zone::DECK);
 	CHECK(query.count_zone_card(domain::Player::FIRST, domain::Zone::HAND) == 2);
 	CHECK(query.count_zone_card(domain::Player::FIRST, domain::Zone::DECK) == 1);
 	CHECK(query.count_zone_card(domain::Player::FIRST, domain::Zone::GRAVEYARD) == 1);
+}
+
+TEST_CASE("execution::Interpreter 抽两张取卡组顶部的两个实例")
+{
+	constexpr domain::CardCode spell_code{55144522};
+	constexpr domain::CardCode filler_code{70100003};
+	const RootsGuard guard{std::array{std::filesystem::path{CG_CARDS_NEW_DIR}}};
+	const auto cards = content::CardLibrary::instance().build(std::array{spell_code});
+	REQUIRE(cards.has_value());
+	const auto* effect = cards->find_effect({.code = spell_code, .index = 0});
+	REQUIRE(effect != nullptr);
+	const auto* activated = std::get_if<dsl::ActivatedEffect>(&effect->body);
+	REQUIRE(activated != nullptr);
+
+	state::State world{};
+	state::Modify modify{world};
+	TestSelector selector{};
+	auto& source = world.create_card(domain::Player::FIRST, spell_code);
+	auto& bottom = world.create_card(domain::Player::FIRST, filler_code);
+	auto& middle = world.create_card(domain::Player::FIRST, filler_code);
+	auto& top = world.create_card(domain::Player::FIRST, filler_code);
+	modify.move_to_deck_top(bottom, {domain::Reason::RULE});
+	modify.move_to_deck_top(middle, {domain::Reason::RULE});
+	modify.move_to_deck_top(top, {domain::Reason::RULE});
+
+	execution::Interpreter interpreter{world, g_random, selector};
+	interpreter.set_card_set(*cards);
+	execution::Context context{domain::Player::FIRST, source};
+	REQUIRE(interpreter.execute(*activated, context));
+
+	CHECK(state::zone_of(top) == domain::Zone::HAND);
+	CHECK(state::zone_of(middle) == domain::Zone::HAND);
+	CHECK(state::zone_of(bottom) == domain::Zone::DECK);
 }
 
 TEST_CASE("execution::Interpreter 造成伤害/回复生命/抽卡")

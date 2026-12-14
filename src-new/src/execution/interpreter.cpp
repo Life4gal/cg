@@ -1736,13 +1736,13 @@ namespace cg::execution
 		{
 			for (Integer::value_type i = 0; i < *count; ++i)
 			{
-				const auto deck = query.collect_zone_card(player, domain::Zone::DECK);
-				if (deck.empty())
+				const auto* drawn = query.deck_top(player);
+				if (drawn == nullptr)
 				{
 					break;
 				}
 
-				modify.move_to_hand(modify.acquire(deck.front()), {domain::Reason::DRAW}, domain::Position::FACE_DOWN_DEFENSE);
+				modify.move_to_hand(modify.acquire(*drawn), {domain::Reason::DRAW}, domain::Position::FACE_DOWN_DEFENSE);
 			}
 		}
 

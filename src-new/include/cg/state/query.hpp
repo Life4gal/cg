@@ -157,6 +157,10 @@ namespace cg::state
 		// 获取指定区域的所有卡牌实例
 		[[nodiscard]] auto collect_zones_card(utility::EnumMask<domain::Zone> zones) const noexcept -> reference_slots_type;
 
+		// 获取指定玩家卡组顶部卡牌
+		// 卡组为空返回nullptr
+		[[nodiscard]] auto deck_top(domain::Player player) const noexcept -> optional_slot_type;
+
 		// ==================================================================================
 		// 获取位置卡牌实例
 		// ==================================================================================
