@@ -398,10 +398,21 @@ namespace cg::state
 		return list_;
 	}
 
-	auto DeckZone::top() const noexcept -> reference_slot_type
+	auto DeckZone::peek(const size_type count) const noexcept -> PeekDeckResult
 	{
-		LIBASSERT_DEBUG_ASSERT(!list_.empty());
-		return list_.back();
+		const auto available = std::ranges::min(count, size());
+
+		return {.requested = count, .cards = {list_.rbegin(), list_.rbegin() + static_cast<std::ptrdiff_t>(available)}};
+	}
+
+	auto DeckZone::top() const noexcept -> optional_slot_type
+	{
+		if (list_.empty())
+		{
+			return nullptr;
+		}
+
+		return &list_.back().get();
 	}
 
 	auto DeckZone::add_top(const reference_slot_type card) noexcept -> void

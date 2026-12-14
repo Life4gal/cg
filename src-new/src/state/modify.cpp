@@ -3,6 +3,8 @@
 #include <algorithm>
 #include <limits>
 
+#include <cg/state/query.hpp>
+
 #include <libassert/assert.hpp>
 
 namespace cg::state
@@ -94,6 +96,27 @@ namespace cg::state
 		auto& field = data.field.get();
 
 		field.shuffle_deck(player, random);
+	}
+
+	auto Modify::draw_cards(const PeekDeckResult& peek_result) noexcept -> reference_slots_type
+	{
+		LIBASSERT_DEBUG_ASSERT(!peek_result.insufficient());
+
+		return draw_available_cards(peek_result);
+	}
+
+	auto Modify::draw_available_cards(const PeekDeckResult& peek_result) noexcept -> reference_slots_type
+	{
+		reference_slots_type result{};
+		result.reserve(peek_result.cards.size());
+
+		for (const auto& peek: peek_result.cards)
+		{
+			move_to_hand(acquire(peek), {domain::Reason::DRAW});
+			result.emplace_back(peek);
+		}
+
+		return result;
 	}
 
 	auto Modify::set_player_state(const domain::Player player, const ScriptStatePerPlayer& state) noexcept -> void

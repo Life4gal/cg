@@ -9,8 +9,6 @@
 
 #include <cg/dsl/trigger.hpp>
 
-#include <cg/state/slot.hpp>
-
 namespace cg::execution
 {
 	// 事件载荷:两个事件类型共有、且"可能没有"的附加信息
@@ -19,10 +17,22 @@ namespace cg::execution
 	public:
 		using value_type = std::underlying_type_t<domain::AttackDefense>;
 
+		// 事件关联的卡牌(可能有多个)
+		state::reference_slots_type cards;
 		// 事件关联玩家(如"受到伤害的玩家")
 		std::optional<domain::Player> player;
 		// 事件数值(如伤害/回复量)
 		std::optional<value_type> amount;
+
+		[[nodiscard]] auto sole_card() const noexcept -> state::optional_slot_type
+		{
+			if (cards.size() != 1)
+			{
+				return nullptr;
+			}
+
+			return &cards.front().get();
+		}
 	};
 
 	// 结算过程中产生的事件,由流程层在连锁结算后统一开时点
@@ -30,35 +40,32 @@ namespace cg::execution
 	{
 	public:
 		domain::EventCode code;
-		state::reference_slot_type card;
-
 		EventPayload payload;
 
-		// 最常用的形态:只有事件码 + 主体卡
-		PendingEvent(const domain::EventCode code, const state::reference_slot_type card) noexcept
+	private:
+		PendingEvent(const domain::EventCode code, EventPayload payload) noexcept
 			: code{code},
-			  card{card} {}
+			  payload{std::move(payload)} {}
 
-		// 带载荷的形态(如效果伤害/回复)
-		PendingEvent(const domain::EventCode code, const state::reference_slot_type card, const EventPayload payload) noexcept
-			: code{code},
-			  card{card},
-			  payload{payload} {}
+	public:
+		explicit PendingEvent(const domain::EventCode code) noexcept
+			: PendingEvent{code, EventPayload{}} {}
 
 		PendingEvent(
 			const domain::EventCode code,
 			const state::reference_slot_type card,
-			const domain::Player player
+			const std::optional<domain::Player> player = std::nullopt,
+			const std::optional<EventPayload::value_type> amount = std::nullopt
 		) noexcept
-			: PendingEvent{code, card, EventPayload{.player = player, .amount = std::nullopt}} {}
+			: PendingEvent{code, {.cards = {card}, .player = player, .amount = amount}} {}
 
 		PendingEvent(
 			const domain::EventCode code,
-			const state::reference_slot_type card,
-			const domain::Player player,
-			const EventPayload::value_type value
+			state::reference_slots_type cards,
+			const std::optional<domain::Player> player = std::nullopt,
+			const std::optional<EventPayload::value_type> amount = std::nullopt
 		) noexcept
-			: PendingEvent{code, card, EventPayload{.player = player, .amount = value}} {}
+			: PendingEvent{code, {.cards = std::move(cards), .player = player, .amount = amount}} {}
 	};
 
 	class PendingEventList : public std::vector<PendingEvent>
@@ -67,55 +74,42 @@ namespace cg::execution
 		using vector::vector;
 	};
 
-	// 事件快照:source是触发身份(事件码/期间),card/payload是随触发链保留的附加信息
-	// - 期间事件(准备阶段开始、伤害步骤…)没有关联卡,所以card是可选
 	// - 同一时点可能同时有多个事件(如一次效果同时破坏两张卡)
 	class EventWindow
 	{
 	public:
 		dsl::TriggerSource source;
-		std::optional<state::reference_slot_type> card;
-
 		EventPayload payload;
 
+	private:
+		EventWindow(const dsl::TriggerSource source, EventPayload payload) noexcept
+			: source{source},
+			  payload{std::move(payload)} {}
+
+	public:
 		explicit EventWindow(const dsl::TriggerSource source) noexcept
-			: source{source},
-			  card{std::nullopt} {}
+			: EventWindow{source, EventPayload{}} {}
 
 		EventWindow(
 			const dsl::TriggerSource source,
-			const std::optional<state::reference_slot_type> card
+			const state::reference_slot_type card,
+			const std::optional<domain::Player> player = std::nullopt,
+			const std::optional<EventPayload::value_type> amount = std::nullopt
 		) noexcept
-			: source{source},
-			  card{card} {}
+			: EventWindow{source, {.cards = {card}, .player = player, .amount = amount}} {}
 
 		EventWindow(
 			const dsl::TriggerSource source,
-			const std::optional<state::reference_slot_type> card,
-			const EventPayload payload
+			state::reference_slots_type cards,
+			const std::optional<domain::Player> player = std::nullopt,
+			const std::optional<EventPayload::value_type> amount = std::nullopt
 		) noexcept
-			: source{source},
-			  card{card},
-			  payload{payload} {}
-
-		EventWindow(
-			const dsl::TriggerSource source,
-			const std::optional<state::reference_slot_type> card,
-			const domain::Player player
-		) noexcept
-			: EventWindow{source, card, EventPayload{.player = player, .amount = std::nullopt}} {}
-
-		EventWindow(
-			const dsl::TriggerSource source,
-			const std::optional<state::reference_slot_type> card,
-			const domain::Player player,
-			const EventPayload::value_type value
-		) noexcept
-			: EventWindow{source, card, EventPayload{.player = player, .amount = value}} {}
+			: EventWindow{source, {.cards = std::move(cards), .player = player, .amount = amount}} {}
 
 		// `ranges::to`需要支持PendingEvent可以隐式转换为EventWindow,所以必须`explicit(false)`
-		explicit(false) EventWindow(const PendingEvent& event) noexcept
-			: EventWindow{event.code, event.card, event.payload} {}
+		explicit(false) EventWindow(PendingEvent event) noexcept
+			: source{event.code},
+			  payload{std::move(event.payload)} {}
 	};
 
 	class EventWindowList : public std::vector<EventWindow>

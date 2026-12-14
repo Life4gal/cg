@@ -25,7 +25,7 @@ TEST_CASE("state:: 卡组顺序与移动")
 	// 后放顶部的在顶部
 	const auto& deck = query.test_player_board(domain::Player::FIRST).deck_zones;
 	REQUIRE(deck.size() == 3);
-	CHECK(deck.top() == top);
+	CHECK(deck.top() == &top);
 	CHECK(deck.select(0) == bottom);
 	CHECK(query.deck_top(domain::Player::FIRST) == &top);
 
@@ -36,6 +36,49 @@ TEST_CASE("state:: 卡组顺序与移动")
 	CHECK(query.count_zone_card(domain::Player::FIRST, domain::Zone::DECK) == 2);
 	CHECK(query.deck_top(domain::Player::FIRST) == &middle);
 	CHECK(top.move_provenance().reason.contains(domain::Reason::DRAW));
+}
+
+TEST_CASE("state:: 抽卡结果保留取牌顺序并区分抽完与不足")
+{
+	state::State world{};
+	state::Modify modify{world};
+	const state::Query query{world};
+	constexpr auto player = domain::Player::SECOND;
+	constexpr domain::CardCode identity{70100003};
+	auto& bottom = world.create_card(player, identity);
+	auto& top = world.create_card(player, identity);
+	modify.move_to_deck_top(bottom, {domain::Reason::RULE});
+	modify.move_to_deck_top(top, {domain::Reason::RULE});
+
+	const auto zero = query.deck_peek(player, 0);
+	CHECK(zero.cards.empty());
+	CHECK_FALSE(zero.insufficient());
+	CHECK(query.deck_top(player) == &top);
+
+	const auto before = world.hash();
+	const auto partial = query.deck_peek(player, 3);
+	CHECK(partial.requested == 3);
+	CHECK(partial.insufficient());
+	REQUIRE(partial.cards.size() == 2);
+	CHECK(partial.cards.front() == top);
+	CHECK(partial.cards.back() == bottom);
+
+	const auto peek = query.deck_peek(player, 2);
+	REQUIRE_FALSE(peek.insufficient());
+	CHECK(peek.requested == 2);
+	CHECK(peek.cards == partial.cards);
+	CHECK(world.hash() == before);
+	CHECK(query.count_zone_card(player, domain::Zone::HAND) == 0);
+
+	const auto drawn = modify.draw_cards(peek);
+	CHECK(drawn == peek.cards);
+	CHECK(query.count_zone_card(player, domain::Zone::HAND) == 2);
+	CHECK(top.move_provenance().reason.contains(domain::Reason::DRAW));
+	CHECK(bottom.move_provenance().reason.contains(domain::Reason::DRAW));
+	const auto empty = query.deck_peek(player, 1);
+	CHECK(empty.requested == 1);
+	CHECK(empty.insufficient());
+	CHECK(empty.cards.empty());
 }
 
 TEST_CASE("state:: 场上放置/覆盖/取出")

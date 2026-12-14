@@ -124,22 +124,16 @@ namespace cg::flow
 
 	auto Duel::draw_initial_hands() noexcept -> void
 	{
-		state::Modify modify{state_};
 		const state::Query query{state_};
+		state::Modify modify{state_};
 
 		for (const auto player: {domain::Player::FIRST, domain::Player::SECOND})
 		{
-			for (std::size_t count = 0; count < config_.hand_size; ++count)
-			{
-				const auto* drawn = query.deck_top(player);
-				if (drawn == nullptr)
-				{
-					// FIXME: 理论上不可能起始数量都不够
-					break;
-				}
+			const auto peek_result = query.deck_peek(player, config_.hand_size);
+			LIBASSERT_DEBUG_ASSERT(!peek_result.insufficient());
 
-				modify.move_to_hand(modify.acquire(*drawn), {domain::Reason::DRAW}, domain::Position::FACE_DOWN_DEFENSE);
-			}
+			const auto cards = modify.draw_cards(peek_result);
+			std::ignore = cards;
 		}
 	}
 
@@ -160,7 +154,7 @@ namespace cg::flow
 
 	auto Duel::open_current_phase_window() noexcept -> result_type<>
 	{
-		const execution::EventWindow window{dsl::PeriodRef{turn_.phase()}, std::nullopt};
+		const execution::EventWindow window{dsl::PeriodRef{turn_.phase()}};
 
 		// 阶段时点:先处理该阶段触发的诱发效果
 		if (auto opened = open_timing({&window, 1});
@@ -186,21 +180,20 @@ namespace cg::flow
 		state::Modify modify{state_};
 
 		const auto turn_player = turn_.turn_player();
-		const auto turn_opponent_player = domain::opponent_of(turn_player);
-
-		const auto* drawn = query.deck_top(turn_player);
-		if (drawn == nullptr)
+		const auto peek_result = query.deck_peek(turn_player, 1);
+		if (peek_result.insufficient())
 		{
-			set_winner(turn_opponent_player, domain::WinReason::DECK_OUT);
+			set_winner(domain::opponent_of(turn_player), domain::WinReason::DECK_OUT);
 
 			return {};
 		}
 
-		modify.move_to_hand(modify.acquire(*drawn), {domain::Reason::DRAW}, domain::Position::FACE_DOWN_DEFENSE);
+		auto cards = modify.draw_cards(peek_result);
+		const auto amount = static_cast<execution::EventPayload::value_type>(cards.size());
 
 		std::vector<execution::EventWindow> windows{};
 		windows.emplace_back(dsl::PeriodRef{domain::Phase::DRAW});
-		windows.emplace_back(domain::EventCode::CARD_DRAWN, *drawn, turn_player);
+		windows.emplace_back(domain::EventCode::CARD_DRAWN, std::move(cards), turn_player, amount);
 
 		return open_timing(windows);
 	}
@@ -554,8 +547,10 @@ namespace cg::flow
 		// 窗口里发动的效果要能读到该窗口的事件
 		const auto window_event = std::ranges::find_if(
 			current_windows_,
-			&std::optional<state::reference_slot_type>::has_value,
-			&execution::EventWindow::card
+			[](const execution::EventWindow& window) noexcept -> bool
+			{
+				return !window.payload.cards.empty();
+			}
 		);
 
 		if (window_event != current_windows_.end())
@@ -748,9 +743,7 @@ namespace cg::flow
 		}
 
 		// 各链环结算产生的事件(动作已在环内落地,事件统一交给调用方开时点)
-		const auto events = resolving.collect_event_windows();
-
-		windows.insert(windows.end(), events.begin(), events.end());
+		windows.append_range(resolving.collect_event_windows() | std::views::as_rvalue);
 
 		// 使用后的魔陷送墓(永续/装备/场地留场)
 		for (const auto& link: resolving)
@@ -2227,9 +2220,13 @@ namespace cg::flow
 		mix(static_cast<std::uint64_t>(current_windows_.size()));
 		for (const auto& window: current_windows_)
 		{
-			mix_card(window.card);
 			mix(window.payload.player.has_value() ? static_cast<std::uint64_t>(*window.payload.player) + 1 : 0);
 			mix(window.payload.amount.has_value() ? static_cast<std::uint64_t>(*window.payload.amount) : 0);
+			mix(window.payload.cards.size());
+			for (const auto card: window.payload.cards)
+			{
+				mix_card(card);
+			}
 		}
 
 		// ---- 胜负 ----

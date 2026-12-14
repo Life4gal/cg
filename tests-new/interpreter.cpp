@@ -212,12 +212,68 @@ TEST_CASE("execution::Interpreter 抽两张取卡组顶部的两个实例")
 
 	execution::Interpreter interpreter{world, g_random, selector};
 	interpreter.set_card_set(*cards);
+	execution::Context probe{domain::Player::FIRST, source};
+	probe.mode = execution::InvokeMode::DRY_RUN;
+	const auto before = world.hash();
+	REQUIRE(interpreter.execute(*activated, probe));
+	CHECK(world.hash() == before);
+	CHECK(probe.pending_events.empty());
+
 	execution::Context context{domain::Player::FIRST, source};
 	REQUIRE(interpreter.execute(*activated, context));
 
 	CHECK(state::zone_of(top) == domain::Zone::HAND);
 	CHECK(state::zone_of(middle) == domain::Zone::HAND);
 	CHECK(state::zone_of(bottom) == domain::Zone::DECK);
+	REQUIRE(context.pending_events.size() == 1);
+	const execution::EventWindow window{context.pending_events.front()};
+	CHECK(std::get<domain::EventCode>(window.source) == domain::EventCode::CARD_DRAWN);
+	CHECK(window.payload.player == domain::Player::FIRST);
+	CHECK(window.payload.amount == 2);
+	CHECK(window.payload.sole_card() == nullptr);
+	REQUIRE(window.payload.cards.size() == 2);
+	CHECK(window.payload.cards.front() == top);
+	CHECK(window.payload.cards.back() == middle);
+
+	const dsl::Expression event_card{dsl::PrimitiveCall{.primitive = dsl::Primitive::EVENT_CARD, .args = {}}};
+	const dsl::Expression event_cards{dsl::PrimitiveCall{.primitive = dsl::Primitive::EVENT_CARDS, .args = {}}};
+	execution::Context trigger{domain::Player::FIRST, source};
+	CHECK_FALSE(interpreter.evaluate(event_cards, trigger).has_value());
+	trigger.event.emplace(dsl::PeriodRef{domain::Phase::DRAW});
+	CHECK(trigger.event->payload.cards.empty());
+	CHECK(trigger.event->payload.sole_card() == nullptr);
+	CHECK_FALSE(interpreter.evaluate(event_card, trigger).has_value());
+	CHECK_FALSE(interpreter.evaluate(event_cards, trigger).has_value());
+	trigger.event = window;
+	CHECK_FALSE(interpreter.evaluate(event_card, trigger).has_value());
+	const auto batch = interpreter.evaluate(event_cards, trigger);
+	REQUIRE(batch.has_value());
+	CHECK(std::get<execution::Group>(*batch) == execution::Group{window.payload.cards});
+
+	const execution::PendingEvent summoned{domain::EventCode::SPECIAL_SUMMON_SUCCESS, source};
+	CHECK(summoned.payload.sole_card() == &source);
+	trigger.event.emplace(summoned);
+	const auto subject = interpreter.evaluate(event_card, trigger);
+	REQUIRE(subject.has_value());
+	CHECK(std::get<execution::Card>(*subject) == execution::Card{source});
+	const auto single = interpreter.evaluate(event_cards, trigger);
+	REQUIRE(single.has_value());
+	CHECK(std::get<execution::Group>(*single) == execution::Group{state::reference_slots_type{source}});
+
+	execution::Context partial{domain::Player::FIRST, source};
+	REQUIRE(interpreter.execute(activated->effect, partial));
+	REQUIRE(partial.pending_events.size() == 1);
+	const execution::EventWindow remaining{partial.pending_events.front()};
+	CHECK(remaining.payload.player == domain::Player::FIRST);
+	CHECK(remaining.payload.amount == 1);
+	CHECK(state::zone_of(bottom) == domain::Zone::HAND);
+	CHECK(remaining.payload.sole_card() == &bottom);
+	REQUIRE(remaining.payload.cards.size() == 1);
+	CHECK(remaining.payload.cards.front() == bottom);
+
+	execution::Context empty{domain::Player::FIRST, source};
+	REQUIRE(interpreter.execute(activated->effect, empty));
+	CHECK(empty.pending_events.empty());
 }
 
 TEST_CASE("execution::Interpreter 造成伤害/回复生命/抽卡")
@@ -386,7 +442,7 @@ TEST_CASE("execution::Interpreter 按 SEGOC 顺序收集触发并结算连锁")
 	write_script(directory.path(), "70200003.json", trigger_monster(R"({"call": "recover_life", "args": {"players": ["SELF"], "amount": 100}})", true));
 
 	const RootsGuard guard{std::array{directory.path()}};
-	const auto built = content::CardLibrary::instance().build(
+	auto built = content::CardLibrary::instance().build(
 		std::array{mandatory_turn_player, mandatory_opponent, optional_turn_player}
 	);
 	REQUIRE(built.has_value());
@@ -416,7 +472,7 @@ TEST_CASE("execution::Interpreter 按 SEGOC 顺序收集触发并结算连锁")
 	execution::Interpreter interpreter{world, random, selector};
 	interpreter.set_card_set(std::move(*built));
 
-	const execution::EventWindow window{dsl::TriggerSource{domain::EventCode::SPECIAL_SUMMON_SUCCESS}, std::nullopt};
+	const execution::EventWindow window{domain::EventCode::SPECIAL_SUMMON_SUCCESS};
 	const auto triggered = interpreter.collect_triggered(std::span{&window, 1}, domain::Player::FIRST);
 
 	REQUIRE(triggered.size() == 3);

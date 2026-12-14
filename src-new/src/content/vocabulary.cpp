@@ -517,6 +517,14 @@ namespace cg::content
 			"当前事件关联卡"
 		);
 		do_register(
+			"event_cards",
+			dsl::PrimitiveKind::QUERY,
+			all_phases,
+			{},
+			type_id("group"),
+			"当前事件关联的全部卡片"
+		);
+		do_register(
 			"event_amount",
 			dsl::PrimitiveKind::QUERY,
 			all_phases,

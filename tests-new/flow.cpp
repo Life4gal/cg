@@ -403,9 +403,10 @@ TEST_CASE("flow::Duel 抽卡阶段与卡组耗尽")
 	// 结束先手回合 → 后手回合入场抽 1
 	advance_to(duel, domain::Phase::END);
 	const auto top = state::Query{duel.state()}.test_player_board(domain::Player::SECOND).deck_zones.top();
+	REQUIRE(top != nullptr);
 	REQUIRE(duel.advance_phase().has_value());
 	CHECK(duel.turn().turn_player() == domain::Player::SECOND);
-	CHECK(state::zone_of(top.get()) == domain::Zone::HAND);
+	CHECK(state::zone_of(*top) == domain::Zone::HAND);
 	CHECK(hand_of(duel, domain::Player::SECOND).size() == 6);
 	CHECK(zone_count(duel, domain::Player::SECOND, domain::Zone::DECK) == 34);
 
@@ -547,7 +548,7 @@ TEST_CASE("flow::Duel 手牌魔法可以发动")
 	advance_to(duel, domain::Phase::MAIN_1);
 
 	const auto source = hand_of(duel, domain::Player::FIRST).front();
-	const dsl::EffectRef effect{.code = plain_spell, .index = 0};
+	constexpr dsl::EffectRef effect{.code = plain_spell, .index = 0};
 
 	// 目录里给出这条候选且可用
 	const auto activations = duel.expand(flow::CatalogAction::ACTIVATE);
@@ -557,6 +558,7 @@ TEST_CASE("flow::Duel 手牌魔法可以发动")
 
 	// 手牌魔法:落场 → 发动 → 结算 → 送墓
 	const auto top = state::Query{duel.state()}.test_player_board(domain::Player::FIRST).deck_zones.top();
+	REQUIRE(top != nullptr);
 	REQUIRE(duel.can_activate(source, effect).has_value());
 	REQUIRE(duel.activate(source, effect).has_value());
 
@@ -565,7 +567,7 @@ TEST_CASE("flow::Duel 手牌魔法可以发动")
 	CHECK(zone_count(duel, domain::Player::FIRST, domain::Zone::GRAVEYARD) == 1);
 
 	// 效果抽1:手牌仍是1张,卡组少1张
-	CHECK(state::zone_of(top.get()) == domain::Zone::HAND);
+	CHECK(state::zone_of(*top) == domain::Zone::HAND);
 	CHECK(hand_of(duel, domain::Player::FIRST).size() == 1);
 	CHECK(zone_count(duel, domain::Player::FIRST, domain::Zone::DECK) == 1);
 }
@@ -2732,6 +2734,49 @@ TEST_CASE("flow::Duel 手牌速攻魔法只在主要/战斗阶段的窗口发动
 	advance_to(duel, domain::Phase::END);
 	CHECK(zone_count(duel, domain::Player::FIRST, domain::Zone::GRAVEYARD) == 1);
 	CHECK(zone_count(duel, domain::Player::FIRST, domain::Zone::HAND) == 4);
+}
+
+TEST_CASE("flow::Duel 通常抽卡和效果抽卡按次触发并保留抽卡玩家与张数")
+{
+	constexpr domain::CardCode watcher{70500041};
+	constexpr domain::CardCode draw_two{55144522};
+	const RootsGuard guard{std::array{std::filesystem::path{CG_TEST_CARDS_DIR}, std::filesystem::path{CG_CARDS_NEW_DIR}}};
+	const auto cards = content::CardLibrary::instance().build(std::array{watcher, draw_two, plain_spell});
+	REQUIRE(cards.has_value());
+	TestSelector selector{};
+	flow::DuelConfig config{};
+	config.decks[0] = make_deck(10, watcher);
+
+	SUBCASE("一次抽两张")
+	{
+		config.decks[1] = make_deck(10, draw_two);
+	}
+	SUBCASE("分两次各抽一张")
+	{
+		config.decks[1] = make_deck(10, plain_spell);
+	}
+
+	flow::Duel duel{*cards, selector, config};
+	REQUIRE(duel.initialize().has_value());
+	advance_to(duel, domain::Phase::MAIN_1);
+	REQUIRE(duel.normal_summon(hand_of(duel, domain::Player::FIRST).front(), main_phase_column(), false).has_value());
+	advance_to(duel, domain::Phase::END);
+	REQUIRE(duel.advance_phase().has_value());
+	CHECK(life_of(duel, domain::Player::FIRST) == 8100);
+	CHECK(life_of(duel, domain::Player::SECOND) == 8011);
+
+	advance_to(duel, domain::Phase::MAIN_1);
+	const auto hand = hand_of(duel, domain::Player::SECOND);
+	const dsl::EffectRef effect{.code = config.decks[1].front(), .index = 0};
+	REQUIRE(duel.activate(hand.front(), effect).has_value());
+	CHECK(life_of(duel, domain::Player::FIRST) == 8200);
+	if (effect.code == plain_spell)
+	{
+		CHECK(life_of(duel, domain::Player::SECOND) == 8022);
+		REQUIRE(duel.activate(hand.back(), effect).has_value());
+		CHECK(life_of(duel, domain::Player::FIRST) == 8300);
+	}
+	CHECK(life_of(duel, domain::Player::SECOND) == 8033);
 }
 
 TEST_CASE("flow::Duel 受到效果伤害时触发")

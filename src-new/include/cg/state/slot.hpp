@@ -43,4 +43,19 @@ namespace cg::state
 	{
 		return lhs == rhs.get();
 	}
+
+	// 查看卡组顶部N张卡牌(仅查看,不移动)(目前没有好去处,先放这里)
+	class PeekDeckResult
+	{
+	public:
+		// 请求的数量
+		reference_slots_type::size_type requested;
+		// 获取到的卡牌(卡组数量不足则cards.size() < requested)
+		reference_slots_type cards;
+
+		[[nodiscard]] auto insufficient() const noexcept -> bool
+		{
+			return cards.size() < requested;
+		}
+	};
 }

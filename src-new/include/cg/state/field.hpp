@@ -195,8 +195,11 @@ namespace cg::state
 		[[nodiscard]] auto select(size_type index) const noexcept -> reference_slot_type;
 		// 获取区域内所有卡牌实例
 		[[nodiscard]] auto select_all() const noexcept -> std::span<const reference_slot_type>;
-		// 卡组顶部(假定卡组不为空)
-		[[nodiscard]] auto top() const noexcept -> reference_slot_type;
+
+		// 查看卡组顶部N张卡
+		[[nodiscard]] auto peek(size_type count) const noexcept -> PeekDeckResult;
+		// 查看卡组顶部1张卡,卡组为空返回nullptr
+		[[nodiscard]] auto top() const noexcept -> optional_slot_type;
 
 		// 添加到卡组顶部
 		auto add_top(reference_slot_type card) noexcept -> void;

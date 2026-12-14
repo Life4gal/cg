@@ -203,6 +203,7 @@ namespace cg::execution
 		write(dsl::Primitive::CANDIDATE_CARD, &Interpreter::candidate_card);
 		write(dsl::Primitive::CHAIN_EXISTS, &Interpreter::chain_exists);
 		write(dsl::Primitive::EVENT_CARD, &Interpreter::event_card);
+		write(dsl::Primitive::EVENT_CARDS, &Interpreter::event_cards);
 		write(dsl::Primitive::EVENT_AMOUNT, &Interpreter::event_amount);
 		write(dsl::Primitive::EVENT_PLAYER, &Interpreter::event_player);
 		write(dsl::Primitive::EQUIPPED_CARD, &Interpreter::equipped_card);
@@ -306,9 +307,10 @@ namespace cg::execution
 		if (selectors.contains(domain::PlayerSelector::TRIGGERING_PLAYER) &&
 		    context.event.has_value())
 		{
-			if (context.event->card.has_value())
+			if (const auto* card = context.event->payload.sole_card();
+				card != nullptr)
 			{
-				players.push_back(context.event->card->get().controller());
+				players.push_back(card->controller());
 			}
 			else if (context.event->payload.player.has_value())
 			{
@@ -1523,18 +1525,34 @@ namespace cg::execution
 
 	auto Interpreter::event_card(const dsl::PrimitiveDefinition& definition, const dsl::PrimitiveCall& call, Context& context) const noexcept -> std::optional<Value>
 	{
-		if (const auto args = evaluate_arguments(definition, call, context);
-			!args.has_value())
+		if (!evaluate_arguments(definition, call, context).has_value() || !context.event.has_value())
 		{
 			return std::nullopt;
 		}
 
-		if (!context.event.has_value() || !context.event->card.has_value())
+		const auto* card = context.event->payload.sole_card();
+		if (card == nullptr)
 		{
 			return std::nullopt;
 		}
 
-		return Card{*context.event->card};
+		return Card{*card};
+	}
+
+	auto Interpreter::event_cards(const dsl::PrimitiveDefinition& definition, const dsl::PrimitiveCall& call, Context& context) const noexcept -> std::optional<Value>
+	{
+		if (!evaluate_arguments(definition, call, context).has_value() || !context.event.has_value())
+		{
+			return std::nullopt;
+		}
+
+		const auto& cards = context.event->payload.cards;
+		if (cards.empty())
+		{
+			return std::nullopt;
+		}
+
+		return Group{cards};
 	}
 
 	auto Interpreter::event_amount(const dsl::PrimitiveDefinition& definition, const dsl::PrimitiveCall& call, Context& context) const noexcept -> std::optional<Value>
@@ -1709,9 +1727,6 @@ namespace cg::execution
 
 	auto Interpreter::draw(const dsl::PrimitiveDefinition& definition, const dsl::PrimitiveCall& call, Context& context) const noexcept -> std::optional<Value>
 	{
-		const state::Query query{state_};
-		state::Modify modify{state_};
-
 		const auto args = evaluate_arguments(definition, call, context);
 		if (!args.has_value())
 		{
@@ -1726,24 +1741,26 @@ namespace cg::execution
 		}
 
 		// 干跑:校验已过,不落地副作用
-		if (context.mode == InvokeMode::DRY_RUN)
+		if (context.mode == InvokeMode::DRY_RUN || *count <= 0)
 		{
 			return Void{};
 		}
 
+		const state::Query query{state_};
+		state::Modify modify{state_};
+
 		for (const auto players = players_of(context, *players_mask);
 		     const auto player: players)
 		{
-			for (Integer::value_type i = 0; i < *count; ++i)
+			const auto peek_result = query.deck_peek(player, static_cast<state::Query::size_type>(*count));
+			if (peek_result.cards.empty())
 			{
-				const auto* drawn = query.deck_top(player);
-				if (drawn == nullptr)
-				{
-					break;
-				}
-
-				modify.move_to_hand(modify.acquire(*drawn), {domain::Reason::DRAW}, domain::Position::FACE_DOWN_DEFENSE);
+				continue;
 			}
+
+			auto cards = modify.draw_available_cards(peek_result);
+			const auto amount = static_cast<EventPayload::value_type>(cards.size());
+			context.pending_events.emplace_back(domain::EventCode::CARD_DRAWN, std::move(cards), player, amount);
 		}
 
 		return Void{};
@@ -1885,7 +1902,7 @@ namespace cg::execution
 		{
 			modify.change_life_points(player, -value);
 
-			context.pending_events.emplace_back(domain::EventCode::EFFECT_DAMAGE, context.source, EventPayload{.player = player, .amount = static_cast<EventPayload::value_type>(value)});
+			context.pending_events.emplace_back(domain::EventCode::EFFECT_DAMAGE, context.source, player, value);
 		}
 
 		return Void{};
@@ -1921,7 +1938,7 @@ namespace cg::execution
 		{
 			modify.change_life_points(player, value);
 
-			context.pending_events.emplace_back(domain::EventCode::RECOVERED, context.source, EventPayload{.player = player, .amount = static_cast<EventPayload::value_type>(value)});
+			context.pending_events.emplace_back(domain::EventCode::RECOVERED, context.source, player, value);
 		}
 
 		return Void{};

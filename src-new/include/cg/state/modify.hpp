@@ -56,6 +56,16 @@ namespace cg::state
 		// 切洗指定玩家的卡组
 		auto shuffle_deck(domain::Player player, std::mt19937_64& random) noexcept -> void;
 
+		// 从指定玩家的卡组抽取指定数量的卡牌
+		// 不提供可能失败的接口,必须先从Query获取,然后检查,最后抽牌
+		// [[nodiscard]] auto draw_cards(domain::Player player, size_type count) noexcept -> PeekDeckResult;
+
+		// 从指定玩家的卡组抽取指定数量(PeekDeckResult::requested)的卡牌
+		[[nodiscard]] auto draw_cards(const PeekDeckResult& peek_result) noexcept -> reference_slots_type;
+
+		// 从指定玩家的卡组抽取可用数量(PeekDeckResult::cards.size())的卡牌
+		[[nodiscard]] auto draw_available_cards(const PeekDeckResult& peek_result) noexcept -> reference_slots_type;
+
 		// =======================
 		// 脚本状态(玩家级)
 		// =======================
