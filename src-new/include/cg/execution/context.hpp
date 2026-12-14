@@ -12,6 +12,7 @@
 
 namespace cg::execution
 {
+	class ChainLink;
 	class Chain;
 
 	// 求值模式
@@ -95,5 +96,14 @@ namespace cg::execution
 			  source{source},
 			  event{std::nullopt},
 			  chain{chain} {}
+
+		// 检查是否存在连锁链,当前是发起者也算
+		[[nodiscard]] auto has_chain() const noexcept -> bool;
+
+		// 检查是否存在连锁链,当前必须连锁其他链环
+		[[nodiscard]] auto has_linked_chain() const noexcept -> bool;
+
+		// 从紧邻的上一环向前偏移(0 = 上一环,1 = 上两环),越界返回nullptr
+		[[nodiscard]] auto previous_link(std::size_t offset = 0) const noexcept -> ChainLink*;
 	};
 }

@@ -516,7 +516,15 @@ namespace cg::content
 			all_phases,
 			{},
 			type_id("bool"),
-			"当前是否已有连锁(含正在响应的上一环)"
+			"是否有直接响应的上一环"
+		);
+		do_register(
+			"chain_is_card_activation",
+			dsl::PrimitiveKind::QUERY,
+			all_phases,
+			{},
+			type_id("bool"),
+			"直接上一环是否为魔法或陷阱卡的卡片发动"
 		);
 		do_register(
 			"event_card",
@@ -632,7 +640,23 @@ namespace cg::content
 			{dsl::Phase::RESOLVE},
 			{},
 			type_id("void"),
-			"使直接响应的上一环(Chain Link N-1)的发动无效并破坏该卡"
+			"无效上一环的发动,成功后尝试破坏仍与该环关联的来源卡"
+		);
+		do_register(
+			"negate_effect",
+			dsl::PrimitiveKind::ACTION,
+			{dsl::Phase::RESOLVE},
+			{},
+			type_id("void"),
+			"使直接响应的上一环(Chain Link N-1)的效果无效"
+		);
+		do_register(
+			"negate_effect_and_destroy",
+			dsl::PrimitiveKind::ACTION,
+			{dsl::Phase::RESOLVE},
+			{},
+			type_id("void"),
+			"无效上一环的效果,成功后尝试破坏仍与该环关联的来源卡"
 		);
 		do_register(
 			"negate_summon",
@@ -643,14 +667,6 @@ namespace cg::content
 			},
 			type_id("void"),
 			"无效一次召唤:作用于流程层已宣言、尚未成立的召唤"
-		);
-		do_register(
-			"negate_effect",
-			dsl::PrimitiveKind::ACTION,
-			{dsl::Phase::RESOLVE},
-			{},
-			type_id("void"),
-			"使直接响应的上一环(Chain Link N-1)的效果无效"
 		);
 		do_register(
 			"special_summon",

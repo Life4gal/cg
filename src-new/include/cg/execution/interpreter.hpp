@@ -119,6 +119,11 @@ namespace cg::execution
 		// 真实执行三段,不做可行性检查
 		[[nodiscard]] auto activate_unchecked(const dsl::ActivatedEffect& effect, Context& context) const noexcept -> bool;
 
+		// 同时破坏时先统一检查抗性,再移动并记录事件
+		auto destroy_cards(std::span<const state::reference_slot_type> cards, domain::Reason reason, Context& context) const noexcept -> void;
+		// null-opt表示执行错误,false表示本次未能无效,true才允许继续处理依赖无效成功的操作
+		[[nodiscard]] auto try_negate(const dsl::PrimitiveDefinition& definition, const dsl::PrimitiveCall& call, Context& context, ChainLink::Flag flag) const noexcept -> std::optional<bool>;
+
 		// ===========================================================
 		// 原语
 		// ===========================================================
@@ -164,6 +169,7 @@ namespace cg::execution
 		[[nodiscard]] auto this_card(const dsl::PrimitiveDefinition& definition, const dsl::PrimitiveCall& call, Context& context) const noexcept -> std::optional<Value>;
 		[[nodiscard]] auto candidate_card(const dsl::PrimitiveDefinition& definition, const dsl::PrimitiveCall& call, Context& context) const noexcept -> std::optional<Value>;
 		[[nodiscard]] auto chain_exists(const dsl::PrimitiveDefinition& definition, const dsl::PrimitiveCall& call, Context& context) const noexcept -> std::optional<Value>;
+		[[nodiscard]] auto chain_is_card_activation(const dsl::PrimitiveDefinition& definition, const dsl::PrimitiveCall& call, Context& context) const noexcept -> std::optional<Value>;
 		[[nodiscard]] auto event_card(const dsl::PrimitiveDefinition& definition, const dsl::PrimitiveCall& call, Context& context) const noexcept -> std::optional<Value>;
 		[[nodiscard]] auto event_cards(const dsl::PrimitiveDefinition& definition, const dsl::PrimitiveCall& call, Context& context) const noexcept -> std::optional<Value>;
 		[[nodiscard]] auto event_amount(const dsl::PrimitiveDefinition& definition, const dsl::PrimitiveCall& call, Context& context) const noexcept -> std::optional<Value>;
@@ -201,6 +207,7 @@ namespace cg::execution
 		[[nodiscard]] auto negate_activation(const dsl::PrimitiveDefinition& definition, const dsl::PrimitiveCall& call, Context& context) const noexcept -> std::optional<Value>;
 		[[nodiscard]] auto negate_activation_and_destroy(const dsl::PrimitiveDefinition& definition, const dsl::PrimitiveCall& call, Context& context) const noexcept -> std::optional<Value>;
 		[[nodiscard]] auto negate_effect(const dsl::PrimitiveDefinition& definition, const dsl::PrimitiveCall& call, Context& context) const noexcept -> std::optional<Value>;
+		[[nodiscard]] auto negate_effect_and_destroy(const dsl::PrimitiveDefinition& definition, const dsl::PrimitiveCall& call, Context& context) const noexcept -> std::optional<Value>;
 		// 无效一次召唤:不直接改状态,产出待执行动作交给流程层
 		[[nodiscard]] auto negate_summon(const dsl::PrimitiveDefinition& definition, const dsl::PrimitiveCall& call, Context& context) const noexcept -> std::optional<Value>;
 		// 变更进行中攻击的攻击对象:不直接改状态,产出待执行动作交给流程层
@@ -254,8 +261,8 @@ namespace cg::execution
 		// 触发与时点
 		// ============================
 
-		// 触发效果是否匹配当前事件(触发源 + 触发时条件)
-		[[nodiscard]] auto matches(const dsl::Trigger& trigger, Context& context) const noexcept -> bool;
+		// 诱发效果和有指定时点的卡片发动共用事件源与时点条件
+		[[nodiscard]] auto matches(const dsl::TriggerSpec& spec, Context& context) const noexcept -> bool;
 
 		// 收集同一时点多个事件触发的全部效果
 		// - 同一效果被多个事件命中只取首个;不同效果可以进入同一连锁
@@ -281,6 +288,8 @@ namespace cg::execution
 		// 激活(condition → cost → target);不执行效果处理
 		// - 先做只读判定:确定不可行时直接拒绝,不在代价段留下副作用
 		[[nodiscard]] auto activate(const dsl::ActivatedEffect& effect, Context& context) const noexcept -> bool;
+		// 仅发动期间借用待追加的链,入链后由Chain::build重新绑定
+		[[nodiscard]] auto activate_link(const dsl::ActivatedEffect& effect, ChainLink& link, Chain& chain) const noexcept -> bool;
 
 		// 逆序结算整条连锁,遇到执行失败或决胜时直接返回该环的结果
 		[[nodiscard]] auto resolve(Chain& chain) const noexcept -> std::optional<Resolution>;
@@ -293,7 +302,7 @@ namespace cg::execution
 		[[nodiscard]] auto execute(const dsl::ActivatedEffect& effect, Context& context) const noexcept -> std::optional<Resolution>;
 
 		// 构造单个连锁环(激活 + Context);SEGOC/选择/usage 由 Duel 负责
-		[[nodiscard]] auto make_link(const TriggeredEffect& entry) const noexcept -> std::optional<ChainLink>;
+		[[nodiscard]] auto make_link(const TriggeredEffect& entry, Chain& chain) const noexcept -> std::optional<ChainLink>;
 
 		// 由触发列表逐条 make_link 构建连锁
 		[[nodiscard]] auto build_chain(const TriggeredEffectList& triggered) const noexcept -> Chain;

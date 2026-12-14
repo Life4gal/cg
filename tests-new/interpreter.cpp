@@ -386,13 +386,15 @@ TEST_CASE("execution::Interpreter 结算选择空组只跳过依赖选卡的分�
 	constexpr domain::CardCode code{70100004};
 	constexpr auto player = domain::Player::FIRST;
 	// 在送墓分支外追加回复,区分空组与提前结束整个效果
-	const auto script = read_inline_script(code, trigger_monster(R"(
+	const auto script = read_inline_script(code,
+	                                       trigger_monster(R"(
 		{"call":"pick_resolution","args":{"players":["SELF"],"zones":["DECK"],"min":1,"max":1},"bind":"selected"},
 		{"if":{"gt":[{"call":"group_size","args":{"group":{"var":"selected"}}},0]},"then":[
 			{"call":"send_to_graveyard","args":{"cards":{"var":"selected"}}}
 		]},
 		{"call":"recover_life","args":{"players":["SELF"],"amount":1000}}
-	)", false));
+	)",
+	                                                       false));
 	REQUIRE(script.has_value());
 	const auto* activated = first_activated(*script);
 	REQUIRE(activated != nullptr);
@@ -436,10 +438,12 @@ TEST_CASE("execution::Interpreter 空组与单张及多张的数量查询")
 {
 	constexpr domain::CardCode code{70100005};
 	constexpr auto player = domain::Player::FIRST;
-	const auto script = read_inline_script(code, trigger_monster(R"(
+	const auto script = read_inline_script(code,
+	                                       trigger_monster(R"(
 		{"call":"pick_resolution","args":{"players":["SELF"],"zones":["DECK"],"min":0,"max":2}},
 		{"call":"recover_life","args":{"players":["SELF"],"amount":{"call":"group_size","args":{"group":{"call":"find_cards","args":{"players":["SELF"],"zones":["DECK"]}}}}}}
-	)", false));
+	)",
+	                                                       false));
 	REQUIRE(script.has_value());
 	const auto* activated = first_activated(*script);
 	REQUIRE(activated != nullptr);
@@ -469,10 +473,12 @@ TEST_CASE("execution::Interpreter 嵌套条件求值失败向上传播")
 {
 	constexpr domain::CardCode code{70100006};
 	// 绑定的实抽数是整数,不能当成卡片组
-	const auto script = read_inline_script(code, trigger_monster(R"(
+	const auto script = read_inline_script(code,
+	                                       trigger_monster(R"(
 		{"call":"draw","args":{"players":["SELF"],"count":1},"bind":"drawn"},
 		{"if":true,"then":[{"guard":{"gt":[{"call":"group_size","args":{"group":{"var":"drawn"}}},0]}}]}
-	)", false));
+	)",
+	                                                       false));
 	REQUIRE(script.has_value());
 	const auto* activated = first_activated(*script);
 	REQUIRE(activated != nullptr);
@@ -488,7 +494,8 @@ TEST_CASE("execution::Interpreter 循环内提前返回保留此前抽卡不足�
 	constexpr domain::CardCode code{70100007};
 	constexpr auto player = domain::Player::FIRST;
 	// 卡组只剩一张,应抽二。相同绑定比较两次,循环第二次返回,第三次和循环后都不再回复
-	const auto script = read_inline_script(code, trigger_monster(R"(
+	const auto script = read_inline_script(code,
+	                                       trigger_monster(R"(
 		{"call":"draw","args":{"players":["SELF"],"count":2},"bind":"drawn"},
 		{"if":{"gt":[{"var":"drawn"},0]},"then":[
 			{"foreach":{"call":"find_cards","args":{"players":["SELF"],"zones":["HAND"]}},"as":"item","do":[
@@ -499,7 +506,8 @@ TEST_CASE("execution::Interpreter 循环内提前返回保留此前抽卡不足�
 			]}
 		]},
 		{"call":"recover_life","args":{"players":["SELF"],"amount":1000}}
-	)", false));
+	)",
+	                                                       false));
 	REQUIRE(script.has_value());
 	const auto* activated = first_activated(*script);
 	REQUIRE(activated != nullptr);
@@ -536,14 +544,16 @@ TEST_CASE("execution::Interpreter 下一轮迭代正常返回保留上一轮的�
 	constexpr domain::CardCode code{70100009};
 	constexpr auto player = domain::Player::FIRST;
 	// 第一轮抽不足一张,第二轮不再抽卡。用回复次数确认Guard返回的位置
-	const auto script = read_inline_script(code, trigger_monster(R"(
+	const auto script = read_inline_script(code,
+	                                       trigger_monster(R"(
 		{"foreach":{"call":"find_cards","args":{"players":["SELF"],"zones":["HAND"]}},"as":"item","do":[
 			{"call":"recover_life","args":{"players":["SELF"],"amount":100}},
 			{"guard":{"call":"is_code","args":{"card":{"var":"item"},"code":70100009}}},
 			{"call":"draw","args":{"players":["SELF"],"count":1}}
 		]},
 		{"call":"recover_life","args":{"players":["SELF"],"amount":1000}}
-	)", false));
+	)",
+	                                                       false));
 	REQUIRE(script.has_value());
 	const auto* activated = first_activated(*script);
 	REQUIRE(activated != nullptr);
@@ -567,10 +577,12 @@ TEST_CASE("execution::Interpreter 无法表示的混合败因不按最后一条�
 {
 	// 只测试解释器对未支持组合的报错,不以该夹具推断实卡胜负
 	constexpr domain::CardCode code{70100012};
-	const auto script = read_inline_script(code, trigger_monster(R"(
+	const auto script = read_inline_script(code,
+	                                       trigger_monster(R"(
 		{"call":"draw","args":{"players":["SELF"],"count":1}},
 		{"call":"effect_damage","args":{"players":["OPPONENT"],"amount":1000}}
-	)", false));
+	)",
+	                                                       false));
 	REQUIRE(script.has_value());
 	const auto* activated = first_activated(*script);
 	REQUIRE(activated != nullptr);
@@ -1126,6 +1138,325 @@ TEST_CASE("execution::Interpreter 收集翻转触发")
 	auto chain = interpreter.build_chain(triggered);
 	CHECK(interpreter.resolve(chain));
 	CHECK(query.count_zone_card(domain::Player::FIRST, domain::Zone::HAND) == 1);
+}
+
+TEST_CASE("execution::Interpreter B1 发动与结算按本环位置判断直接连锁")
+{
+	constexpr domain::CardCode protected_spell{70500052};
+	constexpr domain::CardCode negator{70500053};
+	constexpr domain::CardCode watcher{70500034};
+	constexpr auto first = domain::Player::FIRST;
+	constexpr auto second = domain::Player::SECOND;
+	const RootsGuard guard{std::array{std::filesystem::path{CG_TEST_CARDS_DIR}}};
+	const auto cards = content::CardLibrary::instance().build(std::array{protected_spell, negator, watcher});
+	REQUIRE(cards.has_value());
+	state::State world{};
+	TestSelector selector{};
+	execution::Interpreter interpreter{world, g_random, selector};
+	interpreter.set_card_set(*cards);
+	auto& monster = world.create_card(second, negator);
+
+	// 诱发效果在顺序确定后按实际入链顺序读取上一环
+	{
+		state::Modify modify{world};
+		auto& source = world.create_card(first, watcher);
+		constexpr domain::MonsterPlacement placement{.column = domain::FieldColumn::C1, .position = domain::Position::FACE_UP_ATTACK};
+		modify.place(source, placement);
+		modify.place(monster, placement);
+		const execution::EventWindow window{domain::EventCode::EFFECT_DAMAGE, source, second, 100};
+		const auto triggered = interpreter.collect_triggered(window, first);
+		REQUIRE(triggered.size() == 2);
+		auto chain = interpreter.build_chain(triggered);
+		REQUIRE(chain.size() == 2);
+		CHECK(&chain.front().source().get() == &source);
+		CHECK(&chain.back().source().get() == &monster);
+		// 诱发链离开 build_chain 时不能携带指向局部容器的游标
+		CHECK_FALSE(chain.back().context().has_chain());
+		auto resolving = std::move(chain);
+		resolving.build();
+		CHECK(resolving.front().context().has_chain());
+		CHECK_FALSE(resolving.front().context().has_linked_chain());
+		CHECK(resolving.front().context().previous_link() == nullptr);
+		CHECK(resolving.back().context().has_linked_chain());
+		CHECK(resolving.back().context().previous_link() == &resolving.front());
+	}
+
+	auto& spell = world.create_card(first, protected_spell);
+	execution::Chain chain{};
+	chain.emplace_back(first, domain::EffectSpeed::NORMAL, spell, dsl::EffectRef{.code = protected_spell, .index = 0}, execution::Context{first, spell});
+	const dsl::Expression exists{dsl::PrimitiveCall{.primitive = dsl::Primitive::CHAIN_EXISTS, .args = {}}};
+	const dsl::Expression activation{dsl::PrimitiveCall{.primitive = dsl::Primitive::CHAIN_IS_CARD_ACTIVATION, .args = {}}};
+	const auto check = [&](execution::Context& context, const bool has_previous, const bool card_activation) -> void
+	{
+		const auto previous = interpreter.evaluate(exists, context);
+		const auto is_card = interpreter.evaluate(activation, context);
+		REQUIRE(previous.has_value());
+		REQUIRE(is_card.has_value());
+		CHECK(std::get<execution::Boolean>(*previous) == execution::Boolean{has_previous});
+		CHECK(std::get<execution::Boolean>(*is_card) == execution::Boolean{card_activation});
+	};
+
+	execution::Context response{second, monster, execution::Context::ChainCursor{.chain = chain, .link_index = chain.size()}};
+	check(response, true, true);
+	constexpr dsl::EffectRef negate{.code = negator, .index = 0};
+	chain.emplace_back(second, domain::EffectSpeed::QUICK, monster, negate, std::move(response));
+
+	SUBCASE("发动保护不妨碍无效效果")
+	{
+		REQUIRE(interpreter.resolve(chain).has_value());
+		CHECK_FALSE(chain.front().activation_negated());
+		CHECK(chain.front().effect_negated());
+	}
+	SUBCASE("第三环不能越过怪兽效果响应第一环的魔法卡发动")
+	{
+		auto& other = world.create_card(first, negator);
+		execution::Context third{first, other, execution::Context::ChainCursor{.chain = chain, .link_index = chain.size()}};
+		check(third, true, false);
+		chain.emplace_back(first, domain::EffectSpeed::QUICK, other, negate, std::move(third));
+		REQUIRE(interpreter.resolve(chain).has_value());
+		check(chain[0].context(), false, false);
+		check(chain[1].context(), true, true);
+		check(chain[2].context(), true, false);
+		CHECK_FALSE(chain[0].effect_negated());
+		CHECK(chain[1].effect_negated());
+	}
+}
+
+TEST_CASE("execution::Chain B1 四环连锁按发动者筛选并无效多个前置环")
+{
+	// 直接验证执行层的游标与下标操作,不依赖脚本前端。以时空转生筛选对方链环为例
+	constexpr auto first = domain::Player::FIRST;
+	constexpr auto second = domain::Player::SECOND;
+	constexpr domain::CardCode code{70500053};
+	constexpr dsl::EffectRef effect{.code = code, .index = 0};
+	state::State world{};
+	execution::Chain chain{};
+	const auto append = [&](const domain::Player controller) -> void
+	{
+		auto& card = world.create_card(controller, code);
+		chain.emplace_back(controller, domain::EffectSpeed::QUICK, card, effect, execution::Context{controller, card});
+	};
+	append(first);
+	append(second);
+	append(first);
+	append(second);
+	chain.build();
+	const auto& context = chain.back().context();
+	REQUIRE(context.previous_link() == &chain[2]);
+	REQUIRE(context.previous_link(1) == &chain[1]);
+	REQUIRE(context.previous_link(2) == &chain[0]);
+	CHECK(context.previous_link(3) == nullptr);
+	for (std::size_t offset = 0; auto* link = context.previous_link(offset); ++offset)
+	{
+		if (link->controller() != context.controller)
+		{
+			link->negate_activation();
+		}
+	}
+
+	CHECK(chain[0].activation_negated());
+	CHECK_FALSE(chain[1].activation_negated());
+	CHECK(chain[2].activation_negated());
+	CHECK_FALSE(chain[3].activation_negated());
+}
+
+TEST_CASE("execution::Interpreter B1 本次无效成功后才尝试破坏仍关联的来源卡")
+{
+	constexpr auto first = domain::Player::FIRST;
+	constexpr auto second = domain::Player::SECOND;
+	constexpr domain::CardCode monster{70500002};
+	constexpr domain::CardCode counter{70500012};
+	constexpr domain::CardCode activation_protected{70500052};
+	constexpr domain::CardCode negator{70500055};
+	constexpr domain::CardCode effect_protected{70500054};
+	const RootsGuard guard{std::array{std::filesystem::path{CG_TEST_CARDS_DIR}}};
+	const auto cards = content::CardLibrary::instance().build(std::array{monster, counter, activation_protected, negator, effect_protected});
+	REQUIRE(cards.has_value());
+	state::State world{};
+	state::Modify modify{world};
+	TestSelector selector{};
+	execution::Interpreter interpreter{world, g_random, selector};
+	interpreter.set_card_set(*cards);
+	execution::Chain chain{};
+	constexpr domain::MonsterPlacement placement{.column = domain::FieldColumn::C1, .position = domain::Position::FACE_UP_ATTACK};
+	constexpr domain::FieldSpellPlacement field{.position = domain::Position::FACE_UP_ATTACK};
+	const auto start = [&](const domain::CardCode code) -> state::CardInstance&
+	{
+		auto& source = world.create_card(first, code);
+		modify.place(source, code == monster ? domain::Placement{placement} : domain::Placement{field});
+		chain.emplace_back(first, domain::EffectSpeed::NORMAL, source, dsl::EffectRef{.code = code, .index = 0}, execution::Context{first, source});
+		return source;
+	};
+	const auto respond = [&](const dsl::EffectRef effect) -> void
+	{
+		auto& card = world.create_card(second, effect.code);
+		const auto speed = effect.code == counter ? domain::EffectSpeed::COUNTER : domain::EffectSpeed::QUICK;
+		chain.emplace_back(second, speed, card, effect, execution::Context{second, card});
+		chain.build();
+		REQUIRE(interpreter.resolve_link(chain.back()).has_value());
+	};
+	constexpr dsl::EffectRef disable{.code = negator, .index = 0};
+	constexpr dsl::EffectRef negate{.code = counter, .index = 0};
+	const auto events = [&]() -> const execution::PendingEventList&
+	{
+		return chain.back().context().pending_events;
+	};
+
+	SUBCASE("发动保护不妨碍无效效果并破坏")
+	{
+		const auto& source = start(activation_protected);
+		respond(disable);
+		CHECK_FALSE(chain.front().activation_negated());
+		CHECK(chain.front().effect_negated());
+		CHECK(state::zone_of(source) == domain::Zone::GRAVEYARD);
+		CHECK(source.move_provenance().reason.contains(domain::Reason::EFFECT));
+		CHECK(source.move_provenance().reason.contains(domain::Reason::DESTROY));
+		REQUIRE(events().size() == 3);
+		CHECK(events()[0].code == domain::EventCode::DESTROYED);
+		CHECK(events()[1].code == domain::EventCode::EFFECT_DESTROYED);
+		CHECK(events()[2].code == domain::EventCode::SENT_TO_GRAVEYARD);
+		for (const auto& event: events())
+		{
+			CHECK(event.payload.sole_card() == &source);
+		}
+	}
+	SUBCASE("效果保护阻止无效效果和后续破坏")
+	{
+		const auto& source = start(effect_protected);
+		respond(disable);
+		CHECK_FALSE(chain.front().effect_negated());
+		CHECK(state::zone_of(source) == domain::Zone::FIELD_SPELL);
+		CHECK(events().empty());
+		REQUIRE(interpreter.resolve_link(chain.front()).has_value());
+		REQUIRE(chain.front().context().pending_events.size() == 1);
+		CHECK(chain.front().context().pending_events.front().code == domain::EventCode::RECOVERED);
+	}
+	SUBCASE("效果保护不妨碍无效发动")
+	{
+		const auto& source = start(effect_protected);
+		respond(negate);
+		CHECK(chain.front().activation_negated());
+		CHECK_FALSE(chain.front().effect_negated());
+		CHECK(state::zone_of(source) == domain::Zone::GRAVEYARD);
+		REQUIRE(events().size() == 3);
+		CHECK(events().back().code == domain::EventCode::SENT_TO_GRAVEYARD);
+	}
+	SUBCASE("已被无效的发动不再次破坏")
+	{
+		const auto& source = start(monster);
+		chain.front().negate_activation();
+		respond(negate);
+		CHECK(state::is_monster_zone(source));
+		CHECK(events().empty());
+	}
+	SUBCASE("已被无效的效果不再次破坏")
+	{
+		const auto& source = start(monster);
+		chain.front().negate_effect();
+		respond(disable);
+		CHECK(state::is_monster_zone(source));
+		CHECK(events().empty());
+	}
+	SUBCASE("有破坏抗性时仅无效效果")
+	{
+		const auto& source = start(monster);
+		modify.place(world.create_card(first, effect_protected), field);
+		respond(disable);
+		CHECK(chain.front().effect_negated());
+		CHECK(state::is_monster_zone(source));
+		CHECK(events().empty());
+	}
+	SUBCASE("组破坏按原因检查抗性,重复引用只处理一次")
+	{
+		const auto& source = start(monster);
+		auto& spell = world.create_card(first, effect_protected);
+		modify.place(spell, field);
+		execution::Context context{second, world.create_card(second, negator)};
+		constexpr dsl::BindingId targets{0};
+		auto reason = domain::Reason::EFFECT;
+		SUBCASE("同时破坏时先检查整组抗性,即使提供抗性的卡排在前面") {}
+		SUBCASE("效果破坏的细分原因也不能绕过抗性")
+		{
+			reason = domain::Reason::DESTROY;
+		}
+		SUBCASE("战斗破坏不受效果破坏抗性影响")
+		{
+			reason = domain::Reason::BATTLE;
+		}
+		SUBCASE("战斗破坏的细分原因也记录战斗事件")
+		{
+			reason = domain::Reason::BATTLE_DESTROY;
+		}
+		const auto battle = reason == domain::Reason::BATTLE || reason == domain::Reason::BATTLE_DESTROY;
+		context.frame.bindings.emplace(targets, execution::Group{state::reference_slots_type{battle ? source : spell, source}});
+		dsl::ExpressionList args{};
+		args.push_back(dsl::Expression{dsl::BindingRef{.id = targets}});
+		args.push_back(dsl::Expression{dsl::Literal{.value = static_cast<dsl::Literal::number_type>(reason)}});
+		const dsl::Expression action{dsl::PrimitiveCall{.primitive = dsl::Primitive::DESTROY, .args = std::move(args)}};
+		REQUIRE(interpreter.evaluate(action, context).has_value());
+		REQUIRE(context.pending_events.size() == 3);
+		CHECK(context.pending_events.back().code == domain::EventCode::SENT_TO_GRAVEYARD);
+		if (battle)
+		{
+			CHECK(state::zone_of(source) == domain::Zone::GRAVEYARD);
+			const auto& causes = source.move_provenance().reason;
+			CHECK(causes.contains(domain::Reason::BATTLE));
+			CHECK(causes.contains(domain::Reason::BATTLE_DESTROY));
+			CHECK_FALSE(causes.contains(domain::Reason::DESTROY));
+			CHECK(context.pending_events[0].code == domain::EventCode::BATTLE_DESTROYED);
+			CHECK(context.pending_events[1].code == domain::EventCode::DESTROYED);
+		}
+		else
+		{
+			CHECK(state::zone_of(spell) == domain::Zone::GRAVEYARD);
+			CHECK(state::is_monster_zone(source));
+			CHECK(context.pending_events[1].code == domain::EventCode::EFFECT_DESTROYED);
+		}
+	}
+	SUBCASE("离场后重新入场的同一实例不被破坏")
+	{
+		auto& source = start(monster);
+		modify.move_to_graveyard(source, {domain::Reason::EFFECT});
+		modify.place(source, placement);
+		respond(disable);
+		CHECK(chain.front().effect_negated());
+		CHECK(state::is_monster_zone(source));
+		CHECK(events().empty());
+	}
+	SUBCASE("翻成里侧仍有关联")
+	{
+		auto& source = start(monster);
+		modify.change_position(source, domain::Position::FACE_DOWN_DEFENSE);
+		respond(disable);
+		CHECK(chain.front().effect_negated());
+		CHECK(state::zone_of(source) == domain::Zone::GRAVEYARD);
+	}
+	SUBCASE("重新入场后受到的无效不影响之前发动的效果")
+	{
+		auto& source = start(monster);
+		modify.move_to_hand(source, {domain::Reason::EFFECT});
+		modify.place(source, placement);
+		auto& draw = world.create_card(first, monster);
+		modify.move_to_deck_top(draw, {domain::Reason::RULE});
+		modify.add_lingering_modifier(
+			{.source = source, .target = source, .primitive = dsl::Primitive::NEGATE_EFFECTS, .lifetime = dsl::StateLifetime::UNTIL_END_OF_TURN, .args = {}}
+		);
+		REQUIRE(interpreter.resolve(chain).has_value());
+		CHECK(state::zone_of(draw) == domain::Zone::HAND);
+	}
+	SUBCASE("干跑不改链环或场面,无前一环时报告执行错误")
+	{
+		const auto& source = start(monster);
+		execution::Context context{second, world.create_card(second, negator)};
+		const dsl::Expression action{dsl::PrimitiveCall{.primitive = dsl::Primitive::NEGATE_EFFECT_AND_DESTROY, .args = {}}};
+		CHECK_FALSE(interpreter.evaluate(action, context).has_value());
+		context.chain = execution::Context::ChainCursor{.chain = chain, .link_index = chain.size()};
+		context.mode = execution::InvokeMode::DRY_RUN;
+		CHECK(interpreter.evaluate(action, context).has_value());
+		CHECK_FALSE(chain.front().effect_negated());
+		CHECK(state::is_monster_zone(source));
+		CHECK(context.pending_events.empty());
+	}
 }
 
 TEST_CASE("execution::Interpreter 无效化上一环")

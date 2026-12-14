@@ -12,6 +12,7 @@
 			"activation": {
 				"mode": "activation"
 			},
+			"condition": {"call": "chain_exists", "args": {}},
 			"effect": [
 				{
 					"call": "negate_activation_and_destroy",

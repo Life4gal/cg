@@ -232,6 +232,16 @@ namespace cg::state
 			card_state.face_up_generation += 1;
 		}
 
+		// 翻面、转移控制权和怪兽区之间移动不切断效果关联
+		if (
+			domain::zone_of(old_placement) != domain::zone_of(new_placement) &&
+			!(domain::is_monster_zone(old_placement) && domain::is_monster_zone(new_placement)) &&
+			!(domain::is_backrow_zone(old_placement) && domain::is_backrow_zone(new_placement))
+		)
+		{
+			card_state.relation_generation += 1;
+		}
+
 		if (!domain::is_field_zone(old_placement) && domain::is_field_zone(new_placement))
 		{
 			// 这一回合进场:本回合不能变更表示形式(召唤/盖放/特招都算)

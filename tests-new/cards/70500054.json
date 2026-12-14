@@ -1,0 +1,30 @@
+{
+	"identity": {"spell": {"tags": ["FIELD"]}},
+	"effects": [
+		{
+			"type": "activated",
+			"activation": {"mode": "activation"},
+			"properties": ["CANNOT_NEGATE_EFFECT"],
+			"effect": [{"call": "recover_life", "args": {"players": ["SELF"], "amount": 100}}]
+		},
+		{
+			"type": "static",
+			"apply_to": {"call": "is_code", "args": {"card": {"call": "$"}, "code": 70500002}},
+			"modifiers": [{"call": "add_protection", "args": {"protection": "DESTROY"}}]
+		},
+		{
+			"type": "activated",
+			"activation": {"mode": "ignition"},
+			"cost": [
+				{
+					"call": "return_to_deck",
+					"args": {
+						"cards": {"call": "find_cards", "args": {"players": ["SELF"], "zones": ["FIELD_SPELL"]}},
+						"shuffle": false
+					}
+				}
+			],
+			"effect": [{"call": "recover_life", "args": {"players": ["SELF"], "amount": 200}}]
+		}
+	]
+}

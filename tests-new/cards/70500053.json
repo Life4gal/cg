@@ -1,0 +1,26 @@
+{
+	"identity": {
+		"monster": {
+			"tags": ["EFFECT"],
+			"attribute": "DARK",
+			"race": "DRAGON",
+			"level": 4,
+			"attack": 1000,
+			"defense": 1000
+		}
+	},
+	"effects": [
+		{
+			"type": "activated",
+			"activation": {"mode": "quick"},
+			"condition": {"call": "chain_exists", "args": {}},
+			"effect": [{"call": "negate_effect", "args": {}}]
+		},
+		{
+			"type": "activated",
+			"activation": {"mode": "trigger", "source": [{"event": "EFFECT_DAMAGE"}], "optional": false},
+			"condition": {"call": "chain_exists", "args": {}},
+			"effect": []
+		}
+	]
+}

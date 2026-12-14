@@ -112,6 +112,7 @@ namespace cg::test
 
 		// 连锁窗口:接受前 N 次;同时记录每次的候选
 		std::size_t chain_accepts{0};
+		std::vector<execution::ChainDecision::size_type> chain_lengths{};
 		std::vector<std::vector<execution::ChainChoice>> chain_windows{};
 
 		[[nodiscard]] auto select_cards(
@@ -155,6 +156,7 @@ namespace cg::test
 		[[nodiscard]] auto choose_chain(const execution::ChainDecision& decision) noexcept -> std::optional<std::size_t> override
 		{
 			chain_windows.emplace_back(decision.candidates.begin(), decision.candidates.end());
+			chain_lengths.push_back(decision.length);
 
 			if (chain_windows.back().empty() || chain_accepts == 0)
 			{

@@ -1,57 +1,36 @@
 #include <cg/execution/chain.hpp>
 
-// #include <algorithm>
 #include <ranges>
 
 namespace cg::execution
 {
-	auto Chain::negate_activation(const std::size_t index) noexcept -> bool
+	auto Context::has_chain() const noexcept -> bool
 	{
-		if (index >= size())
-		{
-			return false;
-		}
-
-		auto& link = (*this)[index];
-
-		link.flags_.add_with(ChainLink::Flag::ACTIVATION_NEGATED);
-
-		return true;
+		return chain.has_value();
 	}
 
-	auto Chain::negate_effect(const std::size_t index) noexcept -> bool
+	auto Context::has_linked_chain() const noexcept -> bool
 	{
-		if (index >= size())
-		{
-			return false;
-		}
-
-		auto& link = (*this)[index];
-
-		link.flags_.add_with(ChainLink::Flag::EFFECT_NEGATED);
-
-		return true;
+		return has_chain() && chain->link_index != 0 && chain->link_index <= chain->chain.get().size();
 	}
 
-	auto Chain::set_mutex_inserted(const std::size_t index, const bool inserted) noexcept -> bool
+	auto Context::previous_link(const std::size_t offset) const noexcept -> ChainLink*
 	{
-		if (index >= size())
+		if (!has_linked_chain() || offset >= chain->link_index)
 		{
-			return false;
+			return nullptr;
 		}
 
-		auto& link = (*this)[index];
+		const auto index = chain->link_index - 1 - offset;
 
-		link.mutex_inserted_ = inserted;
-
-		return true;
+		return &chain->chain.get()[index];
 	}
 
 	auto Chain::build() noexcept -> void
 	{
 		for (auto [index, link]: *this | std::views::enumerate)
 		{
-			link.context_.chain = {.chain = *this, .link_index = static_cast<std::size_t>(index)};
+			link.context().chain = {.chain = *this, .link_index = static_cast<std::size_t>(index)};
 		}
 	}
 

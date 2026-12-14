@@ -34,6 +34,14 @@ namespace cg::flow
 	class Duel
 	{
 	public:
+		// 只在响应期间借用调用方的链,结算和嵌套响应各自持有自己的链
+		class ChainWindow
+		{
+		public:
+			std::reference_wrapper<execution::Chain> chain;
+			Priority priority;
+		};
+
 		// 一次进行中的攻击(宣言之后、结算之前)
 		// - 生命周期:ATTACK_DECLARED时点 → 响应窗口(可能嵌套) → 卷回 → 结算
 		class PendingAttack
@@ -47,6 +55,15 @@ namespace cg::flow
 			std::size_t opponent_monsters;
 			// 这次攻击是否已被效果无效
 			bool negated{false};
+		};
+
+		// 仅本次伤害步骤持有
+		// 计算后离场再回来的怪兽不再按原战斗结果送墓
+		class BattleDestruction
+		{
+		public:
+			state::reference_slot_type card;
+			std::uint32_t generation;
 		};
 
 		// 一次通常召唤的要求(规则基线 + 效果放宽之后的产物)
@@ -124,12 +141,10 @@ namespace cg::flow
 		// 流程状态
 		// ================================================================
 
-		// 正在构筑的连锁(结算完即清空)
-		execution::Chain chain_;
+		// 当前优先权窗口(空 = 不在窗口里;发起者/持有者都由它自己回答)
+		std::optional<ChainWindow> chain_window_;
 		// 进行中的攻击(宣言之后、结算之前;空 = 不在攻击流程里)
 		std::optional<PendingAttack> pending_attack_;
-		// 当前优先权窗口(空 = 不在窗口里;发起者/持有者都由它自己回答)
-		std::optional<Priority> priority_;
 		// 当前正在处理的时点事件(判定"发动时点"要用;嵌套时点结束后恢复)
 		execution::EventWindowList current_windows_;
 
@@ -167,7 +182,7 @@ namespace cg::flow
 		[[nodiscard]] auto tribute_source_of(state::reference_slot_type card) const noexcept -> std::optional<domain::SummonMaterialSource>;
 		// 召唤被无效:怪兽不算登场,送墓并开"被无效"时点(不触发召唤成功)
 		// - negated 是种类对应的事件(通常召唤 / 特殊召唤 / 反转召唤)
-		auto finish_negated_summon(state::reference_slot_type card, domain::EventCode negated) noexcept -> result_type<>;
+		auto finish_negated_summon(state::reference_slot_type card, domain::EventCode negated, execution::EventWindowList windows = {}) noexcept -> result_type<>;
 
 		// ================================================================
 		// ---- 魔陷辅助 ----
@@ -182,24 +197,19 @@ namespace cg::flow
 		// ---- 连锁 ----
 		// ================================================================
 
-		// 某玩家当前所有"主动可发动"的效果(未过滤速度与判定)
-		[[nodiscard]] auto activatable_effects(domain::Player player) const noexcept -> std::vector<execution::ChainChoice>;
 		// 连锁窗口的候选(已按速度与判定过滤)
 		[[nodiscard]] auto chain_candidates(domain::Player player) const noexcept -> std::vector<execution::ChainChoice>;
 		// 把一环加入连锁(执行 condition → cost → target,不结算)
-		auto append_chain_link(state::reference_slot_type source, dsl::EffectRef effect) noexcept -> result_type<>;
+		auto append_chain_link(execution::Chain& chain, state::reference_slot_type source, dsl::EffectRef effect) noexcept -> result_type<>;
 		// 连锁窗口:双方轮流获得优先权,连续放过(或达到环数上限)则关闭
-		auto run_chain_window() noexcept -> result_type<>;
-
-		// 响应窗口:空链起步,双方都可以主动发动快速效果(2 速+)或放过;有人发动则结算并开时点
-		auto run_priority_window(domain::Player first, std::span<const execution::EventWindow> windows) noexcept -> result_type<>;
+		auto run_chain_window(execution::Chain& chain, domain::Player first) noexcept -> result_type<>;
 
 		// ================================================================
 		// ---- 结算 ----
 		// ================================================================
 
 		// 连锁正常结束后通过windows交回事件,中途决胜则不再开启下一轮时点
-		auto settle_chain(execution::EventWindowList& windows) noexcept -> result_type<>;
+		auto settle_chain(execution::Chain& resolving, execution::EventWindowList& windows) noexcept -> result_type<>;
 		// 本环未决胜时,在下一环结算前执行待办动作(可能开启嵌套连锁)
 		auto perform_pending_actions(std::span<const execution::PendingAction> actions, execution::EventWindowList& windows) noexcept -> result_type<>;
 		// 追加一次通常召唤:按当时状态再筛候选,问过玩家后走"宣言 → 之际 → 成功/无效"
@@ -225,13 +235,18 @@ namespace cg::flow
 		auto resolve_battle(state::reference_slot_type attacker, std::optional<state::reference_slot_type> target) noexcept -> result_type<>;
 		// 伤害步骤 5 段(里侧翻面、伤害计算与破坏都在这一层)
 		auto resolve_damage_steps(state::reference_slot_type attacker, std::optional<state::reference_slot_type> target) noexcept -> result_type<>;
-		// 伤害计算:只结算战斗伤害(伤害计算时窗口之后执行)
+
+		// 伤害计算:结算战斗伤害并确定战破的怪兽
 		// - 攻击力低:攻击方受差值伤害(守备表示同样适用)
 		// - 守备表示被战破:不产生战斗伤害(无贯穿伤害)
 		// - 0伤害不产生事件
-		auto apply_battle_damage(state::reference_slot_type attacker, std::optional<state::reference_slot_type> target, execution::EventWindowList& windows) noexcept -> void;
+		[[nodiscard]] auto apply_battle_damage(
+			state::reference_slot_type attacker,
+			std::optional<state::reference_slot_type> target,
+			execution::EventWindowList& windows
+		) noexcept -> std::vector<BattleDestruction>;
 		// 破坏与送墓(计算后窗口之后执行:计算后时点怪兽仍在场上)
-		auto apply_battle_destruction(state::reference_slot_type attacker, std::optional<state::reference_slot_type> target, execution::EventWindowList& windows) noexcept -> void;
+		auto apply_battle_destruction(std::span<const BattleDestruction> destroyed, execution::EventWindowList& windows) noexcept -> void;
 
 		// ================================================================
 		// ---- 时点与 SEGOC ----
@@ -242,7 +257,8 @@ namespace cg::flow
 		// 询问一组候选(必发组必须全选且为合法排列)
 		[[nodiscard]] auto choose_trigger_group(const execution::TriggeredEffectList& group, domain::Player player, bool optional) const noexcept -> std::optional<execution::TriggeredEffectList>;
 		// 打开一个时点并处理到底:收集 → SEGOC → 建链 → 响应窗口 → 结算 → 下一轮
-		auto open_timing(std::span<const execution::EventWindow> windows) noexcept -> result_type<>;
+		// - first 指定本次没有诱发入链时,由谁先获得快速效果的发动机会
+		auto open_timing(std::span<const execution::EventWindow> windows, std::optional<domain::Player> first = std::nullopt) noexcept -> result_type<>;
 
 		// ================================================================
 		// ---- 胜负 ----
@@ -315,7 +331,7 @@ namespace cg::flow
 		[[nodiscard]] auto projection(domain::Player viewer) const noexcept -> Projection;
 		// 全量状态指纹:状态层 + 流程层(回合/阶段/战斗步骤/连锁/优先权/进行中攻击/胜负)
 		[[nodiscard]] auto hash() const noexcept -> std::uint64_t;
-		// 正在构筑的连锁(结算后为空)
+		// 正在构筑的连锁(窗口外为空,引用只在本次响应期间有效)
 		[[nodiscard]] auto chain() const noexcept -> const execution::Chain&;
 
 		// 效果的咒文速度(依据卡类型/子类型与发动方式)
@@ -352,6 +368,11 @@ namespace cg::flow
 		// 能否反转召唤:主阶段、自己的里侧守备怪兽、不是本回合盖放的
 		[[nodiscard]] auto can_flip_summon(state::reference_slot_type card) const noexcept -> result_type<>;
 
+	private:
+		// 在发动前的场面上判定,指定时点的效果将匹配事件留在本次执行帧
+		[[nodiscard]] auto check_activation(execution::Context& context, dsl::EffectRef effect) const noexcept -> result_type<domain::EffectSpeed>;
+
+	public:
 		// 能否发动效果
 		// - 来源:自己场上四区,或手牌里的魔法卡
 		// - 优先权:窗口内由 priority_holder() 决定,否则是回合玩家

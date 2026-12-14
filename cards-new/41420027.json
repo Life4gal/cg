@@ -23,7 +23,7 @@
 		{
 			"type": "activated",
 			"activation": {"mode": "activation"},
-			"condition": {"call": "chain_exists", "args": {}},
+			"condition": {"call": "chain_is_card_activation", "args": {}},
 			"cost": [
 				{"call": "pay_half_life", "args": {}}
 			],

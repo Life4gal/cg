@@ -524,7 +524,7 @@ TEST_CASE("flow::Duel 发动怪兽效果")
 	CHECK(hand_of(duel, domain::Player::FIRST).size() == 4);
 	CHECK(zone_count(duel, domain::Player::FIRST, domain::Zone::DECK) == 35);
 
-	const dsl::EffectRef effect{.code = ignition_monster, .index = 0};
+	constexpr dsl::EffectRef effect{.code = ignition_monster, .index = 0};
 	REQUIRE(duel.can_activate(source, effect).has_value());
 	REQUIRE(duel.activate(source, effect).has_value());
 
@@ -589,7 +589,7 @@ TEST_CASE("flow::Duel 手牌陷阱不能直接发动")
 	advance_to(duel, domain::Phase::MAIN_1);
 
 	const auto source = hand_of(duel, domain::Player::FIRST).front();
-	const dsl::EffectRef effect{.code = plain_trap, .index = 0};
+	constexpr dsl::EffectRef effect{.code = plain_trap, .index = 0};
 
 	CHECK(duel.can_activate(source, effect).error().reason == domain::RejectReason::INVALID_TARGET);
 	CHECK_FALSE(duel.activate(source, effect).has_value());
@@ -1254,8 +1254,10 @@ TEST_CASE("flow::Duel 连锁:对手用反击陷阱无效发动")
 	const auto monster = hand_of(duel, domain::Player::SECOND).front();
 	REQUIRE(duel.normal_summon(monster, main_phase_column(), false).has_value());
 
-	// 召唤成功会开一次响应窗口;下面只关心发动之后的连锁窗口
+	// 要求已有上一环的反击陷阱不能在空链上发动
+	CHECK(std::ranges::all_of(selector.chain_windows, [](const auto& choices) noexcept -> bool { return choices.empty(); }));
 	selector.chain_windows.clear();
+	selector.chain_lengths.clear();
 
 	const auto hand_before = hand_of(duel, domain::Player::SECOND).size();
 
@@ -1268,12 +1270,420 @@ TEST_CASE("flow::Duel 连锁:对手用反击陷阱无效发动")
 	// 连锁窗口:先给对手(先手),候选里只有那张反击陷阱
 	REQUIRE(!selector.chain_windows.empty());
 	REQUIRE(selector.chain_windows.front().size() == 1);
+	REQUIRE(selector.chain_lengths.size() == 3);
+	CHECK(selector.chain_lengths[0] == 1);
+	CHECK(selector.chain_lengths[1] == 2);
+	CHECK(selector.chain_lengths[2] == 2);
+	CHECK(selector.chain_windows.back().empty());
 
 	// 逆序结算:反击陷阱先把启动效果的发动无效并破坏,抽卡不生效
 	CHECK(state::zone_of(monster.get()) == domain::Zone::GRAVEYARD);
 	CHECK(hand_of(duel, domain::Player::SECOND).size() == hand_before);
 	CHECK(state::zone_of(trap.get()) == domain::Zone::GRAVEYARD);
 	CHECK(duel.chain().empty());
+}
+
+TEST_CASE("flow::Duel B1 激流葬只在本次召唤成功的响应窗口出现")
+{
+	constexpr domain::CardCode torrential{53582587};
+	const RootsGuard guard{std::array{std::filesystem::path{CG_TEST_CARDS_DIR}, std::filesystem::path{CG_CARDS_NEW_DIR}}};
+	const auto cards = content::CardLibrary::instance().build(std::array{torrential, trigger_monster, plain_monster});
+	REQUIRE(cards.has_value());
+	TestSelector selector{};
+	flow::DuelConfig config{};
+	config.decks[0] = make_deck(4, torrential);
+	config.hand_size = 1;
+	auto code = trigger_monster;
+	auto respond = true;
+	SUBCASE("连锁召唤成功时发动的怪兽效果") {}
+	SUBCASE("放过诱发链后不能再次响应同一次召唤")
+	{
+		respond = false;
+	}
+	SUBCASE("没有诱发效果时从空链发动")
+	{
+		code = plain_monster;
+	}
+	config.decks[1] = make_deck(4, code);
+	flow::Duel duel{*cards, selector, config};
+	REQUIRE(duel.initialize().has_value());
+	advance_to(duel, domain::Phase::MAIN_1);
+	const auto trap = hand_of(duel, domain::Player::FIRST).front();
+	constexpr domain::Placement placement{domain::SpellTrapPlacement{.column = domain::FieldColumn::C1, .position = domain::Position::FACE_DOWN_DEFENSE}};
+	REQUIRE(duel.set_spell_trap(trap, placement).has_value());
+	advance_to(duel, domain::Phase::END);
+	REQUIRE(duel.advance_phase().has_value());
+	advance_to(duel, domain::Phase::MAIN_1);
+
+	const auto monster = hand_of(duel, domain::Player::SECOND).front();
+	selector.chain_windows.clear();
+	selector.chain_lengths.clear();
+	selector.chain_accepts = respond ? 1 : 0;
+	REQUIRE(duel.normal_summon(monster, main_phase_column(), false).has_value());
+	const auto offered = [](const auto& choices) noexcept -> bool
+	{
+		return !choices.empty();
+	};
+	REQUIRE(std::ranges::count_if(selector.chain_windows, offered) == 1);
+	const auto found = std::ranges::find_if(selector.chain_windows, offered);
+	REQUIRE(found->size() == 1);
+	CHECK(found->front().source == trap);
+	CHECK(found->front().effect.code == torrential);
+	CHECK(selector.chain_lengths[found - selector.chain_windows.begin()] == (code == trigger_monster ? 1 : 0));
+	CHECK(state::zone_of(trap) == (respond ? domain::Zone::GRAVEYARD : domain::Zone::SPELL_TRAP));
+	CHECK(state::zone_of(monster) == (respond ? domain::Zone::GRAVEYARD : domain::Zone::MONSTER));
+	CHECK(hand_of(duel, domain::Player::SECOND).size() == (code == trigger_monster ? 2 : 1));
+	CHECK(duel.chain().empty());
+}
+
+TEST_CASE("flow::Duel B1 上级召唤结果确定后处理祭品自身的送墓诱发")
+{
+	const Fixture fixture{};
+	TestSelector selector{};
+	flow::DuelConfig config{};
+	config.hand_size = 3;
+	config.decks[0] = {self_loop_monster, self_loop_monster, external_tribute_monster, external_tribute_monster};
+	config.decks[1] = {plain_monster, plain_monster, summon_negate_trap, summon_negate_trap};
+	flow::Duel duel{fixture.cards(), selector, config};
+	REQUIRE(duel.initialize().has_value());
+	advance_to(duel, domain::Phase::MAIN_1);
+	const auto code = [](const state::reference_slot_type card) noexcept -> std::optional<domain::CardCode>
+	{
+		return card.get().code();
+	};
+	const auto hand = hand_of(duel, domain::Player::FIRST);
+	const auto tribute = std::ranges::find(hand, self_loop_monster, code);
+	const auto high = std::ranges::find(hand, external_tribute_monster, code);
+	REQUIRE(tribute != hand.end());
+	REQUIRE(high != hand.end());
+	REQUIRE(duel.normal_summon(*tribute, main_phase_column(), false).has_value());
+	advance_to(duel, domain::Phase::END);
+	REQUIRE(duel.advance_phase().has_value());
+	advance_to(duel, domain::Phase::MAIN_1);
+	const auto other = hand_of(duel, domain::Player::SECOND);
+	const auto monster = std::ranges::find(other, plain_monster, code);
+	const auto trap = std::ranges::find(other, summon_negate_trap, code);
+	REQUIRE(monster != other.end());
+	REQUIRE(trap != other.end());
+	REQUIRE(duel.normal_summon(*monster, main_phase_column(), false).has_value());
+	constexpr domain::Placement placement{domain::SpellTrapPlacement{.column = domain::FieldColumn::C1, .position = domain::Position::FACE_DOWN_DEFENSE}};
+	REQUIRE(duel.set_spell_trap(*trap, placement).has_value());
+	advance_to(duel, domain::Phase::END);
+	REQUIRE(duel.advance_phase().has_value());
+	advance_to(duel, domain::Phase::MAIN_1);
+
+	auto negate = false;
+	SUBCASE("召唤成功") {}
+	SUBCASE("召唤被无效")
+	{
+		negate = true;
+	}
+	selector.chain_windows.clear();
+	selector.chain_lengths.clear();
+	selector.chain_accepts = negate ? 1 : 0;
+	REQUIRE(duel.tribute_summon(*high, domain::FieldColumn::C2, false, std::array{*tribute, *monster}).has_value());
+	REQUIRE(!selector.chain_windows.empty());
+	REQUIRE(selector.chain_windows.front().size() == 1);
+	CHECK(selector.chain_windows.front().front().source == *trap);
+	CHECK(selector.chain_lengths.front() == 0);
+	CHECK(std::ranges::count_if(selector.chain_windows, [](const auto& choices) noexcept -> bool { return !choices.empty(); }) == 1);
+	CHECK(state::zone_of(*high) == (negate ? domain::Zone::GRAVEYARD : domain::Zone::MONSTER));
+	CHECK(state::zone_of(*tribute) == domain::Zone::MONSTER);
+	CHECK(life_of(duel, domain::Player::FIRST) == 9000);
+}
+
+TEST_CASE("flow::Duel B1 以同一次伤害的玩家和数值检查对象、支付和结算")
+{
+	constexpr domain::CardCode damages{70500042};
+	constexpr domain::CardCode response{70500051};
+	const RootsGuard guard{std::array{std::filesystem::path{CG_TEST_CARDS_DIR}}};
+	const auto cards = content::CardLibrary::instance().build(std::array{damage_watcher, damages, response});
+	REQUIRE(cards.has_value());
+	TestSelector selector{};
+	flow::DuelConfig config{};
+	SUBCASE("只有玩家一的场上有对象") {}
+	SUBCASE("只有玩家二的场上有对象")
+	{
+		config.first = domain::Player::SECOND;
+	}
+	const auto defender = config.first;
+	const auto caster = domain::opponent_of(defender);
+	config.decks[std::to_underlying(defender)] = {damage_watcher, damage_watcher, response, response};
+	config.decks[std::to_underlying(caster)] = make_deck(5, damages);
+	config.hand_size = 3;
+	flow::Duel duel{*cards, selector, config};
+	REQUIRE(duel.initialize().has_value());
+	advance_to(duel, domain::Phase::MAIN_1);
+
+	const auto hand = hand_of(duel, defender);
+	const auto code = [](const state::reference_slot_type card) noexcept -> std::optional<domain::CardCode>
+	{
+		return card.get().code();
+	};
+	const auto monster = std::ranges::find(hand, damage_watcher, code);
+	const auto trap = std::ranges::find(hand, response, code);
+	REQUIRE(monster != hand.end());
+	REQUIRE(trap != hand.end());
+	REQUIRE(duel.normal_summon(*monster, main_phase_column(), false).has_value());
+	CHECK_FALSE(duel.can_activate(*monster, {.code = damage_watcher, .index = 0}).has_value());
+	constexpr domain::Placement placement{domain::SpellTrapPlacement{.column = domain::FieldColumn::C1, .position = domain::Position::FACE_DOWN_DEFENSE}};
+	REQUIRE(duel.set_spell_trap(*trap, placement).has_value());
+	advance_to(duel, domain::Phase::END);
+	REQUIRE(duel.advance_phase().has_value());
+	advance_to(duel, domain::Phase::MAIN_1);
+
+	// 一次处理让双方各受1000伤害。只有先手场上有可选对象,第三个效果要求300伤害
+	selector.chain_windows.clear();
+	selector.chain_accepts = 1;
+	const auto spell = hand_of(duel, caster).front();
+	REQUIRE(duel.activate(spell, {.code = damages, .index = 0}).has_value());
+	const auto found = std::ranges::find_if(selector.chain_windows,
+	                                        [](const auto& choices) noexcept -> bool
+	                                        {
+		                                        return !choices.empty();
+	                                        });
+	REQUIRE(found != selector.chain_windows.end());
+	REQUIRE(found->size() == 2);
+	CHECK(found->front().effect.index == 0);
+	CHECK(found->back().effect.index == 1);
+	CHECK(selector.calls == 1);
+	CHECK(life_of(duel, defender) == 6000);
+	CHECK(life_of(duel, caster) == 8000);
+	CHECK(state::zone_of(trap->get()) == domain::Zone::GRAVEYARD);
+}
+
+TEST_CASE("flow::Duel B1 召唤诱发抽卡后,下一轮响应看到抽卡事件")
+{
+	constexpr domain::CardCode watcher{70500041};
+	constexpr domain::CardCode response{70500051};
+	const RootsGuard guard{std::array{std::filesystem::path{CG_TEST_CARDS_DIR}}};
+	const auto cards = content::CardLibrary::instance().build(std::array{watcher, trigger_monster, response});
+	REQUIRE(cards.has_value());
+	TestSelector selector{};
+	flow::DuelConfig config{};
+	config.decks[0] = {watcher, response};
+	config.decks[1] = make_deck(5, trigger_monster);
+	config.hand_size = 2;
+	flow::Duel duel{*cards, selector, config};
+	REQUIRE(duel.initialize().has_value());
+	advance_to(duel, domain::Phase::MAIN_1);
+	const auto hand = hand_of(duel, domain::Player::FIRST);
+	REQUIRE(hand.size() == 2);
+	const auto monster = hand.front().get().code() == watcher ? hand.front() : hand.back();
+	const auto trap = hand.front().get().code() == response ? hand.front() : hand.back();
+	REQUIRE(duel.normal_summon(monster, main_phase_column(), false).has_value());
+	constexpr domain::Placement placement{domain::SpellTrapPlacement{.column = domain::FieldColumn::C1, .position = domain::Position::FACE_DOWN_DEFENSE}};
+	REQUIRE(duel.set_spell_trap(trap, placement).has_value());
+	advance_to(duel, domain::Phase::END);
+	REQUIRE(duel.advance_phase().has_value());
+	advance_to(duel, domain::Phase::MAIN_1);
+
+	// 通常抽卡已处理完。只观察召唤成功引发的两轮诱发链
+	const auto before = life_of(duel, domain::Player::SECOND);
+	selector.chain_windows.clear();
+	selector.chain_accepts = 1;
+	REQUIRE(duel.normal_summon(hand_of(duel, domain::Player::SECOND).front(), main_phase_column(), false).has_value());
+	const auto found = std::ranges::find_if(selector.chain_windows,
+	                                        [](const auto& choices) noexcept -> bool
+	                                        {
+		                                        return !choices.empty();
+	                                        });
+	REQUIRE(found != selector.chain_windows.end());
+	REQUIRE(found->size() == 1);
+	CHECK(found->front().effect.index == 3);
+	CHECK(life_of(duel, domain::Player::SECOND) == before + 11 + 200);
+	CHECK(state::zone_of(trap.get()) == domain::Zone::GRAVEYARD);
+}
+
+TEST_CASE("flow::Duel B1 没有抽卡诱发效果时也可直接响应本次抽卡")
+{
+	constexpr domain::CardCode response{70500051};
+	const RootsGuard guard{std::array{std::filesystem::path{CG_TEST_CARDS_DIR}}};
+	const auto cards = content::CardLibrary::instance().build(std::array{response, plain_spell, trigger_monster});
+	REQUIRE(cards.has_value());
+	TestSelector selector{};
+	flow::DuelConfig config{};
+	config.decks[0] = {response};
+	config.hand_size = 1;
+	auto code = plain_spell;
+	bool normal_draw = false;
+	SUBCASE("通常抽卡")
+	{
+		normal_draw = true;
+	}
+	SUBCASE("主动发动魔法抽卡") {}
+	SUBCASE("召唤成功的诱发链抽卡")
+	{
+		code = trigger_monster;
+	}
+	config.decks[1] = make_deck(4, code);
+	flow::Duel duel{*cards, selector, config};
+	REQUIRE(duel.initialize().has_value());
+	advance_to(duel, domain::Phase::MAIN_1);
+	const auto trap = hand_of(duel, domain::Player::FIRST).front();
+	constexpr domain::Placement placement{domain::SpellTrapPlacement{.column = domain::FieldColumn::C1, .position = domain::Position::FACE_DOWN_DEFENSE}};
+	REQUIRE(duel.set_spell_trap(trap, placement).has_value());
+	advance_to(duel, domain::Phase::END);
+	if (!normal_draw)
+	{
+		// 放过通常抽卡,只响应主要阶段这次效果抽卡
+		REQUIRE(duel.advance_phase().has_value());
+		advance_to(duel, domain::Phase::MAIN_1);
+	}
+
+	selector.chain_windows.clear();
+	selector.chain_lengths.clear();
+	selector.chain_accepts = 1;
+	if (normal_draw)
+	{
+		REQUIRE(duel.advance_phase().has_value());
+	}
+	else
+	{
+		const auto card = hand_of(duel, domain::Player::SECOND).front();
+		if (code == trigger_monster)
+		{
+			REQUIRE(duel.normal_summon(card, main_phase_column(), false).has_value());
+		}
+		else
+		{
+			REQUIRE(duel.activate(card, {.code = code, .index = 0}).has_value());
+		}
+	}
+
+	const auto found = std::ranges::find_if(selector.chain_windows,
+	                                        [](const auto& choices) noexcept -> bool
+	                                        {
+		                                        return !choices.empty();
+	                                        });
+	REQUIRE(found != selector.chain_windows.end());
+	REQUIRE(found->size() == 1);
+	CHECK(found->front().effect.index == 3);
+	CHECK(selector.chain_lengths[found - selector.chain_windows.begin()] == 0);
+	CHECK(life_of(duel, domain::Player::SECOND) == 8200);
+	CHECK(state::zone_of(trap) == domain::Zone::GRAVEYARD);
+}
+
+TEST_CASE("flow::Duel B1 无效效果并破坏只处理仍关联的来源卡")
+{
+	constexpr domain::CardCode response{70500055};
+	constexpr domain::CardCode protected_spell{70500054};
+	const RootsGuard guard{std::array{std::filesystem::path{CG_TEST_CARDS_DIR}}};
+	const auto cards = content::CardLibrary::instance().build(std::array{response, protected_spell, quick_spell});
+	REQUIRE(cards.has_value());
+	TestSelector selector{};
+	flow::DuelConfig config{};
+	config.decks[0] = make_deck(4, response);
+	config.hand_size = 1;
+	auto code = quick_spell;
+	SUBCASE("速攻魔法被破坏,不抽卡也不再因规则送墓") {}
+	SUBCASE("支付代价时来源卡回到牌组,无效效果但不破坏")
+	{
+		code = protected_spell;
+	}
+	config.decks[1] = make_deck(4, code);
+	flow::Duel duel{*cards, selector, config};
+	REQUIRE(duel.initialize().has_value());
+	advance_to(duel, domain::Phase::MAIN_1);
+	const auto trap = hand_of(duel, domain::Player::FIRST).front();
+	constexpr domain::Placement placement{domain::SpellTrapPlacement{.column = domain::FieldColumn::C1, .position = domain::Position::FACE_DOWN_DEFENSE}};
+	REQUIRE(duel.set_spell_trap(trap, placement).has_value());
+	advance_to(duel, domain::Phase::END);
+	REQUIRE(duel.advance_phase().has_value());
+	advance_to(duel, domain::Phase::MAIN_1);
+	const auto source = hand_of(duel, domain::Player::SECOND).front();
+	const auto before = duel.hash();
+	const auto invalid = duel.activate(source, {.code = code == quick_spell ? protected_spell : quick_spell, .index = 0});
+	REQUIRE_FALSE(invalid.has_value());
+	CHECK(invalid.error().reason == domain::RejectReason::INVALID_TARGET);
+	CHECK(duel.hash() == before);
+	if (code == protected_spell)
+	{
+		REQUIRE(duel.activate(source, {.code = code, .index = 0}).has_value());
+	}
+	const auto life = life_of(duel, domain::Player::SECOND);
+	selector.chain_accepts = 1;
+	const dsl::EffectRef effect{.code = code, .index = static_cast<dsl::EffectRef::index_type>(code == protected_spell ? 2 : 0)};
+	REQUIRE(duel.activate(source, effect).has_value());
+	CHECK(selector.chain_accepts == 0);
+	CHECK(state::zone_of(trap) == domain::Zone::GRAVEYARD);
+	CHECK(state::zone_of(source) == (code == protected_spell ? domain::Zone::DECK : domain::Zone::GRAVEYARD));
+	CHECK(source.get().move_provenance().reason.contains(domain::Reason::DESTROY) == (code == quick_spell));
+	CHECK(hand_of(duel, domain::Player::SECOND).size() == 1);
+	CHECK(life_of(duel, domain::Player::SECOND) == life);
+	CHECK(duel.chain().empty());
+}
+
+TEST_CASE("flow::Duel B1 神之宣告:只直接响应魔陷卡片发动,保护发动不阻止连锁")
+{
+	constexpr domain::CardCode judgment{41420027};
+	constexpr domain::CardCode protected_spell{70500052};
+	const RootsGuard guard{std::array{std::filesystem::path{CG_TEST_CARDS_DIR}, std::filesystem::path{CG_CARDS_NEW_DIR}}};
+	const auto cards = content::CardLibrary::instance().build(std::array{judgment, protected_spell, plain_field_spell, ignition_monster});
+	REQUIRE(cards.has_value());
+	TestSelector selector{};
+	flow::DuelConfig config{};
+	config.decks[0] = make_deck(4, judgment);
+	config.hand_size = 1;
+	auto code = protected_spell;
+	auto effect_only = false;
+	SUBCASE("发动受保护的场地魔法") {}
+	SUBCASE("普通场地魔法")
+	{
+		code = plain_field_spell;
+	}
+	SUBCASE("场地魔法的效果发动")
+	{
+		effect_only = true;
+	}
+	SUBCASE("怪兽的起动效果")
+	{
+		code = ignition_monster;
+	}
+	config.decks[1] = make_deck(4, code);
+	flow::Duel duel{*cards, selector, config};
+	REQUIRE(duel.initialize().has_value());
+	advance_to(duel, domain::Phase::MAIN_1);
+	const auto trap = hand_of(duel, domain::Player::FIRST).front();
+	constexpr domain::Placement placement{domain::SpellTrapPlacement{.column = domain::FieldColumn::C1, .position = domain::Position::FACE_DOWN_DEFENSE}};
+	REQUIRE(duel.set_spell_trap(trap, placement).has_value());
+	advance_to(duel, domain::Phase::END);
+	REQUIRE(duel.advance_phase().has_value());
+	advance_to(duel, domain::Phase::MAIN_1);
+	const auto source = hand_of(duel, domain::Player::SECOND).front();
+	if (code == ignition_monster)
+	{
+		REQUIRE(duel.normal_summon(source, main_phase_column(), false).has_value());
+	}
+	if (effect_only)
+	{
+		REQUIRE(duel.activate(source, {.code = code, .index = 0}).has_value());
+	}
+	selector.chain_windows.clear();
+	selector.chain_accepts = 1;
+	const dsl::EffectRef effect{.code = code, .index = static_cast<std::uint8_t>(effect_only)};
+	REQUIRE(duel.activate(source, effect).has_value());
+	REQUIRE(!selector.chain_windows.empty());
+	if (code == ignition_monster || effect_only)
+	{
+		CHECK(selector.chain_windows.front().empty());
+		CHECK(life_of(duel, domain::Player::FIRST) == 8000);
+		return;
+	}
+	REQUIRE(selector.chain_windows.front().size() == 1);
+	CHECK(selector.chain_windows.front().front().effect.index == 1);
+	CHECK(life_of(duel, domain::Player::FIRST) == 4000);
+	CHECK(state::zone_of(trap.get()) == domain::Zone::GRAVEYARD);
+	if (code == plain_field_spell)
+	{
+		CHECK(state::zone_of(source.get()) == domain::Zone::GRAVEYARD);
+		CHECK(source.get().move_provenance().reason.contains(domain::Reason::DESTROY));
+		CHECK(hand_of(duel, domain::Player::SECOND).size() == 1);
+		return;
+	}
+	CHECK(state::zone_of(source.get()) == domain::Zone::FIELD_SPELL);
+	CHECK(life_of(duel, domain::Player::SECOND) == 8100);
+	CHECK_FALSE(duel.can_activate(source, {.code = code, .index = 0}).has_value());
 }
 
 TEST_CASE("flow::Duel 连锁:1速效果不能响应")
@@ -1655,6 +2065,59 @@ TEST_CASE("flow::Duel 快照恢复清除已产生的胜负")
 	REQUIRE(duel.restore(snapshot).has_value());
 	CHECK_FALSE(duel.outcome().has_value());
 	CHECK(life_of(duel, domain::Player::SECOND) == 500);
+}
+
+TEST_CASE("flow::Duel B1 战破抗性在伤害计算时同时判定,不抵消伤害")
+{
+	constexpr domain::CardCode protector{70500056};
+	const RootsGuard guard{std::array{std::filesystem::path{CG_TEST_CARDS_DIR}}};
+	const auto cards = content::CardLibrary::instance().build(std::array{protector, plain_monster, weak_defense_monster});
+	REQUIRE(cards.has_value());
+	TestSelector selector{};
+	flow::DuelConfig config{};
+	auto code = plain_monster;
+	bool protected_defender = false;
+	SUBCASE("同攻时提供抗性的守方被战破,攻方留场") {}
+	SUBCASE("低攻撞高攻时只受伤,没有战破事件")
+	{
+		code = weak_defense_monster;
+	}
+	SUBCASE("高攻攻击低攻时守方受伤但不战破")
+	{
+		code = weak_defense_monster;
+		protected_defender = true;
+	}
+	config.decks[0] = {protected_defender ? code : protector};
+	config.decks[1] = make_deck(2, protected_defender ? protector : code);
+	config.hand_size = 1;
+	flow::Duel duel{*cards, selector, config};
+	REQUIRE(duel.initialize().has_value());
+	advance_to(duel, domain::Phase::MAIN_1);
+	const auto defender = hand_of(duel, domain::Player::FIRST).front();
+	REQUIRE(duel.normal_summon(defender, main_phase_column(), false).has_value());
+	advance_to(duel, domain::Phase::END);
+	REQUIRE(duel.advance_phase().has_value());
+	advance_to(duel, domain::Phase::MAIN_1);
+	const auto attacker = hand_of(duel, domain::Player::SECOND).front();
+	REQUIRE(duel.normal_summon(attacker, main_phase_column(), false).has_value());
+	advance_to(duel, domain::Phase::BATTLE);
+	REQUIRE(duel.declare_attack(attacker, defender).has_value());
+	CHECK(state::is_monster_zone(attacker));
+	CHECK(life_of(duel, domain::Player::FIRST) == (protected_defender ? 7500 : 8000));
+	if (code == plain_monster)
+	{
+		CHECK(life_of(duel, domain::Player::SECOND) == 8000);
+		CHECK(state::zone_of(defender) == domain::Zone::GRAVEYARD);
+		const auto& reason = defender.get().move_provenance().reason;
+		CHECK(reason.contains(domain::Reason::BATTLE));
+		CHECK(reason.contains(domain::Reason::BATTLE_DESTROY));
+		CHECK_FALSE(reason.contains(domain::Reason::DESTROY));
+	}
+	else
+	{
+		CHECK(life_of(duel, domain::Player::SECOND) == (protected_defender ? 8000 : 7500));
+		CHECK(state::is_monster_zone(defender));
+	}
 }
 
 TEST_CASE("flow::Duel 战斗:守备被战破不产生战斗伤害")

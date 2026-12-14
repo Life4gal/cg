@@ -57,8 +57,11 @@ namespace cg::execution
 				continue;
 			}
 
-			// 效果被无效化:这张卡的静态效果不再适用
-			if (query.effects_negated(instance.get()))
+			// 场上里侧卡和效果被无效的卡不提供静态修饰
+			if (
+				(state::is_field_zone(instance) && state::is_face_down(instance)) ||
+				query.effects_negated(instance)
+			)
 			{
 				continue;
 			}

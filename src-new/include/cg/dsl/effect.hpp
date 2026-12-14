@@ -122,6 +122,10 @@ namespace cg::dsl
 		ATK_DEF_CHANGE,
 		// 无效卡片/效果的发动(伤害步骤内任意窗口)
 		ACTIVATION_NEGATE,
+		// 本次发动不能被无效;不限制对方连锁或无效效果
+		CANNOT_NEGATE_ACTIVATION,
+		// 本次效果不能被无效;与发动保护分别判定
+		CANNOT_NEGATE_EFFECT,
 	};
 
 	// ===========================================

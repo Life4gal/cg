@@ -1,0 +1,48 @@
+{
+	"identity": {"trap": {"tags": ["NORMAL"]}},
+	"effects": [
+		{
+			"type": "activated",
+			"activation": {
+				"mode": "activation",
+				"source": [{"event": "EFFECT_DAMAGE"}],
+				"condition": {"eq": [{"call": "event_amount", "args": {}}, 1000]}
+			},
+			"condition": {"call": "chain_exists", "args": {}},
+			"cost": [{"call": "pay_life", "args": {"amount": {"call": "event_amount", "args": {}}}}],
+			"target": [
+				{
+					"call": "pick_target",
+					"args": {"players": ["EVENT_PLAYER"], "zones": ["MONSTER"], "min": 1, "max": 1},
+					"bind": "target"
+				}
+			],
+			"effect": [
+				{"call": "recover_life", "args": {"players": ["OPPONENT"], "amount": {"call": "event_amount", "args": {}}}}
+			]
+		},
+		{
+			"type": "activated",
+			"activation": {"mode": "activation", "source": [{"event": "EFFECT_DAMAGE"}]},
+			"target": [
+				{"call": "pick_target", "args": {"players": ["EVENT_PLAYER"], "zones": ["MONSTER"], "min": 1, "max": 1}}
+			],
+			"effect": []
+		},
+		{
+			"type": "activated",
+			"activation": {
+				"mode": "activation",
+				"source": [{"event": "EFFECT_DAMAGE"}],
+				"condition": {"eq": [{"call": "event_amount", "args": {}}, 300]}
+			},
+			"effect": []
+		},
+		{
+			"type": "activated",
+			"activation": {"mode": "activation", "source": [{"event": "CARD_DRAWN"}]},
+			"condition": {"eq": [{"call": "event_amount", "args": {}}, 1]},
+			"effect": [{"call": "recover_life", "args": {"players": ["EVENT_PLAYER"], "amount": 200}}]
+		}
+	]
+}

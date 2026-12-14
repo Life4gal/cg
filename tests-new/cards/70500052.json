@@ -1,0 +1,16 @@
+{
+	"identity": {"spell": {"tags": ["FIELD"]}},
+	"effects": [
+		{
+			"type": "activated",
+			"activation": {"mode": "activation"},
+			"properties": ["CANNOT_NEGATE_ACTIVATION"],
+			"effect": [{"call": "recover_life", "args": {"players": ["SELF"], "amount": 100}}]
+		},
+		{
+			"type": "activated",
+			"activation": {"mode": "ignition"},
+			"effect": [{"call": "recover_life", "args": {"players": ["SELF"], "amount": 200}}]
+		}
+	]
+}

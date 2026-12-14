@@ -20,6 +20,7 @@ namespace cg::state
 				.placement = domain::NotExistPlacement{},
 				.overlays = {},
 				.face_up_generation = 0,
+				.relation_generation = 0,
 				.permanent_flags = {},
 				.turn_flags = {},
 				.move_provenance =
@@ -73,6 +74,11 @@ namespace cg::state
 	auto CardInstance::face_up_generation() const noexcept -> std::uint32_t
 	{
 		return state_.face_up_generation;
+	}
+
+	auto CardInstance::relation_generation() const noexcept -> std::uint32_t
+	{
+		return state_.relation_generation;
 	}
 
 	auto CardInstance::permanent_flags() const noexcept -> utility::EnumMask<PermanentFlag>

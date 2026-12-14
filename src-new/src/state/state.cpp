@@ -174,6 +174,7 @@ namespace cg::state
 			std::ranges::for_each(card.overlays(), mix_code, &CardInstance::code);
 			// CardState::face_up_generation
 			mix(static_cast<std::uint64_t>(card.face_up_generation()));
+			mix(static_cast<std::uint64_t>(card.relation_generation()));
 			// CardState::permanent_flags
 			mix(static_cast<std::uint64_t>(card.state().permanent_flags.value()));
 			// CardState::turn_flags

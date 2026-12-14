@@ -1,0 +1,11 @@
+{
+	"identity": {"trap": {"tags": ["NORMAL"]}},
+	"effects": [
+		{
+			"type": "activated",
+			"activation": {"mode": "activation"},
+			"condition": {"call": "chain_exists", "args": {}},
+			"effect": [{"call": "negate_effect_and_destroy", "args": {}}]
+		}
+	]
+}

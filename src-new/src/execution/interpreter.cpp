@@ -156,6 +156,15 @@ namespace cg::execution
 			// read_enum_set_constant_expression应该保证dsl::EnumSetConstant::mask就是我们需要的值
 			return utility::EnumMask<T>{static_cast<typename utility::EnumMask<T>::value_type>(mask)};
 		}
+
+		[[nodiscard]] auto immune_to_effect(const state::reference_slot_type card, const utility::EnumMask<domain::Protection> protections, const Context& context) noexcept -> bool
+		{
+			return
+					protections.contains(domain::Protection::UNAFFECTED_BY_ACTIVATED) ||
+					protections.contains(domain::Protection::UNAFFECTED_BY_EFFECTS) ||
+					(card != context.source && protections.contains(domain::Protection::IMMUNE_TO_OTHER_EFFECTS)) ||
+					(card.get().controller() != context.controller && protections.contains(domain::Protection::UNAFFECTED_BY_OPPONENT));
+		}
 	}
 
 	auto Interpreter::StatementResult::append(const StatementResult& next) noexcept -> bool
@@ -222,6 +231,7 @@ namespace cg::execution
 		write(dsl::Primitive::THIS_CARD, &Interpreter::this_card);
 		write(dsl::Primitive::CANDIDATE_CARD, &Interpreter::candidate_card);
 		write(dsl::Primitive::CHAIN_EXISTS, &Interpreter::chain_exists);
+		write(dsl::Primitive::CHAIN_IS_CARD_ACTIVATION, &Interpreter::chain_is_card_activation);
 		write(dsl::Primitive::EVENT_CARD, &Interpreter::event_card);
 		write(dsl::Primitive::EVENT_CARDS, &Interpreter::event_cards);
 		write(dsl::Primitive::EVENT_AMOUNT, &Interpreter::event_amount);
@@ -241,6 +251,7 @@ namespace cg::execution
 		write(dsl::Primitive::CHANGE_ATTACK_TARGET, &Interpreter::change_attack_target);
 		write(dsl::Primitive::NEGATE_ATTACK, &Interpreter::negate_attack);
 		write(dsl::Primitive::NEGATE_EFFECT, &Interpreter::negate_effect);
+		write(dsl::Primitive::NEGATE_EFFECT_AND_DESTROY, &Interpreter::negate_effect_and_destroy);
 		write(dsl::Primitive::SPECIAL_SUMMON, &Interpreter::special_summon);
 		write(dsl::Primitive::RITUAL_SUMMON, &Interpreter::ritual_summon);
 		write(dsl::Primitive::DISCARD, &Interpreter::discard);
@@ -638,6 +649,126 @@ namespace cg::execution
 		return result.has_value();
 	}
 
+	auto Interpreter::destroy_cards(const std::span<const state::reference_slot_type> cards, const domain::Reason reason, Context& context) const noexcept -> void
+	{
+		// 细分原因也要检查对应的抗性。DESTROY 在本引擎中特指效果破坏
+		const auto battle = reason == domain::Reason::BATTLE || reason == domain::Reason::BATTLE_DESTROY;
+		const auto effect = reason == domain::Reason::EFFECT || reason == domain::Reason::DESTROY || reason == domain::Reason::SELF_EFFECT;
+		utility::EnumMask reasons{reason};
+		if (battle)
+		{
+			reasons = {domain::Reason::BATTLE, domain::Reason::BATTLE_DESTROY};
+		}
+		else if (effect)
+		{
+			reasons = {reason, domain::Reason::EFFECT, domain::Reason::DESTROY};
+		}
+
+		state::reference_slots_type destroyed{};
+		destroyed.reserve(cards.size());
+		for (const auto card: cards)
+		{
+			if (const auto zone = state::zone_of(card);
+				// 墓地/除外区的卡牌无法被破坏
+				zone == domain::Zone::GRAVEYARD || zone == domain::Zone::BANISHED || zone == domain::Zone::NOT_EXIST)
+			{
+				continue;
+			}
+
+			if (const auto protections = state_resolver_.protections(card);
+				!protections.empty())
+			{
+				if (battle && protections.contains(domain::Protection::BATTLE))
+				{
+					continue;
+				}
+				if (effect && (protections.contains(domain::Protection::DESTROY) || immune_to_effect(card, protections, context)))
+				{
+					continue;
+				}
+			}
+
+			if (!std::ranges::contains(destroyed, card))
+			{
+				destroyed.push_back(card);
+			}
+		}
+
+		for (state::Modify modify{state_};
+		     const auto card: destroyed)
+		{
+			modify.move_to_graveyard(modify.acquire(card), reasons);
+
+			if (battle)
+			{
+				context.pending_events.emplace_back(domain::EventCode::BATTLE_DESTROYED, card);
+			}
+			context.pending_events.emplace_back(domain::EventCode::DESTROYED, card);
+			if (effect)
+			{
+				context.pending_events.emplace_back(domain::EventCode::EFFECT_DESTROYED, card);
+			}
+			context.pending_events.emplace_back(domain::EventCode::SENT_TO_GRAVEYARD, card);
+		}
+	}
+
+	auto Interpreter::try_negate(const dsl::PrimitiveDefinition& definition, const dsl::PrimitiveCall& call, Context& context, const ChainLink::Flag flag) const noexcept -> std::optional<bool>
+	{
+		auto* link = context.previous_link();
+		if (link == nullptr)
+		{
+			return std::nullopt;
+		}
+
+		if (!evaluate_arguments(definition, call, context).has_value())
+		{
+			return std::nullopt;
+		}
+
+		const auto* effect = card_set_.find_effect(link->effect_ref());
+		if (effect == nullptr)
+		{
+			return std::nullopt;
+		}
+
+		// 来源卡失去关联后仍可无效该环,不再读取移动后卡片的抗性
+		if (
+			context.mode == InvokeMode::DRY_RUN ||
+			(link->source_related() && immune_to_effect(link->source(), state_resolver_.protections(link->source()), context))
+		)
+		{
+			return false;
+		}
+
+		switch (flag)
+		{
+			case ChainLink::Flag::ACTIVATION_NEGATED:
+			{
+				if (link->activation_negated() || effect->properties.contains(dsl::EffectProperty::CANNOT_NEGATE_ACTIVATION))
+				{
+					return false;
+				}
+
+				link->negate_activation();
+				return true;
+			}
+			case ChainLink::Flag::EFFECT_NEGATED:
+			{
+				if (link->effect_negated() || effect->properties.contains(dsl::EffectProperty::CANNOT_NEGATE_EFFECT))
+				{
+					return false;
+				}
+
+				link->negate_effect();
+				return true;
+			}
+			default: // NOLINT(clang-diagnostic-covered-switch-default)
+			{
+				std::unreachable();
+			}
+		}
+	}
+
 	auto Interpreter::find_cards(const dsl::PrimitiveDefinition& definition, const dsl::PrimitiveCall& call, Context& context) const noexcept -> std::optional<Value>
 	{
 		const auto args = evaluate_arguments(definition, call, context);
@@ -782,8 +913,6 @@ namespace cg::execution
 
 	auto Interpreter::destroy(const dsl::PrimitiveDefinition& definition, const dsl::PrimitiveCall& call, Context& context) const noexcept -> std::optional<Value>
 	{
-		state::Modify modify{state_};
-
 		const auto args = evaluate_arguments(definition, call, context);
 		if (!args.has_value())
 		{
@@ -803,15 +932,8 @@ namespace cg::execution
 			return Void{};
 		}
 
-		for (const utility::EnumMask reasons{static_cast<domain::Reason>(static_cast<std::underlying_type_t<domain::Reason>>(*reason))};
-		     const auto card: *cards)
-		{
-			modify.move_to_graveyard(modify.acquire(card), reasons);
-
-			context.pending_events.emplace_back(domain::EventCode::DESTROYED, card);
-			context.pending_events.emplace_back(domain::EventCode::EFFECT_DESTROYED, card);
-			context.pending_events.emplace_back(domain::EventCode::SENT_TO_GRAVEYARD, card);
-		}
+		const auto cause = static_cast<domain::Reason>(static_cast<std::underlying_type_t<domain::Reason>>(*reason));
+		destroy_cards(*cards, cause, context);
 
 		return Void{};
 	}
@@ -1587,12 +1709,37 @@ namespace cg::execution
 			return std::nullopt;
 		}
 
-		if (!context.chain.has_value())
+		return Boolean{context.has_linked_chain()};
+	}
+
+	auto Interpreter::chain_is_card_activation(const dsl::PrimitiveDefinition& definition, const dsl::PrimitiveCall& call, Context& context) const noexcept -> std::optional<Value>
+	{
+		if (const auto args = evaluate_arguments(definition, call, context);
+			!args.has_value())
+		{
+			return std::nullopt;
+		}
+
+		const auto* previous_link = context.previous_link();
+		if (previous_link == nullptr)
 		{
 			return Boolean{false};
 		}
 
-		return Boolean{!context.chain->chain.get().empty()};
+		// 此原语检查直接连锁,即使更早有魔陷卡片发动也只看紧邻的一环
+		const auto* effect = card_set_.find_effect(previous_link->effect_ref());
+		if (effect == nullptr)
+		{
+			return std::nullopt;
+		}
+
+		const auto* activated = std::get_if<dsl::ActivatedEffect>(&effect->body);
+		if (activated == nullptr)
+		{
+			return Boolean{false};
+		}
+
+		return Boolean{std::holds_alternative<dsl::CardActivation>(activated->activation)};
 	}
 
 	auto Interpreter::event_card(const dsl::PrimitiveDefinition& definition, const dsl::PrimitiveCall& call, Context& context) const noexcept -> std::optional<Value>
@@ -2759,26 +2906,8 @@ namespace cg::execution
 
 	auto Interpreter::negate_activation(const dsl::PrimitiveDefinition& definition, const dsl::PrimitiveCall& call, Context& context) const noexcept -> std::optional<Value>
 	{
-		const auto args = evaluate_arguments(definition, call, context);
-		if (!args.has_value())
-		{
-			return std::nullopt;
-		}
-
-		// 无效对象 = 本效果直接响应的那一环
-		if (!context.chain.has_value() || context.chain->link_index == 0)
-		{
-			return std::nullopt;
-		}
-
-		// 干跑:校验已过,不落地副作用
-		if (context.mode == InvokeMode::DRY_RUN)
-		{
-			return Void{};
-		}
-
-		auto& chain = context.chain->chain.get();
-		if (!chain.negate_activation(context.chain->link_index - 1))
+		if (const auto negated = try_negate(definition, call, context, ChainLink::Flag::ACTIVATION_NEGATED);
+			!negated.has_value())
 		{
 			return std::nullopt;
 		}
@@ -2788,65 +2917,46 @@ namespace cg::execution
 
 	auto Interpreter::negate_activation_and_destroy(const dsl::PrimitiveDefinition& definition, const dsl::PrimitiveCall& call, Context& context) const noexcept -> std::optional<Value>
 	{
-		state::Modify modify{state_};
-
-		const auto args = evaluate_arguments(definition, call, context);
-		if (!args.has_value())
+		const auto negated = try_negate(definition, call, context, ChainLink::Flag::ACTIVATION_NEGATED);
+		if (!negated.has_value())
 		{
 			return std::nullopt;
 		}
 
-		if (!context.chain.has_value() || context.chain->link_index == 0)
+		if (const auto* link = context.previous_link();
+			*negated && link->source_related())
 		{
-			return std::nullopt;
+			const auto source = link->source();
+			destroy_cards({&source, 1}, domain::Reason::EFFECT, context);
 		}
-
-		// 干跑:校验已过,不落地副作用
-		if (context.mode == InvokeMode::DRY_RUN)
-		{
-			return Void{};
-		}
-
-		auto& chain = context.chain->chain.get();
-		if (!chain.negate_activation(context.chain->link_index - 1))
-		{
-			return std::nullopt;
-		}
-
-		auto& link = chain[context.chain->link_index - 1];
-		const auto source = link.source();
-
-		modify.move_to_graveyard(modify.acquire(source), {domain::Reason::EFFECT, domain::Reason::DESTROY});
-
-		context.pending_events.emplace_back(domain::EventCode::DESTROYED, source);
-		context.pending_events.emplace_back(domain::EventCode::EFFECT_DESTROYED, source);
 
 		return Void{};
 	}
 
 	auto Interpreter::negate_effect(const dsl::PrimitiveDefinition& definition, const dsl::PrimitiveCall& call, Context& context) const noexcept -> std::optional<Value>
 	{
-		const auto args = evaluate_arguments(definition, call, context);
-		if (!args.has_value())
+		if (const auto negated = try_negate(definition, call, context, ChainLink::Flag::EFFECT_NEGATED);
+			!negated.has_value())
 		{
 			return std::nullopt;
 		}
 
-		if (!context.chain.has_value() || context.chain->link_index == 0)
+		return Void{};
+	}
+
+	auto Interpreter::negate_effect_and_destroy(const dsl::PrimitiveDefinition& definition, const dsl::PrimitiveCall& call, Context& context) const noexcept -> std::optional<Value>
+	{
+		const auto negated = try_negate(definition, call, context, ChainLink::Flag::EFFECT_NEGATED);
+		if (!negated.has_value())
 		{
 			return std::nullopt;
 		}
 
-		// 干跑:校验已过,不落地副作用
-		if (context.mode == InvokeMode::DRY_RUN)
+		if (const auto* link = context.previous_link();
+			*negated && link->source_related())
 		{
-			return Void{};
-		}
-
-		auto& chain = context.chain->chain.get();
-		if (!chain.negate_effect(context.chain->link_index - 1))
-		{
-			return std::nullopt;
+			const auto source = link->source();
+			destroy_cards({&source, 1}, domain::Reason::EFFECT, context);
 		}
 
 		return Void{};
@@ -3225,21 +3335,21 @@ namespace cg::execution
 		return result;
 	}
 
-	auto Interpreter::matches(const dsl::Trigger& trigger, Context& context) const noexcept -> bool
+	auto Interpreter::matches(const dsl::TriggerSpec& spec, Context& context) const noexcept -> bool
 	{
 		if (!context.event.has_value())
 		{
 			return false;
 		}
 
-		if (!std::ranges::contains(trigger.spec.sources, context.event->source))
+		if (!std::ranges::contains(spec.sources, context.event->source))
 		{
 			return false;
 		}
 
-		if (trigger.spec.condition.has_value())
+		if (spec.condition.has_value())
 		{
-			const auto value = evaluate(*trigger.spec.condition, context);
+			const auto value = evaluate(*spec.condition, context);
 			if (!value.has_value())
 			{
 				return false;
@@ -3336,7 +3446,7 @@ namespace cg::execution
 				for (const auto& window: windows)
 				{
 					if (Context context{instance.get().controller(), instance, window};
-						!matches(*trigger, context))
+						!matches(trigger->spec, context))
 					{
 						continue;
 					}
@@ -3386,6 +3496,12 @@ namespace cg::execution
 
 		const auto check = [&]() noexcept -> ActivationCheck
 		{
+			if (const auto* activation = std::get_if<dsl::CardActivation>(&effect.activation);
+				activation != nullptr && activation->timing.has_value() && !matches(*activation->timing, scratch))
+			{
+				return {.verdict = Feasibility::INFEASIBLE, .reason = domain::RejectReason::WRONG_PHASE};
+			}
+
 			if (effect.condition.has_value())
 			{
 				const auto value = evaluate(*effect.condition, scratch);
@@ -3436,6 +3552,17 @@ namespace cg::execution
 		return activate_unchecked(effect, context);
 	}
 
+	auto Interpreter::activate_link(const dsl::ActivatedEffect& effect, ChainLink& link, Chain& chain) const noexcept -> bool
+	{
+		auto& context = link.context();
+		context.chain = {.chain = chain, .link_index = chain.size()};
+
+		const auto activated = activate(effect, context);
+		context.chain.reset();
+
+		return activated;
+	}
+
 	auto Interpreter::resolve(Chain& chain) const noexcept -> std::optional<Resolution>
 	{
 		chain.build();
@@ -3459,19 +3586,19 @@ namespace cg::execution
 			return Resolution{};
 		}
 
-		state::Query query{state_};
-
-		// 这张卡的效果被无效化:发动成立、连锁照常推进,但结算什么都不做
-		if (query.effects_negated(link.source().get()))
-		{
-			return Resolution{};
-		}
-
 		const auto* effect = card_set_.find_effect(link.effect_ref());
 		const auto* activated = effect != nullptr ? std::get_if<dsl::ActivatedEffect>(&effect->body) : nullptr;
 		if (activated == nullptr)
 		{
 			// 没有效果体(纯卡的发动)也算结算完成
+			return Resolution{};
+		}
+
+		// 重新入场后施加的无效不追溯到原来的链环
+		if (const state::Query query{state_};
+			link.source_related() && !effect->properties.contains(dsl::EffectProperty::CANNOT_NEGATE_EFFECT) && query.effects_negated(link.source())
+		)
+		{
 			return Resolution{};
 		}
 
@@ -3488,15 +3615,8 @@ namespace cg::execution
 		return execute(effect.effect, context);
 	}
 
-	auto Interpreter::make_link(const TriggeredEffect& entry) const noexcept -> std::optional<ChainLink>
+	auto Interpreter::make_link(const TriggeredEffect& entry, Chain& chain) const noexcept -> std::optional<ChainLink>
 	{
-		Context link_context{entry.controller, entry.instance, entry.window};
-
-		if (!activate(entry.activated.get(), link_context))
-		{
-			return std::nullopt;
-		}
-
 		const auto code = entry.instance.get().code();
 		LIBASSERT_DEBUG_ASSERT(code.has_value());
 		if (!code.has_value())
@@ -3505,15 +3625,21 @@ namespace cg::execution
 			return std::nullopt;
 		}
 
-		return ChainLink
+		ChainLink link
 		{
 				entry.controller,
 				// 诱发效果固定为速度1
 				domain::EffectSpeed::NORMAL,
 				entry.instance,
 				dsl::EffectRef{.code = *code, .index = entry.effect.get().index},
-				std::move(link_context),
+				{entry.controller, entry.instance, entry.window},
 		};
+		if (!activate_link(entry.activated.get(), link, chain))
+		{
+			return std::nullopt;
+		}
+
+		return link;
 	}
 
 	auto Interpreter::build_chain(const TriggeredEffectList& triggered) const noexcept -> Chain
@@ -3522,7 +3648,7 @@ namespace cg::execution
 
 		for (const auto& entry: triggered)
 		{
-			auto link = make_link(entry);
+			auto link = make_link(entry, chain);
 			if (!link.has_value())
 			{
 				continue;

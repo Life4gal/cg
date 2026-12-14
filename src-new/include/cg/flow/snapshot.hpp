@@ -73,6 +73,9 @@ namespace cg::flow
 			// 用于 dsl::UsageKind::ONCE_PER_CARD 的限制;控制权转移不改变该值
 			// 类型为 flow::Duel::UsageOncePerCard::generation_type
 			std::uint32_t face_up_generation;
+			// 效果关联周期:跨区域后即使又回到原处,也不再是原链环关联的卡
+			// 类型为 flow::Duel::UsageOncePerCard::generation_type
+			std::uint32_t relation_generation;
 
 			// 持续的状态标记
 			utility::EnumMask<state::PermanentFlag> permanent_flags;
