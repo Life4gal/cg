@@ -7,7 +7,6 @@
 
 #include <cg/domain/field.hpp>
 #include <cg/domain/player.hpp>
-#include <cg/domain/win.hpp>
 
 #include <cg/state/state.hpp>
 
@@ -252,8 +251,8 @@ namespace cg::flow
 
 		// LP归零判定(有结果时由调用方提前返回)
 		auto settle_life_points() noexcept -> bool;
-		// 记录胜负
-		auto set_winner(domain::Player winner, domain::WinReason reason) noexcept -> void;
+		// 记录胜负(winner为null-opt表示DRAW)
+		auto set_winner(std::optional<domain::Player> winner, domain::WinReason reason) noexcept -> void;
 
 		// ================================================================
 		// ---- 目录辅助 ----

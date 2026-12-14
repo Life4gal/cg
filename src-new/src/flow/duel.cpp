@@ -632,6 +632,11 @@ namespace cg::flow
 
 	auto Duel::run_priority_window(const domain::Player first, const std::span<const execution::EventWindow> windows) noexcept -> result_type<>
 	{
+		if (outcome_.has_value())
+		{
+			return {};
+		}
+
 		// 本窗口对应的时点事件:判定"发动时点"要用
 		auto saved = std::exchange(current_windows_, execution::EventWindowList{windows.begin(), windows.end()});
 
@@ -667,11 +672,6 @@ namespace cg::flow
 				return settled;
 			}
 
-			if (settle_life_points())
-			{
-				return {};
-			}
-
 			return open_timing(ws);
 		}();
 
@@ -701,6 +701,11 @@ namespace cg::flow
 			}
 
 			link.context().pending_actions.clear();
+
+			if (outcome_.has_value() || settle_life_points())
+			{
+				break;
+			}
 		}
 
 		// 被无效的发动/适用:按 RestrictionVerb 决定是否撤回这次使用
@@ -764,7 +769,7 @@ namespace cg::flow
 		modify.clear_states(dsl::StateLifetime::UNTIL_CHAIN_END);
 		modify.clear_lingerings(dsl::StateLifetime::UNTIL_CHAIN_END);
 
-		if (settle_life_points())
+		if (outcome_.has_value())
 		{
 			windows.clear();
 		}
@@ -851,7 +856,7 @@ namespace cg::flow
 				action
 			);
 
-			if (!performed)
+			if (!performed || outcome_.has_value())
 			{
 				return performed;
 			}
@@ -1040,7 +1045,7 @@ namespace cg::flow
 		}
 
 		// 被无效:攻击不发生(宣言本身已经作出,攻方本回合不能再攻击)
-		if (pending_attack_->negated)
+		if (outcome_.has_value() || pending_attack_->negated)
 		{
 			pending_attack_.reset();
 
@@ -1165,7 +1170,7 @@ namespace cg::flow
 				}
 			}
 
-			if (!battle_.advance_battle_step())
+			if (outcome_.has_value() || !battle_.advance_battle_step())
 			{
 				return {};
 			}
@@ -1202,7 +1207,7 @@ namespace cg::flow
 
 			// 伤害步骤内也开优先权窗口:双方可以发动 2 速以上效果(是否允许由属性决定)
 			if (auto opened = run_priority_window(turn_.turn_player(), {&period, 1});
-				!opened)
+				!opened || outcome_.has_value())
 			{
 				return opened;
 			}
@@ -1238,7 +1243,7 @@ namespace cg::flow
 				}
 			}
 
-			if (!battle_.advance_damage_step())
+			if (outcome_.has_value() || !battle_.advance_damage_step())
 			{
 				return {};
 			}
@@ -1436,6 +1441,11 @@ namespace cg::flow
 
 	auto Duel::open_timing(const std::span<const execution::EventWindow> windows) noexcept -> result_type<>
 	{
+		if (outcome_.has_value())
+		{
+			return {};
+		}
+
 		const state::Query query{state_};
 
 		// 判定"发动时点"要用当前窗口事件;嵌套时点结束后必须恢复
@@ -1534,25 +1544,26 @@ namespace cg::flow
 	auto Duel::settle_life_points() noexcept -> bool
 	{
 		const state::Query query{state_};
+		const auto first_lost = query.life_points(domain::Player::FIRST) <= 0;
+		const auto second_lost = query.life_points(domain::Player::SECOND) <= 0;
 
-		if (query.life_points(domain::Player::FIRST) <= 0)
+		if (!first_lost && !second_lost)
 		{
-			set_winner(domain::Player::SECOND, domain::WinReason::LIFE_POINTS);
-
-			return true;
+			return false;
 		}
 
-		if (query.life_points(domain::Player::SECOND) <= 0)
+		std::optional<domain::Player> winner{};
+		if (first_lost != second_lost)
 		{
-			set_winner(domain::Player::FIRST, domain::WinReason::LIFE_POINTS);
-
-			return true;
+			winner = first_lost ? domain::Player::SECOND : domain::Player::FIRST;
 		}
 
-		return false;
+		set_winner(winner, domain::WinReason::LIFE_POINTS);
+
+		return true;
 	}
 
-	auto Duel::set_winner(const domain::Player winner, const domain::WinReason reason) noexcept -> void
+	auto Duel::set_winner(const std::optional<domain::Player> winner, const domain::WinReason reason) noexcept -> void
 	{
 		outcome_ = Outcome{.winner = winner, .reason = reason};
 	}
@@ -2233,7 +2244,7 @@ namespace cg::flow
 		mix(outcome_.has_value() ? 1ull : 0ull);
 		if (outcome_.has_value())
 		{
-			mix(static_cast<std::uint64_t>(outcome_->winner));
+			mix(outcome_->winner.has_value() ? static_cast<std::uint64_t>(*outcome_->winner) + 1 : 0);
 			mix(static_cast<std::uint64_t>(outcome_->reason));
 		}
 

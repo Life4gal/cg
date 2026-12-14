@@ -1,0 +1,14 @@
+{
+	"identity": {
+		"spell": {"tags": ["NORMAL"]}
+	},
+	"effects": [
+		{
+			"type": "activated",
+			"activation": {"mode": "activation"},
+			"effect": [
+				{"call": "effect_damage", "args": {"players": ["SELF", "OPPONENT"], "amount": 1000}}
+			]
+		}
+	]
+}

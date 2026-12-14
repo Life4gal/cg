@@ -1,5 +1,7 @@
 #pragma once
 
+#include <optional>
+
 #include <cg/domain/player.hpp>
 #include <cg/domain/win.hpp>
 
@@ -9,7 +11,12 @@ namespace cg::flow
 	class Outcome
 	{
 	public:
-		domain::Player winner;
+		std::optional<domain::Player> winner;
 		domain::WinReason reason;
+
+		[[nodiscard]] auto is_draw() const noexcept -> bool
+		{
+			return !winner.has_value();
+		}
 	};
 }

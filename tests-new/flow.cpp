@@ -425,6 +425,7 @@ TEST_CASE("flow::Duel 抽卡阶段与卡组耗尽")
 	advance_to(short_duel, domain::Phase::END);
 	REQUIRE(short_duel.advance_phase().has_value());
 	REQUIRE(short_duel.outcome().has_value());
+	CHECK_FALSE(short_duel.outcome()->is_draw());
 	CHECK(short_duel.outcome()->winner == domain::Player::FIRST);
 	CHECK(short_duel.outcome()->reason == domain::WinReason::DECK_OUT);
 }
@@ -1464,6 +1465,157 @@ TEST_CASE("flow::Duel 快照恢复后仍保留盖放当回合的限制")
 	CHECK(duel.can_activate(*restored, effect).error().reason == domain::RejectReason::CANNOT_ACTIVATE);
 }
 
+TEST_CASE("flow::Duel 同一次效果伤害区分平局、单方胜出与未结束")
+{
+	constexpr domain::CardCode mutual_damage{70500042};
+	const RootsGuard guard{std::array{std::filesystem::path{CG_TEST_CARDS_DIR}}};
+	const auto cards = content::CardLibrary::instance().build(std::array{mutual_damage, damage_spell});
+	REQUIRE(cards.has_value());
+
+	flow::DuelConfig config{};
+	config.life_points = 1000;
+	auto spell = mutual_damage;
+	SUBCASE("双方同时归零") {}
+	SUBCASE("仅对方归零")
+	{
+		spell = damage_spell;
+	}
+	SUBCASE("双方仍有生命值")
+	{
+		config.life_points = 2000;
+	}
+
+	config.decks[0] = make_deck(10, spell);
+	config.decks[1] = make_deck(10, spell);
+	const dsl::EffectRef effect{.code = spell, .index = 0};
+	for (const auto first: {domain::Player::FIRST, domain::Player::SECOND})
+	{
+		TestSelector selector{};
+		config.first = first;
+		flow::Duel duel{*cards, selector, config};
+		REQUIRE(duel.initialize().has_value());
+		advance_to(duel, domain::Phase::MAIN_1);
+		const auto before = duel.snapshot();
+		const auto before_hash = duel.hash();
+		REQUIRE(duel.activate(hand_of(duel, first).front(), effect).has_value());
+		CHECK(life_of(duel, domain::opponent_of(first)) == config.life_points - 1000);
+		CHECK(life_of(duel, first) == (spell == mutual_damage ? config.life_points - 1000 : config.life_points));
+
+		const auto after = duel.snapshot();
+		const auto after_hash = duel.hash();
+		REQUIRE(duel.restore(before).has_value());
+		CHECK_FALSE(duel.outcome().has_value());
+		CHECK(duel.hash() == before_hash);
+		CHECK(duel.can_advance_phase().has_value());
+		REQUIRE(duel.restore(after).has_value());
+		CHECK(duel.hash() == after_hash);
+		if (config.life_points == 2000)
+		{
+			CHECK_FALSE(duel.outcome().has_value());
+			CHECK(duel.advance_phase().has_value());
+			continue;
+		}
+
+		REQUIRE(duel.outcome().has_value());
+		CHECK(duel.outcome()->reason == domain::WinReason::LIFE_POINTS);
+		if (spell == mutual_damage)
+		{
+			CHECK(duel.outcome()->is_draw());
+			CHECK_FALSE(duel.outcome()->winner.has_value());
+		}
+		else
+		{
+			CHECK_FALSE(duel.outcome()->is_draw());
+			CHECK(duel.outcome()->winner == first);
+		}
+		CHECK(duel.catalog().empty());
+		CHECK(duel.expand(flow::CatalogAction::ACTIVATE).empty());
+		const auto advance = duel.advance_phase();
+		REQUIRE_FALSE(advance.has_value());
+		CHECK(advance.error().reason == domain::RejectReason::DUEL_FINISHED);
+		const auto activate = duel.activate(hand_of(duel, first).front(), effect);
+		REQUIRE_FALSE(activate.has_value());
+		CHECK(activate.error().reason == domain::RejectReason::DUEL_FINISHED);
+		CHECK(duel.hash() == after_hash);
+	}
+}
+
+TEST_CASE("flow::Duel 仅改变快照的胜负结果也会改变指纹")
+{
+	const Fixture fixture{};
+	TestSelector selector{};
+	flow::DuelConfig config{};
+	config.decks[0] = make_deck(10, plain_monster);
+	config.decks[1] = make_deck(10, plain_monster);
+	flow::Duel duel{fixture.cards(), selector, config};
+	REQUIRE(duel.initialize().has_value());
+	auto snapshot = duel.snapshot();
+	const auto ongoing = duel.hash();
+	snapshot.outcome = flow::Outcome{.winner = std::nullopt, .reason = domain::WinReason::LIFE_POINTS};
+	REQUIRE(duel.restore(snapshot).has_value());
+	const auto draw = duel.hash();
+	CHECK(draw != ongoing);
+	snapshot.outcome->winner = domain::Player::FIRST;
+	REQUIRE(duel.restore(snapshot).has_value());
+	const auto first = duel.hash();
+	CHECK(first != draw);
+	CHECK(first != ongoing);
+	snapshot.outcome->winner = domain::Player::SECOND;
+	REQUIRE(duel.restore(snapshot).has_value());
+	CHECK(duel.hash() != draw);
+	CHECK(duel.hash() != first);
+	CHECK(duel.hash() != ongoing);
+}
+
+TEST_CASE("flow::Duel 响应伤害已决胜时停止后续处理")
+{
+	constexpr domain::CardCode damage_trap{70500043};
+	const RootsGuard guard{std::array{std::filesystem::path{CG_TEST_CARDS_DIR}}};
+	const auto cards = content::CardLibrary::instance().build(std::array{damage_trap, damage_spell, plain_monster});
+	REQUIRE(cards.has_value());
+	TestSelector selector{};
+	flow::DuelConfig config{};
+	config.decks[0] = make_deck(10, damage_trap);
+	SUBCASE("连锁二先决胜，连锁一不再造成伤害")
+	{
+		config.decks[1] = make_deck(10, damage_spell);
+	}
+	SUBCASE("攻击宣言时决胜，不再计算战斗伤害")
+	{
+		config.decks[1] = make_deck(10, plain_monster);
+	}
+	config.life_points = 1000;
+	flow::Duel duel{*cards, selector, config};
+	REQUIRE(duel.initialize().has_value());
+	advance_to(duel, domain::Phase::MAIN_1);
+	constexpr domain::Placement placement{domain::SpellTrapPlacement{.column = domain::FieldColumn::C1, .position = domain::Position::FACE_DOWN_DEFENSE}};
+	REQUIRE(duel.set_spell_trap(hand_of(duel, domain::Player::FIRST).front(), placement).has_value());
+	advance_to(duel, domain::Phase::END);
+	REQUIRE(duel.advance_phase().has_value());
+	advance_to(duel, domain::Phase::MAIN_1);
+	const auto source = hand_of(duel, domain::Player::SECOND).front();
+	if (config.decks[1].front() == damage_spell)
+	{
+		selector.chain_accepts = 1;
+		constexpr dsl::EffectRef effect{.code = damage_spell, .index = 0};
+		REQUIRE(duel.activate(source, effect).has_value());
+	}
+	else
+	{
+		REQUIRE(duel.normal_summon(source, main_phase_column(), false).has_value());
+		advance_to(duel, domain::Phase::BATTLE);
+		selector.chain_accepts = 1;
+		REQUIRE(duel.declare_direct_attack(source).has_value());
+	}
+	CHECK(selector.chain_accepts == 0);
+	CHECK(life_of(duel, domain::Player::SECOND) == 0);
+	CHECK(life_of(duel, domain::Player::FIRST) == 1000);
+	REQUIRE(duel.outcome().has_value());
+	CHECK(duel.outcome()->winner == domain::Player::FIRST);
+	CHECK(duel.outcome()->reason == domain::WinReason::LIFE_POINTS);
+	CHECK(duel.chain().empty());
+}
+
 TEST_CASE("flow::Duel 快照恢复清除已产生的胜负")
 {
 	const Fixture fixture{};
@@ -1495,6 +1647,8 @@ TEST_CASE("flow::Duel 快照恢复清除已产生的胜负")
 
 	REQUIRE(duel.declare_direct_attack(attacker).has_value());
 	REQUIRE(duel.outcome().has_value());
+	CHECK(duel.outcome()->winner == domain::Player::FIRST);
+	CHECK(duel.outcome()->reason == domain::WinReason::LIFE_POINTS);
 	CHECK(life_of(duel, domain::Player::SECOND) <= 0);
 
 	// 恢复到"攻击之前":胜负必须一起退回去,否则对局被救活
