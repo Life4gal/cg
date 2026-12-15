@@ -181,9 +181,6 @@ namespace cg::execution
 			resolution.losers.unite_with(next.resolution.losers);
 		}
 
-		// 外层只关心本段是否调用过
-		// 后续 guard 或空迭代不能抹掉此前的调用
-		invoked = invoked || next.invoked;
 		flow = next.flow;
 		return true;
 	}
@@ -513,7 +510,8 @@ namespace cg::execution
 	auto Interpreter::execute_action(const dsl::ActionCall& call, Context& context) const noexcept -> std::optional<StatementResult>
 	{
 		const dsl::PrimitiveCall primitive{.primitive = call.primitive, .args = call.args};
-		const auto before = context.pending_events.size();
+		auto& events = context.pending_events;
+		const auto before = events.size();
 		auto value = invoke(primitive, context);
 
 		if (!value.has_value())
@@ -522,7 +520,24 @@ namespace cg::execution
 		}
 
 		// 一次动作可产生多条记录,同一效果只对这批记录触发一次
-		context.pending_events.group_from(before);
+		events.group_from(before);
+
+		// 只有执行到标有连接词的动作才划分时点
+		// 抽卡后再加攻即使没有新增事件,也会错过抽卡时点
+		if (call.conjunction == dsl::Conjunction::THEN || call.conjunction == dsl::Conjunction::ALSO_AFTER_THAT)
+		{
+			events.break_effect(before);
+		}
+		else if (
+			call.conjunction != dsl::Conjunction::NONE &&
+			before != 0 &&
+			before < events.size() &&
+			events[before - 1].stage == PendingEvent::Stage::CURRENT
+		)
+		{
+			// 同时处理时,把本次动作的第一条记录接入前一批,不跨越代价或已结束的时点
+			events[before].same_batch = true;
+		}
 
 		// 向脚本绑定实抽张数,未抽足者随本环返回
 		if (call.primitive == dsl::Primitive::DRAW)
@@ -573,18 +588,12 @@ namespace cg::execution
 		StatementResult result{};
 		for (const auto& statement: statements)
 		{
-			const auto before = context.pending_events.size();
 			const auto next = std::visit(
 				utility::Overloaded
 				{
 						[&](const dsl::ActionCall& call) noexcept -> std::optional<StatementResult>
 						{
-							auto action = execute_action(call, context);
-							if (action)
-							{
-								action->invoked = true;
-							}
-							return action;
+							return execute_action(call, context);
 						},
 						[&](const dsl::Guard& guard) noexcept -> std::optional<StatementResult>
 						{
@@ -652,29 +661,12 @@ namespace cg::execution
 							return loop;
 						},
 				},
-				statement.body
+				statement
 			);
 
 			if (!next || !result.append(*next))
 			{
 				return std::nullopt;
-			}
-
-			// 连接词属于当前语句,只看next
-			// result已经包含前面的语句,例如此前的抽卡
-			// 抽卡后 THEN 加攻和 THEN 进入空分支都没有新增事件,只有前者执行了后续动作
-			if (next->invoked && statement.conjunction != dsl::Conjunction::NONE && before != 0)
-			{
-				auto& events = context.pending_events;
-				if (statement.conjunction == dsl::Conjunction::THEN || statement.conjunction == dsl::Conjunction::ALSO_AFTER_THAT)
-				{
-					events.break_effect(before);
-				}
-				else if (before < events.size() && events[before - 1].stage == PendingEvent::Stage::CURRENT)
-				{
-					// 同时处理只需连接新旧两批的交界处,保留子语句内部已有的分批
-					events[before].same_batch = true;
-				}
 			}
 
 			if (result.flow == StatementFlow::RETURN)

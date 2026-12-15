@@ -161,6 +161,7 @@ namespace cg::content
 		{
 			EXPRESSION,
 			STATEMENT,
+			ACTION_WITH_CONJUNCTION,
 			MODIFIER,
 		};
 
@@ -246,6 +247,11 @@ namespace cg::content
 				if ((site == CallSite::EXPRESSION) != is_expression || (site == CallSite::MODIFIER) != (kind == PrimitiveKind::STATIC))
 				{
 					fail(path, std::format("invalid use of primitive '{}'", definition->name));
+				}
+				else if (site == CallSite::ACTION_WITH_CONJUNCTION && kind != PrimitiveKind::ACTION)
+				{
+					// 选卡只提供后续动作的参数,时点由使用选卡结果的动作决定
+					fail(std::format("{}.conjunction", path), "only actions can have a conjunction");
 				}
 				else if (!definition->phases.contains(phase_))
 				{
@@ -428,19 +434,20 @@ namespace cg::content
 					}
 
 					const auto item = std::format("{}[{}]", path, index);
-					if (const auto* action = std::get_if<dsl::ActionCall>(&statement.body))
+					if (const auto* action = std::get_if<dsl::ActionCall>(&statement))
 					{
-						const auto type = call(action->primitive, action->args, CallSite::STATEMENT, item);
+						const auto site = action->conjunction == dsl::Conjunction::NONE ? CallSite::STATEMENT : CallSite::ACTION_WITH_CONJUNCTION;
+						const auto type = call(action->primitive, action->args, site, item);
 						if (action->binding && !error_)
 						{
 							bind(*action->binding, type, item + ".bind");
 						}
 					}
-					else if (const auto* guard = std::get_if<dsl::Guard>(&statement.body))
+					else if (const auto* guard = std::get_if<dsl::Guard>(&statement))
 					{
 						check(guard->condition, type_boolean_, item + ".guard");
 					}
-					else if (const auto* branch = std::get_if<dsl::If>(&statement.body))
+					else if (const auto* branch = std::get_if<dsl::If>(&statement))
 					{
 						check(branch->condition, type_boolean_, item + ".if");
 						const auto size = bindings_.size();
@@ -449,7 +456,7 @@ namespace cg::content
 						statements(branch->else_body, phase, item + ".else");
 						bindings_.resize(size);
 					}
-					else if (const auto* loop = std::get_if<dsl::ForEach>(&statement.body))
+					else if (const auto* loop = std::get_if<dsl::ForEach>(&statement))
 					{
 						check(loop->group, type_group_, item + ".foreach");
 						const auto size = bindings_.size();

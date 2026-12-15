@@ -480,14 +480,14 @@ TEST_CASE("execution::DSL 直接构造与 JSON 读取的程序按相同规则校
 	activated.condition = dsl::Expression{dsl::Literal{.value = true}};
 	dsl::ActionCall payment{.primitive = dsl::Primitive::PAY_LIFE};
 	payment.args.push_back(dsl::Expression{dsl::Literal{.value = std::int64_t{500}}});
-	activated.cost.push_back({.body = std::move(payment)});
+	activated.cost.emplace_back(std::move(payment));
 	auto json = nlohmann::json::parse(R"({
 		"identity":{"spell":{"tags":["NORMAL"]}},
 		"effects":[{"type":"activated","activation":{"mode":"activation"},"condition":true,
 			"cost":[{"call":"pay_life","args":{"amount":500}}],"effect":[]}]
 	})");
 	auto& effect = json["effects"][0];
-	auto& action = std::get<dsl::ActionCall>(activated.cost.front().body);
+	auto& action = std::get<dsl::ActionCall>(activated.cost.front());
 	auto valid = false;
 	SUBCASE("合法支付")
 	{
@@ -545,10 +545,10 @@ TEST_CASE("execution::DSL 直接构造与 JSON 读取的程序按相同规则校
 		dsl::ActionCall draw{.primitive = dsl::Primitive::DRAW, .binding = dsl::BindingId{1}};
 		const auto* players = inline_environment.vocabulary.types().find("players");
 		REQUIRE(players != nullptr);
-		draw.args.push_back(dsl::Expression{dsl::EnumSetConstant{.type = players->id, .mask = 1}});
-		draw.args.push_back(dsl::Expression{dsl::Literal{.value = std::int64_t{1}}});
-		activated.effect.push_back({.body = std::move(draw)});
-		activated.effect.push_back({.body = dsl::Guard{dsl::Expression{dsl::BindingRef{dsl::BindingId{1}}}}});
+		draw.args.emplace_back(dsl::EnumSetConstant{.type = players->id, .mask = 1});
+		draw.args.emplace_back(dsl::Literal{.value = std::int64_t{1}});
+		activated.effect.emplace_back(std::move(draw));
+		activated.effect.emplace_back(dsl::Guard{dsl::Expression{dsl::BindingRef{dsl::BindingId{1}}}});
 		effect["effect"] = nlohmann::json::parse(R"([{"call":"draw","args":{"players":["SELF"],"count":1},"bind":"count"},{"guard":{"var":"count"}}])");
 	}
 	SUBCASE("卡种与标签不符")
@@ -2370,6 +2370,38 @@ TEST_CASE("execution::Interpreter C4 白色灵龙按建链顺序解放,按结算
 	}
 }
 
+TEST_CASE("execution::DSL C4 连接词只能标在动作上")
+{
+	constexpr domain::CardCode code{70100006};
+	constexpr std::array<std::string_view, 4> statements
+	{
+			R"({"guard":true})",
+			R"({"if":true,"then":[]})",
+			R"({"foreach":{"call":"event_cards"},"as":"card","do":[]})",
+			R"({"call":"pick_resolution","args":{"players":["SELF"],"zones":["DECK"],"min":1,"max":1}})",
+	};
+	for (const auto statement: statements)
+	{
+		CAPTURE(statement);
+		auto script = read_inline_script(code, trigger_monster(statement, false));
+		REQUIRE(script.has_value());
+
+		// 直接修改已通过校验的 DSL,验证选卡限制也适用于其他前端
+		auto& activated = std::get<dsl::ActivatedEffect>(script->effects.front().body);
+		if (auto* selection = std::get_if<dsl::ActionCall>(&activated.effect.front()))
+		{
+			selection->conjunction = dsl::Conjunction::THEN;
+			const auto error = content::validate_script(inline_environment.vocabulary, *script, "<direct>");
+			REQUIRE(error.has_value());
+			CHECK(error->path.ends_with(".conjunction"));
+		}
+
+		auto invalid = nlohmann::json::parse(statement);
+		invalid["conjunction"] = "THEN";
+		CHECK_FALSE(read_inline_script(code, trigger_monster(invalid.dump(), false)).has_value());
+	}
+}
+
 TEST_CASE("execution::Interpreter C4 同环的同时处理、后续处理与空分支")
 {
 	constexpr domain::CardCode watcher{70500060};
@@ -2411,11 +2443,29 @@ TEST_CASE("execution::Interpreter C4 同环的同时处理、后续处理与空�
 	}
 	SUBCASE("没有执行的分支不截断时点")
 	{
-		body += R"({"conjunction":"THEN","if":false,"then":[{"call":"recover_life","args":{"players":["SELF"],"amount":100}}]})";
+		body += R"({"if":false,"then":[{"conjunction":"THEN","call":"recover_life","args":{"players":["SELF"],"amount":100}}]})";
 	}
 	SUBCASE("进入分支后只做判断并提前返回,仍保留抽卡时点")
 	{
-		body += R"({"conjunction":"THEN","if":true,"then":[{"guard":false},{"call":"recover_life","args":{"players":["SELF"],"amount":100}}]})";
+		body += R"({"if":true,"then":[{"guard":false},{"conjunction":"THEN","call":"recover_life","args":{"players":["SELF"],"amount":100}}]})";
+	}
+	SUBCASE("选到空组时不执行循环内的后续动作")
+	{
+		body += R"(
+			{"call":"pick_resolution","args":{"players":["SELF"],"zones":["GRAVEYARD"],"min":1,"max":1},"bind":"selected"},
+			{"foreach":{"var":"selected"},"as":"card","do":[
+				{"conjunction":"THEN","call":"recover_life","args":{"players":["SELF"],"amount":100}}
+			]})";
+	}
+	SUBCASE("执行到嵌套分支里的动作时才划分时点")
+	{
+		body += R"({"if":true,"then":[
+			{"foreach":{"call":"find_cards","args":{"players":["SELF"],"zones":["HAND"]}},"as":"card","do":[
+				{"conjunction":"THEN","call":"draw","args":{"players":["SELF"],"count":1}}
+			]}
+		]})";
+		second_draw = true;
+		current = false;
 	}
 	const auto script = read_inline_script(watcher, trigger_monster(body, false));
 	REQUIRE(script.has_value());

@@ -81,15 +81,10 @@ namespace cg::execution
 		{
 		public:
 			StatementFlow flow;
-			// 本段实际走到的路径上,是否有 ActionCall 正常返回(包括选择原语)
-			// 供外层 if/foreach 的连接词判断时点
-			// 即使选到空组也算调用,不能据此判定效果生效
-			bool invoked;
 			Resolution resolution;
 
 			StatementResult(const StatementFlow flow, const Resolution resolution) noexcept
 				: flow{flow},
-				  invoked{false},
 				  resolution{resolution} {}
 
 			StatementResult() noexcept

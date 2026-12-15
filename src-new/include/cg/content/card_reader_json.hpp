@@ -44,10 +44,13 @@ namespace cg::content
 		[[nodiscard]] auto read_statement_list(const nlohmann::json& json, std::string_view path) noexcept -> std::optional<dsl::StatementList>;
 		[[nodiscard]] auto read_statement(const nlohmann::json& json, std::string_view path) noexcept -> std::optional<dsl::Statement>;
 
-		[[nodiscard]] auto read_statement_conjunction(const nlohmann::json::const_iterator& conjunction, std::string_view path) noexcept -> std::optional<dsl::Conjunction>;
 		[[nodiscard]] auto read_call_statement_body(const nlohmann::json& json, std::string_view path) noexcept -> std::optional<dsl::ActionCall>;
+		[[nodiscard]] auto read_call_statement_conjunction(const nlohmann::json::const_iterator& conjunction, std::string_view path) noexcept -> std::optional<dsl::Conjunction>;
+
 		[[nodiscard]] auto read_guard_statement_body(const nlohmann::json& json, std::string_view path) noexcept -> std::optional<dsl::Guard>;
+
 		[[nodiscard]] auto read_if_statement_body(const nlohmann::json& json, std::string_view path) noexcept -> std::optional<dsl::If>;
+
 		[[nodiscard]] auto read_foreach_statement_body(const nlohmann::json& json, std::string_view path) noexcept -> std::optional<dsl::ForEach>;
 
 		// =====================================================================================

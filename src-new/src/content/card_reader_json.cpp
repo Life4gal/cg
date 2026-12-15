@@ -111,19 +111,6 @@ namespace cg::content
 			return std::nullopt;
 		}
 
-		auto conjunction = dsl::Conjunction::NONE;
-		if (const auto it = json.find("conjunction");
-			it != json.end())
-		{
-			const auto c = read_statement_conjunction(it, path);
-			if (!c.has_value())
-			{
-				return std::nullopt;
-			}
-
-			conjunction = *c;
-		}
-
 		if (json.contains("call"))
 		{
 			auto body = read_call_statement_body(json, path);
@@ -132,7 +119,7 @@ namespace cg::content
 				return std::nullopt;
 			}
 
-			return dsl::Statement{.conjunction = conjunction, .body = *std::move(body)};
+			return dsl::Statement{*std::move(body)};
 		}
 
 		if (json.contains("guard"))
@@ -143,7 +130,7 @@ namespace cg::content
 				return std::nullopt;
 			}
 
-			return dsl::Statement{.conjunction = conjunction, .body = *std::move(body)};
+			return dsl::Statement{*std::move(body)};
 		}
 
 		if (json.contains("if"))
@@ -154,7 +141,7 @@ namespace cg::content
 				return std::nullopt;
 			}
 
-			return dsl::Statement{.conjunction = conjunction, .body = *std::move(body)};
+			return dsl::Statement{*std::move(body)};
 		}
 
 		if (json.contains("foreach"))
@@ -165,35 +152,11 @@ namespace cg::content
 				return std::nullopt;
 			}
 
-			return dsl::Statement{.conjunction = conjunction, .body = *std::move(body)};
+			return dsl::Statement{*std::move(body)};
 		}
 
 		fail(path, "unknown statement form");
 		return std::nullopt;
-	}
-
-	auto CardReaderJson::read_statement_conjunction(
-		const nlohmann::json::const_iterator& conjunction,
-		const std::string_view path
-	) noexcept -> std::optional<dsl::Conjunction>
-	{
-		auto item_path = std::format("{}.conjunction", path);
-
-		if (!conjunction.value().is_string())
-		{
-			fail(std::move(item_path), "must be a string");
-			return std::nullopt;
-		}
-
-		const auto& text = conjunction.value().get_ref<const nlohmann::json::string_t&>();
-		const auto c = utility::from_string<dsl::Conjunction>(text);
-		if (!c.has_value())
-		{
-			fail(std::move(item_path), std::format("unknown conjunction `{}`", text));
-			return std::nullopt;
-		}
-
-		return c;
 	}
 
 	auto CardReaderJson::read_call_statement_body(const nlohmann::json& json, const std::string_view path) noexcept -> std::optional<dsl::ActionCall>
@@ -201,10 +164,23 @@ namespace cg::content
 		LIBASSERT_DEBUG_ASSERT(json.contains("call"));
 		LIBASSERT_DEBUG_ASSERT(types_.get().contains("void"));
 
-		if (!only_specified_keys(json, {"call", "args", "bind", "conjunction"}))
+		if (!only_specified_keys(json, {"call", "conjunction", "args", "bind"}))
 		{
-			fail(path, "call statement allows on `call` / `args` / `bind` / `conjunction`");
+			fail(path, "call statement allows only `call` / `conjunction` / `args` / `bind`");
 			return std::nullopt;
+		}
+
+		auto conjunction = dsl::Conjunction::NONE;
+		if (const auto it = json.find("conjunction");
+			it != json.end())
+		{
+			const auto parsed = read_call_statement_conjunction(it, path);
+			if (!parsed.has_value())
+			{
+				return std::nullopt;
+			}
+
+			conjunction = *parsed;
 		}
 
 		auto item_path = std::format("{}.call", path);
@@ -254,7 +230,31 @@ namespace cg::content
 			binding = id;
 		}
 
-		return dsl::ActionCall{.primitive = def->primitive, .args = *std::move(args), .binding = binding};
+		return dsl::ActionCall{.primitive = def->primitive, .conjunction = conjunction, .args = *std::move(args), .binding = binding};
+	}
+
+	auto CardReaderJson::read_call_statement_conjunction(
+		const nlohmann::json::const_iterator& conjunction,
+		const std::string_view path
+	) noexcept -> std::optional<dsl::Conjunction>
+	{
+		auto item_path = std::format("{}.conjunction", path);
+
+		if (!conjunction.value().is_string())
+		{
+			fail(std::move(item_path), "must be a string");
+			return std::nullopt;
+		}
+
+		const auto& text = conjunction.value().get_ref<const nlohmann::json::string_t&>();
+		const auto c = utility::from_string<dsl::Conjunction>(text);
+		if (!c.has_value())
+		{
+			fail(std::move(item_path), std::format("unknown conjunction `{}`", text));
+			return std::nullopt;
+		}
+
+		return c;
 	}
 
 	auto CardReaderJson::read_guard_statement_body(const nlohmann::json& json, const std::string_view path) noexcept -> std::optional<dsl::Guard>
@@ -262,9 +262,9 @@ namespace cg::content
 		LIBASSERT_DEBUG_ASSERT(json.contains("guard"));
 		LIBASSERT_DEBUG_ASSERT(types_.get().contains("bool"));
 
-		if (!only_specified_keys(json, {"guard", "conjunction"}))
+		if (!only_specified_keys(json, {"guard"}))
 		{
-			fail(path, "guard allows only `guard` / `conjunction`");
+			fail(path, "guard allows only `guard`");
 			return std::nullopt;
 		}
 
@@ -285,9 +285,9 @@ namespace cg::content
 		LIBASSERT_DEBUG_ASSERT(json.contains("if"));
 		LIBASSERT_DEBUG_ASSERT(types_.get().contains("bool"));
 
-		if (!only_specified_keys(json, {"if", "then", "else", "conjunction"}))
+		if (!only_specified_keys(json, {"if", "then", "else"}))
 		{
-			fail(path, "if allows only `if` / `then` / `else` / `conjunction`");
+			fail(path, "if allows only `if` / `then` / `else`");
 			return std::nullopt;
 		}
 
@@ -344,9 +344,9 @@ namespace cg::content
 		LIBASSERT_DEBUG_ASSERT(json.contains("foreach"));
 		LIBASSERT_DEBUG_ASSERT(types_.get().contains("group"));
 
-		if (!only_specified_keys(json, {"foreach", "as", "do", "conjunction"}))
+		if (!only_specified_keys(json, {"foreach", "as", "do"}))
 		{
-			fail(path, "foreach allows only `foreach` / `as` / `do` / `conjunction`");
+			fail(path, "foreach allows only `foreach` / `as` / `do`");
 			return std::nullopt;
 		}
 

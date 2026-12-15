@@ -27,6 +27,8 @@ namespace cg::dsl
 	{
 	public:
 		Primitive primitive;
+		// 仅动作可指定与此前处理的时序关系,分支内的首个动作也可承接外层处理
+		Conjunction conjunction;
 		// 位置参数
 		ExpressionList args;
 		// 有返回值者可绑定
@@ -66,16 +68,9 @@ namespace cg::dsl
 		[[nodiscard]] constexpr auto operator==(const ForEach&) const -> bool = default;
 	};
 
-	// 语句 = 连接词 + 语句体
-	class Statement
+	class Statement : public std::variant<ActionCall, Guard, If, ForEach>
 	{
 	public:
-		using body_type = std::variant<ActionCall, Guard, If, ForEach>;
-
-		// 与前一语句的连接关系;首条 = Conjunction::NONE
-		Conjunction conjunction;
-		body_type body;
-
-		[[nodiscard]] constexpr auto operator==(const Statement&) const -> bool = default;
+		using variant::variant;
 	};
 }
