@@ -97,7 +97,7 @@ namespace cg::content
 		// 读盘:不持任何锁,避免阻塞其它卡密/其它对局
 		std::shared_ptr<const CardDefinition> definition{};
 		{
-			ScriptRegistry registry{};
+			ScriptRegistry registry{vocabulary_};
 
 			const auto file = locate(code);
 			if (!file.has_value())
@@ -157,16 +157,10 @@ namespace cg::content
 		return std::nullopt;
 	}
 
-	CardLibrary::CardLibrary() noexcept
+	CardLibrary::CardLibrary(const Vocabulary& vocabulary) noexcept
+		: vocabulary_{vocabulary}
 	{
 		roots_.emplace_back(default_root);
-	}
-
-	auto CardLibrary::instance() noexcept -> CardLibrary&
-	{
-		static CardLibrary library{};
-
-		return library;
 	}
 
 	auto CardLibrary::add_root(const std::filesystem::path& root) noexcept -> void
@@ -262,6 +256,7 @@ namespace cg::content
 		}();
 
 		CardSet::definitions_type definitions{};
+		StateRegistry states{};
 		std::vector<error_type> errors{};
 		auto fingerprint = fingerprint_seed;
 
@@ -279,6 +274,13 @@ namespace cg::content
 			fingerprint = mix(fingerprint, static_cast<std::uint64_t>(code));
 			fingerprint = mix(fingerprint, definition->body_hash);
 
+			for (const auto& declaration: definition->script.states)
+			{
+				if (!states.declare(declaration))
+				{
+					errors.emplace_back(std::format("{}: conflicting state '{}'", std::to_underlying(code), declaration.name));
+				}
+			}
 			definitions.emplace(code, definition);
 		}
 
@@ -287,6 +289,6 @@ namespace cg::content
 			return std::unexpected{std::move(errors)};
 		}
 
-		return CardSet{std::move(definitions), fingerprint};
+		return CardSet{vocabulary_, std::move(definitions), fingerprint, std::move(states)};
 	}
 }

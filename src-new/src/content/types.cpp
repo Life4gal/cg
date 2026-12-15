@@ -12,8 +12,8 @@
 #include <cg/domain/reason.hpp>
 #include <cg/domain/event.hpp>
 
-#include <cg/content/archetype.hpp>
-#include <cg/content/state_registry.hpp>
+#include <cg/dsl/archetype.hpp>
+#include <cg/dsl/state.hpp>
 
 namespace cg::content
 {
@@ -48,45 +48,31 @@ namespace cg::content
 		// 开放名域
 		// ====================
 
+		// 开放名域只生成稳定的符号值,声明与使用位置由整卡校验检查
+
 		// 系列/字段
 		do_register(
 			"archetype",
 			dsl::ValueClass::SYMBOL,
-			make_resolver(
-				[](const std::string_view name) noexcept -> std::optional<symbol_underlying_type>
-				{
-					const auto id = ArchetypeRegistry::instance().id_of(name);
-					return id.raw();
-				},
-				[](const symbol_underlying_type symbol) noexcept -> std::string_view
-				{
-					const auto v = static_cast<dsl::ArchetypeId::value_type>(symbol);
-					return ArchetypeRegistry::instance().name_of(dsl::ArchetypeId{v});
-				}
-			)
+			{
+					.symbol = [](const std::string_view name) noexcept -> std::optional<symbol_underlying_type>
+					{
+						return dsl::ArchetypeId::of(name).raw();
+					},
+					.symbol_name = nullptr,
+			}
 		);
-
-		// 脚本私有状态的键:开放名域(名字在加载期intern成整数)
+		// 脚本私有状态的键
 		do_register(
 			"state_key",
 			dsl::ValueClass::SYMBOL,
-			make_resolver(
-				[](const std::string_view name) noexcept -> std::optional<symbol_underlying_type>
-				{
-					const auto key = StateRegistry::instance().find(name);
-					if (!key.valid())
+			{
+					.symbol = [](const std::string_view name) noexcept -> std::optional<symbol_underlying_type>
 					{
-						return std::nullopt;
-					}
-
-					return key.raw();
-				},
-				[](const symbol_underlying_type symbol) noexcept -> std::string_view
-				{
-					const auto v = static_cast<dsl::StateKey::value_type>(symbol);
-					return StateRegistry::instance().name_of(dsl::StateKey{v});
-				}
-			)
+						return dsl::StateKey::of(name).raw();
+					},
+					.symbol_name = nullptr,
+			}
 		);
 
 		// ====================
@@ -124,16 +110,9 @@ namespace cg::content
 		do_register("state_lifetime", dsl::ValueClass::ENUM, make_resolver<dsl::StateLifetime>());
 	}
 
-	auto TypeRegistry::instance() noexcept -> const TypeRegistry&
+	TypeRegistry::TypeRegistry() noexcept
 	{
-		const static auto instance = []
-		{
-			TypeRegistry registry{};
-			registry.do_register_all();
-			return registry;
-		}();
-
-		return instance;
+		do_register_all();
 	}
 
 	auto TypeRegistry::contains(const dsl::TypeId id) const noexcept -> bool

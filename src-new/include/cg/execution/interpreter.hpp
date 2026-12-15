@@ -88,9 +88,10 @@ namespace cg::execution
 		};
 
 		using primitive_handler_type = auto (Interpreter::*)(const dsl::PrimitiveDefinition&, const dsl::PrimitiveCall&, Context&) const noexcept -> std::optional<Value>;
+		using primitive_handlers_type = std::array<primitive_handler_type, dsl::vocabulary_table.size()>;
 
 		// Primitive -> 处理函数
-		[[nodiscard]] static auto make_invoke_handlers() noexcept -> std::vector<primitive_handler_type>;
+		[[nodiscard]] static auto make_invoke_handlers() noexcept -> primitive_handlers_type;
 
 		// 引用flow::Duel的state::State
 		std::reference_wrapper<state::State> state_;
@@ -218,14 +219,7 @@ namespace cg::execution
 		[[nodiscard]] auto negate_attack(const dsl::PrimitiveDefinition& definition, const dsl::PrimitiveCall& call, Context& context) const noexcept -> std::optional<Value>;
 
 	public:
-		explicit Interpreter(state::State& state, std::mt19937_64& random, Selector& selector) noexcept;
-
-		// ================================================================
-		// 脚本快照(对局期间冻结;重载 = 换一份)
-		// ================================================================
-
-		// 换一份脚本快照(重载;对局期间不应调用)
-		auto set_card_set(content::CardSet card_set) noexcept -> void;
+		explicit Interpreter(state::State& state, std::mt19937_64& random, Selector& selector, content::CardSet cards) noexcept;
 
 		// 当前脚本快照
 		[[nodiscard]] auto card_set() const noexcept -> const content::CardSet&;

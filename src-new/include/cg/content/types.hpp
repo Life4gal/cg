@@ -74,20 +74,15 @@ namespace cg::content
 		) noexcept -> void;
 		auto do_register_all() noexcept -> void;
 
-		TypeRegistry() noexcept = default;
-
-		// 仅内部移动
-		TypeRegistry(TypeRegistry&&) noexcept = default;
-		auto operator=(TypeRegistry&&) noexcept -> TypeRegistry& = default;
-
 	public:
-		// 不可复制
+		TypeRegistry() noexcept;
+
 		TypeRegistry(const TypeRegistry&) noexcept = delete;
 		auto operator=(const TypeRegistry&) noexcept -> TypeRegistry& = delete;
+		TypeRegistry(TypeRegistry&&) noexcept = delete;
+		auto operator=(TypeRegistry&&) noexcept -> TypeRegistry& = delete;
 
 		~TypeRegistry() noexcept = default;
-
-		[[nodiscard]] static auto instance() noexcept -> const TypeRegistry&;
 
 		[[nodiscard]] auto contains(dsl::TypeId id) const noexcept -> bool;
 		[[nodiscard]] auto contains(std::string_view name) const noexcept -> bool;

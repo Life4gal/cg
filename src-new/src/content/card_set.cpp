@@ -2,12 +2,24 @@
 
 namespace cg::content
 {
-	CardSet::CardSet(definitions_type definitions, const fingerprint_type fingerprint) noexcept
-		: definitions_{std::move(definitions)},
-		  fingerprint_{fingerprint} {}
+	CardSet::CardSet(const Vocabulary& vocabulary, definitions_type definitions, const fingerprint_type fingerprint, StateRegistry states) noexcept
+		: vocabulary_{vocabulary},
+		  definitions_{std::move(definitions)},
+		  fingerprint_{fingerprint},
+		  states_{std::move(states)} {}
 
-	CardSet::CardSet() noexcept
-		: fingerprint_{0} {}
+	CardSet::CardSet(const Vocabulary& vocabulary) noexcept
+		: CardSet{vocabulary, {}, 0, {}} {}
+
+	auto CardSet::vocabulary() const noexcept -> const Vocabulary&
+	{
+		return vocabulary_.get();
+	}
+
+	auto CardSet::states() const noexcept -> const StateRegistry&
+	{
+		return states_;
+	}
 
 	auto CardSet::empty() const noexcept -> bool
 	{

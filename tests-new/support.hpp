@@ -9,7 +9,7 @@
 #include <string_view>
 #include <vector>
 
-#include <cg/content/card_library.hpp>
+#include <cg/content/environment.hpp>
 #include <cg/execution/decision.hpp>
 
 namespace cg::test
@@ -52,45 +52,17 @@ namespace cg::test
 		}
 	};
 
-	// 临时替换卡库的根目录集合,析构时原样恢复
-	// - CardLibrary 是进程级单例,默认根 "cards" 会遮蔽测试目录
-	class RootsGuard
+	// 每个测试独立指定根目录,同一环境内可共享缓存
+	class TestEnvironment : public content::Environment
 	{
-	private:
-		std::vector<std::filesystem::path> saved_;
-
 	public:
-		explicit RootsGuard(const std::span<const std::filesystem::path> roots)
+		explicit TestEnvironment(const std::span<const std::filesystem::path> roots)
 		{
-			auto& library = content::CardLibrary::instance();
-
-			saved_ = library.roots();
-			for (const auto& root: saved_)
-			{
-				library.remove_root(root);
-			}
-
-			for (const auto& root: roots)
-			{
-				library.add_root(root);
-			}
-		}
-
-		RootsGuard(const RootsGuard&) = delete;
-		auto operator=(const RootsGuard&) -> RootsGuard& = delete;
-		RootsGuard(RootsGuard&&) = delete;
-		auto operator=(RootsGuard&&) -> RootsGuard& = delete;
-
-		~RootsGuard() noexcept
-		{
-			auto& library = content::CardLibrary::instance();
-
 			for (const auto& root: library.roots())
 			{
 				library.remove_root(root);
 			}
-
-			for (const auto& root: saved_)
+			for (const auto& root: roots)
 			{
 				library.add_root(root);
 			}

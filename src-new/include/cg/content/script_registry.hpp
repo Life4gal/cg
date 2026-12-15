@@ -33,13 +33,15 @@ namespace cg::content
 			auto add(domain::CardCode code, dsl::CardScript script, std::uint64_t body_hash) noexcept -> bool;
 		};
 
+		std::reference_wrapper<const Vocabulary> vocabulary_;
+
 		Staged staged_;
 		std::vector<std::string> errors_;
 
 		auto load_file(domain::CardCode code, const std::filesystem::path& file) noexcept -> bool;
 
 	public:
-		ScriptRegistry() noexcept;
+		explicit ScriptRegistry(const Vocabulary& vocabulary) noexcept;
 
 		ScriptRegistry(const ScriptRegistry&) noexcept = delete;
 		auto operator=(const ScriptRegistry&) noexcept -> ScriptRegistry& = delete;

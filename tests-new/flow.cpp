@@ -8,7 +8,6 @@
 #include <cg/state/modify.hpp>
 #include <cg/state/query.hpp>
 #include <cg/content/card_library.hpp>
-#include <cg/content/state_registry.hpp>
 #include <cg/flow/duel.hpp>
 
 #include "support.hpp"
@@ -73,15 +72,15 @@ namespace
 	class Fixture
 	{
 	private:
-		RootsGuard guard_;
+		TestEnvironment environment_;
 
 	public:
 		Fixture()
-			: guard_{std::array{std::filesystem::path{CG_TEST_CARDS_DIR}}} {}
+			: environment_{std::array{std::filesystem::path{CG_TEST_CARDS_DIR}}} {}
 
 		[[nodiscard]] auto cards() const -> content::CardSet
 		{
-			const auto built = content::CardLibrary::instance().build(
+			const auto built = environment_.library.build(
 				std::array{plain_monster, ignition_monster, trigger_monster, plain_spell, self_loop_monster, tribute_monster, zone_locked_monster, no_tribute_monster, external_tribute_monster,
 				           plain_trap, plain_field_spell, counter_trap, grant_summon_spell,
 				           weak_defense_monster, standby_draw_monster, damage_step_monster, summon_negate_trap, own_destroy_trap, direct_attacker, redirect_trap, damage_step_trap_plain,
@@ -1287,8 +1286,8 @@ TEST_CASE("flow::Duel 连锁:对手用反击陷阱无效发动")
 TEST_CASE("flow::Duel B1 激流葬只在本次召唤成功的响应窗口出现")
 {
 	constexpr domain::CardCode torrential{53582587};
-	const RootsGuard guard{std::array{std::filesystem::path{CG_TEST_CARDS_DIR}, std::filesystem::path{CG_CARDS_NEW_DIR}}};
-	const auto cards = content::CardLibrary::instance().build(std::array{torrential, trigger_monster, plain_monster});
+	const TestEnvironment environment{std::array{std::filesystem::path{CG_TEST_CARDS_DIR}, std::filesystem::path{CG_CARDS_NEW_DIR}}};
+	const auto cards = environment.library.build(std::array{torrential, trigger_monster, plain_monster});
 	REQUIRE(cards.has_value());
 	TestSelector selector{};
 	flow::DuelConfig config{};
@@ -1397,8 +1396,8 @@ TEST_CASE("flow::Duel B1 以同一次伤害的玩家和数值检查对象、支�
 {
 	constexpr domain::CardCode damages{70500042};
 	constexpr domain::CardCode response{70500051};
-	const RootsGuard guard{std::array{std::filesystem::path{CG_TEST_CARDS_DIR}}};
-	const auto cards = content::CardLibrary::instance().build(std::array{damage_watcher, damages, response});
+	const TestEnvironment environment{std::array{std::filesystem::path{CG_TEST_CARDS_DIR}}};
+	const auto cards = environment.library.build(std::array{damage_watcher, damages, response});
 	REQUIRE(cards.has_value());
 	TestSelector selector{};
 	flow::DuelConfig config{};
@@ -1457,8 +1456,8 @@ TEST_CASE("flow::Duel B1 召唤诱发抽卡后,下一轮响应看到抽卡事件
 {
 	constexpr domain::CardCode watcher{70500041};
 	constexpr domain::CardCode response{70500051};
-	const RootsGuard guard{std::array{std::filesystem::path{CG_TEST_CARDS_DIR}}};
-	const auto cards = content::CardLibrary::instance().build(std::array{watcher, trigger_monster, response});
+	const TestEnvironment environment{std::array{std::filesystem::path{CG_TEST_CARDS_DIR}}};
+	const auto cards = environment.library.build(std::array{watcher, trigger_monster, response});
 	REQUIRE(cards.has_value());
 	TestSelector selector{};
 	flow::DuelConfig config{};
@@ -1499,8 +1498,8 @@ TEST_CASE("flow::Duel B1 召唤诱发抽卡后,下一轮响应看到抽卡事件
 TEST_CASE("flow::Duel B1 没有抽卡诱发效果时也可直接响应本次抽卡")
 {
 	constexpr domain::CardCode response{70500051};
-	const RootsGuard guard{std::array{std::filesystem::path{CG_TEST_CARDS_DIR}}};
-	const auto cards = content::CardLibrary::instance().build(std::array{response, plain_spell, trigger_monster});
+	const TestEnvironment environment{std::array{std::filesystem::path{CG_TEST_CARDS_DIR}}};
+	const auto cards = environment.library.build(std::array{response, plain_spell, trigger_monster});
 	REQUIRE(cards.has_value());
 	TestSelector selector{};
 	flow::DuelConfig config{};
@@ -1569,8 +1568,8 @@ TEST_CASE("flow::Duel B1 无效效果并破坏只处理仍关联的来源卡")
 {
 	constexpr domain::CardCode response{70500055};
 	constexpr domain::CardCode protected_spell{70500054};
-	const RootsGuard guard{std::array{std::filesystem::path{CG_TEST_CARDS_DIR}}};
-	const auto cards = content::CardLibrary::instance().build(std::array{response, protected_spell, quick_spell});
+	const TestEnvironment environment{std::array{std::filesystem::path{CG_TEST_CARDS_DIR}}};
+	const auto cards = environment.library.build(std::array{response, protected_spell, quick_spell});
 	REQUIRE(cards.has_value());
 	TestSelector selector{};
 	flow::DuelConfig config{};
@@ -1619,8 +1618,8 @@ TEST_CASE("flow::Duel B1 神之宣告:只直接响应魔陷卡片发动,保护�
 {
 	constexpr domain::CardCode judgment{41420027};
 	constexpr domain::CardCode protected_spell{70500052};
-	const RootsGuard guard{std::array{std::filesystem::path{CG_TEST_CARDS_DIR}, std::filesystem::path{CG_CARDS_NEW_DIR}}};
-	const auto cards = content::CardLibrary::instance().build(std::array{judgment, protected_spell, plain_field_spell, ignition_monster});
+	const TestEnvironment environment{std::array{std::filesystem::path{CG_TEST_CARDS_DIR}, std::filesystem::path{CG_CARDS_NEW_DIR}}};
+	const auto cards = environment.library.build(std::array{judgment, protected_spell, plain_field_spell, ignition_monster});
 	REQUIRE(cards.has_value());
 	TestSelector selector{};
 	flow::DuelConfig config{};
@@ -1879,8 +1878,8 @@ TEST_CASE("flow::Duel 快照恢复后仍保留盖放当回合的限制")
 TEST_CASE("flow::Duel 同一次效果伤害区分平局、单方胜出与未结束")
 {
 	constexpr domain::CardCode mutual_damage{70500042};
-	const RootsGuard guard{std::array{std::filesystem::path{CG_TEST_CARDS_DIR}}};
-	const auto cards = content::CardLibrary::instance().build(std::array{mutual_damage, damage_spell});
+	const TestEnvironment environment{std::array{std::filesystem::path{CG_TEST_CARDS_DIR}}};
+	const auto cards = environment.library.build(std::array{mutual_damage, damage_spell});
 	REQUIRE(cards.has_value());
 
 	flow::DuelConfig config{};
@@ -1981,8 +1980,8 @@ TEST_CASE("flow::Duel 仅改变快照的胜负结果也会改变指纹")
 TEST_CASE("flow::Duel 响应伤害已决胜时停止后续处理")
 {
 	constexpr domain::CardCode damage_trap{70500043};
-	const RootsGuard guard{std::array{std::filesystem::path{CG_TEST_CARDS_DIR}}};
-	const auto cards = content::CardLibrary::instance().build(std::array{damage_trap, damage_spell, plain_monster});
+	const TestEnvironment environment{std::array{std::filesystem::path{CG_TEST_CARDS_DIR}}};
+	const auto cards = environment.library.build(std::array{damage_trap, damage_spell, plain_monster});
 	REQUIRE(cards.has_value());
 	TestSelector selector{};
 	flow::DuelConfig config{};
@@ -2071,8 +2070,8 @@ TEST_CASE("flow::Duel 快照恢复清除已产生的胜负")
 TEST_CASE("flow::Duel B1 战破抗性在伤害计算时同时判定,不抵消伤害")
 {
 	constexpr domain::CardCode protector{70500056};
-	const RootsGuard guard{std::array{std::filesystem::path{CG_TEST_CARDS_DIR}}};
-	const auto cards = content::CardLibrary::instance().build(std::array{protector, plain_monster, weak_defense_monster});
+	const TestEnvironment environment{std::array{std::filesystem::path{CG_TEST_CARDS_DIR}}};
+	const auto cards = environment.library.build(std::array{protector, plain_monster, weak_defense_monster});
 	REQUIRE(cards.has_value());
 	TestSelector selector{};
 	flow::DuelConfig config{};
@@ -2913,8 +2912,8 @@ TEST_CASE("flow::DSL 快照恢复后按原状态继续发动并在回合结束�
 	constexpr domain::CardCode code{70300060};
 	constexpr dsl::EffectRef setter{.code = code, .index = 0};
 	constexpr dsl::EffectRef reader{.code = code, .index = 1};
-	const RootsGuard guard{std::array{std::filesystem::path{CG_TEST_CARDS_DIR}}};
-	const auto cards = content::CardLibrary::instance().build(std::array{code});
+	const TestEnvironment environment{std::array{std::filesystem::path{CG_TEST_CARDS_DIR}}};
+	const auto cards = environment.library.build(std::array{code});
 	REQUIRE(cards.has_value());
 	TestSelector selector{};
 	flow::DuelConfig config{};
@@ -2938,8 +2937,8 @@ TEST_CASE("flow::DSL 快照恢复后按原状态继续发动并在回合结束�
 	advance_to(duel, domain::Phase::END);
 	REQUIRE(duel.advance_phase().has_value());
 	const state::Query query{duel.state()};
-	CHECK_FALSE(query.has_state(restored, content::StateRegistry::instance().find("guard_active")));
-	CHECK(query.state_card(restored, content::StateRegistry::instance().find("marked_card"), restored));
+	CHECK_FALSE(query.has_state(restored, dsl::StateKey::of("guard_active")));
+	CHECK(query.state_card(restored, dsl::StateKey::of("marked_card"), restored));
 }
 
 TEST_CASE("flow::Duel 条件判不出来时不把效果当成可用")
@@ -3393,8 +3392,8 @@ TEST_CASE("flow::Duel B2 旋风和双龙卷不能选正在发动的自身")
 	constexpr auto player = domain::Player::FIRST;
 	constexpr domain::CardCode cyclone{5318639};
 	constexpr domain::CardCode twin{43898403};
-	const RootsGuard guard{std::array{std::filesystem::path{CG_CARDS_NEW_DIR}}};
-	const auto cards = content::CardLibrary::instance().build(std::array{cyclone, twin});
+	const TestEnvironment environment{std::array{std::filesystem::path{CG_CARDS_NEW_DIR}}};
+	const auto cards = environment.library.build(std::array{cyclone, twin});
 	REQUIRE(cards.has_value());
 	TestSelector selector{};
 	auto spell = cyclone;
@@ -3431,8 +3430,8 @@ TEST_CASE("flow::Duel B2 旋风和双龙卷不能选正在发动的自身")
 TEST_CASE("flow::Duel B2 拒绝非法响应后仍结算已成立的前环")
 {
 	constexpr auto response = quick_spell;
-	const RootsGuard guard{std::array{std::filesystem::path{CG_TEST_CARDS_DIR}}};
-	const auto cards = content::CardLibrary::instance().build(std::array{response, weak_defense_monster, damage_spell});
+	const TestEnvironment environment{std::array{std::filesystem::path{CG_TEST_CARDS_DIR}}};
+	const auto cards = environment.library.build(std::array{response, weak_defense_monster, damage_spell});
 	REQUIRE(cards.has_value());
 	flow::DuelConfig config{};
 	config.hand_size = 4;
@@ -3463,8 +3462,8 @@ TEST_CASE("flow::Duel B2 拒绝非法响应后仍结算已成立的前环")
 TEST_CASE("flow::Duel B2 诱发结算后确认次数并保留在快照中")
 {
 	constexpr domain::CardCode trigger{70500058};
-	const RootsGuard guard{std::array{std::filesystem::path{CG_TEST_CARDS_DIR}}};
-	const auto cards = content::CardLibrary::instance().build(std::array{trigger, plain_monster});
+	const TestEnvironment environment{std::array{std::filesystem::path{CG_TEST_CARDS_DIR}}};
+	const auto cards = environment.library.build(std::array{trigger, plain_monster});
 	REQUIRE(cards.has_value());
 	TestSelector selector{};
 	flow::DuelConfig config{};
@@ -3495,8 +3494,8 @@ TEST_CASE("flow::Duel 强欲之壶发动时必须能抽两张")
 {
 	constexpr domain::CardCode draw_two{55144522};
 	constexpr dsl::EffectRef effect{.code = draw_two, .index = 0};
-	const RootsGuard guard{std::array{std::filesystem::path{CG_CARDS_NEW_DIR}}};
-	const auto cards = content::CardLibrary::instance().build(std::array{draw_two});
+	const TestEnvironment environment{std::array{std::filesystem::path{CG_CARDS_NEW_DIR}}};
+	const auto cards = environment.library.build(std::array{draw_two});
 	REQUIRE(cards.has_value());
 
 	// 先手第一回合没有通常抽卡,起手后的余量就是发动时的余量
@@ -3543,8 +3542,8 @@ TEST_CASE("flow::Duel 合法发动后连锁响应使抽卡不足")
 {
 	constexpr domain::CardCode draw_two{55144522};
 	constexpr domain::CardCode force_draw{70500044};
-	const RootsGuard guard{std::array{std::filesystem::path{CG_TEST_CARDS_DIR}, std::filesystem::path{CG_CARDS_NEW_DIR}}};
-	const auto cards = content::CardLibrary::instance().build(std::array{draw_two, force_draw, damage_spell});
+	const TestEnvironment environment{std::array{std::filesystem::path{CG_TEST_CARDS_DIR}, std::filesystem::path{CG_CARDS_NEW_DIR}}};
+	const auto cards = environment.library.build(std::array{draw_two, force_draw, damage_spell});
 	REQUIRE(cards.has_value());
 	TestSelector selector{};
 	flow::DuelConfig config{};
@@ -3623,8 +3622,8 @@ TEST_CASE("flow::Duel 抽卡不足时保留本环按实抽数进行的选择,停
 	// 夹具模拟星云新宇侠按实抽数选卡,另加一次召唤请求以区分两次选择的时点
 	// - 实抽非零时在效果体内选卡,只有抽足三张才轮到流程层询问是否追加召唤
 	constexpr domain::CardCode monster{70500046};
-	const RootsGuard guard{std::array{std::filesystem::path{CG_TEST_CARDS_DIR}}};
-	const auto cards = content::CardLibrary::instance().build(std::array{monster, plain_monster});
+	const TestEnvironment environment{std::array{std::filesystem::path{CG_TEST_CARDS_DIR}}};
+	const auto cards = environment.library.build(std::array{monster, plain_monster});
 	REQUIRE(cards.has_value());
 	for (const auto remaining: {0uz, 1uz, 2uz, 3uz})
 	{
@@ -3662,8 +3661,8 @@ TEST_CASE("flow::Duel 效果伤害令生命值归零后不再执行之后的抽�
 	// 问答16121的实卡为失去LP,此处用效果伤害只验证归零后不再抽卡的先后关系
 	// - 用剩余1 LP的对照组确认抽卡确实可执行
 	constexpr domain::CardCode spell{70500047};
-	const RootsGuard guard{std::array{std::filesystem::path{CG_TEST_CARDS_DIR}}};
-	const auto cards = content::CardLibrary::instance().build(std::array{spell});
+	const TestEnvironment environment{std::array{std::filesystem::path{CG_TEST_CARDS_DIR}}};
+	const auto cards = environment.library.build(std::array{spell});
 	REQUIRE(cards.has_value());
 	for (const auto life: {1000, 1001})
 	{
@@ -3696,8 +3695,8 @@ TEST_CASE("flow::Duel 抽卡张数求值失败时报告结算错误")
 {
 	// 主动发动时没有关联事件,event_amount无法求值。即便卡组为空也不能据此判负
 	constexpr domain::CardCode spell{70500049};
-	const RootsGuard guard{std::array{std::filesystem::path{CG_TEST_CARDS_DIR}}};
-	const auto cards = content::CardLibrary::instance().build(std::array{spell});
+	const TestEnvironment environment{std::array{std::filesystem::path{CG_TEST_CARDS_DIR}}};
+	const auto cards = environment.library.build(std::array{spell});
 	REQUIRE(cards.has_value());
 	TestSelector selector{};
 	flow::DuelConfig config{};
@@ -3719,8 +3718,8 @@ TEST_CASE("flow::Duel 变形壶必发并同时检查双方抽卡不足")
 {
 	constexpr domain::CardCode jar{33508719};
 	constexpr domain::CardCode watcher{70500041};
-	const RootsGuard guard{std::array{std::filesystem::path{CG_TEST_CARDS_DIR}, std::filesystem::path{CG_CARDS_NEW_DIR}}};
-	const auto cards = content::CardLibrary::instance().build(std::array{jar, watcher});
+	const TestEnvironment environment{std::array{std::filesystem::path{CG_TEST_CARDS_DIR}, std::filesystem::path{CG_CARDS_NEW_DIR}}};
+	const auto cards = environment.library.build(std::array{jar, watcher});
 	REQUIRE(cards.has_value());
 	TestSelector selector{};
 	flow::DuelConfig config{};
@@ -3787,8 +3786,8 @@ TEST_CASE("flow::Duel 通常抽卡和效果抽卡按次触发并保留抽卡玩�
 {
 	constexpr domain::CardCode watcher{70500041};
 	constexpr domain::CardCode draw_two{55144522};
-	const RootsGuard guard{std::array{std::filesystem::path{CG_TEST_CARDS_DIR}, std::filesystem::path{CG_CARDS_NEW_DIR}}};
-	const auto cards = content::CardLibrary::instance().build(std::array{watcher, draw_two, plain_spell});
+	const TestEnvironment environment{std::array{std::filesystem::path{CG_TEST_CARDS_DIR}, std::filesystem::path{CG_CARDS_NEW_DIR}}};
+	const auto cards = environment.library.build(std::array{watcher, draw_two, plain_spell});
 	REQUIRE(cards.has_value());
 	TestSelector selector{};
 	flow::DuelConfig config{};

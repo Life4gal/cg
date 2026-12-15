@@ -2,6 +2,8 @@
 
 #include <cg/dsl/vocabulary.hpp>
 
+#include <cg/content/types.hpp>
+
 namespace cg::content
 {
 	// 词汇表 = 有序条目集合;构建期校验 name/id 唯一性与签名一致性。
@@ -11,6 +13,7 @@ namespace cg::content
 		using size_type = dsl::PrimitiveDefinitions::size_type;
 
 	private:
+		TypeRegistry types_;
 		dsl::PrimitiveDefinitions definitions_;
 
 		// 注册原语并显式指定是否改变状态(与 kind 推导不符时使用)
@@ -36,24 +39,17 @@ namespace cg::content
 
 		auto do_register_all() noexcept -> void;
 
-		Vocabulary() noexcept = default;
-
-		// 仅内部移动
-		Vocabulary(Vocabulary&&) noexcept = default;
-		auto operator=(Vocabulary&&) noexcept -> Vocabulary& = default;
-
 	public:
-		// 不可复制
+		Vocabulary() noexcept;
+
 		Vocabulary(const Vocabulary&) noexcept = delete;
 		auto operator=(const Vocabulary&) noexcept -> Vocabulary& = delete;
+		Vocabulary(Vocabulary&&) noexcept = delete;
+		auto operator=(Vocabulary&&) noexcept -> Vocabulary& = delete;
 
 		~Vocabulary() noexcept = default;
 
-		// ----------------------------------------------------------------
-		// 单例(构建期注册一次,之后只读)
-		// ----------------------------------------------------------------
-
-		[[nodiscard]] static auto instance() noexcept -> const Vocabulary&;
+		[[nodiscard]] auto types() const noexcept -> const TypeRegistry&;
 
 		// ----------------------------------------------------------------
 		// 查询

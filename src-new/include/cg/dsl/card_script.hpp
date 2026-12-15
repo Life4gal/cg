@@ -19,7 +19,6 @@ namespace cg::dsl
 		// 召唤手续
 		SummonProcedureList summons;
 		// 脚本声明的私有状态键
-		// 它必须先于effects解析,因为`type->symbol_resolver.symbol(text)`可能会依赖这数据
 		StateDeclarationList states;
 		// 效果
 		EffectList effects;

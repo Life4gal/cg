@@ -1844,13 +1844,10 @@ namespace cg::flow
 		  state_{},
 		  random_{config_.seed},
 		  selector_{selector},
-		  interpreter_{state_, random_, selector_},
+		  interpreter_{state_, random_, selector_, std::move(cards)},
 		  handles_{},
 		  turn_state_{},
-		  outcome_{std::nullopt}
-	{
-		interpreter_.set_card_set(std::move(cards));
-	}
+		  outcome_{std::nullopt} {}
 
 	auto Duel::initialize() noexcept -> result_type<>
 	{

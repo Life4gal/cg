@@ -1,78 +1,28 @@
 #include <cg/content/state_registry.hpp>
 
-#include <libassert/assert.hpp>
-
 namespace cg::content
 {
-	auto StateRegistry::instance() noexcept -> StateRegistry&
+	auto StateRegistry::declare(const dsl::StateDeclaration& declaration) noexcept -> bool
 	{
-		thread_local StateRegistry registry{};
-
-		return registry;
-	}
-
-	auto StateRegistry::declare(std::string name, const dsl::StateDeclaration declaration) noexcept -> std::optional<dsl::StateKey>
-	{
-		if (const auto it = indices_.find(name);
-			it != indices_.end())
+		const auto key = declaration.key();
+		if (!key.valid())
 		{
-			LIBASSERT_DEBUG_ASSERT(it->second.raw() < states_.size());
-			const auto& state = states_[it->second.raw()];
-
-			// 同名必须是同一个寿命/作用域,否则"什么时候失效"就说不清了;相同则幂等
-			if (state.declaration != declaration)
-			{
-				return std::nullopt;
-			}
-
-			return it->second;
+			return false;
 		}
 
-		LIBASSERT_DEBUG_ASSERT(indices_.size() < max_count);
-		LIBASSERT_DEBUG_ASSERT(indices_.size() == states_.size());
-
-		const auto key = static_cast<dsl::StateKey::value_type>(indices_.size());
-		const auto [it, inserted] = indices_.emplace(std::move(name), key);
-
-		LIBASSERT_DEBUG_ASSERT(inserted);
-
-		states_.emplace_back(it->first, declaration);
-
-		return it->second;
-	}
-
-	auto StateRegistry::find(const std::string_view name) const noexcept -> dsl::StateKey
-	{
-		const auto it = indices_.find(name);
-		if (it == indices_.end())
-		{
-			return dsl::StateKey{dsl::StateKey::invalid};
-		}
-
-		return it->second;
-	}
-
-	auto StateRegistry::name_of(const dsl::StateKey key) const noexcept -> std::string_view
-	{
-		LIBASSERT_DEBUG_ASSERT(key.valid() && key.raw() < states_.size());
-		if (!key.valid() || key.raw() >= states_.size())
-		{
-			return {};
-		}
-
-		const auto& state = states_[key.raw()];
-		return state.name;
+		// 比较完整声明,不同名字即使散列相同也不能共用一个键
+		const auto [it, inserted] = states_.try_emplace(key.raw(), declaration);
+		return inserted || it->second == declaration;
 	}
 
 	auto StateRegistry::declaration_of(const dsl::StateKey key) const noexcept -> const dsl::StateDeclaration*
 	{
-		LIBASSERT_DEBUG_ASSERT(key.valid() && key.raw() < states_.size());
-		if (!key.valid() || key.raw() >= states_.size())
+		const auto it = states_.find(key.raw());
+		if (it == states_.end())
 		{
-			return {};
+			return nullptr;
 		}
 
-		const auto& state = states_[key.raw()];
-		return &state.declaration;
+		return &it->second;
 	}
 }

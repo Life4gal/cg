@@ -171,12 +171,15 @@ namespace cg::content
 			using binding_type = std::pair<dsl::BindingId, TypeId>;
 
 		private:
-			std::reference_wrapper<const dsl::CardScript> script_;
+			std::reference_wrapper<const Vocabulary> vocabulary_;
+			TypeId type_state_key_;
 			TypeId type_void_;
 			TypeId type_boolean_;
 			TypeId type_integer_;
 			TypeId type_card_;
 			TypeId type_group_;
+
+			std::reference_wrapper<const dsl::CardScript> script_;
 
 			std::vector<binding_type> bindings_;
 			Phase phase_;
@@ -206,9 +209,31 @@ namespace cg::content
 				}
 			}
 
+			auto check_state(const dsl::Expression& argument, const Primitive primitive, const std::string_view path) noexcept -> void
+			{
+				const auto* literal = std::get_if<dsl::Literal>(&argument);
+				const auto* symbol = literal ? std::get_if<dsl::Literal::Symbol>(&literal->value) : nullptr;
+				if (symbol == nullptr)
+				{
+					fail(path, "expected a state symbol");
+					return;
+				}
+
+				const auto it = std::ranges::find(script_.get().states, dsl::StateKey{symbol->value}, &dsl::StateDeclaration::key);
+				const auto player = primitive == Primitive::SET_PLAYER_STATE || primitive == Primitive::HAS_PLAYER_STATE || primitive == Primitive::PLAYER_STATE;
+				if (it == script_.get().states.end())
+				{
+					fail(path, "undeclared state");
+				}
+				else if (it->scope != (player ? dsl::StateScope::PLAYER : dsl::StateScope::CARD))
+				{
+					fail(path, "wrong scope for state " + it->name);
+				}
+			}
+
 			auto call(const Primitive primitive, const dsl::ExpressionList& args, const CallSite site, const std::string_view path, const TypeId element = {}) noexcept -> TypeId
 			{
-				const auto* definition = Vocabulary::instance().find(primitive);
+				const auto* definition = vocabulary_.get().find(primitive);
 				if (definition == nullptr)
 				{
 					fail(path, "unknown primitive");
@@ -255,7 +280,12 @@ namespace cg::content
 					}
 					else
 					{
-						check(args[index], std::get<dsl::ParamDefinition::Value>(param.kind).type, item, element);
+						const auto type = std::get<dsl::ParamDefinition::Value>(param.kind).type;
+						check(args[index], type, item, element);
+						if (!error_ && type == type_state_key_)
+						{
+							check_state(args[index], primitive, item);
+						}
 					}
 				}
 				return definition->returns;
@@ -267,7 +297,7 @@ namespace cg::content
 				{
 					if (const auto* symbol = std::get_if<dsl::Literal::Symbol>(&literal->value))
 					{
-						const auto* type = TypeRegistry::instance().find(symbol->type);
+						const auto* type = vocabulary_.get().types().find(symbol->type);
 
 						if (type == nullptr || (type->value_class != dsl::ValueClass::ENUM && type->value_class != dsl::ValueClass::SYMBOL))
 						{
@@ -285,7 +315,7 @@ namespace cg::content
 				}
 				if (const auto* enums = std::get_if<dsl::EnumSetConstant>(&expression))
 				{
-					const auto* type = TypeRegistry::instance().find(enums->type);
+					const auto* type = vocabulary_.get().types().find(enums->type);
 
 					if (type == nullptr || type->value_class != dsl::ValueClass::ENUM_SET)
 					{
@@ -383,7 +413,7 @@ namespace cg::content
 				const auto type = infer(expression, path, element);
 				if (!error_ && type != expected)
 				{
-					fail(path, std::format("expected {}, got {}", TypeRegistry::instance().find(expected)->name, TypeRegistry::instance().find(type)->name));
+					fail(path, std::format("expected {}, got {}", vocabulary_.get().types().find(expected)->name, vocabulary_.get().types().find(type)->name));
 				}
 			}
 
@@ -536,18 +566,36 @@ namespace cg::content
 			}
 
 		public:
-			explicit Validator(const dsl::CardScript& script) noexcept
-				: script_{script},
-				  type_void_{TypeRegistry::instance().find("void")->id},
-				  type_boolean_{TypeRegistry::instance().find("bool")->id},
-				  type_integer_{TypeRegistry::instance().find("int")->id},
-				  type_card_{TypeRegistry::instance().find("card")->id},
-				  type_group_{TypeRegistry::instance().find("group")->id},
+			Validator(const Vocabulary& vocabulary, const dsl::CardScript& script) noexcept
+				: vocabulary_{vocabulary},
+				  type_state_key_{vocabulary.types().find("state_key")->id},
+				  type_void_{vocabulary.types().find("void")->id},
+				  type_boolean_{vocabulary.types().find("bool")->id},
+				  type_integer_{vocabulary.types().find("int")->id},
+				  type_card_{vocabulary.types().find("card")->id},
+				  type_group_{vocabulary.types().find("group")->id},
+				  script_{script},
 				  phase_{Phase::REQUIRE} {}
 
 			auto validate(const std::string_view path) noexcept -> std::optional<Diagnostic>
 			{
 				const auto& script = script_.get();
+
+				for (const auto [index, state]: script.states | std::views::enumerate)
+				{
+					const auto item = std::format("{}.states.{}", path, state.name);
+					const auto key = state.key();
+					const auto first = std::ranges::find(script.states, key, &dsl::StateDeclaration::key);
+
+					if (!key.valid() || first != script.states.begin() + index || state.scope > dsl::StateScope::PLAYER || state.lifetime > dsl::StateLifetime::MANUAL)
+					{
+						fail(item, "invalid or duplicate state declaration");
+					}
+					if (state.scope == dsl::StateScope::PLAYER && (state.lifetime == dsl::StateLifetime::FACE_UP_ONLY || state.lifetime == dsl::StateLifetime::UNTIL_CHAIN_END))
+					{
+						fail(item, "player state allows only UNTIL_END_OF_TURN / PERMANENT / MANUAL");
+					}
+				}
 
 				for (const auto [index, procedure]: script.summons | std::views::enumerate)
 				{
@@ -574,7 +622,7 @@ namespace cg::content
 		};
 	}
 
-	auto validate_script(dsl::CardScript& script, const std::string_view path) noexcept -> std::optional<Diagnostic>
+	auto validate_script(const Vocabulary& vocabulary, dsl::CardScript& script, const std::string_view path) noexcept -> std::optional<Diagnostic>
 	{
 		if (auto error = check_identity(script, path))
 		{
@@ -584,7 +632,7 @@ namespace cg::content
 		{
 			return Diagnostic{.path = std::string{path}, .message = "too many effects"};
 		}
-		if (auto error = Validator{script}.validate(path))
+		if (auto error = Validator{vocabulary, script}.validate(path))
 		{
 			return error;
 		}

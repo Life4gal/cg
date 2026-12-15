@@ -10,18 +10,6 @@
 
 namespace cg::content
 {
-	namespace
-	{
-		// FNV-1a
-		[[nodiscard]] constexpr auto mix(std::uint64_t hash, const std::uint64_t value) noexcept -> std::uint64_t
-		{
-			hash ^= value;
-			hash *= 1099511628211ull;
-
-			return hash;
-		}
-	}
-
 	auto ScriptRegistry::Staged::add(const domain::CardCode code, dsl::CardScript script, const std::uint64_t body_hash) noexcept -> bool
 	{
 		const auto [it, inserted] = scripts.insert_or_assign(code, Script{.script = std::move(script), .body_hash = body_hash});
@@ -29,7 +17,8 @@ namespace cg::content
 		return inserted;
 	}
 
-	ScriptRegistry::ScriptRegistry() noexcept = default;
+	ScriptRegistry::ScriptRegistry(const Vocabulary& vocabulary) noexcept
+		: vocabulary_{vocabulary} {}
 
 	ScriptRegistry::~ScriptRegistry() noexcept = default;
 
@@ -80,11 +69,7 @@ namespace cg::content
 			const auto text = buffer.str();
 
 			// 脚本体哈希:指纹要能反映"脚本内容变了"
-			auto body_hash = 14695981039346656037ull;
-			for (const auto ch: text)
-			{
-				body_hash = mix(body_hash, static_cast<std::uint64_t>(static_cast<unsigned char>(ch)));
-			}
+			const auto body_hash = utility::fnv1a_64(text);
 
 			const auto json = nlohmann::json::parse(text, nullptr, false);
 			if (json.is_discarded())
@@ -93,8 +78,9 @@ namespace cg::content
 				return false;
 			}
 
-			auto script = CardReaderJson::instance().read_card_script(code, json, name);
-			for (const auto& diagnostic: CardReaderJson::instance().take_diagnostics())
+			CardReaderJson reader{vocabulary_};
+			auto script = reader.read_card_script(code, json, name);
+			for (const auto& diagnostic: reader.take_diagnostics())
 			{
 				errors_.push_back(std::format("{}: {}", diagnostic.path, diagnostic.message));
 			}

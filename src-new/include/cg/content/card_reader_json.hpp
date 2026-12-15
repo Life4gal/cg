@@ -18,6 +18,9 @@ namespace cg::content
 	private:
 		using scope_type = std::unordered_map<std::string, dsl::BindingId, utility::hash<std::string>, std::equal_to<>>;
 
+		std::reference_wrapper<const Vocabulary> vocabulary_;
+		std::reference_wrapper<const TypeRegistry> types_;
+
 		Diagnostics diagnostics_;
 
 		std::vector<scope_type> scopes_;
@@ -133,6 +136,12 @@ namespace cg::content
 		[[nodiscard]] auto read_summon_material_expression(const nlohmann::json& json, std::string_view path) noexcept -> std::optional<dsl::Expression>;
 
 		// =====================================================================================
+		// dsl::CardScript::states
+		// =====================================================================================
+
+		[[nodiscard]] auto read_state_list(const nlohmann::json::const_iterator& states, std::string_view path) noexcept -> std::optional<dsl::StateDeclarationList>;
+
+		// =====================================================================================
 		// dsl::CardScript::effects
 		// =====================================================================================
 
@@ -156,29 +165,18 @@ namespace cg::content
 		[[nodiscard]] auto read_effect_properties(const nlohmann::json& json, std::string_view path) noexcept -> std::optional<utility::EnumMask<dsl::EffectProperty>>;
 
 		// =====================================================================================
-		// dsl::CardScript::states
-		// =====================================================================================
-
-		[[nodiscard]] auto read_state_list(const nlohmann::json::const_iterator& states, std::string_view path) noexcept -> std::optional<dsl::StateDeclarationList>;
-
-		// =====================================================================================
 		// 
 		// =====================================================================================
 
-		CardReaderJson() noexcept;
-
-		// 仅内部移动
-		CardReaderJson(CardReaderJson&&) noexcept = default;
-		auto operator=(CardReaderJson&&) noexcept -> CardReaderJson& = default;
-
 	public:
-		// 不可复制
+		explicit CardReaderJson(const Vocabulary& vocabulary) noexcept;
+
 		CardReaderJson(const CardReaderJson&) noexcept = delete;
 		auto operator=(const CardReaderJson&) noexcept -> CardReaderJson& = delete;
+		CardReaderJson(CardReaderJson&&) noexcept = delete;
+		auto operator=(CardReaderJson&&) noexcept -> CardReaderJson& = delete;
 
 		~CardReaderJson() noexcept = default;
-
-		[[nodiscard]] static auto instance() noexcept -> CardReaderJson&;
 
 		// 读取产生的诊断(不会清除)(按产生顺序;空 = 无错误)
 		[[nodiscard]] auto diagnostics() const noexcept -> const Diagnostics&;

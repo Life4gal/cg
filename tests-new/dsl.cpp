@@ -9,7 +9,7 @@ namespace
 {
 	using namespace cg;
 
-	auto& g_reader = content::CardReaderJson::instance();
+	const content::Vocabulary vocabulary{};
 
 	class ReadResult
 	{
@@ -20,9 +20,10 @@ namespace
 
 	[[nodiscard]] auto read_card(const nlohmann::json& json) -> ReadResult
 	{
-		auto script = g_reader.read_card_script(domain::CardCode{0}, json, "<test>");
+		content::CardReaderJson reader{vocabulary};
+		auto script = reader.read_card_script(domain::CardCode{0}, json, "<test>");
 
-		return {.script = std::move(script), .diagnostics = g_reader.take_diagnostics()};
+		return {.script = std::move(script), .diagnostics = reader.take_diagnostics()};
 	}
 
 	[[nodiscard]] auto make_card(const std::string_view condition, const std::string_view effect) -> nlohmann::json
@@ -57,8 +58,6 @@ namespace
 
 TEST_CASE("content::Vocabulary is consistent")
 {
-	const auto& vocabulary = content::Vocabulary::instance();
-
 	CHECK_FALSE(vocabulary.empty());
 	CHECK(vocabulary.validate().empty());
 
@@ -181,6 +180,28 @@ TEST_CASE("content::DSL 发动条件和作用域错误在加载时报告")
 		CHECK_FALSE(result.script.has_value());
 		CHECK_FALSE(result.diagnostics.empty());
 	}
+}
+
+TEST_CASE("content::ENV 状态名按 UTF-8 字节生成固定的 64 位键")
+{
+	CHECK(dsl::StateKey::of("状态").raw() == 0x61439248cbf4b723ull);
+}
+
+TEST_CASE("content::ENV 状态读写必须匹配本卡声明的作用域")
+{
+	auto card = make_card(R"({"call":"has_state","args":{"card":{"call":"this_card"},"key":"guard"}})", default_effect);
+	CHECK(contains_message(read_card(card).diagnostics, "undeclared state"));
+	card["states"]["guard"] = {{"scope", "PLAYER"}, {"lifetime", "MANUAL"}};
+	CHECK(contains_message(read_card(card).diagnostics, "wrong scope"));
+	card["states"]["guard"]["scope"] = "CARD";
+	CHECK(read_card(card).script.has_value());
+	card["effects"][0]["effect"] = nlohmann::json::parse(R"([{"call":"set_player_state","args":{"player":"SELF","key":"guard","value":1}}])");
+	CHECK(contains_message(read_card(card).diagnostics, "wrong scope"));
+	card["states"]["guard"]["scope"] = "PLAYER";
+	card["effects"][0]["condition"] = true;
+	CHECK(read_card(card).script.has_value());
+	card["states"]["guard"]["lifetime"] = "FACE_UP_ONLY";
+	CHECK_FALSE(read_card(card).script.has_value());
 }
 
 TEST_CASE("content::CardReaderJson omits args only for zero-parameter primitives")

@@ -14,7 +14,7 @@
 namespace cg::content
 {
 	// ================================================================
-	// 卡定义库(进程级唯一,类内静态单例)
+	// 卡定义库(同一环境内共享)
 	// - 对局开始:把本局用到的卡密一次性交给 build(),得到 CardSet
 	// - 缺的卡在 build() 内部读盘,调用方等待
 	// - 读盘不持全局锁:不同卡密互不阻塞;同一张卡并发构建时只读一次,
@@ -51,6 +51,8 @@ namespace cg::content
 
 		using slots_type = std::map<domain::CardCode, std::shared_ptr<Slot>>;
 
+		std::reference_wrapper<const Vocabulary> vocabulary_;
+
 		mutable std::mutex mutex_;
 		// 卡密 -> 载入状态
 		mutable slots_type slots_;
@@ -71,9 +73,9 @@ namespace cg::content
 		// 在已注册的根目录里找一个存在的脚本文件
 		[[nodiscard]] auto locate(domain::CardCode code) const noexcept -> std::optional<std::filesystem::path>;
 
-		CardLibrary() noexcept;
-
 	public:
+		explicit CardLibrary(const Vocabulary& vocabulary) noexcept;
+
 		CardLibrary(const CardLibrary&) = delete;
 		auto operator=(const CardLibrary&) -> CardLibrary& = delete;
 		CardLibrary(CardLibrary&&) = delete;
@@ -82,8 +84,6 @@ namespace cg::content
 		~CardLibrary() noexcept = default;
 
 		// 默认已注册根目录"cards"
-		[[nodiscard]] static auto instance() noexcept -> CardLibrary&;
-
 		// 注册根目录(重复注册会被忽略);后注册的排在后面
 		auto add_root(const std::filesystem::path& root) noexcept -> void;
 		// 移除根目录

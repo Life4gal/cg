@@ -1,10 +1,25 @@
 #pragma once
 
-#include <algorithm>
+#include <functional>
 #include <ranges>
 
 namespace cg::utility
 {
+	[[nodiscard]] constexpr auto fnv1a_64(const std::ranges::input_range auto& bytes) noexcept -> std::uint64_t
+	{
+		constexpr std::uint64_t offset_basis = 0xcbf29ce484222325ull;
+		constexpr std::uint64_t prime = 0x100000001b3ull;
+
+		auto result = offset_basis;
+		for (const auto byte: bytes)
+		{
+			result ^= static_cast<unsigned char>(byte);
+			result *= prime;
+		}
+
+		return result;
+	}
+
 	template<typename T>
 	struct hash
 	{
@@ -23,27 +38,8 @@ namespace cg::utility
 
 		[[nodiscard]] constexpr static auto operator()(const std::ranges::viewable_range auto string) noexcept -> std::size_t
 		{
-			constexpr auto offset_basis = std::uint64_t{0xcbf29ce484222325ull};
-			constexpr auto prime = std::uint64_t{0x100000001b3ull};
-
-			auto result = offset_basis;
-			std::ranges::for_each(
-				string,
-				[&result](const auto v) noexcept -> void
-				{
-					result ^= v;
-					result *= prime;
-				}
-			);
-
-			return result;
+			return static_cast<std::size_t>(utility::fnv1a_64(string));
 		}
-
-		// template<typename S>
-		// [[nodiscard]] constexpr static auto operator()(S&& string) noexcept -> std::size_t
-		// {
-		// 	return hash::operator()(std::forward<S>(string) | std::views::all);
-		// }
 	};
 
 	[[nodiscard]] constexpr auto hash_combine_2(const std::size_t hash1, const std::size_t hash2) noexcept -> std::size_t

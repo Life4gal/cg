@@ -57,8 +57,8 @@ TEST_CASE("content:: 按卡密构建对局视图")
 	const auto codes = all_codes(directory);
 	REQUIRE(codes.size() > 0);
 
-	const RootsGuard guard{std::array{directory}};
-	auto& library = content::CardLibrary::instance();
+	TestEnvironment environment{std::array{directory}};
+	auto& library = environment.library;
 
 	const auto built = library.build(codes);
 	REQUIRE(built.has_value());
@@ -76,6 +76,67 @@ TEST_CASE("content:: 按卡密构建对局视图")
 	}
 }
 
+TEST_CASE("content::ENV 不同环境同时使用同一卡密,旧卡集释放后重新读盘")
+{
+	const TempDirectory first{"cg-env-first"};
+	const TempDirectory second{"cg-env-second"};
+	write_script(first.path(), "6200.json", plain_card);
+	const auto changed = R"({"identity":{"spell":{"tags":["NORMAL"]}},"effects":[{"type":"activated","activation":{"mode":"activation"},"condition":false,"effect":[]}]})";
+	write_script(second.path(), "6200.json", changed);
+	const TestEnvironment official{std::array{first.path()}};
+	const TestEnvironment isolated{std::array{second.path()}};
+	constexpr std::array codes{domain::CardCode{6200}};
+	const auto other = isolated.library.build(codes);
+	REQUIRE(other.has_value());
+	{
+		const auto before = official.library.build(codes);
+		REQUIRE(before.has_value());
+		CHECK(before->fingerprint() != other->fingerprint());
+		CHECK(&before->vocabulary() != &other->vocabulary());
+		write_script(first.path(), "6200.json", changed);
+		const auto cached = official.library.build(codes);
+		REQUIRE(cached.has_value());
+		CHECK(cached->find_script(codes.front()) == before->find_script(codes.front()));
+	}
+	CHECK(official.library.empty());
+	const auto reloaded = official.library.build(codes);
+	REQUIRE(reloaded.has_value());
+	CHECK(reloaded->fingerprint() == other->fingerprint());
+}
+
+TEST_CASE("content::ENV 解析失败与声明冲突不影响其他卡集")
+{
+	const TempDirectory directory{"cg-env-states"};
+	const TestEnvironment environment{std::array{directory.path()}};
+	const auto& library = environment.library;
+	constexpr domain::CardCode first{6201};
+	constexpr domain::CardCode second{6202};
+	constexpr domain::CardCode third{6203};
+	const auto write = [&](const std::string_view file, const std::string_view lifetime)
+	{
+		write_script(directory.path(), file, std::format(R"({{"identity":{{"spell":{{"tags":["NORMAL"]}}}},"states":{{"guard":{{"lifetime":"{}"}}}},"effects":[{{"type":"activated","activation":{{"mode":"activation"}},"effect":[]}}]}})", lifetime));
+	};
+	write_script(directory.path(), "6201.json", R"({"identity":{"spell":{"tags":["NORMAL"]}},"states":{"guard":{"lifetime":"MANUAL"}},"effects":1})");
+	CHECK_FALSE(library.build(std::array{first}).has_value());
+	write("6201.json", "FACE_UP_ONLY");
+	write("6202.json", "MANUAL");
+	write("6203.json", "FACE_UP_ONLY");
+	const auto original = library.build(std::array{first});
+	REQUIRE(original.has_value());
+	const auto separate = library.build(std::array{second});
+	REQUIRE(separate.has_value());
+	const auto key = dsl::StateKey::of("guard");
+	REQUIRE(original->states().declaration_of(key) != nullptr);
+	REQUIRE(separate->states().declaration_of(key) != nullptr);
+	CHECK(original->states().declaration_of(key)->lifetime == dsl::StateLifetime::FACE_UP_ONLY);
+	CHECK(separate->states().declaration_of(key)->lifetime == dsl::StateLifetime::MANUAL);
+	const auto conflict = library.build(std::array{first, second});
+	REQUIRE_FALSE(conflict.has_value());
+	REQUIRE_FALSE(conflict.error().empty());
+	CHECK(conflict.error().front().contains("guard"));
+	CHECK(library.build(std::array{third, first}).has_value());
+}
+
 TEST_CASE("content:: 只构建对局需要的卡")
 {
 	const std::filesystem::path directory{CG_CARDS_NEW_DIR};
@@ -86,8 +147,8 @@ TEST_CASE("content:: 只构建对局需要的卡")
 
 	const std::vector<domain::CardCode> pool{codes.front(), codes.back()};
 
-	const RootsGuard guard{std::array{directory}};
-	auto& library = content::CardLibrary::instance();
+	TestEnvironment environment{std::array{directory}};
+	auto& library = environment.library;
 
 	CHECK(library.empty());
 
@@ -110,8 +171,8 @@ TEST_CASE("content:: 已载入的卡不重复读盘")
 
 	const std::vector<domain::CardCode> codes{domain::CardCode{6100}, domain::CardCode{6101}};
 
-	const RootsGuard guard{std::array{directory.path()}};
-	auto& library = content::CardLibrary::instance();
+	TestEnvironment environment{std::array{directory.path()}};
+	auto& library = environment.library;
 
 	const auto first_build = library.build(codes);
 	REQUIRE(first_build.has_value());
@@ -155,12 +216,10 @@ TEST_CASE("content:: 多根目录按注册顺序生效")
 	write_script(second.path(), "6300.json", card(2));
 
 	const std::vector<domain::CardCode> codes{domain::CardCode{6300}};
-	auto& library = content::CardLibrary::instance();
-
 	const auto fingerprint_of = [&](const std::span<const std::filesystem::path> roots) -> std::uint64_t
 	{
-		const RootsGuard guard{roots};
-		const auto built = library.build(codes);
+		TestEnvironment environment{roots};
+		const auto built = environment.library.build(codes);
 		REQUIRE(built.has_value());
 
 		return built->fingerprint();
@@ -176,9 +235,9 @@ TEST_CASE("content:: 多根目录按注册顺序生效")
 
 	// 移除根目录后不再找得到
 	{
-		const RootsGuard guard{std::array{first.path()}};
-		content::CardLibrary::instance().remove_root(first.path());
-		CHECK_FALSE(library.build(codes).has_value());
+		TestEnvironment environment{std::array{first.path()}};
+		environment.library.remove_root(first.path());
+		CHECK_FALSE(environment.library.build(codes).has_value());
 	}
 }
 
@@ -187,8 +246,8 @@ TEST_CASE("content:: 缺文件与坏脚本都被拒绝")
 	SUBCASE("缺少脚本文件")
 	{
 		const TempDirectory directory{"cg-cardset-missing"};
-		const RootsGuard guard{std::array{directory.path()}};
-		auto& library = content::CardLibrary::instance();
+		TestEnvironment environment{std::array{directory.path()}};
+		auto& library = environment.library;
 
 		const auto built = library.build(std::vector{domain::CardCode{4243}});
 		REQUIRE_FALSE(built.has_value());
@@ -208,8 +267,8 @@ TEST_CASE("content:: 缺文件与坏脚本都被拒绝")
 		const TempDirectory directory{"cg-cardset-bad"};
 		write_script(directory.path(), "4242.json", R"({"effects":[]})");
 
-		const RootsGuard guard{std::array{directory.path()}};
-		auto& library = content::CardLibrary::instance();
+		TestEnvironment environment{std::array{directory.path()}};
+		auto& library = environment.library;
 
 		const auto built = library.build(std::vector{domain::CardCode{4242}});
 		REQUIRE_FALSE(built.has_value());
@@ -239,8 +298,8 @@ TEST_CASE("content:: 指纹覆盖脚本体且与加载顺序无关")
 		write_script(directory.path(), "5000.json", card(count));
 		write_script(directory.path(), "5001.json", card(count));
 
-		const RootsGuard guard{std::array{directory.path()}};
-		const auto built = content::CardLibrary::instance().build(codes);
+		TestEnvironment environment{std::array{directory.path()}};
+		const auto built = environment.library.build(codes);
 		REQUIRE(built.has_value());
 
 		return built->fingerprint();
@@ -269,8 +328,8 @@ TEST_CASE("content:: 卡定义随最后一份集合存活")
 
 	const std::vector<domain::CardCode> codes{domain::CardCode{6000}};
 
-	const RootsGuard guard{std::array{directory.path()}};
-	auto& library = content::CardLibrary::instance();
+	TestEnvironment environment{std::array{directory.path()}};
+	auto& library = environment.library;
 
 	const auto first_build = library.build(codes);
 	REQUIRE(first_build.has_value());
@@ -295,8 +354,8 @@ TEST_CASE("content:: 最后一份集合消失,卡定义被释放")
 
 	const std::vector<domain::CardCode> codes{domain::CardCode{6001}};
 
-	const RootsGuard guard{std::array{directory.path()}};
-	auto& library = content::CardLibrary::instance();
+	TestEnvironment environment{std::array{directory.path()}};
+	auto& library = environment.library;
 
 	{
 		const auto built = library.build(codes);
@@ -323,8 +382,8 @@ TEST_CASE("content:: 并发构建同一批卡只读一次盘")
 
 	const std::vector<domain::CardCode> codes{domain::CardCode{6200}, domain::CardCode{6201}};
 
-	const RootsGuard guard{std::array{directory.path()}};
-	auto& library = content::CardLibrary::instance();
+	TestEnvironment environment{std::array{directory.path()}};
+	auto& library = environment.library;
 
 	// 多线程同时构建同一批卡:同一张卡只读一次,其余等待并复用
 	constexpr auto worker_count = 8uz;

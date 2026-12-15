@@ -5,9 +5,8 @@
 
 #include <cg/utility/functional.hpp>
 #include <cg/dsl/expression_names.hpp>
-#include <cg/content/archetype.hpp>
+#include <cg/dsl/archetype.hpp>
 #include <cg/content/types.hpp>
-#include <cg/content/state_registry.hpp>
 
 #include <libassert/assert.hpp>
 
@@ -200,7 +199,7 @@ namespace cg::content
 	auto CardReaderJson::read_call_statement_body(const nlohmann::json& json, const std::string_view path) noexcept -> std::optional<dsl::ActionCall>
 	{
 		LIBASSERT_DEBUG_ASSERT(json.contains("call"));
-		LIBASSERT_DEBUG_ASSERT(TypeRegistry::instance().contains("void"));
+		LIBASSERT_DEBUG_ASSERT(types_.get().contains("void"));
 
 		if (!only_specified_keys(json, {"call", "args", "bind", "conjunction"}))
 		{
@@ -218,7 +217,7 @@ namespace cg::content
 		}
 
 		const auto& text = call.get_ref<const nlohmann::json::string_t&>();
-		const auto* def = Vocabulary::instance().find(text);
+		const auto* def = vocabulary_.get().find(text);
 		if (def == nullptr)
 		{
 			fail(std::move(item_path), std::format("unknown primitive `{}`", text));
@@ -261,7 +260,7 @@ namespace cg::content
 	auto CardReaderJson::read_guard_statement_body(const nlohmann::json& json, const std::string_view path) noexcept -> std::optional<dsl::Guard>
 	{
 		LIBASSERT_DEBUG_ASSERT(json.contains("guard"));
-		LIBASSERT_DEBUG_ASSERT(TypeRegistry::instance().contains("bool"));
+		LIBASSERT_DEBUG_ASSERT(types_.get().contains("bool"));
 
 		if (!only_specified_keys(json, {"guard", "conjunction"}))
 		{
@@ -272,7 +271,7 @@ namespace cg::content
 		const auto guard_path = std::format("{}.guard", path);
 
 		const auto guard_it = json.find("guard");
-		auto condition = read_expression(guard_it.value(), TypeRegistry::instance().find("bool")->id, guard_path);
+		auto condition = read_expression(guard_it.value(), types_.get().find("bool")->id, guard_path);
 		if (!condition.has_value())
 		{
 			return std::nullopt;
@@ -284,7 +283,7 @@ namespace cg::content
 	auto CardReaderJson::read_if_statement_body(const nlohmann::json& json, const std::string_view path) noexcept -> std::optional<dsl::If>
 	{
 		LIBASSERT_DEBUG_ASSERT(json.contains("if"));
-		LIBASSERT_DEBUG_ASSERT(TypeRegistry::instance().contains("bool"));
+		LIBASSERT_DEBUG_ASSERT(types_.get().contains("bool"));
 
 		if (!only_specified_keys(json, {"if", "then", "else", "conjunction"}))
 		{
@@ -295,7 +294,7 @@ namespace cg::content
 		const auto if_path = std::format("{}.if", path);
 
 		const auto if_it = json.find("if");
-		auto condition = read_expression(if_it.value(), TypeRegistry::instance().find("bool")->id, if_path);
+		auto condition = read_expression(if_it.value(), types_.get().find("bool")->id, if_path);
 		if (!condition.has_value())
 		{
 			return std::nullopt;
@@ -343,7 +342,7 @@ namespace cg::content
 	auto CardReaderJson::read_foreach_statement_body(const nlohmann::json& json, const std::string_view path) noexcept -> std::optional<dsl::ForEach>
 	{
 		LIBASSERT_DEBUG_ASSERT(json.contains("foreach"));
-		LIBASSERT_DEBUG_ASSERT(TypeRegistry::instance().contains("group"));
+		LIBASSERT_DEBUG_ASSERT(types_.get().contains("group"));
 
 		if (!only_specified_keys(json, {"foreach", "as", "do", "conjunction"}))
 		{
@@ -363,7 +362,7 @@ namespace cg::content
 			return std::nullopt;
 		}
 
-		auto group = read_expression(foreach_it.value(), TypeRegistry::instance().find("group")->id, foreach_path);
+		auto group = read_expression(foreach_it.value(), types_.get().find("group")->id, foreach_path);
 		if (!group.has_value())
 		{
 			return std::nullopt;
@@ -562,7 +561,7 @@ namespace cg::content
 	{
 		LIBASSERT_DEBUG_ASSERT(json.is_string());
 
-		const auto* type = TypeRegistry::instance().find(expected);
+		const auto* type = types_.get().find(expected);
 		if (type == nullptr || type->symbol_resolver.symbol == nullptr || !(type->value_class == dsl::ValueClass::ENUM || type->value_class == dsl::ValueClass::SYMBOL))
 		{
 			fail(path, "string literal requires an enum/symbol-typed context");
@@ -586,7 +585,7 @@ namespace cg::content
 
 		using value_type = dsl::EnumSetConstant::value_type;
 
-		const auto* type = TypeRegistry::instance().find(expected);
+		const auto* type = types_.get().find(expected);
 		if (type == nullptr || type->symbol_resolver.symbol == nullptr || type->value_class != dsl::ValueClass::ENUM_SET)
 		{
 			fail(path, "array literal requires an enum-set-typed context");
@@ -662,7 +661,7 @@ namespace cg::content
 		}
 
 		const auto& text = call.get_ref<const nlohmann::json::string_t&>();
-		const auto* def = Vocabulary::instance().find(text);
+		const auto* def = vocabulary_.get().find(text);
 		if (def == nullptr)
 		{
 			fail(std::move(item_path), std::format("unknown primitive `{}`", text));
@@ -1388,7 +1387,7 @@ namespace cg::content
 			}
 
 			const auto& text = item.get_ref<const nlohmann::json::string_t&>();
-			const auto archetype = ArchetypeRegistry::instance().id_of(text);
+			const auto archetype = dsl::ArchetypeId::of(text);
 
 			as.push_back(archetype);
 		}
@@ -1576,7 +1575,7 @@ namespace cg::content
 
 	auto CardReaderJson::read_summon_fusion_procedure_material(const nlohmann::json& json, const std::string_view path) noexcept -> std::optional<dsl::MaterialSpec>
 	{
-		LIBASSERT_DEBUG_ASSERT(TypeRegistry::instance().contains("bool"));
+		LIBASSERT_DEBUG_ASSERT(types_.get().contains("bool"));
 
 		if (!json.is_object())
 		{
@@ -1667,7 +1666,7 @@ namespace cg::content
 	{
 		LIBASSERT_DEBUG_ASSERT(json.is_object());
 		LIBASSERT_DEBUG_ASSERT(json.contains("method") && json.at("method").is_string() && json.at("method").get_ref<const nlohmann::json::string_t&>() == "synchro");
-		LIBASSERT_DEBUG_ASSERT(TypeRegistry::instance().contains("bool"));
+		LIBASSERT_DEBUG_ASSERT(types_.get().contains("bool"));
 
 		if (!only_specified_keys(json, {"method", "tuner", "non_tuner"}))
 		{
@@ -1705,7 +1704,7 @@ namespace cg::content
 	{
 		LIBASSERT_DEBUG_ASSERT(json.is_object());
 		LIBASSERT_DEBUG_ASSERT(json.contains("method") && json.at("method").is_string() && json.at("method").get_ref<const nlohmann::json::string_t&>() == "xyz");
-		LIBASSERT_DEBUG_ASSERT(TypeRegistry::instance().contains("bool"));
+		LIBASSERT_DEBUG_ASSERT(types_.get().contains("bool"));
 
 		if (!only_specified_keys(json, {"method", "material", "count"}))
 		{
@@ -1756,7 +1755,7 @@ namespace cg::content
 	{
 		LIBASSERT_DEBUG_ASSERT(json.is_object());
 		LIBASSERT_DEBUG_ASSERT(json.contains("method") && json.at("method").is_string() && json.at("method").get_ref<const nlohmann::json::string_t&>() == "link");
-		LIBASSERT_DEBUG_ASSERT(TypeRegistry::instance().contains("bool"));
+		LIBASSERT_DEBUG_ASSERT(types_.get().contains("bool"));
 
 		if (!only_specified_keys(json, {"method", "material", "count"}))
 		{
@@ -1806,7 +1805,7 @@ namespace cg::content
 	{
 		LIBASSERT_DEBUG_ASSERT(json.is_object());
 		LIBASSERT_DEBUG_ASSERT(json.contains("method") && json.at("method").is_string() && json.at("method").get_ref<const nlohmann::json::string_t&>() == "ritual");
-		LIBASSERT_DEBUG_ASSERT(TypeRegistry::instance().contains("bool") && TypeRegistry::instance().contains("int"));
+		LIBASSERT_DEBUG_ASSERT(types_.get().contains("bool") && types_.get().contains("int"));
 
 		if (!only_specified_keys(json, {"method", "material", "level"}))
 		{
@@ -1831,7 +1830,7 @@ namespace cg::content
 		{
 			return std::nullopt;
 		}
-		auto level = read_expression(level_it.value(), TypeRegistry::instance().find("int")->id, level_path);
+		auto level = read_expression(level_it.value(), types_.get().find("int")->id, level_path);
 		if (!level.has_value())
 		{
 			return std::nullopt;
@@ -1844,7 +1843,7 @@ namespace cg::content
 	{
 		LIBASSERT_DEBUG_ASSERT(json.is_object());
 		LIBASSERT_DEBUG_ASSERT(json.contains("method") && json.at("method").is_string() && json.at("method").get_ref<const nlohmann::json::string_t&>() == "special");
-		LIBASSERT_DEBUG_ASSERT(TypeRegistry::instance().contains("bool"));
+		LIBASSERT_DEBUG_ASSERT(types_.get().contains("bool"));
 
 		if (!only_specified_keys(json, {"method", "condition", "cost", "source_zones", "once_per_turn"}))
 		{
@@ -1862,7 +1861,7 @@ namespace cg::content
 		{
 			const auto condition_path = std::format("{}.condition", path);
 
-			condition = read_expression(it.value(), TypeRegistry::instance().find("bool")->id, condition_path);
+			condition = read_expression(it.value(), types_.get().find("bool")->id, condition_path);
 			if (!condition.has_value())
 			{
 				error = true;
@@ -1953,9 +1952,75 @@ namespace cg::content
 
 	auto CardReaderJson::read_summon_material_expression(const nlohmann::json& json, const std::string_view path) noexcept -> std::optional<dsl::Expression>
 	{
-		LIBASSERT_DEBUG_ASSERT(TypeRegistry::instance().contains("bool") && TypeRegistry::instance().contains("card"));
+		LIBASSERT_DEBUG_ASSERT(types_.get().contains("bool") && types_.get().contains("card"));
 
-		return read_expression(json, TypeRegistry::instance().find("bool")->id, path);
+		return read_expression(json, types_.get().find("bool")->id, path);
+	}
+
+	auto CardReaderJson::read_state_list(
+		const nlohmann::json::const_iterator& states,
+		const std::string_view path
+	) noexcept -> std::optional<dsl::StateDeclarationList>
+	{
+		if (!states.value().is_object())
+		{
+			fail(path, "must be an object");
+			return std::nullopt;
+		}
+
+		dsl::StateDeclarationList list{};
+		list.reserve(states.value().size());
+
+		for (const auto& [name, declaration]: states.value().items())
+		{
+			auto item_path = std::format("{}.{}", path, name);
+
+			if (!declaration.is_object() || !only_specified_keys(declaration, {"lifetime", "scope"}))
+			{
+				fail(std::move(item_path), "allows only `lifetime` / `scope`");
+				return std::nullopt;
+			}
+
+			const auto lifetime_it = declaration.find("lifetime");
+			if (lifetime_it == declaration.end() || !lifetime_it.value().is_string())
+			{
+				fail(std::move(item_path), "missing `lifetime`");
+				return std::nullopt;
+			}
+
+			const auto& lifetime_text = lifetime_it.value().get_ref<const nlohmann::json::string_t&>();
+			const auto lifetime = utility::from_string<dsl::StateLifetime>(lifetime_text);
+			if (!lifetime.has_value())
+			{
+				fail(std::move(item_path), std::format("unknown lifetime `{}`", lifetime_text));
+				return std::nullopt;
+			}
+
+			auto scope = dsl::StateScope::CARD;
+			if (const auto scope_it = declaration.find("scope");
+				scope_it != declaration.end())
+			{
+				if (!scope_it.value().is_string())
+				{
+					fail(std::move(item_path), "`scope` must be a string");
+					return std::nullopt;
+				}
+
+				const auto& scope_text = scope_it.value().get_ref<const nlohmann::json::string_t&>();
+				const auto parsed_scope = utility::from_string<dsl::StateScope>(scope_text);
+				if (!parsed_scope.has_value())
+				{
+					fail(std::move(item_path), std::format("unknown scope `{}`", scope_text));
+					return std::nullopt;
+				}
+
+				scope = *parsed_scope;
+			}
+
+			list.emplace_back(name, *lifetime, scope);
+		}
+
+		return list;
 	}
 
 	auto CardReaderJson::read_effect_list(
@@ -2146,7 +2211,7 @@ namespace cg::content
 	{
 		LIBASSERT_DEBUG_ASSERT(json.is_object());
 		LIBASSERT_DEBUG_ASSERT(json.contains("type") && json.at("type").is_string() && json.at("type").get_ref<const nlohmann::json::string_t&>() == "activated");
-		LIBASSERT_DEBUG_ASSERT(TypeRegistry::instance().contains("bool"));
+		LIBASSERT_DEBUG_ASSERT(types_.get().contains("bool"));
 
 		if (!only_specified_keys(json, {"type", "activation", "zones", "condition", "cost", "target", "effect", "usage", "mutex", "properties"}))
 		{
@@ -2207,7 +2272,7 @@ namespace cg::content
 		{
 			const auto condition_path = std::format("{}.condition", path);
 
-			condition = read_expression(it.value(), TypeRegistry::instance().find("bool")->id, condition_path);
+			condition = read_expression(it.value(), types_.get().find("bool")->id, condition_path);
 			if (!condition.has_value())
 			{
 				return std::nullopt;
@@ -2385,7 +2450,7 @@ namespace cg::content
 	auto CardReaderJson::read_activated_effect_activation_trigger_spec(const nlohmann::json& json, const std::string_view path) noexcept -> std::optional<dsl::TriggerSpec>
 	{
 		LIBASSERT_DEBUG_ASSERT(json.is_object());
-		LIBASSERT_DEBUG_ASSERT(TypeRegistry::instance().contains("bool"));
+		LIBASSERT_DEBUG_ASSERT(types_.get().contains("bool"));
 
 		auto source_path = std::format("{}.source", path);
 
@@ -2407,7 +2472,7 @@ namespace cg::content
 		{
 			const auto condition_path = std::format("{}.condition", path);
 
-			condition = read_expression(it.value(), TypeRegistry::instance().find("bool")->id, condition_path);
+			condition = read_expression(it.value(), types_.get().find("bool")->id, condition_path);
 			if (!condition.has_value())
 			{
 				return std::nullopt;
@@ -2564,7 +2629,7 @@ namespace cg::content
 	{
 		LIBASSERT_DEBUG_ASSERT(json.is_object());
 		LIBASSERT_DEBUG_ASSERT(json.contains("type") && json.at("type").is_string() && json.at("type").get_ref<const nlohmann::json::string_t&>() == "static");
-		LIBASSERT_DEBUG_ASSERT(TypeRegistry::instance().contains("bool") && TypeRegistry::instance().contains("card"));
+		LIBASSERT_DEBUG_ASSERT(types_.get().contains("bool") && types_.get().contains("card"));
 
 		if (!only_specified_keys(json, {"type", "zones", "apply_to", "condition", "modifiers", "usage", "mutex", "properties"}))
 		{
@@ -2616,7 +2681,7 @@ namespace cg::content
 			return std::nullopt;
 		}
 
-		auto apply_to = read_expression(apply_to_it.value(), TypeRegistry::instance().find("bool")->id, apply_to_path);
+		auto apply_to = read_expression(apply_to_it.value(), types_.get().find("bool")->id, apply_to_path);
 
 		if (!apply_to.has_value())
 		{
@@ -2629,7 +2694,7 @@ namespace cg::content
 		{
 			const auto condition_path = std::format("{}.condition", path);
 
-			condition = read_expression(it.value(), TypeRegistry::instance().find("bool")->id, condition_path);
+			condition = read_expression(it.value(), types_.get().find("bool")->id, condition_path);
 			if (!condition.has_value())
 			{
 				return std::nullopt;
@@ -2667,7 +2732,7 @@ namespace cg::content
 		return dsl::StaticEffect
 		{
 				.zones = zones,
-				.apply_to = {.element = TypeRegistry::instance().find("card")->id, .expression = *std::move(apply_to)},
+				.apply_to = {.element = types_.get().find("card")->id, .expression = *std::move(apply_to)},
 				.condition = std::move(condition),
 				.modifiers = std::move(modifiers),
 		};
@@ -2697,7 +2762,7 @@ namespace cg::content
 		}
 
 		const auto& call = call_it.value().get_ref<const nlohmann::json::string_t&>();
-		const auto* def = Vocabulary::instance().find(call);
+		const auto* def = vocabulary_.get().find(call);
 		if (def == nullptr)
 		{
 			fail(std::move(call_path), std::format("unknown primitive `{}`", call));
@@ -2717,7 +2782,7 @@ namespace cg::content
 	{
 		LIBASSERT_DEBUG_ASSERT(json.is_object());
 		LIBASSERT_DEBUG_ASSERT(json.contains("type") && json.at("type").is_string() && json.at("type").get_ref<const nlohmann::json::string_t&>() == "unclassified_special_summon");
-		LIBASSERT_DEBUG_ASSERT(TypeRegistry::instance().contains("bool"));
+		LIBASSERT_DEBUG_ASSERT(types_.get().contains("bool"));
 
 		if (!only_specified_keys(json, {"type", "condition", "cost", "source_zones", "usage", "mutex", "properties"}))
 		{
@@ -2735,7 +2800,7 @@ namespace cg::content
 		{
 			const auto condition_path = std::format("{}.condition", path);
 
-			condition = read_expression(it.value(), TypeRegistry::instance().find("bool")->id, condition_path);
+			condition = read_expression(it.value(), types_.get().find("bool")->id, condition_path);
 			if (!condition.has_value())
 			{
 				error = true;
@@ -2815,7 +2880,7 @@ namespace cg::content
 	{
 		LIBASSERT_DEBUG_ASSERT(json.is_object());
 		LIBASSERT_DEBUG_ASSERT(json.contains("type") && json.at("type").is_string() && json.at("type").get_ref<const nlohmann::json::string_t&>() == "normal_summon_permission");
-		LIBASSERT_DEBUG_ASSERT(TypeRegistry::instance().contains("bool"));
+		LIBASSERT_DEBUG_ASSERT(types_.get().contains("bool"));
 
 		if (!only_specified_keys(json, {"type", "condition", "tributes", "sources", "usage", "mutex", "properties"}))
 		{
@@ -2832,7 +2897,7 @@ namespace cg::content
 		{
 			auto condition_path = std::format("{}.condition", path);
 
-			condition = read_expression(it.value(), TypeRegistry::instance().find("bool")->id, condition_path);
+			condition = read_expression(it.value(), types_.get().find("bool")->id, condition_path);
 			if (!condition.has_value())
 			{
 				error = true;
@@ -3056,102 +3121,13 @@ namespace cg::content
 		return result;
 	}
 
-	auto CardReaderJson::read_state_list(
-		const nlohmann::json::const_iterator& states,
-		const std::string_view path
-	) noexcept -> std::optional<dsl::StateDeclarationList>
-	{
-		if (!states.value().is_object())
-		{
-			fail(path, "must be an object");
-			return std::nullopt;
-		}
-
-		dsl::StateDeclarationList list{};
-		list.reserve(states.value().size());
-
-		for (const auto& [name, declaration]: states.value().items())
-		{
-			auto item_path = std::format("{}.{}", path, name);
-
-			if (!declaration.is_object() || !only_specified_keys(declaration, {"lifetime", "scope"}))
-			{
-				fail(std::move(item_path), "allows only `lifetime` / `scope`");
-				return std::nullopt;
-			}
-
-			const auto lifetime_it = declaration.find("lifetime");
-			if (lifetime_it == declaration.end() || !lifetime_it.value().is_string())
-			{
-				fail(std::move(item_path), "missing `lifetime`");
-				return std::nullopt;
-			}
-
-			const auto& lifetime_text = lifetime_it.value().get_ref<const nlohmann::json::string_t&>();
-			const auto lifetime = utility::from_string<dsl::StateLifetime>(lifetime_text);
-			if (!lifetime.has_value())
-			{
-				fail(std::move(item_path), std::format("unknown lifetime `{}`", lifetime_text));
-				return std::nullopt;
-			}
-
-			auto scope = dsl::StateScope::CARD;
-			if (const auto scope_it = declaration.find("scope");
-				scope_it != declaration.end())
-			{
-				if (!scope_it.value().is_string())
-				{
-					fail(std::move(item_path), "`scope` must be a string");
-					return std::nullopt;
-				}
-
-				const auto& scope_text = scope_it.value().get_ref<const nlohmann::json::string_t&>();
-				const auto parsed_scope = utility::from_string<dsl::StateScope>(scope_text);
-				if (!parsed_scope.has_value())
-				{
-					fail(std::move(item_path), std::format("unknown scope `{}`", scope_text));
-					return std::nullopt;
-				}
-
-				scope = *parsed_scope;
-			}
-
-			// 玩家身上没有"离场/翻里侧/连锁"这些概念
-			if (scope == dsl::StateScope::PLAYER && (*lifetime == dsl::StateLifetime::FACE_UP_ONLY || *lifetime == dsl::StateLifetime::UNTIL_CHAIN_END))
-			{
-				fail(std::move(item_path), "player state allows only UNTIL_END_OF_TURN / PERMANENT / MANUAL");
-				return std::nullopt;
-			}
-
-			const dsl::StateDeclaration d{.lifetime = *lifetime, .scope = scope};
-			if (const auto key = StateRegistry::instance().declare(name, d);
-				!key.has_value())
-			{
-				// 同名但寿命不同:什么时候失效说不清,直接拒绝
-				fail(std::move(item_path), "state name declared elsewhere with a different lifetime");
-				return std::nullopt;
-			}
-
-			list.emplace_back(d);
-		}
-
-		return list;
-	}
-
-	CardReaderJson::CardReaderJson() noexcept
-		: binding_id_{1}
+	CardReaderJson::CardReaderJson(const Vocabulary& vocabulary) noexcept
+		: vocabulary_{vocabulary},
+		  types_{vocabulary.types()},
+		  binding_id_{1}
 	{
 		// 根作用域
 		scopes_.emplace_back();
-	}
-
-	auto CardReaderJson::instance() noexcept -> CardReaderJson&
-	{
-		// 解析器带状态(诊断/作用域栈/绑定计数),不能全局共享:
-		// 别的线程可能正在解析另一张卡
-		thread_local CardReaderJson instance{};
-
-		return instance;
 	}
 
 	auto CardReaderJson::diagnostics() const noexcept -> const Diagnostics&
@@ -3244,7 +3220,7 @@ namespace cg::content
 		}
 
 		dsl::CardScript script{.identity = *std::move(identity), .summons = std::move(summons), .states = std::move(states), .effects = std::move(effects)};
-		if (auto error = validate_script(script, path))
+		if (auto error = validate_script(vocabulary_, script, path))
 		{
 			diagnostics_.push_back(*std::move(error));
 			return std::nullopt;

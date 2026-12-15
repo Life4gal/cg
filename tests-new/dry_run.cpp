@@ -126,9 +126,9 @@ TEST_CASE("判定不改变状态:遍历 cards-new 的全部激活效果")
 	const auto codes = list_card_codes();
 	REQUIRE(!codes.empty());
 
-	const test::RootsGuard guard{std::array{std::filesystem::path{CG_CARDS_NEW_DIR}}};
+	const test::TestEnvironment environment{std::array{std::filesystem::path{CG_CARDS_NEW_DIR}}};
 
-	const auto built = content::CardLibrary::instance().build(codes);
+	const auto built = environment.library.build(codes);
 	REQUIRE(built.has_value());
 
 	const auto& card_set = *built;
@@ -152,8 +152,7 @@ TEST_CASE("判定不改变状态:遍历 cards-new 的全部激活效果")
 				World world{definition->code};
 				auto& source = world.place_source(definition->code, zone);
 
-				execution::Interpreter interpreter{world.state, g_random, world.selector};
-				interpreter.set_card_set(card_set);
+				execution::Interpreter interpreter{world.state, g_random, world.selector, card_set};
 
 				execution::Context context{domain::Player::FIRST, source};
 				context.mode = execution::InvokeMode::DRY_RUN;

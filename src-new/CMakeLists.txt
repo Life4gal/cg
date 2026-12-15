@@ -17,7 +17,6 @@ add_library(
 	# CONTENT
 	# ===================================
 	
-	src/content/archetype.cpp
 	src/content/types.cpp
 	src/content/vocabulary.cpp
 	src/content/card_reader_json.cpp
@@ -115,7 +114,6 @@ target_sources(
 	# CONTENT
 	# ===================================
 
-	include/cg/content/archetype.hpp
 	include/cg/content/types.hpp
 	include/cg/content/vocabulary.hpp
 	include/cg/content/card_reader_json.hpp
@@ -124,6 +122,7 @@ target_sources(
 	include/cg/content/script_registry.hpp
 	include/cg/content/card_set.hpp
 	include/cg/content/card_library.hpp
+	include/cg/content/environment.hpp
 
 	# ===================================
 	# EXECUTION

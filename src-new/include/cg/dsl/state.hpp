@@ -1,16 +1,24 @@
 #pragma once
 
 #include <limits>
+#include <string>
+#include <vector>
 
+#include <cg/utility/hash.hpp>
 #include <cg/utility/opacity.hpp>
 
 namespace cg::dsl
 {
-	// 状态键(加载期intern出来的值)
-	class StateKey : public utility::Opacity<class TagStateKey, std::uint16_t, std::numeric_limits<std::uint16_t>::max()>
+	// 状态名在加载时转换为数字,不依赖线程或注册顺序,合并声明时还要核对原名
+	class StateKey : public utility::Opacity<class TagStateKey, std::uint64_t, std::numeric_limits<std::uint64_t>::max()>
 	{
 	public:
 		using Opacity::Opacity;
+
+		[[nodiscard]] constexpr static auto of(const std::string_view name) noexcept -> StateKey
+		{
+			return StateKey{utility::fnv1a_64(name)};
+		}
 	};
 
 	// 寿命:引擎在各个边界上清点,脚本在声明处选定
@@ -41,8 +49,14 @@ namespace cg::dsl
 	class StateDeclaration
 	{
 	public:
+		std::string name;
 		StateLifetime lifetime;
 		StateScope scope;
+
+		[[nodiscard]] constexpr auto key() const noexcept -> StateKey
+		{
+			return StateKey::of(name);
+		}
 
 		[[nodiscard]] constexpr auto operator==(const StateDeclaration&) const noexcept -> bool = default;
 	};

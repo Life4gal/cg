@@ -1,7 +1,9 @@
 #pragma once
 
 #include <limits>
+#include <string_view>
 
+#include <cg/utility/hash.hpp>
 #include <cg/utility/opacity.hpp>
 
 namespace cg::dsl
@@ -12,5 +14,10 @@ namespace cg::dsl
 	{
 	public:
 		using Opacity::Opacity;
+
+		[[nodiscard]] constexpr static auto of(const std::string_view name) noexcept -> ArchetypeId
+		{
+			return ArchetypeId{utility::fnv1a_64(name)};
+		}
 	};
 }

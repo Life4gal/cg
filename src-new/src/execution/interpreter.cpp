@@ -185,10 +185,9 @@ namespace cg::execution
 		return true;
 	}
 
-	auto Interpreter::make_invoke_handlers() noexcept -> std::vector<primitive_handler_type>
+	auto Interpreter::make_invoke_handlers() noexcept -> primitive_handlers_type
 	{
-		std::vector<primitive_handler_type> handlers{};
-		handlers.resize(dsl::vocabulary_table.size());
+		primitive_handlers_type handlers{};
 
 		const auto write = [&handlers](const dsl::Primitive primitive, const primitive_handler_type handler) noexcept -> void
 		{
@@ -294,17 +293,6 @@ namespace cg::execution
 		// CAN_ATTACK_DIRECTLY:静态修饰,只作查询,无处理器
 
 		// ---------------- 不存在(找不到名字代表的原语) ----------------
-
-		// 非静态原语必须都有处理器(静态修饰由CardStateResolver读取,不需要处理器)
-		for (const auto& definition: content::Vocabulary::instance().definitions())
-		{
-			if (definition.kind == dsl::PrimitiveKind::STATIC)
-			{
-				continue;
-			}
-
-			LIBASSERT_DEBUG_ASSERT(handlers[std::to_underlying(definition.primitive)] != nullptr, "原语缺少处理器", definition.name);
-		}
 
 		return handlers;
 	}
@@ -475,7 +463,7 @@ namespace cg::execution
 
 	auto Interpreter::invoke(const dsl::PrimitiveCall& call, Context& context) const noexcept -> std::optional<Value>
 	{
-		const auto* definition = content::Vocabulary::instance().find(call.primitive);
+		const auto* definition = card_set_.vocabulary().find(call.primitive);
 		if (definition == nullptr)
 		{
 			return std::nullopt;
@@ -2397,7 +2385,7 @@ namespace cg::execution
 		}
 
 		const auto state_key = dsl::StateKey{static_cast<dsl::StateKey::value_type>(*key)};
-		const auto* declaration = content::StateRegistry::instance().declaration_of(state_key);
+		const auto* declaration = card_set_.states().declaration_of(state_key);
 		if (declaration == nullptr || declaration->scope != dsl::StateScope::CARD)
 		{
 			// 声明的作用域必须和原语一致(卡级键不能写玩家表,反之亦然)
@@ -2434,7 +2422,7 @@ namespace cg::execution
 		}
 
 		const auto state_key = dsl::StateKey{static_cast<dsl::StateKey::value_type>(*key)};
-		const auto* declaration = content::StateRegistry::instance().declaration_of(state_key);
+		const auto* declaration = card_set_.states().declaration_of(state_key);
 		if (declaration == nullptr || declaration->scope != dsl::StateScope::CARD)
 		{
 			// 声明的作用域必须和原语一致(卡级键不能写玩家表,反之亦然)
@@ -2471,7 +2459,7 @@ namespace cg::execution
 
 		const auto state_player = static_cast<domain::Player>(static_cast<std::underlying_type_t<domain::Player>>(*player));
 		const auto state_key = dsl::StateKey{static_cast<dsl::StateKey::value_type>(*key)};
-		const auto* declaration = content::StateRegistry::instance().declaration_of(state_key);
+		const auto* declaration = card_set_.states().declaration_of(state_key);
 		if (declaration == nullptr || declaration->scope != dsl::StateScope::PLAYER)
 		{
 			// 声明的作用域必须和原语一致(卡级键不能写玩家表,反之亦然)
@@ -3054,16 +3042,26 @@ namespace cg::execution
 		return Void{};
 	}
 
-	Interpreter::Interpreter(state::State& state, std::mt19937_64& random, Selector& selector) noexcept
+	Interpreter::Interpreter(state::State& state, std::mt19937_64& random, Selector& selector, content::CardSet cards) noexcept
 		: state_{state},
 		  random_{random},
 		  selector_{selector},
-		  card_set_{},
-		  state_resolver_{*this, state_, card_set_} {}
-
-	auto Interpreter::set_card_set(content::CardSet card_set) noexcept -> void
+		  card_set_{std::move(cards)},
+		  state_resolver_{*this, state_, card_set_}
 	{
-		card_set_ = std::move(card_set);
+#ifndef NDEBUG
+		const auto handlers = make_invoke_handlers();
+		for (const auto& definition: card_set_.vocabulary().definitions())
+		{
+			if (definition.kind == dsl::PrimitiveKind::STATIC)
+			{
+				continue;
+			}
+
+			const auto index = std::to_underlying(definition.primitive);
+			LIBASSERT_DEBUG_ASSERT(index < handlers.size() && handlers[index] != nullptr, "原语缺少处理器", definition.name);
+		}
+#endif
 	}
 
 	auto Interpreter::card_set() const noexcept -> const content::CardSet&

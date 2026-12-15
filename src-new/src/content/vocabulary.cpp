@@ -46,11 +46,9 @@ namespace cg::content
 
 	auto Vocabulary::do_register_all() noexcept -> void
 	{
-		const auto& types = TypeRegistry::instance();
-
 		const auto type_id = [&](const std::string_view name) noexcept -> dsl::TypeId
 		{
-			const auto* type = types.find(name);
+			const auto* type = types_.find(name);
 			return type ? type->id : dsl::TypeId{dsl::TypeId::invalid};
 		};
 
@@ -971,16 +969,14 @@ namespace cg::content
 		);
 	}
 
-	auto Vocabulary::instance() noexcept -> const Vocabulary&
+	Vocabulary::Vocabulary() noexcept
 	{
-		const static auto instance = []
-		{
-			Vocabulary vocabulary{};
-			vocabulary.do_register_all();
-			return vocabulary;
-		}();
+		do_register_all();
+	}
 
-		return instance;
+	auto Vocabulary::types() const noexcept -> const TypeRegistry&
+	{
+		return types_;
 	}
 
 	auto Vocabulary::definitions() const noexcept -> const dsl::PrimitiveDefinitions&
@@ -1022,7 +1018,7 @@ namespace cg::content
 
 	auto Vocabulary::validate() const noexcept -> std::vector<std::string>
 	{
-		const auto& types = TypeRegistry::instance();
+		const auto& types = types_;
 
 		std::vector<std::string> errors{};
 

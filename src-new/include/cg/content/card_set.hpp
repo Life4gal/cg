@@ -6,13 +6,16 @@
 #include <cg/dsl/card_script.hpp>
 #include <cg/dsl/effect_ref.hpp>
 
+#include <cg/content/state_registry.hpp>
+#include <cg/content/vocabulary.hpp>
+
 namespace cg::content
 {
 	class CardLibrary;
 
 	// ================================================================
 	// 单卡定义:一张卡的全部静态信息(卡密 + 脚本)
-	// - 不可变;由 CardLibrary 持有,多个对局共享同一份
+	// - 不可变;由 CardSet 持有,多个对局共享同一份
 	// ================================================================
 
 	class CardDefinition
@@ -55,14 +58,20 @@ namespace cg::content
 		using fingerprint_type = std::uint64_t;
 
 	private:
+		std::reference_wrapper<const Vocabulary> vocabulary_;
+
 		definitions_type definitions_;
 		fingerprint_type fingerprint_;
+		StateRegistry states_;
 
-		CardSet(definitions_type definitions, fingerprint_type fingerprint) noexcept;
+		CardSet(const Vocabulary& vocabulary, definitions_type definitions, fingerprint_type fingerprint, StateRegistry states) noexcept;
 
 	public:
-		// 这个构造本不应该存在,但是可以节省很多麻烦
-		CardSet() noexcept;
+		// 单独执行脚本时只需要词汇表
+		explicit CardSet(const Vocabulary& vocabulary) noexcept;
+
+		[[nodiscard]] auto vocabulary() const noexcept -> const Vocabulary&;
+		[[nodiscard]] auto states() const noexcept -> const StateRegistry&;
 
 		[[nodiscard]] auto empty() const noexcept -> bool;
 		[[nodiscard]] auto size() const noexcept -> size_type;
