@@ -36,11 +36,12 @@ namespace cg::dsl
 		CAN_CHANGE_TO_FACE_DOWN,
 		IS_IN_ZONE,
 		IS_FACE_UP,
+		MEETS_REVIVE_LIMIT,
+		SENT_TO_GRAVEYARD_THIS_TURN,
+		SUMMONED_FROM_HAND,
 
 		// ---------------- 区域查询(非取对象) ----------------
 
-		SENT_TO_GRAVEYARD_THIS_TURN,
-		SUMMONED_FROM_HAND,
 		FIND_CARDS,
 		EXISTS_MATCHING,
 		ATTACK,
@@ -249,11 +250,12 @@ namespace cg::dsl
 				"can_change_to_face_down"sv,
 				"is_in_zone"sv,
 				"is_face_up"sv,
+				"meets_revive_limit"sv,
+				"sent_to_graveyard_this_turn"sv,
+				"summoned_from_hand"sv,
 
 				// ---------------- 区域查询(非取对象) ----------------
 
-				"sent_to_graveyard_this_turn"sv,
-				"summoned_from_hand"sv,
 				"find_cards"sv,
 				"exists_matching"sv,
 				"attack"sv,

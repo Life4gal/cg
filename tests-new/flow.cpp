@@ -5075,6 +5075,95 @@ TEST_CASE("flow::Duel C2 追加召唤按产生请求的链环决定响应,成功
 	CHECK(zone_count(duel, config.first, domain::Zone::DECK) == deck - drawn);
 }
 
+TEST_CASE("flow::Duel D1 墓地起动只列出明确声明的效果,由所选实例支付代价")
+{
+	constexpr domain::CardCode priest{45644898};
+	constexpr domain::CardCode stone{71039903};
+	constexpr domain::CardCode spirit{45467446};
+	constexpr domain::CardCode fusion{23995346};
+	constexpr domain::CardCode dragon{89631139};
+	const TestEnvironment environment{std::array{std::filesystem::path{CG_TEST_CARDS_DIR}, std::filesystem::path{CG_CARDS_NEW_DIR}}};
+	const auto cards = environment.library.build(std::array{priest, stone, spirit, fusion, dragon, ignition_monster, plain_spell});
+	REQUIRE(cards.has_value());
+	TestSelector selector{};
+	flow::DuelConfig config{};
+	config.hand_size = 6;
+	config.decks[0] = make_deck(8, dragon);
+	config.decks[1] = make_deck(8, dragon);
+	flow::Duel duel{*cards, selector, config};
+	REQUIRE(duel.initialize().has_value());
+	advance_to(duel, domain::Phase::MAIN_1);
+
+	auto code = priest;
+	auto candidate = spirit;
+	SUBCASE("祭司送墓对象后苏生另一张白色灵龙") {}
+	SUBCASE("白石除外自身回收青眼白龙")
+	{
+		code = stone;
+		candidate = dragon;
+	}
+	SUBCASE("白石可以选择未正规召唤的究极龙,送回额外卡组")
+	{
+		code = stone;
+		candidate = fusion;
+	}
+
+	auto snapshot = duel.snapshot();
+	const auto hand = hand_of(duel, config.first);
+	const std::array setup{code, code, candidate, ignition_monster, plain_spell, spirit};
+	std::array<flow::Handle, setup.size()> handles{};
+	for (std::size_t index = 0; index < setup.size(); ++index)
+	{
+		handles[index] = *duel.handles().handle_of(hand[index]);
+		auto& record = snapshot.state.cards.at(handles[index]);
+		record.code = setup[index];
+		record.placement = domain::GraveyardPlacement{.index = static_cast<domain::GraveyardPlacement::size_type>(index)};
+	}
+	snapshot.state.cards.at(handles.back()).placement = domain::MonsterPlacement{.column = domain::FieldColumn::C1, .position = domain::Position::FACE_UP_ATTACK};
+	REQUIRE(duel.restore(snapshot).has_value());
+	const auto other = duel.handles().resolve(handles[0]).value();
+	const auto source = duel.handles().resolve(handles[1]).value();
+	const auto blue_eyes = duel.handles().resolve(handles[2]).value();
+	const auto target = duel.handles().resolve(handles.back()).value();
+	CHECK_FALSE(duel.can_activate(*duel.handles().resolve(handles[3]), {.code = ignition_monster, .index = 0}).has_value());
+	CHECK_FALSE(duel.can_activate(*duel.handles().resolve(handles[4]), {.code = plain_spell, .index = 0}).has_value());
+	const dsl::EffectRef effect{.code = code, .index = 1};
+	const auto entries = duel.expand(flow::CatalogAction::ACTIVATE);
+	CHECK(entries.size() == 2);
+	for (const auto handle: {handles[0], handles[1]})
+	{
+		const flow::ActivateAction expected{.card = handle, .effect = effect};
+		CHECK(std::ranges::any_of(
+			entries,
+			[&](const flow::CatalogEntry& entry) noexcept -> bool
+			{
+				return entry.available && std::get<flow::ActivateAction>(entry.action) == expected;
+			}
+		));
+	}
+	REQUIRE(duel.can_activate(source, effect).has_value());
+	CHECK(selector.calls == 0);
+	REQUIRE(duel.activate(source, effect).has_value());
+	CHECK(state::zone_of(other) == domain::Zone::GRAVEYARD);
+	CHECK(source.get().move_provenance().reason.contains(domain::Reason::COST));
+	if (code == priest)
+	{
+		CHECK(selector.calls == 2);
+		CHECK(state::zone_of(source) == domain::Zone::DECK);
+		CHECK(state::zone_of(target) == domain::Zone::GRAVEYARD);
+		CHECK(state::zone_of(blue_eyes) == domain::Zone::MONSTER);
+	}
+	else
+	{
+		CHECK(selector.calls == 1);
+		CHECK(state::zone_of(source) == domain::Zone::BANISHED);
+		CHECK(state::zone_of(blue_eyes) == (candidate == fusion ? domain::Zone::EXTRA_DECK : domain::Zone::HAND));
+	}
+	const auto second = duel.can_activate(other, effect);
+	REQUIRE_FALSE(second.has_value());
+	CHECK(second.error().reason == domain::RejectReason::ALREADY_PERFORMED);
+}
+
 TEST_CASE("flow::Duel C2 神之宣告只能响应死者苏生的发动,不能响应处理中的特殊召唤")
 {
 	constexpr domain::CardCode judgment{41420027};

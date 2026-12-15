@@ -15,36 +15,9 @@
 			"activation": {
 				"mode": "trigger",
 				"source": {"event": "NORMAL_SUMMON_SUCCESS"},
+				"condition": {"eq": [{"call": "event_card"}, {"call": "this_card"}]},
 				"timing": "WHEN",
 				"optional": true
-			},
-			"condition": {
-				"call": "exists_matching",
-				"args": {
-					"players": ["SELF"],
-					"zones": ["GRAVEYARD"],
-					"min": 1,
-					"filter": {
-						"and": [
-							{
-								"call": "is_card_type",
-								"args": {"card": {"call": "$"}, "card_type": "MONSTER"}
-							},
-							{
-								"call": "is_attribute",
-								"args": {"card": {"call": "$"}, "attribute": "LIGHT"}
-							},
-							{
-								"call": "is_level",
-								"args": {"card": {"call": "$"}, "level": 1}
-							},
-							{
-								"call": "is_card_subtype",
-								"args": {"card": {"call": "$"}, "subtype": "TUNER"}
-							}
-						]
-					}
-				}
 			},
 			"target": [
 				{
@@ -103,38 +76,13 @@
 						"call": "exists_matching",
 						"args": {
 							"players": ["SELF"],
-							"zones": ["MONSTER", "EXTRA_MONSTER"],
-							"min": 1,
-							"filter": {
-								"and": [
-									{
-										"call": "is_card_type",
-										"args": {"card": {"call": "$"}, "card_type": "MONSTER"}
-									},
-									{
-										"call": "is_card_subtype",
-										"args": {"card": {"call": "$"}, "subtype": "EFFECT"}
-									},
-									{
-										"call": "is_face_up",
-										"args": {"card": {"call": "$"}}
-									}
-								]
-							}
-						}
-					},
-					{
-						"call": "exists_matching",
-						"args": {
-							"players": ["SELF"],
 							"zones": ["GRAVEYARD"],
 							"min": 1,
 							"filter": {
-								"call": "is_archetype",
-								"args": {
-									"card": {"call": "$"},
-									"archetype": "BLUE-EYES"
-								}
+								"and": [
+									{"call": "is_archetype", "args": {"card": {"call": "$"}, "archetype": "BLUE-EYES"}},
+									{"call": "meets_revive_limit", "args": {"card": {"call": "$"}}}
+								]
 							}
 						}
 					}
@@ -142,23 +90,16 @@
 			},
 			"cost": [
 				{
-					"call": "pick_cost",
-					"args": {
-						"players": ["SELF"],
-						"zones": ["GRAVEYARD"],
-						"min": 1,
-						"max": 1,
-						"filter": {
-							"call": "is_code",
-							"args": {"card": {"call": "$"}, "code": 45644898}
-						}
-					},
-					"bind": "cost_cards"
-				},
-				{
 					"call": "return_to_deck",
 					"args": {
-						"cards": {"var": "cost_cards"},
+						"cards": {
+							"call": "find_cards",
+							"args": {
+								"players": ["SELF"],
+								"zones": ["GRAVEYARD"],
+								"filter": {"eq": [{"call": "$"}, {"call": "this_card"}]}
+							}
+						},
 						"shuffle": true
 					}
 				}
@@ -217,17 +158,18 @@
 						"min": 1,
 						"max": 1,
 						"filter": {
-							"call": "is_archetype",
-							"args": {
-								"card": {"call": "$"},
-								"archetype": "BLUE-EYES"
-							}
+							"and": [
+								{"ne": [{"call": "$"}, {"call": "sole_card", "args": {"group": {"var": "target"}}}]},
+								{"call": "is_archetype", "args": {"card": {"call": "$"}, "archetype": "BLUE-EYES"}},
+								{"call": "meets_revive_limit", "args": {"card": {"call": "$"}}}
+							]
 						}
 					},
 					"bind": "selected"
 				},
 				{"guard": {"eq": [{"call": "group_size", "args": {"group": {"var": "selected"}}}, 1]}},
 				{
+					"conjunction": "AND_IF_YOU_DO",
 					"call": "special_summon",
 					"args": {
 						"card": {

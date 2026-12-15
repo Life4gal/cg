@@ -31,6 +31,15 @@ namespace cg::flow
 				domain::CardSubtype::TRAP_MONSTER,
 		};
 
+		// FNV-1a
+		[[nodiscard]] constexpr auto mix(std::uint64_t hash, const std::uint64_t value) noexcept -> std::uint64_t
+		{
+			hash ^= value;
+			hash *= 1099511628211ull;
+
+			return hash;
+		}
+
 		[[nodiscard]] constexpr auto fail(const domain::RejectReason reason, std::string detail) -> std::unexpected<Rejection>
 		{
 			return std::unexpected{Rejection{.reason = reason, .detail = std::move(detail)}};
@@ -95,13 +104,10 @@ namespace cg::flow
 			return result;
 		}
 
-		// FNV-1a
-		[[nodiscard]] constexpr auto mix(std::uint64_t hash, const std::uint64_t value) noexcept -> std::uint64_t
+		// 未声明发动区域的起动效果默认只在场上发动,墓地必须显式声明
+		[[nodiscard]] auto is_graveyard_ignition(const dsl::ActivatedEffect& effect) noexcept -> bool
 		{
-			hash ^= value;
-			hash *= 1099511628211ull;
-
-			return hash;
+			return std::holds_alternative<dsl::Ignition>(effect.activation) && effect.activation_zones.contains(domain::Zone::GRAVEYARD);
 		}
 	}
 
@@ -1769,25 +1775,11 @@ namespace cg::flow
 					continue;
 				}
 
-				// 只有主动发动(卡的发动/启动效果)进目录;诱发效果等时点
-				const auto proactive = std::visit(
-					utility::Overloaded
-					{
-							[](const dsl::CardActivation&) noexcept -> bool
-							{
-								return true;
-							},
-							[](const dsl::Ignition&) noexcept -> bool
-							{
-								return true;
-							},
-							[](const auto&) noexcept -> bool
-							{
-								return false;
-							},
-					},
-					activated->activation
-				);
+				// 墓地只列出明确声明的起动效果,不能从墓地发动魔陷卡本身
+				const auto proactive =
+						state::zone_of(card) == domain::Zone::GRAVEYARD
+							? is_graveyard_ignition(*activated)
+							: std::holds_alternative<dsl::CardActivation>(activated->activation) || std::holds_alternative<dsl::Ignition>(activated->activation);
 
 				if (!proactive)
 				{
@@ -1824,6 +1816,12 @@ namespace cg::flow
 			{
 				append(card);
 			}
+		}
+
+		// 墓地
+		for (const auto card: query.collect_zone_card(actor, domain::Zone::GRAVEYARD))
+		{
+			append(card);
 		}
 
 		return entries;
@@ -2578,11 +2576,6 @@ namespace cg::flow
 		const auto zone = state::zone_of(source);
 		const auto from_hand = zone == domain::Zone::HAND;
 
-		if (!domain::field_zones.contains(zone) && !from_hand)
-		{
-			return fail(domain::RejectReason::INVALID_TARGET, "effect source must be on field or in hand");
-		}
-
 		const auto* definition = interpreter_.card_set().find_effect(effect);
 		if (definition == nullptr)
 		{
@@ -2593,6 +2586,12 @@ namespace cg::flow
 		if (activated == nullptr)
 		{
 			return fail(domain::RejectReason::INVALID_TARGET, "effect cannot be activated");
+		}
+
+		if (const auto from_graveyard = zone == domain::Zone::GRAVEYARD && is_graveyard_ignition(*activated);
+			!domain::field_zones.contains(zone) && !from_hand && !from_graveyard)
+		{
+			return fail(domain::RejectReason::INVALID_TARGET, "invalid activation zone for this effect");
 		}
 
 		// 诱发效果由 open_timing 收集和排序,不能通过主动入口绕过触发源检查

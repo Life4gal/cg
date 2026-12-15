@@ -5,6 +5,7 @@
 #include <fstream>
 #include <optional>
 #include <random>
+#include <ranges>
 #include <span>
 #include <sstream>
 #include <string>
@@ -750,6 +751,193 @@ TEST_CASE("execution::Interpreter 无法表示的混合败因不按最后一条�
 	CHECK(state::Query{world}.life_points(domain::Player::SECOND) == 0);
 }
 
+TEST_CASE("execution::Interpreter D1 祭司只在自身召唤成功时回收光属性一星调整")
+{
+	constexpr domain::CardCode priest{45644898};
+	constexpr domain::CardCode stone{79814787};
+	constexpr auto player = domain::Player::FIRST;
+	const TestEnvironment environment{std::array{std::filesystem::path{CG_CARDS_NEW_DIR}}};
+	const auto cards = environment.library.build(std::array{priest, stone});
+	REQUIRE(cards.has_value());
+	state::State world{};
+	state::Modify modify{world};
+	TestSelector selector{};
+	execution::Interpreter interpreter{world, g_random, selector, *cards};
+	auto& previous = world.create_card(player, priest);
+	auto& summoned = world.create_card(player, priest);
+	auto& tuner = world.create_card(player, stone);
+	modify.place(previous, domain::MonsterPlacement{.column = domain::FieldColumn::C1, .position = domain::Position::FACE_UP_ATTACK});
+	modify.place(summoned, domain::MonsterPlacement{.column = domain::FieldColumn::C2, .position = domain::Position::FACE_UP_ATTACK});
+	execution::EventWindow window{domain::EventCode::NORMAL_SUMMON_SUCCESS, summoned};
+	const auto triggered = interpreter.collect_triggered(window, player);
+	REQUIRE(triggered.size() == 1);
+	CHECK(triggered.front().instance.card() == summoned);
+	execution::Chain chain{};
+	// 触发条件成立,墓地没有合法对象时仍不能入链
+	REQUIRE(interpreter.build_chain(chain, triggered).has_value());
+	CHECK(chain.empty());
+	CHECK(selector.calls == 0);
+	modify.move_to_graveyard(tuner, {domain::Reason::RULE});
+	window.current = false;
+	CHECK(interpreter.collect_triggered(window, player).empty());
+	REQUIRE(interpreter.build_chain(chain, triggered).has_value());
+	REQUIRE(chain.size() == 1);
+	REQUIRE(interpreter.resolve(chain).has_value());
+	CHECK(state::zone_of(tuner) == domain::Zone::HAND);
+}
+
+TEST_CASE("execution::Interpreter D1 祭司以自身支付代价,送墓与特殊召唤同时处理")
+{
+	constexpr domain::CardCode priest{45644898};
+	constexpr domain::CardCode spirit{45467446};
+	constexpr domain::CardCode fusion{23995346};
+	constexpr domain::CardCode alternative{38517737};
+	constexpr domain::CardCode dragon{89631139};
+	constexpr auto player = domain::Player::FIRST;
+	constexpr domain::MonsterPlacement slot{.column = domain::FieldColumn::C1, .position = domain::Position::FACE_UP_ATTACK};
+	const TestEnvironment environment{std::array{std::filesystem::path{CG_CARDS_NEW_DIR}}};
+	const auto cards = environment.library.build(std::array{priest, spirit, fusion, dragon, alternative});
+	REQUIRE(cards.has_value());
+	const auto* definition = cards->find_effect({.code = priest, .index = 1});
+	REQUIRE(definition != nullptr);
+	const auto& effect = std::get<dsl::ActivatedEffect>(definition->body);
+
+	class PriestSelector final : public TestSelector
+	{
+	public:
+		std::vector<execution::Group> offered{};
+
+		[[nodiscard]] auto select_cards(
+			domain::Player controller,
+			const execution::Group& candidates,
+			const std::size_t min,
+			const std::size_t max
+		) noexcept -> execution::Group override
+		{
+			offered.push_back(candidates);
+			return TestSelector::select_cards(controller, candidates, min, max);
+		}
+	};
+
+	state::State world{};
+	state::Modify modify{world};
+	PriestSelector selector{};
+	execution::Interpreter interpreter{world, g_random, selector, *cards};
+	auto& other = world.create_card(player, priest);
+	auto& source = world.create_card(player, priest);
+	modify.move_to_graveyard(other, {domain::Reason::RULE});
+	modify.move_to_graveyard(source, {domain::Reason::RULE});
+	execution::Context context{player, source};
+	auto target_code = spirit;
+	auto candidate_code = spirit;
+	bool no_target = false;
+	bool lost_target = false;
+	bool lost_candidate = false;
+	SUBCASE("没有合法对象时不支付代价")
+	{
+		no_target = true;
+	}
+	SUBCASE("排除刚送墓的实例,保留另一张同名卡") {}
+	SUBCASE("问答18317,送墓的亚白龙以外的同名卡可以苏生")
+	{
+		target_code = alternative;
+		candidate_code = alternative;
+	}
+	SUBCASE("主要怪兽区已满,送墓对象后腾出空位")
+	{
+		for (const auto column: domain::field_columns | std::views::drop(1))
+		{
+			modify.place(world.create_card(player, dragon), domain::MonsterPlacement{.column = column, .position = domain::Position::FACE_UP_ATTACK});
+		}
+	}
+	SUBCASE("普通青眼白龙不要求正规召唤经历")
+	{
+		candidate_code = dragon;
+	}
+	SUBCASE("正规融合召唤后送墓的究极龙可以苏生")
+	{
+		candidate_code = fusion;
+	}
+	SUBCASE("对象离场再回来,不再送墓和苏生")
+	{
+		lost_target = true;
+	}
+	SUBCASE("苏生候选离开墓地,仍送墓但不能苏生原对象")
+	{
+		lost_candidate = true;
+	}
+	auto& target = world.create_card(player, target_code);
+	modify.place(target, slot);
+	// 即使场上的对象本身是青眼,发动前墓地也须有可苏生的青眼
+	CHECK(interpreter.can_activate(effect, context).rejected());
+	auto& improper = world.create_card(player, fusion);
+	modify.move_to_graveyard(improper, {domain::Reason::RULE});
+	CHECK(interpreter.can_activate(effect, context).rejected());
+
+	auto& candidate = world.create_card(player, candidate_code);
+	constexpr domain::MonsterPlacement second{.column = domain::FieldColumn::C2, .position = domain::Position::FACE_UP_ATTACK};
+	if (candidate_code == alternative)
+	{
+		// 两张亚白龙都已用自身手续特殊召唤,只有正在处理的对象须被排除
+		modify.place(candidate, second);
+		for (auto* card: {&target, &candidate})
+		{
+			modify.set_summon_record(*card, {domain::CardSubtype::SPECIAL_SUMMON}, player, domain::SummonMethod::RULE_SPECIAL, domain::HandPlacement{}, {});
+		}
+	}
+	if (candidate_code == fusion)
+	{
+		modify.place(candidate, second);
+		modify.set_summon_record(candidate, {domain::CardSubtype::FUSION}, player, domain::SummonMethod::FUSION, domain::ExtraDeckPlacement{}, {});
+	}
+	modify.move_to_graveyard(candidate, {domain::Reason::RULE});
+	if (no_target)
+	{
+		modify.move_to_hand(target, {domain::Reason::RULE});
+		CHECK_FALSE(interpreter.activate(effect, context));
+		CHECK(state::zone_of(source) == domain::Zone::GRAVEYARD);
+		CHECK(selector.offered.empty());
+		return;
+	}
+	REQUIRE(interpreter.can_activate(effect, context).feasible());
+	CHECK(selector.offered.empty());
+	REQUIRE(interpreter.activate(effect, context));
+	CHECK(state::zone_of(source) == domain::Zone::DECK);
+	CHECK(source.move_provenance().reason.contains(domain::Reason::COST));
+	CHECK(state::zone_of(other) == domain::Zone::GRAVEYARD);
+	CHECK(selector.offered.size() == 1);
+	REQUIRE(context.pending_events.size() == 1);
+	CHECK(context.pending_events.front().payload.sole_card() == &source);
+	CHECK(context.pending_events.front().stage == execution::PendingEvent::Stage::ACTIVATION);
+	if (lost_target)
+	{
+		modify.move_to_hand(target, {domain::Reason::RULE});
+		modify.place(target, slot);
+	}
+	if (lost_candidate)
+	{
+		modify.move_to_hand(candidate, {domain::Reason::RULE});
+	}
+	REQUIRE(interpreter.execute(effect.effect, context).has_value());
+	CHECK(state::zone_of(target) == (lost_target ? domain::Zone::MONSTER : domain::Zone::GRAVEYARD));
+	if (lost_target || lost_candidate)
+	{
+		CHECK(selector.offered.size() == 1);
+		CHECK(context.pending_events.size() == (lost_target ? 1 : 2));
+		CHECK(state::zone_of(candidate) == (lost_candidate ? domain::Zone::HAND : domain::Zone::GRAVEYARD));
+		return;
+	}
+	REQUIRE(selector.offered.size() == 2);
+	REQUIRE(selector.offered.back().size() == 1);
+	CHECK(&selector.offered.back().begin()->get() == &candidate);
+	CHECK(state::zone_of(candidate) == domain::Zone::MONSTER);
+	REQUIRE(context.pending_events.size() == 3);
+	CHECK(context.pending_events[1].code == domain::EventCode::SENT_TO_GRAVEYARD);
+	CHECK_FALSE(context.pending_events[1].same_batch);
+	CHECK(context.pending_events[2].code == domain::EventCode::SPECIAL_SUMMON_SUCCESS);
+	CHECK(context.pending_events[2].same_batch);
+}
+
 TEST_CASE("execution::Interpreter 龙之灵庙先检查第一组再决定是否继续选卡")
 {
 	constexpr domain::CardCode shrine{41620959};
@@ -949,7 +1137,10 @@ TEST_CASE("execution::Interpreter 从卡组检索并加入手牌")
 {
 	constexpr domain::CardCode source_code{70100020};
 	constexpr domain::CardCode other_code{70100021};
-	constexpr domain::CardCode target_code{70100022};
+	constexpr domain::CardCode target_code{70500001};
+	const TestEnvironment environment{std::array{std::filesystem::path{CG_TEST_CARDS_DIR}}};
+	const auto cards = environment.library.build(std::array{target_code});
+	REQUIRE(cards.has_value());
 
 	constexpr auto text = R"({
 		"identity": {"spell": {"tags": ["NORMAL"]}},
@@ -957,7 +1148,7 @@ TEST_CASE("execution::Interpreter 从卡组检索并加入手牌")
 			"type": "activated",
 			"activation": {"mode": "activation"},
 			"effect": [
-				{"call": "add_to_hand", "args": {"cards": {"call": "find_cards", "args": {"players": ["SELF"], "zones": ["DECK"], "filter": {"call": "is_code", "args": {"card": {"call": "$"}, "code": 70100022}}}}}}
+				{"call": "add_to_hand", "args": {"cards": {"call": "find_cards", "args": {"players": ["SELF"], "zones": ["DECK"], "filter": {"call": "is_code", "args": {"card": {"call": "$"}, "code": 70500001}}}}}}
 			]
 		}]
 	})";
@@ -981,7 +1172,7 @@ TEST_CASE("execution::Interpreter 从卡组检索并加入手牌")
 	modify.move_to_deck_top(other, {domain::Reason::RULE});
 	modify.move_to_deck_top(target, {domain::Reason::RULE});
 
-	execution::Interpreter interpreter{world, random, selector, content::CardSet{inline_environment.vocabulary}};
+	execution::Interpreter interpreter{world, random, selector, *cards};
 	execution::Context context{domain::Player::FIRST, source};
 
 	CHECK(interpreter.execute(*activated, context));

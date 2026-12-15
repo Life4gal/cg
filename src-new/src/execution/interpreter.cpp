@@ -160,6 +160,22 @@ namespace cg::execution
 					(card.get().controller() != context.controller && protections.contains(domain::Protection::UNAFFECTED_BY_OPPONENT));
 		}
 
+		constexpr utility::EnumMask extra_deck_subtypes
+		{
+				domain::CardSubtype::FUSION,
+				domain::CardSubtype::SYNCHRO,
+				domain::CardSubtype::XYZ,
+				domain::CardSubtype::LINK,
+		};
+
+		// 发动条件、结算选卡和实际特殊召唤共用正规召唤经历的检查
+		// 选卡前可能还要送墓场上的对象,此处不能提前要求有空位
+		[[nodiscard]] auto satisfies_revive_limit(const CardStateResolver& resolver, const state::CardInstance& card) noexcept -> bool
+		{
+			constexpr auto restricted = extra_deck_subtypes.add(domain::CardSubtype::RITUAL).add(domain::CardSubtype::SPECIAL_SUMMON);
+			return card.properly_summoned() || !resolver.contains_card_subtypes(card, restricted);
+		}
+
 		[[nodiscard]] auto move_reason(const Context& context) noexcept -> domain::Reason
 		{
 			return context.mode == InvokeMode::PAY_COST ? domain::Reason::COST : domain::Reason::EFFECT;
@@ -212,10 +228,11 @@ namespace cg::execution
 		write(dsl::Primitive::CAN_CHANGE_TO_FACE_DOWN, &Interpreter::can_change_to_face_down);
 		write(dsl::Primitive::IS_IN_ZONE, &Interpreter::is_in_zone);
 		write(dsl::Primitive::IS_FACE_UP, &Interpreter::is_face_up);
-
-		// ---------------- 区域查询(非取对象) ----------------
+		write(dsl::Primitive::MEETS_REVIVE_LIMIT, &Interpreter::meets_revive_limit);
 		write(dsl::Primitive::SENT_TO_GRAVEYARD_THIS_TURN, &Interpreter::sent_to_graveyard_this_turn);
 		write(dsl::Primitive::SUMMONED_FROM_HAND, &Interpreter::summoned_from_hand);
+
+		// ---------------- 区域查询(非取对象) ----------------
 		write(dsl::Primitive::FIND_CARDS, &Interpreter::find_cards);
 		write(dsl::Primitive::EXISTS_MATCHING, &Interpreter::exists_matching);
 		write(dsl::Primitive::ATTACK, &Interpreter::attack);
@@ -1543,6 +1560,23 @@ namespace cg::execution
 		return Boolean{std::holds_alternative<domain::GraveyardPlacement>(placement)};
 	}
 
+	auto Interpreter::meets_revive_limit(const dsl::PrimitiveDefinition& definition, const dsl::PrimitiveCall& call, Context& context) const noexcept -> std::optional<Value>
+	{
+		const auto args = evaluate_arguments(definition, call, context);
+		if (!args.has_value())
+		{
+			return std::nullopt;
+		}
+
+		const auto* card = as_argument<dsl::ValueClass::CARD>(*args, 0);
+		if (card == nullptr)
+		{
+			return std::nullopt;
+		}
+
+		return Boolean{state_resolver_.contains_card_type(*card, domain::CardType::MONSTER) && satisfies_revive_limit(state_resolver_, *card)};
+	}
+
 	auto Interpreter::sent_to_graveyard_this_turn(const dsl::PrimitiveDefinition& definition, const dsl::PrimitiveCall& call, Context& context) const noexcept -> std::optional<Value>
 	{
 		const state::Query query{state_};
@@ -2082,6 +2116,15 @@ namespace cg::execution
 
 		for (const auto card: *cards)
 		{
+			// 额外卡组怪兽可以成为回收对象,实际回额外卡组,不产生加入手牌事件
+			if (state_resolver_.origin_is_card_subtypes(card, extra_deck_subtypes))
+			{
+				modify.move_to_extra_deck(modify.acquire(card), {domain::Reason::EFFECT});
+
+				context.pending_events.emplace_back(domain::EventCode::SENT_TO_EXTRA_DECK, card);
+				continue;
+			}
+
 			modify.move_to_hand(modify.acquire(card), {domain::Reason::EFFECT}, domain::Position::FACE_DOWN_DEFENSE);
 
 			context.pending_events.emplace_back(domain::EventCode::RETURNED_TO_HAND, card);
@@ -2668,25 +2711,7 @@ namespace cg::execution
 		const auto method_value = static_cast<domain::SummonMethod>(static_cast<std::underlying_type_t<domain::SummonMethod>>(*method));
 		const auto from = static_cast<const state::CardInstance&>(*card).placement();
 		const auto source_zone = state::zone_of(*card);
-		const auto requires_proper_summon = state_resolver_.contains_card_subtypes(
-			*card,
-			utility::EnumMask
-			{
-					domain::CardSubtype::FUSION,
-					domain::CardSubtype::SYNCHRO,
-					domain::CardSubtype::XYZ,
-					domain::CardSubtype::LINK,
-					domain::CardSubtype::RITUAL,
-					domain::CardSubtype::SPECIAL_SUMMON,
-			}
-		);
-
-		if (
-			source_zone != domain::Zone::MONSTER &&
-			source_zone != domain::Zone::EXTRA_MONSTER &&
-			requires_proper_summon &&
-			!static_cast<const state::CardInstance&>(*card).properly_summoned()
-		)
+		if (source_zone != domain::Zone::MONSTER && source_zone != domain::Zone::EXTRA_MONSTER && !satisfies_revive_limit(state_resolver_, *card))
 		{
 			return std::nullopt;
 		}

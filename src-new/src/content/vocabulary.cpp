@@ -237,9 +237,16 @@ namespace cg::content
 			type_id("bool"),
 			"卡是否表侧表示"
 		);
-
-		// ---------------- 区域查询(非取对象) ----------------
-
+		do_register(
+			"meets_revive_limit",
+			dsl::PrimitiveKind::PREDICATE,
+			all_phases,
+			{
+					{.name = "card", .kind = dsl::ParamDefinition::Value{.type = type_id("card")}, .required = true},
+			},
+			type_id("bool"),
+			"怪兽是否满足苏生限制(无需正规召唤或已正规召唤过),不检查空位及其他特殊召唤条件"
+		);
 		do_register(
 			"sent_to_graveyard_this_turn",
 			dsl::PrimitiveKind::PREDICATE,
@@ -260,6 +267,9 @@ namespace cg::content
 			type_id("bool"),
 			"该卡最近一次召唤是否来自手牌"
 		);
+
+		// ---------------- 区域查询(非取对象) ----------------
+
 		do_register(
 			"find_cards",
 			dsl::PrimitiveKind::QUERY,
