@@ -34,6 +34,20 @@ namespace cg::flow
 	class Duel
 	{
 	public:
+		// 没有诱发入链时的快速效果发动机会
+		// 已有连锁始终由末环发动者的对方先响应
+		enum class FreeChain : std::uint8_t
+		{
+			// 回合玩家优先
+			TURN_PLAYER,
+			// 首轮由对方优先,链后恢复回合玩家优先
+			OPPONENT,
+			// 首轮不开放,链后由回合玩家优先
+			AFTER_CHAIN,
+			// 所有轮次均不开放
+			NONE,
+		};
+
 		// 只在响应期间借用调用方的链,结算和嵌套响应各自持有自己的链
 		class ChainWindow
 		{
@@ -214,7 +228,9 @@ namespace cg::flow
 		// 把一环加入连锁(执行 condition → cost → target,不结算)
 		auto append_chain_link(execution::Chain& chain, state::reference_slot_type source, dsl::EffectRef effect) noexcept -> result_type<>;
 		// 连锁窗口:双方轮流获得优先权,连续放过(或达到环数上限)则关闭
-		auto run_chain_window(execution::Chain& chain, domain::Player first) noexcept -> result_type<>;
+		auto run_chain_window(execution::Chain& chain, Priority initial) noexcept -> result_type<>;
+		// 玩家主动发动或请求退出阶段:响应结束后结算已成立的链,处理链后时点
+		auto resolve_chain(execution::Chain& chain, Priority initial) noexcept -> result_type<>;
 
 		// ================================================================
 		// ---- 结算 ----
@@ -273,8 +289,7 @@ namespace cg::flow
 		// 询问一组候选(必发组必须全选且为合法排列)
 		[[nodiscard]] auto choose_trigger_group(const execution::TriggeredEffectList& group, domain::Player player, bool optional) const noexcept -> std::optional<execution::TriggeredEffectList>;
 		// 打开一个时点并处理到底:收集 → SEGOC → 建链 → 响应窗口 → 结算 → 下一轮
-		// - first 指定本次没有诱发入链时,由谁先获得快速效果的发动机会
-		auto open_timing(std::span<const execution::EventWindow> windows, std::optional<domain::Player> first = std::nullopt) noexcept -> result_type<>;
+		auto open_timing(std::span<const execution::EventWindow> windows, FreeChain free_chain = FreeChain::AFTER_CHAIN) noexcept -> result_type<>;
 
 		// ================================================================
 		// ---- 胜负 ----
@@ -404,6 +419,7 @@ namespace cg::flow
 		// ---- 动作(先判后做;失败不留副作用) ----
 		// ================================================================
 
+		// 请求退出当前阶段。对方发动时处理完仍在原阶段,调用方按当前阶段重新选择动作
 		auto advance_phase() noexcept -> result_type<>;
 		// 通常召唤(表侧攻击)/盖放(里侧守备);两者共用每回合一次召唤权
 		auto normal_summon(state::reference_slot_type card, domain::FieldColumn column, bool setting) noexcept -> result_type<>;

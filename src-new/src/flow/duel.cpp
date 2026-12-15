@@ -157,7 +157,13 @@ namespace cg::flow
 	{
 		const execution::EventWindow window{dsl::PeriodRef{turn_.phase()}};
 
-		return open_timing({&window, 1}, turn_.turn_player());
+		// 主要阶段由回合玩家直接选择动作,时点有诱发入链才进入响应
+		if (domain::is_main_phase(turn_.phase()))
+		{
+			return open_timing({&window, 1});
+		}
+
+		return open_timing({&window, 1}, FreeChain::TURN_PLAYER);
 	}
 
 	auto Duel::enter_draw_phase() noexcept -> result_type<>
@@ -187,7 +193,7 @@ namespace cg::flow
 		windows.emplace_back(dsl::PeriodRef{domain::Phase::DRAW});
 		windows.emplace_back(domain::EventCode::CARD_DRAWN, std::move(cards), turn_player, amount);
 
-		return open_timing(windows, turn_player);
+		return open_timing(windows, FreeChain::TURN_PLAYER);
 	}
 
 	auto Duel::enforce_hand_limit() noexcept -> result_type<>
@@ -195,43 +201,57 @@ namespace cg::flow
 		const auto player = turn_.turn_player();
 
 		const state::Query query{state_};
-		const auto hand = query.collect_zone_card(player, domain::Zone::HAND);
-
-		if (hand.size() <= max_hand_count)
+		// 调整弃牌可能引发检索等效果,处理完按新的手牌数重新检查
+		for (std::size_t round = 0; ; ++round)
 		{
-			return {};
+			const auto hand = query.collect_zone_card(player, domain::Zone::HAND);
+
+			if (hand.size() <= max_hand_count)
+			{
+				return {};
+			}
+
+			if (round == max_timing_rounds)
+			{
+				return fail(domain::RejectReason::CANNOT_ACTIVATE, "hand adjustment rounds exceeded");
+			}
+
+			const auto excess = hand.size() - max_hand_count;
+			const execution::Group candidates{hand};
+			const auto chosen = selector_.get().select_cards(player, candidates, excess, excess);
+
+			// 选择结果必须是手牌里的不重复实例;不合格直接拒绝,不替玩家猜
+			const auto valid =
+					chosen.size() == excess && std::ranges::all_of(
+						chosen,
+						[&](const state::reference_slot_type card) noexcept -> bool
+						{
+							return std::ranges::contains(hand, card) && std::ranges::count(chosen, card) == 1;
+						}
+					);
+
+			if (!valid)
+			{
+				return fail(domain::RejectReason::INVALID_TARGET, "hand limit discard selection rejected");
+			}
+
+			state::Modify modify{state_};
+
+			execution::EventWindowList windows{};
+			for (const auto card: chosen)
+			{
+				modify.move_to_graveyard(modify.acquire(card), {domain::Reason::DISCARD, domain::Reason::RULE});
+
+				windows.emplace_back(domain::EventCode::DISCARDED, card);
+				windows.emplace_back(domain::EventCode::SENT_TO_GRAVEYARD, card);
+			}
+
+			if (auto adjusted = open_timing(windows, FreeChain::NONE);
+				!adjusted || outcome_.has_value())
+			{
+				return adjusted;
+			}
 		}
-
-		const auto excess = hand.size() - max_hand_count;
-		const execution::Group candidates{hand};
-		const auto chosen = selector_.get().select_cards(player, candidates, excess, excess);
-
-		// 选择结果必须是手牌里的不重复实例;不合格直接拒绝,不替玩家猜
-		const auto valid = chosen.size() == excess && std::ranges::all_of(
-			                   chosen,
-			                   [&](const state::reference_slot_type card) noexcept -> bool
-			                   {
-				                   return std::ranges::contains(hand, card) && std::ranges::count(chosen, card) == 1;
-			                   }
-		                   );
-
-		if (!valid)
-		{
-			return fail(domain::RejectReason::INVALID_TARGET, "hand limit discard selection rejected");
-		}
-
-		state::Modify modify{state_};
-
-		execution::EventWindowList windows{};
-		for (const auto card: chosen)
-		{
-			modify.move_to_graveyard(modify.acquire(card), {domain::Reason::DISCARD, domain::Reason::RULE});
-
-			windows.emplace_back(domain::EventCode::DISCARDED, card);
-			windows.emplace_back(domain::EventCode::SENT_TO_GRAVEYARD, card);
-		}
-
-		return open_timing(windows);
 	}
 
 	auto Duel::normal_summon_checks(const state::reference_slot_type card, const domain::FieldColumn column) const noexcept -> result_type<>
@@ -339,7 +359,7 @@ namespace cg::flow
 		{
 			// 盖放与召唤共用次数,但没有召唤宣言和召唤成功时点
 			windows.emplace_back(domain::EventCode::MONSTER_SET, card);
-			return open_timing(windows, turn_.turn_player());
+			return open_timing(windows, FreeChain::TURN_PLAYER);
 		}
 
 		const auto method = tributes.empty() ? domain::SummonMethod::NORMAL : domain::SummonMethod::TRIBUTE;
@@ -360,7 +380,7 @@ namespace cg::flow
 		{
 			return summoned;
 		}
-		const auto result = open_timing(windows, turn_.turn_player());
+		const auto result = open_timing(windows, FreeChain::TURN_PLAYER);
 		return decision ? result : decision;
 	}
 
@@ -385,7 +405,7 @@ namespace cg::flow
 		const auto negated = *summon_negated_event(declaration);
 		const auto before = windows.size();
 
-		if (auto opened = run_chain_window(chain, turn_.turn_player());
+		if (auto opened = run_chain_window(chain, Priority{turn_.turn_player()});
 			!opened && decision)
 		{
 			decision = std::move(opened);
@@ -620,10 +640,10 @@ namespace cg::flow
 		return {};
 	}
 
-	auto Duel::run_chain_window(execution::Chain& chain, const domain::Player first) noexcept -> result_type<>
+	auto Duel::run_chain_window(execution::Chain& chain, const Priority initial) noexcept -> result_type<>
 	{
 		LIBASSERT_DEBUG_ASSERT(!chain_window_.has_value());
-		chain_window_.emplace(std::ref(chain), Priority{first});
+		chain_window_.emplace(std::ref(chain), initial);
 
 		auto& priority = chain_window_->priority;
 
@@ -673,6 +693,32 @@ namespace cg::flow
 
 		chain_window_.reset();
 		return result;
+	}
+
+	auto Duel::resolve_chain(execution::Chain& chain, const Priority initial) noexcept -> result_type<>
+	{
+		// 连锁窗口 → 结算
+		// 拒绝响应不会撤销已成立的发动
+		// 先结算已有链环,再报告本次响应错误
+		auto response = run_chain_window(chain, initial);
+		if (chain.empty())
+		{
+			return response;
+		}
+
+		execution::EventWindowList windows{};
+		if (auto settled = settle_chain(chain, windows, response);
+			!settled)
+		{
+			return settled;
+		}
+
+		if (auto next = open_timing(windows, FreeChain::TURN_PLAYER);
+			!next)
+		{
+			return next;
+		}
+		return response;
 	}
 
 	auto Duel::settle_chain(execution::Chain& resolving, execution::EventWindowList& windows, result_type<>& decision) noexcept -> result_type<>
@@ -936,7 +982,7 @@ namespace cg::flow
 
 		// 攻击宣言时点
 		const execution::EventWindow declared{domain::EventCode::ATTACK_DECLARED, attacker};
-		if (auto opened = open_timing({&declared, 1}, domain::opponent_of(turn_.turn_player()));
+		if (auto opened = open_timing({&declared, 1}, FreeChain::OPPONENT);
 			!opened)
 		{
 			pending_attack_.reset();
@@ -1100,7 +1146,7 @@ namespace cg::flow
 			const execution::EventWindow period{dsl::PeriodRef{step}, attacker};
 			windows.emplace_back(period);
 
-			if (auto opened = open_timing(windows, turn_.turn_player());
+			if (auto opened = open_timing(windows, FreeChain::TURN_PLAYER);
 				!opened || outcome_.has_value())
 			{
 				return opened;
@@ -1320,7 +1366,7 @@ namespace cg::flow
 				std::ranges::to<execution::TriggeredEffectList>();
 	}
 
-	auto Duel::open_timing(const std::span<const execution::EventWindow> windows, const std::optional<domain::Player> first) noexcept -> result_type<>
+	auto Duel::open_timing(const std::span<const execution::EventWindow> windows, const FreeChain free_chain) noexcept -> result_type<>
 	{
 		if (outcome_.has_value())
 		{
@@ -1330,20 +1376,22 @@ namespace cg::flow
 		// 判定"发动时点"要用当前窗口事件;嵌套时点结束后必须恢复
 		auto saved = std::exchange(current_windows_, execution::EventWindowList{windows.begin(), windows.end()});
 
-		const auto result = [this, first]() noexcept -> result_type<>
+		const auto result = [this, free_chain]() noexcept -> result_type<>
 		{
 			// 本次输入失败时停止追加,已有链环及其后续事件仍须处理
 			result_type<> decision{};
-			auto first_player = first;
+			auto mode = free_chain;
 			for (std::size_t round = 0; round < max_timing_rounds; round += 1)
 			{
-				if (current_windows_.empty())
+				// 效果只改攻守等数值时没有事件,链后仍有快速效果机会
+				const auto allow_free_chain = mode == FreeChain::TURN_PLAYER || mode == FreeChain::OPPONENT;
+				if (current_windows_.empty() && !allow_free_chain)
 				{
 					return decision;
 				}
 
 				const auto turn_player = turn_.turn_player();
-				const auto triggered = interpreter_.collect_triggered(current_windows_, turn_player);
+				const auto triggered = current_windows_.empty() ? execution::TriggeredEffectList{} : interpreter_.collect_triggered(current_windows_, turn_player);
 
 				execution::Chain chain{};
 				result_type<> opened{};
@@ -1363,10 +1411,14 @@ namespace cg::flow
 				}
 
 				// 已有诱发入链时,从末环发动者的对方开始响应
-				if (opened && (!chain.empty() || first_player.has_value()))
+				if (opened && !chain.empty())
 				{
-					const auto holder = chain.empty() ? *first_player : domain::opponent_of(chain.back().controller());
-					opened = run_chain_window(chain, holder);
+					opened = run_chain_window(chain, Priority{domain::opponent_of(chain.back().controller())});
+				}
+				else if (opened && allow_free_chain)
+				{
+					const auto holder = mode == FreeChain::OPPONENT ? domain::opponent_of(turn_player) : turn_player;
+					opened = run_chain_window(chain, Priority{holder});
 				}
 				if (!opened && decision)
 				{
@@ -1390,9 +1442,11 @@ namespace cg::flow
 				}
 
 				// 下一轮只响应结算产生的新事件
-				// 没有诱发入链时,由回合玩家先响应
 				current_windows_ = std::move(next);
-				first_player = turn_.turn_player();
+				if (mode != FreeChain::NONE)
+				{
+					mode = FreeChain::TURN_PLAYER;
+				}
 			}
 
 			return fail(domain::RejectReason::CANNOT_ACTIVATE, "timing rounds exceeded");
@@ -2247,6 +2301,11 @@ namespace cg::flow
 			return fail(domain::RejectReason::DUEL_FINISHED, "duel already finished");
 		}
 
+		if (chain_window_.has_value())
+		{
+			return fail(domain::RejectReason::WRONG_PHASE, "cannot advance phase during a chain window");
+		}
+
 		return {};
 	}
 
@@ -2782,19 +2841,31 @@ namespace cg::flow
 			return check;
 		}
 
+		// 主要阶段和战斗阶段还有主动动作
+		// 请求退出即回合玩家放过,对方发动则回到原阶段
+		// 抽卡、准备和结束阶段已在阶段窗口询问过双方
+		if (domain::is_main_phase(turn_.phase()) || turn_.phase() == domain::Phase::BATTLE)
+		{
+			Priority priority{turn_.turn_player()};
+			priority.pass();
+
+			execution::Chain chain{};
+			if (auto resolved = resolve_chain(chain, priority);
+				!resolved || !chain.empty())
+			{
+				return resolved;
+			}
+		}
+
 		if (turn_.advance_phase())
 		{
-			// 结束阶段入场:先做手牌调整,再开阶段时点
-			if (turn_.phase() == domain::Phase::END)
-			{
-				if (auto adjusted = enforce_hand_limit();
-					!adjusted)
-				{
-					return adjusted;
-				}
-			}
-
 			return open_current_phase_window();
+		}
+
+		if (auto adjusted = enforce_hand_limit();
+			!adjusted || outcome_.has_value())
+		{
+			return adjusted;
 		}
 
 		// 已是END:结束回合并开启下一回合
@@ -2855,7 +2926,7 @@ namespace cg::flow
 			windows.emplace_back(domain::EventCode::FLIP, card);
 		}
 
-		return open_timing(windows);
+		return open_timing(windows, FreeChain::TURN_PLAYER);
 	}
 
 	auto Duel::flip_summon(const state::reference_slot_type card) noexcept -> result_type<>
@@ -2905,24 +2976,7 @@ namespace cg::flow
 			return opened;
 		}
 
-		// 连锁窗口 → 结算
-		// 拒绝响应不会撤销已成立的发动
-		// 先结算已有链环,再报告本次响应错误
-		auto response = run_chain_window(chain, domain::opponent_of(chain.back().controller()));
-
-		execution::EventWindowList windows{};
-		if (auto settled = settle_chain(chain, windows, response);
-			!settled)
-		{
-			return settled;
-		}
-
-		if (auto next = open_timing(windows, turn_.turn_player());
-			!next)
-		{
-			return next;
-		}
-		return response;
+		return resolve_chain(chain, Priority{domain::opponent_of(chain.back().controller())});
 	}
 
 	auto Duel::set_spell_trap(const state::reference_slot_type card, const domain::Placement placement) noexcept -> result_type<>
@@ -2954,7 +3008,7 @@ namespace cg::flow
 
 		// 盖放时点(与盖放怪兽的 MONSTER_SET 对称)
 		const execution::EventWindow window{domain::EventCode::SPELL_TRAP_SET, card};
-		return open_timing({&window, 1});
+		return open_timing({&window, 1}, FreeChain::TURN_PLAYER);
 	}
 
 	auto Duel::catalog() const noexcept -> std::vector<CatalogAction>

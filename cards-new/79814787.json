@@ -14,21 +14,17 @@
 			"type": "activated",
 			"activation": {
 				"mode": "trigger",
-				"source": [
-					{"event": "SENT_TO_GRAVEYARD"},
-					{"event": "DESTROYED"},
-					{"event": "BATTLE_DESTROYED"}
-				],
+				"source": [{"event": "SENT_TO_GRAVEYARD"}],
+				"condition": {
+					"eq": [
+						{"call": "event_card", "args": {}},
+						{"call": "this_card", "args": {}}
+					]
+				},
 				"timing": "WHEN",
 				"optional": false
 			},
-			"condition": {
-				"call": "is_in_zone",
-				"args": {
-					"card": {"call": "this_card", "args": {}},
-					"zones": ["GRAVEYARD"]
-				}
-			},
+			"zones": ["GRAVEYARD"],
 			"effect": [
 				{
 					"if": {
