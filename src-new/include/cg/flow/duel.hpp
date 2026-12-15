@@ -171,9 +171,21 @@ namespace cg::flow
 		[[nodiscard]] auto normal_summon_checks(state::reference_slot_type card, domain::FieldColumn column) const noexcept -> result_type<>;
 		// 祭品落在哪个来源类别(自己场上/对方场上/手牌/墓地)
 		[[nodiscard]] auto tribute_source_of(state::reference_slot_type card) const noexcept -> std::optional<domain::SummonMaterialSource>;
-		// 召唤被无效:怪兽不算登场,送墓并开"被无效"时点(不触发召唤成功)
-		// - negated 是种类对应的事件(通常召唤 / 特殊召唤 / 反转召唤)
-		auto finish_negated_summon(state::reference_slot_type card, domain::EventCode negated, execution::EventWindowList windows = {}) noexcept -> result_type<>;
+		// 次数由调用方扣除,通常召唤与上级召唤共用解放和放置流程
+		auto place_normal_summon(
+			state::reference_slot_type card,
+			domain::FieldColumn column,
+			bool setting,
+			std::span<const state::reference_slot_type> tributes = {}
+		) noexcept -> result_type<>;
+		// 通常/上级/反转召唤的宣言响应和结果处理
+		auto finish_summon(
+			state::reference_slot_type card,
+			domain::SummonMethod method,
+			const domain::Placement& from,
+			execution::EventWindowList windows = {},
+			std::span<const state::reference_slot_type> tributes = {}
+		) noexcept -> result_type<>;
 
 		// ================================================================
 		// ---- 魔陷辅助 ----

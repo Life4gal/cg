@@ -308,8 +308,6 @@ namespace cg::state
 		{
 			// 移动到非场上区域重置状态
 			card_state.turn_flags = {};
-			// 召唤无效是场上事实,离场即清空
-			card_state.permanent_flags.remove_with(PermanentFlag::SUMMON_NEGATED);
 		}
 	}
 
@@ -592,15 +590,6 @@ namespace cg::state
 		);
 
 		return flipped && is_face_up(card);
-	}
-
-	auto Modify::negate_summon(CardInstance& card) noexcept -> void
-	{
-		auto& card_state = get_card_state(card);
-
-		card_state.permanent_flags.add_with(PermanentFlag::SUMMON_NEGATED);
-		// 召唤没成立,原先记下的"正规召唤"也不成立
-		card_state.permanent_flags.remove_with(PermanentFlag::PROPERLY_SUMMONED);
 	}
 
 	auto Modify::flip_summon(CardInstance& card) noexcept -> bool

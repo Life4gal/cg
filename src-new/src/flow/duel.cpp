@@ -315,23 +315,107 @@ namespace cg::flow
 		return std::nullopt;
 	}
 
-	auto Duel::finish_negated_summon(const state::reference_slot_type card, const domain::EventCode negated, execution::EventWindowList windows) noexcept -> result_type<>
+	auto Duel::place_normal_summon(
+		const state::reference_slot_type card,
+		const domain::FieldColumn column,
+		const bool setting,
+		const std::span<const state::reference_slot_type> tributes
+	) noexcept -> result_type<>
 	{
-		LIBASSERT_DEBUG_ASSERT(
-			negated == domain::EventCode::NORMAL_SUMMON_NEGATED ||
-			negated == domain::EventCode::SPECIAL_SUMMON_NEGATED ||
-			negated == domain::EventCode::FLIP_SUMMON_NEGATED
-		);
-
-		// 召唤被无效:怪兽不算登场,直接送墓;召唤权已经消耗,不触发"召唤成功时"
 		state::Modify modify{state_};
-		modify.move_to_graveyard(modify.acquire(card), {domain::Reason::RULE});
+		execution::EventWindowList windows{};
+		// 祭品已经解放,相关诱发等盖放完成或召唤结果确定后一起处理
+		for (const auto tribute: tributes)
+		{
+			modify.move_to_graveyard(modify.acquire(tribute), {domain::Reason::RELEASE});
+			windows.emplace_back(domain::EventCode::RELEASED, tribute);
+			windows.emplace_back(domain::EventCode::SENT_TO_GRAVEYARD, tribute);
+		}
 
-		// 上级召唤被无效也不会撤销祭品的解放与送墓
-		windows.emplace_back(negated, card);
-		windows.emplace_back(domain::EventCode::SENT_TO_GRAVEYARD, card);
+		const auto from = card.get().placement();
+		const domain::MonsterPlacement placement{.column = column, .position = setting ? domain::Position::FACE_DOWN_DEFENSE : domain::Position::FACE_UP_ATTACK};
+		modify.place(modify.acquire(card), placement);
+		if (setting)
+		{
+			// 盖放与召唤共用次数,但没有召唤宣言和召唤成功时点
+			windows.emplace_back(domain::EventCode::MONSTER_SET, card);
+			return open_timing(windows, turn_.turn_player());
+		}
 
-		return open_timing(windows);
+		const auto method = tributes.empty() ? domain::SummonMethod::NORMAL : domain::SummonMethod::TRIBUTE;
+		return finish_summon(card, method, from, std::move(windows), tributes);
+	}
+
+	auto Duel::finish_summon(
+		const state::reference_slot_type card,
+		const domain::SummonMethod method,
+		const domain::Placement& from,
+		execution::EventWindowList windows,
+		const std::span<const state::reference_slot_type> tributes
+	) noexcept -> result_type<>
+	{
+		const auto flip = method == domain::SummonMethod::FLIP;
+		const auto declared = flip ? domain::EventCode::FLIP_SUMMON_DECLARED : domain::EventCode::NORMAL_SUMMON_DECLARED;
+		const state::CardRelation relation{card};
+
+		// 召唤之际只建立一条响应链
+		// 先确定召唤结果,再统一处理连锁产生的事件
+		execution::Chain chain{};
+		auto saved = std::exchange(current_windows_, execution::EventWindowList{});
+		const auto& declaration = current_windows_.emplace_back(declared, card);
+		const auto negated = *summon_negated_event(declaration);
+		const auto decision = run_chain_window(chain, turn_.turn_player());
+		current_windows_ = std::move(saved);
+
+		if (!chain.empty())
+		{
+			if (auto settled = settle_chain(chain, windows);
+				!settled)
+			{
+				return settled;
+			}
+			if (outcome_.has_value())
+			{
+				return decision;
+			}
+		}
+
+		const auto still_present = relation.related() && state::is_monster_zone(card);
+		const auto failed = !chain.empty() && std::ranges::any_of(
+			                    windows,
+			                    [negated, card](const execution::EventWindow& window) noexcept -> bool
+			                    {
+				                    return window.source == dsl::TriggerSource{negated} && window.payload.sole_card() == &card.get();
+			                    }
+		                    );
+
+		state::Modify modify{state_};
+		if (still_present && failed)
+		{
+			// 只无效而未移走时才按规则送墓,保留效果破坏的原因和事件
+			modify.move_to_graveyard(modify.acquire(card), {domain::Reason::RULE});
+			windows.emplace_back(domain::EventCode::SENT_TO_GRAVEYARD, card);
+		}
+		else if (still_present)
+		{
+			// 召唤成立后才记录召唤方式与素材,无效时保留此前的正规召唤经历
+			modify.set_summon_record(
+				modify.acquire(card),
+				interpreter_.state_resolver().card_subtypes(card),
+				card.get().controller(),
+				method,
+				from,
+				state::reference_slots_type{tributes.begin(), tributes.end()}
+			);
+			if (flip)
+			{
+				windows.emplace_back(domain::EventCode::FLIP, card);
+			}
+			windows.emplace_back(flip ? domain::EventCode::FLIP_SUMMON_SUCCESS : domain::EventCode::NORMAL_SUMMON_SUCCESS, card);
+		}
+
+		const auto result = open_timing(windows, turn_.turn_player());
+		return decision ? result : decision;
 	}
 
 	auto Duel::spell_activation_placement(const state::reference_slot_type card) const noexcept -> std::optional<domain::Placement>
@@ -668,46 +752,6 @@ namespace cg::flow
 						{
 							return perform_normal_summon_request(request, windows);
 						},
-						[&](const execution::NegateSummonAction& negate) noexcept -> result_type<>
-						{
-							// 只有当前时点确实是召唤宣言时,"无效召唤"才成立
-							const auto summoning = std::ranges::any_of(
-								current_windows_,
-								[](const dsl::TriggerSource source) noexcept -> bool
-								{
-									const auto* event = std::get_if<domain::EventCode>(&source);
-
-									// 不是事件
-									if (event == nullptr)
-									{
-										return false;
-									}
-
-									// 不是召唤事件
-									if (
-										*event != domain::EventCode::NORMAL_SUMMON_DECLARED &&
-										*event != domain::EventCode::FLIP_SUMMON_DECLARED &&
-										*event != domain::EventCode::SPECIAL_SUMMON_DECLARED
-									)
-									{
-										return false;
-									}
-
-									return true;
-								},
-								&execution::EventWindow::source
-							);
-
-							if (!summoning)
-							{
-								return {};
-							}
-
-							state::Modify modify{state_};
-							modify.negate_summon(modify.acquire(negate.card));
-
-							return {};
-						},
 						[&](const execution::ChangeAttackTargetAction& change) noexcept -> result_type<>
 						{
 							// 只对进行中的攻击生效;新对象必须是场上的怪兽(可以是自己的,这正是"攻击对象变更")
@@ -804,43 +848,13 @@ namespace cg::flow
 			return {};
 		}
 
-		const auto from = card.get().placement();
-		const auto subtypes = resolver.card_subtypes(card);
-
-		state::Modify modify{state_};
-
-		modify.place(modify.acquire(card), request.player, domain::MonsterPlacement{.column = zones.front().column, .position = domain::Position::FACE_UP_ATTACK});
-		modify.set_summon_record(
-			modify.acquire(card),
-			subtypes,
-			request.player,
-			domain::SummonMethod::NORMAL,
-			from,
-			{}
-		);
-
 		// 占不占本回合的召唤权由效果决定
 		if (request.consume_turn_limit)
 		{
 			turn_state_.normal_summoned = true;
 		}
 
-		// 宣言 → 之际(可被无效) → 成功
-		// - 效果授予的通召同样是"召唤",可以被神之宣告一类无效
-		const execution::EventWindow declared{domain::EventCode::NORMAL_SUMMON_DECLARED, card};
-		if (auto opened = open_timing({&declared, 1}, domain::opponent_of(turn_.turn_player()));
-			!opened)
-		{
-			return opened;
-		}
-
-		if (card.get().summon_negated())
-		{
-			return finish_negated_summon(card, domain::EventCode::NORMAL_SUMMON_NEGATED);
-		}
-
-		const execution::EventWindow success{domain::EventCode::NORMAL_SUMMON_SUCCESS, card};
-		return open_timing({&success, 1}, turn_.turn_player());
+		return place_normal_summon(card, zones.front().column, false);
 	}
 
 	auto Duel::attack_checks(const state::reference_slot_type attacker) const noexcept -> result_type<>
@@ -2582,6 +2596,16 @@ namespace cg::flow
 		{
 			auto& chain = chain_window_->chain.get();
 
+			// 召唤之际只能以对应时点的效果起链,后续响应针对已发动的链环
+			if (current_windows_.size() == 1 && summon_negated_event(current_windows_.front()).has_value())
+			{
+				const auto responds_to_event = card_activation != nullptr && card_activation->timing.has_value();
+				if (chain.empty() != responds_to_event)
+				{
+					return fail(domain::RejectReason::WRONG_PHASE, "summon declaration can only be answered directly");
+				}
+			}
+
 			// 响应窗口的第一环也必须是快速效果(2速+)
 			if (!domain::is_fast_effect(speed))
 			{
@@ -2762,43 +2786,8 @@ namespace cg::flow
 			return check;
 		}
 
-		// 判定已覆盖所有拒绝条件,以下不再失败
-		const auto from = card.get().placement();
-		const auto subtypes = interpreter_.state_resolver().card_subtypes(card);
-
-		state::Modify modify{state_};
-
-		const domain::MonsterPlacement placement{.column = column, .position = setting ? domain::Position::FACE_DOWN_DEFENSE : domain::Position::FACE_UP_ATTACK};
-		modify.place(modify.acquire(card), turn_.turn_player(), placement);
-		modify.set_summon_record(
-			modify.acquire(card),
-			subtypes,
-			turn_.turn_player(),
-			domain::SummonMethod::NORMAL,
-			from,
-			{}
-		);
-
 		turn_state_.normal_summoned = true;
-
-		// 宣言 → 之际(可被无效) → 成功;里侧守备出场按盖放处理,但同样可被无效
-
-		const execution::EventWindow declared{domain::EventCode::NORMAL_SUMMON_DECLARED, card};
-		if (auto opened = open_timing({&declared, 1}, domain::opponent_of(turn_.turn_player()));
-			!opened)
-		{
-			return opened;
-		}
-
-		if (card.get().summon_negated())
-		{
-			return finish_negated_summon(card, domain::EventCode::NORMAL_SUMMON_NEGATED);
-		}
-
-		// 表侧出场 = 召唤成功;里侧守备出场 = 盖放,不触发"召唤成功时"
-		const auto event = setting ? domain::EventCode::MONSTER_SET : domain::EventCode::NORMAL_SUMMON_SUCCESS;
-		const execution::EventWindow window{event, card};
-		return open_timing({&window, 1}, turn_.turn_player());
+		return place_normal_summon(card, column, setting);
 	}
 
 	auto Duel::tribute_summon(
@@ -2814,54 +2803,8 @@ namespace cg::flow
 			return check;
 		}
 
-		const auto from = card.get().placement();
-		const auto subtypes = interpreter_.state_resolver().card_subtypes(card);
-
-		state::Modify modify{state_};
-
-		execution::EventWindowList windows{};
-
-		// 解放记录留到召唤结果确定后收集诱发,召唤宣言的响应窗口只开放一次
-		for (const auto tribute: tributes)
-		{
-			modify.move_to_graveyard(modify.acquire(tribute), {domain::Reason::RELEASE});
-
-			windows.emplace_back(domain::EventCode::RELEASED, tribute);
-			windows.emplace_back(domain::EventCode::SENT_TO_GRAVEYARD, tribute);
-		}
-
-		const domain::MonsterPlacement placement{.column = column, .position = setting ? domain::Position::FACE_DOWN_DEFENSE : domain::Position::FACE_UP_ATTACK};
-		modify.place(modify.acquire(card), turn_.turn_player(), placement);
-		modify.set_summon_record(
-			modify.acquire(card),
-			subtypes,
-			turn_.turn_player(),
-			domain::SummonMethod::TRIBUTE,
-			from,
-			state::reference_slots_type{tributes.begin(), tributes.end()}
-		);
-
 		turn_state_.normal_summoned = true;
-
-		// 宣言 → 之际(可被无效) → 成功
-
-		const execution::EventWindow declared{domain::EventCode::NORMAL_SUMMON_DECLARED, card};
-		if (auto opened = open_timing({&declared, 1}, domain::opponent_of(turn_.turn_player()));
-			!opened)
-		{
-			return opened;
-		}
-
-		if (card.get().summon_negated())
-		{
-			return finish_negated_summon(card, domain::EventCode::NORMAL_SUMMON_NEGATED, std::move(windows));
-		}
-
-		// 表侧出场 = 召唤成功;里侧守备出场 = 盖放,不触发"召唤成功时"
-		const auto event = setting ? domain::EventCode::MONSTER_SET : domain::EventCode::NORMAL_SUMMON_SUCCESS;
-		windows.emplace_back(event, card);
-
-		return open_timing(windows, turn_.turn_player());
+		return place_normal_summon(card, column, setting, tributes);
 	}
 
 	auto Duel::change_position(const state::reference_slot_type card, const domain::Position position) noexcept -> result_type<>
@@ -2898,40 +2841,8 @@ namespace cg::flow
 		state::Modify modify{state_};
 
 		const auto from = card.get().placement();
-		const auto subtypes = interpreter_.state_resolver().card_subtypes(card);
-
 		modify.flip_summon(modify.acquire(card));
-
-		// 反转召唤是一次召唤
-		modify.set_summon_record(
-			modify.acquire(card),
-			subtypes,
-			turn_.turn_player(),
-			domain::SummonMethod::FLIP,
-			from,
-			{}
-		);
-
-		// 宣言 → 之际(可被无效) → 成功
-
-		// - 反转召唤在被无效时怪兽送墓(RULE),不开翻转/成功时点
-		const execution::EventWindow declared{domain::EventCode::FLIP_SUMMON_DECLARED, card};
-		if (auto opened = open_timing({&declared, 1}, domain::opponent_of(turn_.turn_player()));
-			!opened)
-		{
-			return opened;
-		}
-
-		if (card.get().summon_negated())
-		{
-			return finish_negated_summon(card, domain::EventCode::FLIP_SUMMON_NEGATED);
-		}
-
-		execution::EventWindowList windows{};
-		windows.emplace_back(domain::EventCode::FLIP, card);
-		windows.emplace_back(domain::EventCode::FLIP_SUMMON_SUCCESS, card);
-
-		return open_timing(windows, turn_.turn_player());
+		return finish_summon(card, domain::SummonMethod::FLIP, from);
 	}
 
 	auto Duel::declare_direct_attack(const state::reference_slot_type attacker) noexcept -> result_type<>

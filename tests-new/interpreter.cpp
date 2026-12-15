@@ -2271,6 +2271,43 @@ TEST_CASE("execution::Interpreter B2 双龙卷逐张检查对象关联")
 	CHECK(state::zone_of(second) == (both_left ? domain::Zone::HAND : domain::Zone::GRAVEYARD));
 }
 
+TEST_CASE("execution::Interpreter C1 神之宣告的召唤无效、破坏与送墓各登记一次")
+{
+	constexpr domain::CardCode judgment{41420027};
+	constexpr domain::CardCode dragon{89631139};
+	const TestEnvironment environment{std::array{std::filesystem::path{CG_CARDS_NEW_DIR}}};
+	const auto cards = environment.library.build(std::array{judgment, dragon});
+	REQUIRE(cards.has_value());
+	state::State world{};
+	state::Modify modify{world};
+	TestSelector selector{};
+	execution::Interpreter interpreter{world, g_random, selector, *cards};
+	auto& monster = world.create_card(domain::Player::FIRST, dragon);
+	auto& trap = world.create_card(domain::Player::SECOND, judgment);
+	modify.place(monster, domain::MonsterPlacement{.column = domain::FieldColumn::C1, .position = domain::Position::FACE_UP_ATTACK});
+	modify.place(trap, domain::SpellTrapPlacement{.column = domain::FieldColumn::C1, .position = domain::Position::FACE_UP_ATTACK});
+
+	// 直接结算已成立的链环,不包含连锁结束后神之宣告自身的规则送墓
+	const execution::EventWindow declared{domain::EventCode::NORMAL_SUMMON_DECLARED, monster};
+	execution::Chain chain{};
+	chain.emplace_back(trap.controller(), domain::EffectSpeed::COUNTER, trap, dsl::EffectRef{.code = judgment, .index = 0}, execution::Context{trap.controller(), trap, declared});
+	REQUIRE(interpreter.resolve(chain).has_value());
+	const auto& context = chain.front().context();
+	CHECK(context.pending_actions.empty());
+	constexpr std::array expected
+	{
+			domain::EventCode::NORMAL_SUMMON_NEGATED,
+			domain::EventCode::DESTROYED,
+			domain::EventCode::EFFECT_DESTROYED,
+			domain::EventCode::SENT_TO_GRAVEYARD,
+	};
+	CHECK(std::ranges::equal(context.pending_events, expected, {}, &execution::PendingEvent::code));
+	for (const auto& event: context.pending_events)
+	{
+		CHECK(event.payload.sole_card() == &monster);
+	}
+}
+
 TEST_CASE("execution::Interpreter B4 白色灵龙解放自身后仍能被无效发动,回到原位也不再被破坏")
 {
 	constexpr domain::CardCode spirit{45467446};

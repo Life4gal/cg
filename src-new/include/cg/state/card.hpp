@@ -25,8 +25,6 @@ namespace cg::state
 		TOKEN,
 		// 是否曾经完成正规召唤
 		PROPERLY_SUMMONED,
-		// 这次召唤被无效了(改变位置会清除)
-		SUMMON_NEGATED,
 	};
 
 	enum class TurnFlag : std::uint8_t
@@ -255,9 +253,6 @@ namespace cg::state
 
 		// 是否曾经完成正规召唤
 		[[nodiscard]] auto properly_summoned() const noexcept -> bool;
-
-		// 这次召唤是否被无效
-		[[nodiscard]] auto summon_negated() const noexcept -> bool;
 
 		// =====================
 		// 本回合的状态标记

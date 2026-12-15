@@ -117,4 +117,31 @@ namespace cg::execution
 	public:
 		using vector::vector;
 	};
+
+	// FIXME: 放到一个合适的地方
+	[[nodiscard]] constexpr auto summon_negated_event(const EventWindow& event) noexcept -> std::optional<domain::EventCode>
+	{
+		const auto* code = std::get_if<domain::EventCode>(&event.source);
+		if (code == nullptr)
+		{
+			return std::nullopt;
+		}
+
+		if (*code == domain::EventCode::NORMAL_SUMMON_DECLARED)
+		{
+			return domain::EventCode::NORMAL_SUMMON_NEGATED;
+		}
+
+		if (*code == domain::EventCode::FLIP_SUMMON_DECLARED)
+		{
+			return domain::EventCode::FLIP_SUMMON_NEGATED;
+		}
+
+		if (*code == domain::EventCode::SPECIAL_SUMMON_DECLARED)
+		{
+			return domain::EventCode::SPECIAL_SUMMON_NEGATED;
+		}
+
+		return std::nullopt;
+	}
 }

@@ -2988,13 +2988,21 @@ namespace cg::execution
 			return std::nullopt;
 		}
 
-		// 干跑:只确认参数成立,不产生动作
-		if (context.mode == InvokeMode::DRY_RUN)
+		// 只无效本次宣言中的怪兽,后续破坏由卡片效果另行处理,离场不撤销无效事实
+		const state::reference_slot_type target = *card;
+		if (!context.event.has_value() || context.event->payload.sole_card() != &target.get())
 		{
 			return Void{};
 		}
 
-		context.pending_actions.emplace_back(NegateSummonAction{.card = *card});
+		if (context.mode == InvokeMode::EXECUTE)
+		{
+			if (const auto code = summon_negated_event(*context.event);
+				code.has_value())
+			{
+				context.pending_events.emplace_back(*code, target);
+			}
+		}
 
 		return Void{};
 	}

@@ -16,7 +16,7 @@ namespace cg::execution
 	//
 	// 效果不能在结算中途挂起,也不能直接驱动流程层的动作(那属于flow),
 	// 所以"结算产生的、还要玩家/流程层继续做的事"统一放进这个队列,
-	// 由流程层在连锁结算后逐个开窗口处理
+	// 由流程层在该环结算后逐个处理
 	//
 	// 与 PendingEvent 的分工:
 	// - PendingEvent: "已经发生的事实",用来开时点(诱发效果)
@@ -35,14 +35,6 @@ namespace cg::execution
 		Group candidates;
 	};
 
-	// 无效一次召唤(作用于流程层已宣告、尚未成立的召唤)
-	class NegateSummonAction
-	{
-	public:
-		// 被无效的召唤卡
-		state::reference_slot_type card;
-	};
-
 	// 变更进行中攻击的攻击对象(效果行为)
 	class ChangeAttackTargetAction
 	{
@@ -57,7 +49,6 @@ namespace cg::execution
 	// 待执行动作
 	class PendingAction : public std::variant<
 				AdditionalNormalSummonRequestAction,
-				NegateSummonAction,
 				ChangeAttackTargetAction,
 				NegateAttackAction
 			>

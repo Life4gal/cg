@@ -99,11 +99,6 @@ namespace cg::state
 		return permanent_flags().contains(PermanentFlag::PROPERLY_SUMMONED);
 	}
 
-	auto CardInstance::summon_negated() const noexcept -> bool
-	{
-		return permanent_flags().contains(PermanentFlag::SUMMON_NEGATED);
-	}
-
 	auto CardInstance::turn_flags() const noexcept -> utility::EnumMask<TurnFlag>
 	{
 		return state_.turn_flags;

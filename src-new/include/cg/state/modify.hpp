@@ -226,9 +226,6 @@ namespace cg::state
 		// 召唤
 		// =======================
 
-		// 召唤被无效:置"本次召唤被无效",并清掉正规召唤标记
-		auto negate_summon(CardInstance& card) noexcept -> void;
-
 		// 反转召唤(里侧守备 → 表侧攻击)
 		auto flip_summon(CardInstance& card) noexcept -> bool;
 

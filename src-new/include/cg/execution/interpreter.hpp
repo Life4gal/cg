@@ -211,7 +211,7 @@ namespace cg::execution
 		[[nodiscard]] auto negate_activation_and_destroy(const dsl::PrimitiveDefinition& definition, const dsl::PrimitiveCall& call, Context& context) const noexcept -> std::optional<Value>;
 		[[nodiscard]] auto negate_effect(const dsl::PrimitiveDefinition& definition, const dsl::PrimitiveCall& call, Context& context) const noexcept -> std::optional<Value>;
 		[[nodiscard]] auto negate_effect_and_destroy(const dsl::PrimitiveDefinition& definition, const dsl::PrimitiveCall& call, Context& context) const noexcept -> std::optional<Value>;
-		// 无效一次召唤:不直接改状态,产出待执行动作交给流程层
+		// 按本环的召唤宣言登记无效事件,由流程层确定召唤结果
 		[[nodiscard]] auto negate_summon(const dsl::PrimitiveDefinition& definition, const dsl::PrimitiveCall& call, Context& context) const noexcept -> std::optional<Value>;
 		// 变更进行中攻击的攻击对象:不直接改状态,产出待执行动作交给流程层
 		[[nodiscard]] auto change_attack_target(const dsl::PrimitiveDefinition& definition, const dsl::PrimitiveCall& call, Context& context) const noexcept -> std::optional<Value>;

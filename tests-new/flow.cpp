@@ -755,7 +755,7 @@ TEST_CASE("flow::Duel 结算产生的事件开启下一轮时点")
 	CHECK(zone_count(duel, domain::Player::FIRST, domain::Zone::GRAVEYARD) == 0);
 }
 
-TEST_CASE("flow::Duel 上级召唤:祭品数量与解放")
+TEST_CASE("flow::Duel C1 上级召唤:祭品数量与解放")
 {
 	const Fixture fixture{};
 	TestSelector selector{};
@@ -1336,15 +1336,35 @@ TEST_CASE("flow::Duel B1 激流葬只在本次召唤成功的响应窗口出现"
 	CHECK(duel.chain().empty());
 }
 
-TEST_CASE("flow::Duel B1 上级召唤结果确定后处理祭品自身的送墓诱发")
+TEST_CASE("flow::Duel B1 C1 上级召唤结果确定后处理祭品自身的送墓诱发")
 {
-	const Fixture fixture{};
+	constexpr domain::CardCode judgment{41420027};
+	const TestEnvironment environment{std::array{std::filesystem::path{CG_TEST_CARDS_DIR}, std::filesystem::path{CG_CARDS_NEW_DIR}}};
+	const auto cards = environment.library.build(std::array{self_loop_monster, external_tribute_monster, plain_monster, judgment, summon_negate_trap});
+	REQUIRE(cards.has_value());
+	auto response = judgment;
+	auto setting = false;
+	auto negate = false;
+	SUBCASE("召唤成功") {}
+	SUBCASE("解放后盖放")
+	{
+		setting = true;
+	}
+	SUBCASE("神之宣告无效并破坏")
+	{
+		negate = true;
+	}
+	SUBCASE("只无效召唤")
+	{
+		negate = true;
+		response = summon_negate_trap;
+	}
 	TestSelector selector{};
 	flow::DuelConfig config{};
 	config.hand_size = 3;
 	config.decks[0] = {self_loop_monster, self_loop_monster, external_tribute_monster, external_tribute_monster};
-	config.decks[1] = {plain_monster, plain_monster, summon_negate_trap, summon_negate_trap};
-	flow::Duel duel{fixture.cards(), selector, config};
+	config.decks[1] = {plain_monster, plain_monster, response, response};
+	flow::Duel duel{*cards, selector, config};
 	REQUIRE(duel.initialize().has_value());
 	advance_to(duel, domain::Phase::MAIN_1);
 	const auto code = [](const state::reference_slot_type card) noexcept -> std::optional<domain::CardCode>
@@ -1362,7 +1382,7 @@ TEST_CASE("flow::Duel B1 上级召唤结果确定后处理祭品自身的送墓�
 	advance_to(duel, domain::Phase::MAIN_1);
 	const auto other = hand_of(duel, domain::Player::SECOND);
 	const auto monster = std::ranges::find(other, plain_monster, code);
-	const auto trap = std::ranges::find(other, summon_negate_trap, code);
+	const auto trap = std::ranges::find(other, response, code);
 	REQUIRE(monster != other.end());
 	REQUIRE(trap != other.end());
 	REQUIRE(duel.normal_summon(*monster, main_phase_column(), false).has_value());
@@ -1371,22 +1391,32 @@ TEST_CASE("flow::Duel B1 上级召唤结果确定后处理祭品自身的送墓�
 	advance_to(duel, domain::Phase::END);
 	REQUIRE(duel.advance_phase().has_value());
 	advance_to(duel, domain::Phase::MAIN_1);
-
-	auto negate = false;
-	SUBCASE("召唤成功") {}
-	SUBCASE("召唤被无效")
-	{
-		negate = true;
-	}
 	selector.chain_windows.clear();
 	selector.chain_lengths.clear();
 	selector.chain_accepts = negate ? 1 : 0;
-	REQUIRE(duel.tribute_summon(*high, domain::FieldColumn::C2, false, std::array{*tribute, *monster}).has_value());
-	REQUIRE(!selector.chain_windows.empty());
-	REQUIRE(selector.chain_windows.front().size() == 1);
-	CHECK(selector.chain_windows.front().front().source == *trap);
-	CHECK(selector.chain_lengths.front() == 0);
-	CHECK(std::ranges::count_if(selector.chain_windows, [](const auto& choices) noexcept -> bool { return !choices.empty(); }) == 1);
+	REQUIRE(duel.tribute_summon(*high, domain::FieldColumn::C2, setting, std::array{*tribute, *monster}).has_value());
+	if (!setting)
+	{
+		REQUIRE(!selector.chain_windows.empty());
+		REQUIRE(selector.chain_windows.front().size() == 1);
+		CHECK(selector.chain_windows.front().front().source == *trap);
+		CHECK(selector.chain_lengths.front() == 0);
+	}
+	CHECK(std::ranges::count_if(selector.chain_windows, [](const auto& choices) noexcept -> bool { return !choices.empty(); }) == (setting ? 0 : 1));
+	CHECK(duel.snapshot().normal_summoned);
+	CHECK(state::zone_of(*monster) == domain::Zone::GRAVEYARD);
+	CHECK(monster->get().move_provenance().reason.contains(domain::Reason::RELEASE));
+	CHECK(life_of(duel, domain::Player::SECOND) == (negate && response == judgment ? 4000 : 8000));
+	if (negate)
+	{
+		const auto reason = high->get().move_provenance().reason;
+		CHECK(reason.contains(domain::Reason::RULE) == (response == summon_negate_trap));
+		CHECK(reason.contains(domain::Reason::DESTROY) == (response == judgment));
+	}
+	else
+	{
+		CHECK(state::is_face_down(*high) == setting);
+	}
 	CHECK(state::zone_of(*high) == (negate ? domain::Zone::GRAVEYARD : domain::Zone::MONSTER));
 	CHECK(state::zone_of(*tribute) == domain::Zone::MONSTER);
 	CHECK(life_of(duel, domain::Player::FIRST) == 9000);
@@ -2416,7 +2446,7 @@ TEST_CASE("flow::Duel 准备阶段开启时点")
 	CHECK(zone_count(duel, domain::Player::FIRST, domain::Zone::DECK) == deck_before - 1);
 }
 
-TEST_CASE("flow::Duel 盖放怪兽不触发召唤成功时")
+TEST_CASE("flow::Duel C1 盖放怪兽不触发召唤成功时")
 {
 	const Fixture fixture{};
 	TestSelector selector{};
@@ -2682,7 +2712,136 @@ TEST_CASE("flow::Duel 响应窗口:攻击宣言时对方发动盖放的陷阱")
 	CHECK(life_of(duel, domain::Player::FIRST) == life_before - 1000);
 }
 
-TEST_CASE("flow::Duel 召唤之际:对方无效通常召唤")
+TEST_CASE("flow::Duel C1 盖放与召唤之际的候选分离,神之宣告破坏召唤中的怪兽")
+{
+	constexpr domain::CardCode judgment{41420027};
+	constexpr domain::CardCode jar{33508719};
+	const TestEnvironment environment{std::array{std::filesystem::path{CG_TEST_CARDS_DIR}, std::filesystem::path{CG_CARDS_NEW_DIR}}};
+	const auto cards = environment.library.build(std::array{judgment, jar, plain_trap, trigger_monster});
+	REQUIRE(cards.has_value());
+	TestSelector selector{};
+	flow::DuelConfig config{};
+	config.hand_size = 2;
+	config.decks[0] = {judgment, plain_trap};
+	config.decks[1] = make_deck(10, trigger_monster);
+	auto setting = false;
+	auto flip = false;
+	SUBCASE("通常召唤被无效") {}
+	SUBCASE("盖放只开放盖放后的快速效果窗口")
+	{
+		setting = true;
+	}
+	SUBCASE("反转召唤被无效,变形壶不发动")
+	{
+		flip = true;
+		config.decks[0] = make_deck(10, jar);
+		config.decks[1] = {judgment, plain_trap, judgment};
+	}
+	flow::Duel duel{*cards, selector, config};
+	REQUIRE(duel.initialize().has_value());
+	advance_to(duel, domain::Phase::MAIN_1);
+	if (flip)
+	{
+		REQUIRE(duel.normal_summon(hand_of(duel, config.first).front(), main_phase_column(), true).has_value());
+		advance_to(duel, domain::Phase::END);
+		REQUIRE(duel.advance_phase().has_value());
+		advance_to(duel, domain::Phase::MAIN_1);
+	}
+	const auto defender = duel.turn().turn_player();
+	const auto hand = hand_of(duel, defender);
+	const auto code = [](const state::reference_slot_type card) noexcept -> std::optional<domain::CardCode>
+	{
+		return card.get().code();
+	};
+	const auto counter = std::ranges::find(hand, judgment, code);
+	const auto trap = std::ranges::find(hand, plain_trap, code);
+	REQUIRE(counter != hand.end());
+	REQUIRE(trap != hand.end());
+	REQUIRE(duel.set_spell_trap(*counter, domain::SpellTrapPlacement{.column = domain::FieldColumn::C1, .position = domain::Position::FACE_DOWN_DEFENSE}).has_value());
+	REQUIRE(duel.set_spell_trap(*trap, domain::SpellTrapPlacement{.column = domain::FieldColumn::C2, .position = domain::Position::FACE_DOWN_DEFENSE}).has_value());
+	advance_to(duel, domain::Phase::END);
+	REQUIRE(duel.advance_phase().has_value());
+	advance_to(duel, domain::Phase::MAIN_1);
+	const auto player = duel.turn().turn_player();
+	const auto monster = flip ? field_of(duel, player).front() : hand_of(duel, player).front();
+	const auto deck = zone_count(duel, player, domain::Zone::DECK);
+	selector.chain_windows.clear();
+	selector.chain_lengths.clear();
+	selector.chain_accepts = setting ? 0 : 1;
+	REQUIRE((flip ? duel.flip_summon(monster) : duel.normal_summon(monster, main_phase_column(), setting)).has_value());
+	CHECK(zone_count(duel, player, domain::Zone::DECK) == deck);
+	CHECK(duel.snapshot().normal_summoned == !flip);
+	REQUIRE(!selector.chain_windows.empty());
+	REQUIRE(selector.chain_windows.back().size() == 1);
+	CHECK(selector.chain_windows.back().front().source == *trap);
+	CHECK(selector.chain_lengths.back() == 0);
+	if (setting)
+	{
+		CHECK(selector.chain_windows.size() == 1);
+		CHECK(state::is_face_down(monster));
+		CHECK(state::is_face_down(*counter));
+		CHECK(life_of(duel, defender) == config.life_points);
+		return;
+	}
+
+	// 自由时点的陷阱不能插入召唤之际,被无效后也只开一次响应窗口
+	REQUIRE(selector.chain_windows.front().size() == 1);
+	CHECK(selector.chain_windows.front().front().source == *counter);
+	CHECK(selector.chain_windows.front().front().effect.index == 0);
+	CHECK(std::ranges::count(selector.chain_lengths, 0) == 2);
+	CHECK(life_of(duel, defender) == 4000);
+	CHECK(state::zone_of(monster) == domain::Zone::GRAVEYARD);
+	CHECK_FALSE(monster.get().properly_summoned());
+	const auto reason = monster.get().move_provenance().reason;
+	CHECK(reason.contains(domain::Reason::DESTROY));
+	CHECK(reason.contains(domain::Reason::EFFECT));
+	CHECK_FALSE(reason.contains(domain::Reason::RULE));
+}
+
+TEST_CASE("flow::Duel C1 双方神之宣告:回合玩家先响应,第二环只能无效第一张的发动")
+{
+	constexpr domain::CardCode judgment{41420027};
+	const TestEnvironment environment{std::array{std::filesystem::path{CG_TEST_CARDS_DIR}, std::filesystem::path{CG_CARDS_NEW_DIR}}};
+	const auto cards = environment.library.build(std::array{judgment, plain_monster});
+	REQUIRE(cards.has_value());
+	TestSelector selector{};
+	flow::DuelConfig config{};
+	config.hand_size = 2;
+	config.decks[0] = {judgment, judgment, plain_monster};
+	config.decks[1] = make_deck(3, judgment);
+	flow::Duel duel{*cards, selector, config};
+	REQUIRE(duel.initialize().has_value());
+	advance_to(duel, domain::Phase::MAIN_1);
+	const auto hand = hand_of(duel, config.first);
+	const auto own = hand.front().get().code() == judgment ? hand.front() : hand.back();
+	constexpr domain::Placement placement{domain::SpellTrapPlacement{.column = domain::FieldColumn::C1, .position = domain::Position::FACE_DOWN_DEFENSE}};
+	REQUIRE(duel.set_spell_trap(own, placement).has_value());
+	advance_to(duel, domain::Phase::END);
+	REQUIRE(duel.advance_phase().has_value());
+	advance_to(duel, domain::Phase::MAIN_1);
+	const auto other = hand_of(duel, domain::Player::SECOND).front();
+	REQUIRE(duel.set_spell_trap(other, placement).has_value());
+	advance_to(duel, domain::Phase::END);
+	REQUIRE(duel.advance_phase().has_value());
+	advance_to(duel, domain::Phase::MAIN_1);
+	const auto current = hand_of(duel, config.first);
+	const auto monster = current.front().get().code() == plain_monster ? current.front() : current.back();
+	selector.chain_accepts = 2;
+	REQUIRE(duel.normal_summon(monster, main_phase_column(), false).has_value());
+	REQUIRE(selector.chain_windows.size() >= 2);
+	REQUIRE(selector.chain_windows[0].size() == 1);
+	CHECK(selector.chain_windows[0].front().source == own);
+	CHECK(selector.chain_windows[0].front().effect.index == 0);
+	REQUIRE(selector.chain_windows[1].size() == 1);
+	CHECK(selector.chain_windows[1].front().source == other);
+	CHECK(selector.chain_windows[1].front().effect.index == 1);
+	CHECK(own.get().move_provenance().reason.contains(domain::Reason::DESTROY));
+	CHECK(other.get().move_provenance().reason.contains(domain::Reason::RULE));
+	CHECK(state::is_face_up_attack(monster));
+	CHECK(monster.get().properly_summoned());
+}
+
+TEST_CASE("flow::Duel C1 只无效通常召唤时按规则送墓")
 {
 	const Fixture fixture{};
 	TestSelector selector{};
@@ -2735,8 +2894,8 @@ TEST_CASE("flow::Duel 召唤之际:对方无效通常召唤")
 	CHECK(state::zone_of(trap->get()) == domain::Zone::GRAVEYARD);
 	CHECK(duel.can_normal_summon(monster, main_phase_column()).error().reason == domain::RejectReason::ALREADY_PERFORMED);
 
-	// 卡状态:离场即清空"被无效"标记,且不算正规召唤
-	CHECK_FALSE(monster.get().summon_negated());
+	CHECK(monster.get().move_provenance().reason.contains(domain::Reason::RULE));
+	CHECK_FALSE(monster.get().move_provenance().reason.contains(domain::Reason::DESTROY));
 	CHECK_FALSE(monster.get().properly_summoned());
 }
 
@@ -4200,7 +4359,7 @@ TEST_CASE("flow::Duel 有卡被除外时触发")
 	CHECK(zone_count(duel, domain::Player::SECOND, domain::Zone::HAND) == hand_before + 1);
 }
 
-TEST_CASE("flow::Duel 反转召唤之际:对方可以无效反转召唤")
+TEST_CASE("flow::Duel C1 反转召唤之际:对方可以无效反转召唤")
 {
 	const Fixture fixture{};
 	TestSelector selector{};
