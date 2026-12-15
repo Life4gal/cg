@@ -1,0 +1,20 @@
+{
+	"identity": {"trap": {"tags": ["NORMAL"]}},
+	"effects": [
+		{
+			"type": "activated",
+			"activation": {"mode": "activation"},
+			"effect": [
+				{
+					"call": "grant_normal_summon",
+					"args": {
+						"cards": {
+							"call": "find_cards",
+							"args": {"players": ["SELF"], "zones": ["HAND"], "filter": true}
+						}
+					}
+				}
+			]
+		}
+	]
+}

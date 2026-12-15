@@ -74,7 +74,7 @@ namespace cg::test
 	// - 落点:取第一个候选
 	// - 连锁:默认放过;可用 chain_accepts 指定"接受几次"
 	// - 触发组:全选
-	class TestSelector final : public execution::Selector
+	class TestSelector : public execution::Selector
 	{
 	public:
 		// select_cards 被调用次数(验证"判定不消耗玩家决策")

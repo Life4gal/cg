@@ -178,7 +178,16 @@ namespace cg::flow
 			bool setting,
 			std::span<const state::reference_slot_type> tributes = {}
 		) noexcept -> result_type<>;
-		// 通常/上级/反转召唤的宣言响应和结果处理
+		// 召唤宣言响应和结果处理,成功或无效事件交给调用方统一开时点
+		auto resolve_summon(
+			state::reference_slot_type card,
+			domain::SummonMethod method,
+			const domain::Placement& from,
+			execution::EventWindowList& windows,
+			result_type<>& decision,
+			std::span<const state::reference_slot_type> tributes
+		) noexcept -> result_type<>;
+		// 玩家直接进行的通常/上级/反转召唤,结果确定后立即开时点
 		auto finish_summon(
 			state::reference_slot_type card,
 			domain::SummonMethod method,
@@ -212,11 +221,15 @@ namespace cg::flow
 		// ================================================================
 
 		// 连锁正常结束后通过windows交回事件,中途决胜则不再开启下一轮时点
-		auto settle_chain(execution::Chain& resolving, execution::EventWindowList& windows) noexcept -> result_type<>;
-		// 本环未决胜时,在下一环结算前执行待办动作(可能开启嵌套连锁)
-		auto perform_pending_actions(std::span<const execution::PendingAction> actions, execution::EventWindowList& windows) noexcept -> result_type<>;
-		// 追加一次通常召唤:按当时状态再筛候选,问过玩家后走"宣言 → 之际 → 成功/无效"
-		auto perform_normal_summon_request(const execution::AdditionalNormalSummonRequestAction& request, execution::EventWindowList& windows) noexcept -> result_type<>;
+		// decision保留首次响应错误,返回值只报告结算失败
+		auto settle_chain(execution::Chain& resolving, execution::EventWindowList& windows, result_type<>& decision) noexcept -> result_type<>;
+		// 处理本环的动作,连锁 1 选出的怪兽留到连锁结束后召唤
+		auto perform_pending_actions(execution::Context& context, state::reference_slots_type& after_chain) noexcept -> void;
+		auto perform_normal_summon_request(
+			const execution::AdditionalNormalSummonRequestAction& request,
+			execution::Context& context,
+			state::reference_slots_type& after_chain
+		) noexcept -> void;
 
 		// ================================================================
 		// ---- 战斗辅助 ----

@@ -354,6 +354,25 @@ namespace cg::flow
 		const std::span<const state::reference_slot_type> tributes
 	) noexcept -> result_type<>
 	{
+		result_type<> decision{};
+		if (auto summoned = resolve_summon(card, method, from, windows, decision, tributes);
+			!summoned)
+		{
+			return summoned;
+		}
+		const auto result = open_timing(windows, turn_.turn_player());
+		return decision ? result : decision;
+	}
+
+	auto Duel::resolve_summon(
+		const state::reference_slot_type card,
+		const domain::SummonMethod method,
+		const domain::Placement& from,
+		execution::EventWindowList& windows,
+		result_type<>& decision,
+		const std::span<const state::reference_slot_type> tributes
+	) noexcept -> result_type<>
+	{
 		const auto flip = method == domain::SummonMethod::FLIP;
 		const auto declared = flip ? domain::EventCode::FLIP_SUMMON_DECLARED : domain::EventCode::NORMAL_SUMMON_DECLARED;
 		const state::CardRelation relation{card};
@@ -364,30 +383,33 @@ namespace cg::flow
 		auto saved = std::exchange(current_windows_, execution::EventWindowList{});
 		const auto& declaration = current_windows_.emplace_back(declared, card);
 		const auto negated = *summon_negated_event(declaration);
-		const auto decision = run_chain_window(chain, turn_.turn_player());
+		const auto before = windows.size();
+
+		if (auto opened = run_chain_window(chain, turn_.turn_player());
+			!opened && decision)
+		{
+			decision = std::move(opened);
+		}
 		current_windows_ = std::move(saved);
 
 		if (!chain.empty())
 		{
-			if (auto settled = settle_chain(chain, windows);
-				!settled)
+			if (auto settled = settle_chain(chain, windows, decision);
+				!settled || outcome_.has_value())
 			{
 				return settled;
-			}
-			if (outcome_.has_value())
-			{
-				return decision;
 			}
 		}
 
 		const auto still_present = relation.related() && state::is_monster_zone(card);
-		const auto failed = !chain.empty() && std::ranges::any_of(
-			                    windows,
-			                    [negated, card](const execution::EventWindow& window) noexcept -> bool
-			                    {
-				                    return window.source == dsl::TriggerSource{negated} && window.payload.sole_card() == &card.get();
-			                    }
-		                    );
+		const auto failed =
+				!chain.empty() && std::ranges::any_of(
+					std::span{windows}.subspan(before),
+					[negated, card](const execution::EventWindow& window) noexcept -> bool
+					{
+						return window.source == dsl::TriggerSource{negated} && window.payload.sole_card() == &card.get();
+					}
+				);
 
 		state::Modify modify{state_};
 		if (still_present && failed)
@@ -414,8 +436,7 @@ namespace cg::flow
 			windows.emplace_back(flip ? domain::EventCode::FLIP_SUMMON_SUCCESS : domain::EventCode::NORMAL_SUMMON_SUCCESS, card);
 		}
 
-		const auto result = open_timing(windows, turn_.turn_player());
-		return decision ? result : decision;
+		return {};
 	}
 
 	auto Duel::spell_activation_placement(const state::reference_slot_type card) const noexcept -> std::optional<domain::Placement>
@@ -654,11 +675,15 @@ namespace cg::flow
 		return result;
 	}
 
-	auto Duel::settle_chain(execution::Chain& resolving, execution::EventWindowList& windows) noexcept -> result_type<>
+	auto Duel::settle_chain(execution::Chain& resolving, execution::EventWindowList& windows, result_type<>& decision) noexcept -> result_type<>
 	{
+		const state::Query query{state_};
 		state::Modify modify{state_};
 
 		resolving.build();
+
+		// 只暂存连锁 1 已选定、需要等本条连锁结束才进行召唤的怪兽
+		state::reference_slots_type after_chain{};
 
 		// 逆序结算:效果体 → 确认胜负 → 待办动作 → 下一环
 		result_type<> result{};
@@ -684,18 +709,7 @@ namespace cg::flow
 				break;
 			}
 
-			result = perform_pending_actions(link.context().pending_actions, windows);
-			if (!result)
-			{
-				break;
-			}
-
-			// 追加召唤等动作可能在嵌套连锁中决胜,外层连锁也要在此停止
-			if (outcome_.has_value())
-			{
-				windows.clear();
-				break;
-			}
+			perform_pending_actions(link.context(), after_chain);
 		}
 
 		const auto completed = result.has_value() && !outcome_.has_value();
@@ -738,61 +752,68 @@ namespace cg::flow
 		modify.clear_states(dsl::StateLifetime::UNTIL_CHAIN_END);
 		modify.clear_lingerings(dsl::StateLifetime::UNTIL_CHAIN_END);
 
+		// 连锁 1 引起的召唤在原魔陷送墓、连锁状态清理后才开放无效窗口
+		// 召唤结果并入本次事件,由调用方统一收集诱发
+		for (const auto card: after_chain)
+		{
+			const auto zones = query.collect_monster_empty_zone(card.get().controller());
+			if (state::zone_of(card) != domain::Zone::HAND || zones.empty())
+			{
+				continue;
+			}
+
+			const auto from = card.get().placement();
+			modify.place(modify.acquire(card), domain::MonsterPlacement{.column = zones.front().column, .position = domain::Position::FACE_UP_ATTACK});
+
+			if (auto summoned = resolve_summon(card, domain::SummonMethod::NORMAL, from, windows, decision, {});
+				!summoned || outcome_.has_value())
+			{
+				return summoned;
+			}
+		}
 		return {};
 	}
 
-	auto Duel::perform_pending_actions(const std::span<const execution::PendingAction> actions, execution::EventWindowList& windows) noexcept -> result_type<>
+	auto Duel::perform_pending_actions(execution::Context& context, state::reference_slots_type& after_chain) noexcept -> void
 	{
-		for (const auto& action: actions)
+		for (const auto& action: context.pending_actions)
 		{
-			auto performed = std::visit(
+			std::visit(
 				utility::Overloaded
 				{
-						[&](const execution::AdditionalNormalSummonRequestAction& request) noexcept -> result_type<>
+						[&](const execution::AdditionalNormalSummonRequestAction& request) noexcept -> void
 						{
-							return perform_normal_summon_request(request, windows);
+							perform_normal_summon_request(request, context, after_chain);
 						},
-						[&](const execution::ChangeAttackTargetAction& change) noexcept -> result_type<>
+						[&](const execution::ChangeAttackTargetAction& change) noexcept -> void
 						{
-							// 只对进行中的攻击生效;新对象必须是场上的怪兽(可以是自己的,这正是"攻击对象变更")
-							if (!pending_attack_.has_value() || !state::is_monster_zone(change.target.get()))
+							if (pending_attack_.has_value() && state::is_monster_zone(change.target.get()))
 							{
-								return {};
+								pending_attack_->target = change.target;
 							}
-
-							pending_attack_->target = change.target;
-
-							return {};
 						},
-						[&](const execution::NegateAttackAction&) noexcept -> result_type<>
+						[&](const execution::NegateAttackAction&) noexcept -> void
 						{
-							// 只对进行中的攻击生效
-							if (!pending_attack_.has_value())
+							if (pending_attack_.has_value())
 							{
-								return {};
+								pending_attack_->negated = true;
 							}
-
-							pending_attack_->negated = true;
-
-							return {};
 						},
 				},
 				action
 			);
-
-			if (!performed || outcome_.has_value())
-			{
-				return performed;
-			}
 		}
-
-		return {};
 	}
 
-	auto Duel::perform_normal_summon_request(const execution::AdditionalNormalSummonRequestAction& request, execution::EventWindowList& windows) noexcept -> result_type<>
+	auto Duel::perform_normal_summon_request(
+		const execution::AdditionalNormalSummonRequestAction& request,
+		execution::Context& context,
+		state::reference_slots_type& after_chain
+	) noexcept -> void
 	{
 		const auto& resolver = interpreter_.state_resolver();
 		const state::Query query{state_};
+		state::Modify modify{state_};
 
 		// 候选:还在手牌、属于该玩家、可通常召唤、且不需要祭品的怪兽
 		// (上级召唤/额外卡组召唤等暂不在授予范围内)
@@ -829,32 +850,39 @@ namespace cg::flow
 			candidates.push_back(card);
 		}
 
-		if (candidates.empty())
+		const auto zones = query.collect_monster_empty_zone(request.player);
+		if (candidates.empty() || zones.empty())
 		{
-			return {};
+			return;
 		}
 
 		// 可以召唤,也可以不召唤
 		const auto selected = selector_.get().select_cards(request.player, candidates, 0, 1);
-		if (selected.empty())
+		if (selected.size() != 1 || !std::ranges::contains(candidates, *selected.begin()))
 		{
-			return {};
+			return;
 		}
 
-		const auto card = *selected.begin();
-		const auto zones = query.collect_monster_empty_zone(request.player);
-		if (zones.empty())
-		{
-			return {};
-		}
-
-		// 占不占本回合的召唤权由效果决定
 		if (request.consume_turn_limit)
 		{
 			turn_state_.normal_summoned = true;
 		}
 
-		return place_normal_summon(card, zones.front().column, false);
+		// 连锁 1 也在本环选卡,原连锁收尾后才进行召唤
+		const auto card = *selected.begin();
+		if (!context.has_linked_chain())
+		{
+			after_chain.push_back(card);
+			return;
+		}
+
+		// 还有前一环待处理:召唤立即成立,成功事件留到整条连锁结束再收集诱发
+		const auto from = card.get().placement();
+
+		modify.place(modify.acquire(card), domain::MonsterPlacement{.column = zones.front().column, .position = domain::Position::FACE_UP_ATTACK});
+		modify.set_summon_record(modify.acquire(card), resolver.card_subtypes(card), request.player, domain::SummonMethod::NORMAL, from, {});
+
+		context.pending_events.emplace_back(domain::EventCode::NORMAL_SUMMON_SUCCESS, card);
 	}
 
 	auto Duel::attack_checks(const state::reference_slot_type attacker) const noexcept -> result_type<>
@@ -1350,7 +1378,7 @@ namespace cg::flow
 				}
 
 				execution::EventWindowList next{};
-				if (auto settled = settle_chain(chain, next);
+				if (auto settled = settle_chain(chain, next, decision);
 					!settled)
 				{
 					return settled;
@@ -2883,7 +2911,7 @@ namespace cg::flow
 		auto response = run_chain_window(chain, domain::opponent_of(chain.back().controller()));
 
 		execution::EventWindowList windows{};
-		if (auto settled = settle_chain(chain, windows);
+		if (auto settled = settle_chain(chain, windows, response);
 			!settled)
 		{
 			return settled;

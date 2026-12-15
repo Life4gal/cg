@@ -4530,7 +4530,191 @@ TEST_CASE("flow::Duel B3 里侧陷阱不能以诱发效果入链")
 	CHECK(zone_count(duel, domain::Player::FIRST, domain::Zone::HAND) == 0);
 }
 
-TEST_CASE("flow::Duel 效果授予的通召可以被无效")
+TEST_CASE("flow::Duel C2 追加召唤按产生请求的链环决定响应,成功诱发等到链后")
+{
+	// 模拟魍魉跋扈选手牌中无需解放的怪兽表侧召唤,另一环为抽一张或黑洞
+	constexpr domain::CardCode grant{70500059};
+	constexpr domain::CardCode hole{53129443};
+	constexpr domain::CardCode dragon{89631139};
+	constexpr domain::CardCode judgment{41420027};
+	const TestEnvironment environment{std::array{std::filesystem::path{CG_TEST_CARDS_DIR}, std::filesystem::path{CG_CARDS_NEW_DIR}}};
+	const auto cards = environment.library.build(std::array{grant, judgment, trigger_monster, plain_trap, hole, dragon});
+	REQUIRE(cards.has_value());
+
+	class SummonSelector final : public TestSelector
+	{
+	public:
+		const flow::Duel* duel{};
+		std::size_t declarations{};
+		bool triggered{};
+		std::size_t activations{};
+
+		[[nodiscard]] auto choose_chain(const execution::ChainDecision& decision) noexcept -> std::optional<std::size_t> override
+		{
+			if (duel == nullptr)
+			{
+				return std::nullopt;
+			}
+			const auto& chain = duel->chain();
+			if (!chain.empty() && chain.front().effect_ref().code == trigger_monster)
+			{
+				// 召唤成功的必发抽卡另起一条链。原连锁两张陷阱已送墓
+				triggered = true;
+				CHECK(chain.size() == 1);
+				CHECK(zone_count(*duel, domain::Player::FIRST, domain::Zone::GRAVEYARD) == 2);
+			}
+			if (decision.candidates.empty())
+			{
+				return std::nullopt;
+			}
+			if (decision.player == domain::Player::FIRST)
+			{
+				return 0;
+			}
+
+			// 放过两次魔陷卡的发动,只用神之宣告无效召唤
+			CHECK(decision.candidates.size() == 1);
+			if (decision.candidates.front().effect.index == 1)
+			{
+				++activations;
+				CHECK(decision.length == activations);
+				return std::nullopt;
+			}
+			++declarations;
+			CHECK(decision.length == 0);
+			CHECK(zone_count(*duel, domain::Player::FIRST, domain::Zone::GRAVEYARD) == 2);
+			return invalid_chain_index ? decision.candidates.size() : 0;
+		}
+	};
+
+	auto first = grant;
+	auto second = plain_trap;
+	SummonSelector selector{};
+	SUBCASE("连锁 1 召唤,即使有第二环也能无效") {}
+	SUBCASE("连锁 1 召唤之际响应越界,仍处理召唤成功的必发效果")
+	{
+		selector.invalid_chain_index = true;
+	}
+	SUBCASE("连锁 2 召唤,第一环抽卡后再处理召唤成功诱发")
+	{
+		std::swap(first, second);
+	}
+	SUBCASE("连锁 2 召唤的怪兽可被第一环黑洞破坏,离场后不发动场上诱发")
+	{
+		first = hole;
+		second = grant;
+	}
+	flow::DuelConfig config{};
+	config.hand_size = 3;
+	config.decks[0] = make_deck(8, trigger_monster);
+	config.decks[1] = make_deck(5, judgment);
+	flow::Duel duel{*cards, selector, config};
+	REQUIRE(duel.initialize().has_value());
+	advance_to(duel, domain::Phase::MAIN_1);
+	// 预置两张盖卡,保证各分支的手牌、卡组和盖放回合一致
+	auto snapshot = duel.snapshot();
+	const auto hand = hand_of(duel, config.first);
+	const auto set_card = [&](const std::size_t index, const domain::CardCode code, const domain::FieldColumn column) -> void
+	{
+		auto& record = snapshot.state.cards.at(*duel.handles().handle_of(hand[index]));
+		record.code = code;
+		record.placement = domain::SpellTrapPlacement{.column = column, .position = domain::Position::FACE_DOWN_DEFENSE};
+	};
+	set_card(0, first, domain::FieldColumn::C1);
+	set_card(1, second, domain::FieldColumn::C2);
+	if (first == hole)
+	{
+		// 黑洞发动时对方场上已有怪兽,结算时连同新召唤的怪兽一起破坏
+		const auto opponent = hand_of(duel, domain::Player::SECOND).front();
+		auto& record = snapshot.state.cards.at(*duel.handles().handle_of(opponent));
+		record.code = dragon;
+		record.placement = domain::MonsterPlacement{.column = domain::FieldColumn::C1, .position = domain::Position::FACE_UP_ATTACK};
+	}
+	const auto source = duel.handles().handle_of(hand.front());
+	REQUIRE(source.has_value());
+	REQUIRE(duel.restore(snapshot).has_value());
+	advance_to(duel, domain::Phase::END);
+	REQUIRE(duel.advance_phase().has_value());
+	advance_to(duel, domain::Phase::MAIN_1);
+	const auto counter = hand_of(duel, domain::Player::SECOND).front();
+	constexpr domain::Placement placement{domain::SpellTrapPlacement{.column = domain::FieldColumn::C1, .position = domain::Position::FACE_DOWN_DEFENSE}};
+	REQUIRE(duel.set_spell_trap(counter, placement).has_value());
+	advance_to(duel, domain::Phase::END);
+	REQUIRE(duel.advance_phase().has_value());
+	advance_to(duel, domain::Phase::MAIN_1);
+	const auto monster = hand_of(duel, config.first).front();
+	const auto deck = zone_count(duel, config.first, domain::Zone::DECK);
+	selector.duel = &duel;
+	const auto spell_trap = duel.handles().resolve(*source);
+	REQUIRE(spell_trap.has_value());
+	const auto result = duel.activate(*spell_trap, {.code = first, .index = 0});
+	REQUIRE(result.has_value() == !selector.invalid_chain_index);
+	if (!result)
+	{
+		CHECK(result.error().reason == domain::RejectReason::INVALID_TARGET);
+	}
+	const auto negated = first == grant && !selector.invalid_chain_index;
+	const auto remains = !negated && first != hole;
+	CHECK_FALSE(duel.snapshot().normal_summoned);
+	CHECK(selector.activations == 2);
+	CHECK(selector.declarations == (first == grant ? 1 : 0));
+	CHECK(life_of(duel, domain::Player::SECOND) == (negated ? 4000 : 8000));
+	CHECK(state::is_face_down(counter) == !negated);
+	CHECK(selector.triggered == remains);
+	CHECK(state::zone_of(monster) == (remains ? domain::Zone::MONSTER : domain::Zone::GRAVEYARD));
+	CHECK(monster.get().properly_summoned() == !negated);
+	if (first == hole)
+	{
+		CHECK(monster.get().move_provenance().reason.contains(domain::Reason::DESTROY));
+		CHECK(field_of(duel, domain::Player::SECOND).empty());
+	}
+	const auto drawn = negated ? 1uz : remains ? 2uz : 0uz;
+	CHECK(zone_count(duel, config.first, domain::Zone::DECK) == deck - drawn);
+}
+
+TEST_CASE("flow::Duel C2 神之宣告只能响应死者苏生的发动,不能响应处理中的特殊召唤")
+{
+	constexpr domain::CardCode judgment{41420027};
+	constexpr domain::CardCode reborn{83764718};
+	constexpr domain::CardCode dragon{89631139};
+	const TestEnvironment environment{std::array{std::filesystem::path{CG_CARDS_NEW_DIR}}};
+	const auto cards = environment.library.build(std::array{judgment, reborn, dragon});
+	REQUIRE(cards.has_value());
+	TestSelector selector{};
+	flow::DuelConfig config{};
+	config.hand_size = 1;
+	config.decks[0] = make_deck(3, judgment);
+	config.decks[1] = {reborn, dragon};
+	flow::Duel duel{*cards, selector, config};
+	REQUIRE(duel.initialize().has_value());
+	advance_to(duel, domain::Phase::MAIN_1);
+	constexpr domain::Placement placement{domain::SpellTrapPlacement{.column = domain::FieldColumn::C1, .position = domain::Position::FACE_DOWN_DEFENSE}};
+	REQUIRE(duel.set_spell_trap(hand_of(duel, config.first).front(), placement).has_value());
+	advance_to(duel, domain::Phase::END);
+	REQUIRE(duel.advance_phase().has_value());
+	advance_to(duel, domain::Phase::MAIN_1);
+	constexpr auto player = domain::Player::SECOND;
+	auto snapshot = duel.snapshot();
+	for (auto& card: snapshot.state.cards | std::views::values)
+	{
+		if (card.code == dragon)
+		{
+			card.placement = domain::GraveyardPlacement{};
+		}
+	}
+	REQUIRE(duel.restore(snapshot).has_value());
+	REQUIRE(duel.activate(hand_of(duel, player).front(), {.code = reborn, .index = 0}).has_value());
+	REQUIRE(selector.chain_windows.size() == 2);
+	REQUIRE(selector.chain_windows.front().size() == 1);
+	CHECK(selector.chain_windows.front().front().effect.code == judgment);
+	CHECK(selector.chain_windows.front().front().effect.index == 1);
+	CHECK(selector.chain_windows.back().empty());
+	const auto field = field_of(duel, player);
+	REQUIRE(field.size() == 1);
+	CHECK(field.front().get().code() == dragon);
+}
+
+TEST_CASE("flow::Duel C2 效果授予的通召可以被无效")
 {
 	const Fixture fixture{};
 	TestSelector selector{};
