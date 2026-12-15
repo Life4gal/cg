@@ -46,6 +46,24 @@ namespace cg::state
 		CANNOT_ATTACK,
 	};
 
+	// 是否仍关联与当前区域、表示形式等条件分别判断
+	class CardRelation
+	{
+	public:
+		using generation_type = std::uint32_t;
+
+	private:
+		reference_slot_type card_;
+		generation_type generation_;
+
+	public:
+		explicit CardRelation(reference_slot_type card) noexcept;
+
+		[[nodiscard]] auto card() const noexcept -> reference_slot_type;
+
+		[[nodiscard]] auto related() const noexcept -> bool;
+	};
+
 	class MoveProvenance
 	{
 	public:
@@ -123,8 +141,8 @@ namespace cg::state
 
 		// 使用时的控制者(卡名/决斗维度按玩家算;实例维度不读它)
 		domain::Player user;
-		// 记录时的表侧存在周期(ONCE_PER_CARD用;代数变了即视为未使用)
-		std::uint32_t generation;
+		// ONCE_PER_CARD 中尚待确认的次数,随本条记录一起失效
+		dsl::UsageRestriction::size_type pending;
 	};
 
 	class EffectUseList : public std::vector<EffectUse>
@@ -147,21 +165,16 @@ namespace cg::state
 		// 当前位置
 		domain::Placement placement;
 
-		// 当前持有的超量素材
-		reference_slots_type overlays;
-
-		// 表侧存在周期:离场或翻里侧时递增
-		// 用于 dsl::UsageKind::ONCE_PER_CARD 的限制;控制权转移不改变该值
-		// 类型为 flow::Duel::UsageOncePerCard::generation_type
-		std::uint32_t face_up_generation;
-		// 效果关联周期:跨区域后即使又回到原处,也不再是原链环关联的卡
-		// 类型为 flow::Duel::UsageOncePerCard::generation_type
-		std::uint32_t relation_generation;
-
 		// 持续的状态标记
 		utility::EnumMask<PermanentFlag> permanent_flags;
 		// 本回合的状态标记
 		utility::EnumMask<TurnFlag> turn_flags;
+
+		// 当前持有的超量素材
+		reference_slots_type overlays;
+
+		// 跨区域后即使回到原位置也不能恢复旧关联,翻面和同类场区内移动保留关联
+		CardRelation::generation_type generation;
 
 		// 最近一次移动前的快照
 		MoveProvenance move_provenance;
@@ -230,12 +243,6 @@ namespace cg::state
 
 		// 卡牌当前持有的超量素材
 		[[nodiscard]] auto overlays() const noexcept -> const reference_slots_type&;
-
-		// 当前表侧存在周期(离场/翻里侧后递增)
-		[[nodiscard]] auto face_up_generation() const noexcept -> std::uint32_t;
-
-		// 效果关联周期(跨区域移动后递增)
-		[[nodiscard]] auto relation_generation() const noexcept -> std::uint32_t;
 
 		// =====================
 		// 持续的状态标记

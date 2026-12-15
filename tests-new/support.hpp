@@ -109,9 +109,12 @@ namespace cg::test
 		std::size_t calls{0};
 		// 模拟玩家返回空组,包括必须选卡时的非法答复
 		bool decline_selection{false};
+		std::optional<std::size_t> select_last_on_call{};
+		std::optional<std::size_t> select_max_on_call{};
 
 		// 连锁窗口:接受前 N 次;同时记录每次的候选
 		std::size_t chain_accepts{0};
+		bool invalid_chain_index{false};
 		std::vector<execution::ChainDecision::size_type> chain_lengths{};
 		std::vector<std::vector<execution::ChainChoice>> chain_windows{};
 
@@ -119,7 +122,7 @@ namespace cg::test
 			domain::Player,
 			const execution::Group& candidates,
 			const std::size_t min,
-			[[maybe_unused]] const std::size_t max
+			const std::size_t max
 		) noexcept -> execution::Group override
 		{
 			calls += 1;
@@ -130,7 +133,11 @@ namespace cg::test
 
 			// 至少要 min 张;可选(min == 0)时测试默认"接受"
 			const auto wanted = candidates.empty() ? std::size_t{0} : std::max(min, std::size_t{1});
-			const auto count = std::min(wanted, candidates.size());
+			const auto count = std::min(select_max_on_call == calls ? max : wanted, candidates.size());
+			if (select_last_on_call == calls)
+			{
+				return {candidates.end() - static_cast<std::ptrdiff_t>(count), candidates.end()};
+			}
 
 			return {candidates.begin(), candidates.begin() + static_cast<std::ptrdiff_t>(count)};
 		}
@@ -165,7 +172,7 @@ namespace cg::test
 
 			chain_accepts -= 1;
 
-			return 0;
+			return invalid_chain_index ? decision.candidates.size() : 0;
 		}
 
 		[[nodiscard]] auto choose_triggers(const execution::TriggerDecision& decision) noexcept -> std::vector<std::size_t> override

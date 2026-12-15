@@ -1,0 +1,13 @@
+{
+	"identity": {
+		"monster": {"tags": ["EFFECT"], "attribute": "EARTH", "race": "DRAGON", "level": 4, "attack": 1000, "defense": 1000}
+	},
+	"effects": [
+		{
+			"type": "activated",
+			"activation": {"mode": "trigger", "source": [{"event": "NORMAL_SUMMON_SUCCESS"}], "optional": false},
+			"usage": {"kind": ["TURN_PER_NAME", "ONCE_PER_CARD"], "count": 1, "verb": "ACTIVATE"},
+			"effect": [{"call": "recover_life", "args": {"players": ["SELF"], "amount": 100}}]
+		}
+	]
+}

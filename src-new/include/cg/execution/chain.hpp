@@ -19,26 +19,26 @@ namespace cg::execution
 			ACTIVATION_NEGATED,
 			// 效果被无效
 			EFFECT_NEGATED,
+			// 本环建立了互斥选择
+			MUTEX_INSERTED,
 		};
 
 	private:
 		// 连锁标志
 		utility::EnumMask<Flag> flags_;
-		// 次数回滚信息:是否由本 link 建立 mutex 选择
-		bool mutex_inserted_;
 
 		// 发动者
 		domain::Player controller_;
 		// 发动时的咒文速度(结算/展示用)
 		domain::EffectSpeed speed_;
 
-		// 在支付代价前记录,来源卡作为代价离开原区域也会失去关联
-		// 放在source_后面合理一些,但是有额外填充 :)
-		std::uint32_t source_generation_;
-		// 效果来源卡
-		state::reference_slot_type source_;
-		// 发动的效果(卡密 + 效果ID;结算时经 CardSet 解析)
-		dsl::EffectRef effect_;
+		// 该卡牌的哪一个效果
+		// 效果引用分开存放,下标与标志共用对齐空间(相比于直接dsl::EffectRef)
+		dsl::EffectRef::index_type index_;
+		// 效果所属的卡牌
+		domain::CardCode code_;
+		// 支付前建立关联,来源作为代价离开原区域时失效
+		state::CardRelation source_;
 
 		// 发动时产生的绑定
 		Context context_;
@@ -51,15 +51,13 @@ namespace cg::execution
 			const dsl::EffectRef effect,
 			Context context
 		) noexcept
-			: mutex_inserted_{false},
-			  controller_{controller},
+			: controller_{controller},
 			  speed_{speed},
-			  source_generation_{0},
+			  index_{effect.index},
+			  code_{effect.code},
 			  source_{source},
-			  effect_{effect},
 			  context_{std::move(context)}
 		{
-			source_generation_ = source_.get().state().relation_generation;
 			context_.chain = {};
 		}
 
@@ -85,17 +83,17 @@ namespace cg::execution
 
 		[[nodiscard]] auto mutex_inserted() const noexcept -> bool
 		{
-			return mutex_inserted_;
+			return flags_.contains(Flag::MUTEX_INSERTED);
 		}
 
 		auto insert_mutex() noexcept -> void
 		{
-			mutex_inserted_ = true;
+			flags_.add_with(Flag::MUTEX_INSERTED);
 		}
 
 		auto remove_mutex() noexcept -> void
 		{
-			mutex_inserted_ = false;
+			flags_.remove_with(Flag::MUTEX_INSERTED);
 		}
 
 		[[nodiscard]] auto controller() const noexcept -> domain::Player
@@ -110,17 +108,17 @@ namespace cg::execution
 
 		[[nodiscard]] auto source() const noexcept -> state::reference_slot_type
 		{
-			return source_;
+			return source_.card();
 		}
 
-		[[nodiscard]] auto source_related() const noexcept -> bool
+		[[nodiscard]] auto source_relation() const noexcept -> const state::CardRelation&
 		{
-			return source_generation_ == source_.get().state().relation_generation;
+			return source_;
 		}
 
 		[[nodiscard]] auto effect_ref() const noexcept -> dsl::EffectRef
 		{
-			return effect_;
+			return {.code = code_, .index = index_};
 		}
 
 		template<typename Self>

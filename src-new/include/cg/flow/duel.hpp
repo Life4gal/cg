@@ -57,15 +57,6 @@ namespace cg::flow
 			bool negated{false};
 		};
 
-		// 仅本次伤害步骤持有
-		// 计算后离场再回来的怪兽不再按原战斗结果送墓
-		class BattleDestruction
-		{
-		public:
-			state::reference_slot_type card;
-			std::uint32_t generation;
-		};
-
 		// 一次通常召唤的要求(规则基线 + 效果放宽之后的产物)
 		// - 规则基线按原本等级;dsl::NormalSummonPermission效果的每个适用项各产出一条
 		class NormalSummonRequirement
@@ -244,9 +235,9 @@ namespace cg::flow
 			state::reference_slot_type attacker,
 			std::optional<state::reference_slot_type> target,
 			execution::EventWindowList& windows
-		) noexcept -> std::vector<BattleDestruction>;
+		) noexcept -> std::vector<state::CardRelation>;
 		// 破坏与送墓(计算后窗口之后执行:计算后时点怪兽仍在场上)
-		auto apply_battle_destruction(std::span<const BattleDestruction> destroyed, execution::EventWindowList& windows) noexcept -> void;
+		auto apply_battle_destruction(std::span<const state::CardRelation> destroyed, execution::EventWindowList& windows) noexcept -> void;
 
 		// ================================================================
 		// ---- 时点与 SEGOC ----

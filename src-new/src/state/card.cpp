@@ -6,6 +6,20 @@
 
 namespace cg::state
 {
+	CardRelation::CardRelation(const reference_slot_type card) noexcept
+		: card_{card},
+		  generation_{card.get().state().generation} {}
+
+	auto CardRelation::card() const noexcept -> reference_slot_type
+	{
+		return card_;
+	}
+
+	auto CardRelation::related() const noexcept -> bool
+	{
+		return generation_ == card_.get().state().generation;
+	}
+
 	auto CardInstance::state() noexcept -> CardState&
 	{
 		return state_;
@@ -18,11 +32,10 @@ namespace cg::state
 				.owner = owner,
 				.controller = owner,
 				.placement = domain::NotExistPlacement{},
-				.overlays = {},
-				.face_up_generation = 0,
-				.relation_generation = 0,
 				.permanent_flags = {},
 				.turn_flags = {},
+				.overlays = {},
+				.generation = 0,
 				.move_provenance =
 				{
 						//
@@ -69,16 +82,6 @@ namespace cg::state
 	{
 		// 卡牌里侧表示不影响超量素材
 		return state_.overlays;
-	}
-
-	auto CardInstance::face_up_generation() const noexcept -> std::uint32_t
-	{
-		return state_.face_up_generation;
-	}
-
-	auto CardInstance::relation_generation() const noexcept -> std::uint32_t
-	{
-		return state_.relation_generation;
 	}
 
 	auto CardInstance::permanent_flags() const noexcept -> utility::EnumMask<PermanentFlag>

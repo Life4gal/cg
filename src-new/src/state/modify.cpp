@@ -131,6 +131,8 @@ namespace cg::state
 		{
 			it->lifetime = state.lifetime;
 			it->value = state.value;
+
+			return;
 		}
 
 		// 保持按key升序:指纹与快照不依赖写入顺序
@@ -222,15 +224,8 @@ namespace cg::state
 		// 其实还可以检查新的表示形式是否是里侧,如果是将身份设置为nullptr
 		// 不过统一调用风格(设置为表侧表示时还是要设置一次身份),这里也不如此做(而是也通过设置身份控制)
 
-		// 表侧存在周期结束:离场或从表侧翻到里侧
-		// 单纯的攻守表示变化、区域移动或控制权转移不结束周期
-		if (
-			domain::is_field_zone(old_placement) &&
-			(!domain::is_field_zone(new_placement) || (domain::is_face_up(old_placement) && !domain::is_face_up(new_placement)))
-		)
-		{
-			card_state.face_up_generation += 1;
-		}
+		const auto left_field = domain::is_field_zone(old_placement) && !domain::is_field_zone(new_placement);
+		const auto turned_face_down = domain::is_field_zone(old_placement) && domain::is_face_up(old_placement) && domain::is_face_down(new_placement);
 
 		// 翻面、转移控制权和怪兽区之间移动不切断效果关联
 		if (
@@ -239,7 +234,7 @@ namespace cg::state
 			!(domain::is_backrow_zone(old_placement) && domain::is_backrow_zone(new_placement))
 		)
 		{
-			card_state.relation_generation += 1;
+			card_state.generation += 1;
 		}
 
 		if (!domain::is_field_zone(old_placement) && domain::is_field_zone(new_placement))
@@ -267,48 +262,37 @@ namespace cg::state
 			}
 		}
 
-		// 离场或翻成里侧:除 PERMANENT/MANUAL 外的脚本状态与持续修饰一起失效
-		if (domain::is_field_zone(old_placement))
+		// 表侧次数直接失效,按卡名、回合、决斗统计的记录另行维护。
+		if (left_field || turned_face_down)
 		{
-			const auto clear = [&] noexcept -> void
-			{
-				// 只有 PERMANENT/MANUAL 例外
-				std::erase_if(
-					card_state.script_states,
-					[](const ScriptStatePerCard& entry) noexcept -> bool
-					{
-						return entry.lifetime != dsl::StateLifetime::PERMANENT && entry.lifetime != dsl::StateLifetime::MANUAL;
-					}
-				);
-
-				// 挂在它身上的持续修饰同样失效
-				std::erase_if(
-					lingering_modifiers,
-					[&card](const LingeringModifier& entry) noexcept -> bool
-					{
-						return
-								entry.target == card &&
-								entry.lifetime != dsl::StateLifetime::PERMANENT &&
-								entry.lifetime != dsl::StateLifetime::MANUAL;
-					}
-				);
-			};
-
-			if (!domain::is_field_zone(new_placement))
-			{
-				// 离场
-				clear();
-			}
-			else
-			{
-				// 未离场
-
-				// 表侧->里侧
-				if (domain::is_face_up(old_placement) && domain::is_face_down(new_placement))
+			std::erase_if(
+				card_state.effect_uses,
+				[](const EffectUse& use) noexcept -> bool
 				{
-					clear();
+					return use.kind == dsl::UsageKind::ONCE_PER_CARD;
 				}
-			}
+			);
+
+			// 只有 PERMANENT/MANUAL 例外
+			std::erase_if(
+				card_state.script_states,
+				[](const ScriptStatePerCard& entry) noexcept -> bool
+				{
+					return entry.lifetime != dsl::StateLifetime::PERMANENT && entry.lifetime != dsl::StateLifetime::MANUAL;
+				}
+			);
+
+			// 挂在它身上的持续修饰同样失效
+			std::erase_if(
+				lingering_modifiers,
+				[&card](const LingeringModifier& entry) noexcept -> bool
+				{
+					return
+							entry.target == card &&
+							entry.lifetime != dsl::StateLifetime::PERMANENT &&
+							entry.lifetime != dsl::StateLifetime::MANUAL;
+				}
+			);
 		}
 
 		card_state.placement = new_placement;
@@ -803,17 +787,23 @@ namespace cg::state
 		);
 	}
 
-	auto Modify::record_use(CardInstance& card, const domain::Player user, const dsl::Effect& effect) noexcept -> void
+	auto Modify::record_use(const CardRelation& source, const domain::Player user, const dsl::Effect& effect) noexcept -> void
 	{
 		if (!effect.usage.has_value())
 		{
 			return;
 		}
 
-		auto& card_state = get_card_state(card);
+		auto& card_state = get_card_state(acquire(source.card()));
 
 		for (const auto kind: effect.usage->kind)
 		{
+			// 来源可能已作为代价离场,不能把原来的表侧次数记到新位置
+			if (kind == dsl::UsageKind::ONCE_PER_CARD && !source.related())
+			{
+				continue;
+			}
+
 			const auto it = std::ranges::find_if(
 				card_state.effect_uses,
 				[&effect, user, kind](const EffectUse& use) noexcept -> bool
@@ -833,26 +823,23 @@ namespace cg::state
 				if (it == card_state.effect_uses.end())
 				{
 					// 未记录: 增加记录
-					return card_state.effect_uses.emplace_back(effect.index, kind, 0, user, card_state.face_up_generation);
+					return card_state.effect_uses.emplace_back(effect.index, kind, 0, user, 0);
 				}
 
 				// 已记录: 直接获取
 				return *it;
 			}();
 
-			// ONCE_PER_CARD:表侧周期变了就等于没记过
-			if (kind == dsl::UsageKind::ONCE_PER_CARD && use.generation != card_state.face_up_generation)
-			{
-				use.count = 0;
-				use.generation = card_state.face_up_generation;
-			}
-
 			LIBASSERT_DEBUG_ASSERT(use.count < std::numeric_limits<dsl::UsageRestriction::size_type>::max());
 			use.count += 1;
+			if (kind == dsl::UsageKind::ONCE_PER_CARD && effect.usage->verb != dsl::RestrictionVerb::USE)
+			{
+				use.pending += 1;
+			}
 		}
 	}
 
-	auto Modify::revoke_use(CardInstance& card, const domain::Player user, const dsl::Effect& effect) noexcept -> void
+	auto Modify::finish_use(CardInstance& card, const domain::Player user, const dsl::Effect& effect, const bool revoke) noexcept -> void
 	{
 		if (!effect.usage.has_value())
 		{
@@ -882,13 +869,17 @@ namespace cg::state
 				continue;
 			}
 
-			// ONCE_PER_CARD:记录已经随表侧周期失效,不必撤回
-			if (kind == dsl::UsageKind::ONCE_PER_CARD && it->generation != card_state.face_up_generation)
+			// 新环先确认,旧环跨过了重置时,新记录即使存在也已没有待确认次数
+			if (kind == dsl::UsageKind::ONCE_PER_CARD)
 			{
-				continue;
+				if (it->pending == 0)
+				{
+					continue;
+				}
+				it->pending -= 1;
 			}
 
-			if (it->count > 0)
+			if (revoke && it->count > 0)
 			{
 				it->count -= 1;
 			}

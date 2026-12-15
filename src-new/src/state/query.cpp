@@ -139,12 +139,6 @@ namespace cg::state
 						return 0;
 					}
 
-					// ONCE_PER_CARD:只在同一个表侧周期内有效
-					if (kind == dsl::UsageKind::ONCE_PER_CARD && it->generation != card.face_up_generation())
-					{
-						return 0;
-					}
-
 					return it->count;
 				}
 

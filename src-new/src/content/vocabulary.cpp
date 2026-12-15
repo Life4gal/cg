@@ -283,6 +283,7 @@ namespace cg::content
 					{.name = "zones", .kind = dsl::ParamDefinition::Value{.type = type_id("zones")}, .required = true},
 					{.name = "min", .kind = dsl::ParamDefinition::Value{.type = type_id("int")}, .required = true},
 					{.name = "filter", .kind = dsl::ParamDefinition::Scoped{.element = type_id("card"), .type = type_id("bool")}, .required = false},
+					{.name = "exclude_source", .kind = dsl::ParamDefinition::Value{.type = type_id("bool")}, .required = false},
 			},
 			type_id("bool"),
 			"指定玩家范围/区域中是否至少有min张满足过滤的卡"
@@ -594,6 +595,7 @@ namespace cg::content
 					{.name = "min", .kind = dsl::ParamDefinition::Value{.type = type_id("int")}, .required = true},
 					{.name = "max", .kind = dsl::ParamDefinition::Value{.type = type_id("int")}, .required = true},
 					{.name = "filter", .kind = dsl::ParamDefinition::Scoped{.element = type_id("card"), .type = type_id("bool")}, .required = false},
+					{.name = "exclude_source", .kind = dsl::ParamDefinition::Value{.type = type_id("bool")}, .required = false},
 			},
 			type_id("group"),
 			"在指定玩家范围/区域中取对象(仅TARGET阶段)"

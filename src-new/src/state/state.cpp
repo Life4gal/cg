@@ -169,16 +169,15 @@ namespace cg::state
 			mix(static_cast<std::uint64_t>(card.controller()));
 			// CardState::placement
 			mix_placement(card.placement());
-			// CardState::overlays
-			mix(static_cast<std::uint64_t>(card.overlays().size()));
-			std::ranges::for_each(card.overlays(), mix_code, &CardInstance::code);
-			// CardState::face_up_generation
-			mix(static_cast<std::uint64_t>(card.face_up_generation()));
-			mix(static_cast<std::uint64_t>(card.relation_generation()));
 			// CardState::permanent_flags
 			mix(static_cast<std::uint64_t>(card.state().permanent_flags.value()));
 			// CardState::turn_flags
 			mix(static_cast<std::uint64_t>(card.state().turn_flags.value()));
+			// CardState::overlays
+			mix(static_cast<std::uint64_t>(card.overlays().size()));
+			std::ranges::for_each(card.overlays(), mix_code, &CardInstance::code);
+			// CardState::generation
+			mix(static_cast<std::uint64_t>(card.state().generation));
 			// CardState::move_provenance
 			const auto& move = card.move_provenance();
 			mix(static_cast<std::uint64_t>(move.controller));
@@ -208,7 +207,7 @@ namespace cg::state
 				mix(static_cast<std::uint64_t>(use.kind));
 				mix(static_cast<std::uint64_t>(use.user));
 				mix(static_cast<std::uint64_t>(use.count));
-				mix(static_cast<std::uint64_t>(use.generation));
+				mix(static_cast<std::uint64_t>(use.pending));
 			}
 
 			// CardState::states(已按 key 升序)

@@ -285,9 +285,9 @@ namespace cg::state
 		// 效果记录
 		// =======================
 
-		// 记录一次效果使用:按效果声明的每个维度各记一条
-		auto record_use(CardInstance& card, domain::Player user, const dsl::Effect& effect) noexcept -> void;
-		// 撤回一次效果使用(发动/效果被无效时按 RestrictionVerb 决定要不要撤)
-		auto revoke_use(CardInstance& card, domain::Player user, const dsl::Effect& effect) noexcept -> void;
+		// 以支付前的来源关联记账,作为代价离场后,卡名次数仍须记录
+		auto record_use(const CardRelation& source, domain::Player user, const dsl::Effect& effect) noexcept -> void;
+		// 按入链的逆序确认或撤回使用,已失效的表侧次数不能从新记录扣除
+		auto finish_use(CardInstance& card, domain::Player user, const dsl::Effect& effect, bool revoke) noexcept -> void;
 	};
 }

@@ -30,6 +30,7 @@ add_library(
 	# EXECUTION
 	# ===================================
 
+	src/execution/value.cpp
 	src/execution/chain.cpp
 	src/execution/card_state_resolver.cpp
 	src/execution/interpreter.cpp

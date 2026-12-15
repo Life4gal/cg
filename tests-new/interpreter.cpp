@@ -945,11 +945,12 @@ TEST_CASE("execution::Interpreter 按 SEGOC 顺序收集触发并结算连锁")
 
 	REQUIRE(triggered.size() == 3);
 	// SEGOC:必发优先;同组内回合玩家优先
-	CHECK(triggered[0].instance.get().code() == mandatory_turn_player);
-	CHECK(triggered[1].instance.get().code() == mandatory_opponent);
-	CHECK(triggered[2].instance.get().code() == optional_turn_player);
+	CHECK(triggered[0].instance.card().get().code() == mandatory_turn_player);
+	CHECK(triggered[1].instance.card().get().code() == mandatory_opponent);
+	CHECK(triggered[2].instance.card().get().code() == optional_turn_player);
 
-	auto chain = interpreter.build_chain(triggered);
+	execution::Chain chain{};
+	REQUIRE(interpreter.build_chain(chain, triggered).has_value());
 	REQUIRE(chain.size() == 3);
 	CHECK(&chain[0].source().get() == &a);
 	CHECK(&chain[1].source().get() == &b);
@@ -1133,9 +1134,10 @@ TEST_CASE("execution::Interpreter 收集翻转触发")
 	const auto triggered = interpreter.collect_triggered(std::span{&window, 1}, domain::Player::FIRST);
 
 	REQUIRE(triggered.size() == 1);
-	CHECK(triggered.front().instance.get().code() == flip_code);
+	CHECK(triggered.front().instance.card().get().code() == flip_code);
 
-	auto chain = interpreter.build_chain(triggered);
+	execution::Chain chain{};
+	REQUIRE(interpreter.build_chain(chain, triggered).has_value());
 	CHECK(interpreter.resolve(chain));
 	CHECK(query.count_zone_card(domain::Player::FIRST, domain::Zone::HAND) == 1);
 }
@@ -1166,7 +1168,8 @@ TEST_CASE("execution::Interpreter B1 发动与结算按本环位置判断直接�
 		const execution::EventWindow window{domain::EventCode::EFFECT_DAMAGE, source, second, 100};
 		const auto triggered = interpreter.collect_triggered(window, first);
 		REQUIRE(triggered.size() == 2);
-		auto chain = interpreter.build_chain(triggered);
+		execution::Chain chain{};
+		REQUIRE(interpreter.build_chain(chain, triggered).has_value());
 		REQUIRE(chain.size() == 2);
 		CHECK(&chain.front().source().get() == &source);
 		CHECK(&chain.back().source().get() == &monster);
@@ -1926,6 +1929,300 @@ TEST_CASE("execution::Interpreter 判定不消耗玩家决策")
 	CHECK(selector.calls > 0);
 }
 
+TEST_CASE("execution::Interpreter B2 死者转生须先有墓地怪兽,支付后可选刚舍弃的怪兽")
+{
+	constexpr auto player = domain::Player::FIRST;
+	constexpr domain::CardCode spell{74848038};
+	constexpr domain::CardCode monster{70500001};
+	const RootsGuard guard{std::array{std::filesystem::path{CG_TEST_CARDS_DIR}}};
+	const auto cards = content::CardLibrary::instance().build(std::array{spell, monster});
+	REQUIRE(cards.has_value());
+	state::State world{};
+	state::Modify modify{world};
+	auto& source = world.create_card(player, spell);
+	auto& discarded = world.create_card(player, monster);
+	modify.place(source, domain::SpellTrapPlacement{.column = domain::FieldColumn::C1, .position = domain::Position::FACE_UP_ATTACK});
+	modify.move_to_hand(discarded, {domain::Reason::RULE});
+	TestSelector selector{};
+	execution::Interpreter interpreter{world, g_random, selector};
+	interpreter.set_card_set(*cards);
+	const auto* script = interpreter.card_set().find_script(spell);
+	REQUIRE(script != nullptr);
+	const auto* activated = first_activated(*script);
+	REQUIRE(activated != nullptr);
+	execution::Context context{player, source};
+	const auto empty = world.hash();
+	CHECK(interpreter.can_activate(*activated, context).rejected());
+	CHECK_FALSE(interpreter.activate(*activated, context));
+	CHECK(selector.calls == 0);
+	CHECK(world.hash() == empty);
+
+	auto& original = world.create_card(player, monster);
+	modify.move_to_graveyard(original, {domain::Reason::RULE});
+	const auto before = world.hash();
+	REQUIRE(interpreter.can_activate(*activated, context).feasible());
+	CHECK(world.hash() == before);
+	CHECK(selector.calls == 0);
+	SUBCASE("回收原有怪兽") {}
+	SUBCASE("回收刚舍弃的怪兽")
+	{
+		selector.select_last_on_call = 2;
+	}
+	REQUIRE(interpreter.execute(*activated, context).has_value());
+	CHECK(selector.calls == 2);
+	CHECK(state::zone_of(original) == (selector.select_last_on_call ? domain::Zone::GRAVEYARD : domain::Zone::HAND));
+	CHECK(state::zone_of(discarded) == (selector.select_last_on_call ? domain::Zone::HAND : domain::Zone::GRAVEYARD));
+}
+
+TEST_CASE("execution::Interpreter B2 死者への手向け可舍弃同名手牌,不能舍弃发动卡本身")
+{
+	constexpr auto player = domain::Player::FIRST;
+	constexpr domain::CardCode spell{79759861};
+	constexpr domain::CardCode monster{89631139};
+	const RootsGuard guard{std::array{std::filesystem::path{CG_CARDS_NEW_DIR}}};
+	const auto cards = content::CardLibrary::instance().build(std::array{spell, monster});
+	REQUIRE(cards.has_value());
+	const auto* script = cards->find_script(spell);
+	REQUIRE(script != nullptr);
+	const auto* activated = first_activated(*script);
+	REQUIRE(activated != nullptr);
+	state::State world{};
+	state::Modify modify{world};
+	TestSelector selector{};
+	execution::Interpreter interpreter{world, g_random, selector};
+	interpreter.set_card_set(*cards);
+	auto& source = world.create_card(player, spell);
+	auto& target = world.create_card(player, monster);
+	modify.move_to_hand(source, {domain::Reason::RULE});
+	modify.place(target, domain::MonsterPlacement{.column = domain::FieldColumn::C1, .position = domain::Position::FACE_UP_ATTACK});
+	execution::Context context{player, source};
+	CHECK(interpreter.can_activate(*activated, context).rejected());
+	auto& other = world.create_card(player, spell);
+	modify.move_to_hand(other, {domain::Reason::RULE});
+	REQUIRE(interpreter.can_activate(*activated, context).feasible());
+	CHECK(selector.calls == 0);
+	modify.place(source, domain::SpellTrapPlacement{.column = domain::FieldColumn::C1, .position = domain::Position::FACE_UP_ATTACK});
+	REQUIRE(interpreter.execute(*activated, context).has_value());
+	CHECK(other.move_provenance().reason.contains(domain::Reason::COST));
+	CHECK(target.move_provenance().reason.contains(domain::Reason::DESTROY));
+}
+
+TEST_CASE("execution::Interpreter B2 雷破不能以正在发动的自身为对象")
+{
+	constexpr auto player = domain::Player::FIRST;
+	constexpr domain::CardCode code{4178474};
+	const RootsGuard guard{std::array{std::filesystem::path{CG_CARDS_NEW_DIR}}};
+	const auto cards = content::CardLibrary::instance().build(std::array{code});
+	REQUIRE(cards.has_value());
+	const auto* script = cards->find_script(code);
+	REQUIRE(script != nullptr);
+	const auto* activated = first_activated(*script);
+	REQUIRE(activated != nullptr);
+	state::State world{};
+	state::Modify modify{world};
+	auto& source = world.create_card(player, code);
+	modify.place(source, domain::SpellTrapPlacement{.column = domain::FieldColumn::C1, .position = domain::Position::FACE_DOWN_DEFENSE});
+	modify.move_to_hand(world.create_card(player, code), {domain::Reason::RULE});
+	TestSelector selector{};
+	execution::Interpreter interpreter{world, g_random, selector};
+	execution::Context context{player, source};
+	const auto before = world.hash();
+	CHECK(interpreter.can_activate(*activated, context).rejected());
+	CHECK(world.hash() == before);
+	CHECK(selector.calls == 0);
+	auto& other = world.create_card(player, code);
+	modify.place(other, domain::SpellTrapPlacement{.column = domain::FieldColumn::C2, .position = domain::Position::FACE_DOWN_DEFENSE});
+	CHECK(interpreter.can_activate(*activated, context).feasible());
+	modify.face_up(source, code);
+	REQUIRE(interpreter.execute(*activated, context).has_value());
+	CHECK(state::zone_of(source) == domain::Zone::SPELL_TRAP);
+	CHECK(state::zone_of(other) == domain::Zone::GRAVEYARD);
+}
+
+TEST_CASE("execution::Interpreter B2 月之书的唯一对象离场又返回时正常结束处理")
+{
+	constexpr auto player = domain::Player::FIRST;
+	constexpr domain::CardCode book{14087893};
+	constexpr domain::CardCode dragon{89631139};
+	const RootsGuard guard{std::array{std::filesystem::path{CG_CARDS_NEW_DIR}}};
+	const auto cards = content::CardLibrary::instance().build(std::array{book, dragon});
+	REQUIRE(cards.has_value());
+	const auto* script = cards->find_script(book);
+	REQUIRE(script != nullptr);
+	const auto* activated = first_activated(*script);
+	REQUIRE(activated != nullptr);
+	state::State world{};
+	state::Modify modify{world};
+	TestSelector selector{};
+	execution::Interpreter interpreter{world, g_random, selector};
+	interpreter.set_card_set(*cards);
+	auto& source = world.create_card(player, book);
+	auto& target = world.create_card(player, dragon);
+	modify.place(source, domain::SpellTrapPlacement{.column = domain::FieldColumn::C1, .position = domain::Position::FACE_UP_ATTACK});
+	constexpr domain::MonsterPlacement original{.column = domain::FieldColumn::C1, .position = domain::Position::FACE_UP_ATTACK};
+	modify.place(target, original);
+	execution::Context context{player, source};
+	REQUIRE(interpreter.activate(*activated, context));
+	SUBCASE("仍在场上")
+	{
+		REQUIRE(interpreter.execute(activated->effect, context).has_value());
+		CHECK(state::is_face_down(target));
+	}
+	SUBCASE("回到原位置")
+	{
+		modify.move_to_hand(target, {domain::Reason::EFFECT});
+		modify.place(target, original);
+		REQUIRE(interpreter.execute(activated->effect, context).has_value());
+		CHECK_FALSE(state::is_face_down(target));
+	}
+	CHECK(selector.calls == 1);
+}
+
+TEST_CASE("execution::Interpreter B2 双龙卷逐张检查对象关联")
+{
+	constexpr auto player = domain::Player::FIRST;
+	constexpr domain::CardCode code{43898403};
+	constexpr dsl::EffectRef effect{.code = code, .index = 0};
+	const RootsGuard guard{std::array{std::filesystem::path{CG_CARDS_NEW_DIR}}};
+	const auto cards = content::CardLibrary::instance().build(std::array{code});
+	REQUIRE(cards.has_value());
+	const auto* definition = cards->find_effect(effect);
+	REQUIRE(definition != nullptr);
+	const auto* activated = std::get_if<dsl::ActivatedEffect>(&definition->body);
+	REQUIRE(activated != nullptr);
+	state::State world{};
+	state::Modify modify{world};
+	TestSelector selector{};
+	execution::Interpreter interpreter{world, g_random, selector};
+	interpreter.set_card_set(*cards);
+	auto& source = world.create_card(player, code);
+	auto& cost = world.create_card(player, code);
+	auto& first = world.create_card(player, code);
+	auto& second = world.create_card(player, code);
+	modify.move_to_hand(cost, {domain::Reason::RULE});
+	modify.place(source, domain::SpellTrapPlacement{.column = domain::FieldColumn::C1, .position = domain::Position::FACE_UP_ATTACK});
+	constexpr domain::SpellTrapPlacement original{.column = domain::FieldColumn::C2, .position = domain::Position::FACE_DOWN_DEFENSE};
+	modify.place(first, original);
+	modify.place(second, domain::SpellTrapPlacement{.column = domain::FieldColumn::C3, .position = domain::Position::FACE_DOWN_DEFENSE});
+	execution::Chain chain{};
+	execution::ChainLink link{player, domain::EffectSpeed::QUICK, source, effect, {player, source}};
+	const auto before = world.hash();
+	REQUIRE(interpreter.can_activate(*activated, link.context()).feasible());
+	CHECK(world.hash() == before);
+	auto both_left = false;
+	SUBCASE("第一张离场后回到原位置") {}
+	SUBCASE("两个对象都离场")
+	{
+		both_left = true;
+	}
+	selector.select_max_on_call = 2;
+	REQUIRE(interpreter.commit_link(*activated, link, chain).feasible());
+	CHECK(selector.calls == 2);
+	modify.move_to_hand(first, {domain::Reason::EFFECT});
+	modify.place(first, original);
+	if (both_left)
+	{
+		modify.move_to_hand(second, {domain::Reason::EFFECT});
+	}
+	chain.push_back(std::move(link));
+	REQUIRE(interpreter.resolve(chain).has_value());
+	CHECK(state::zone_of(cost) == domain::Zone::GRAVEYARD);
+	CHECK(cost.move_provenance().reason.contains(domain::Reason::COST));
+	CHECK(cost.move_provenance().reason.contains(domain::Reason::DISCARD));
+	CHECK(state::zone_of(first) == domain::Zone::SPELL_TRAP);
+	CHECK(state::zone_of(second) == (both_left ? domain::Zone::HAND : domain::Zone::GRAVEYARD));
+}
+
+TEST_CASE("execution::Interpreter B2 同名诱发在前一环成立后即消耗共享次数")
+{
+	constexpr auto player = domain::Player::FIRST;
+	constexpr domain::CardCode code{70500058};
+	const RootsGuard guard{std::array{std::filesystem::path{CG_TEST_CARDS_DIR}}};
+	const auto cards = content::CardLibrary::instance().build(std::array{code});
+	REQUIRE(cards.has_value());
+	state::State world{};
+	state::Modify modify{world};
+	TestSelector selector{};
+	execution::Interpreter interpreter{world, g_random, selector};
+	interpreter.set_card_set(*cards);
+	auto& first = world.create_card(player, code);
+	auto& second = world.create_card(player, code);
+	modify.place(first, domain::MonsterPlacement{.column = domain::FieldColumn::C1, .position = domain::Position::FACE_UP_ATTACK});
+	modify.place(second, domain::MonsterPlacement{.column = domain::FieldColumn::C2, .position = domain::Position::FACE_UP_ATTACK});
+	const execution::EventWindow window{domain::EventCode::NORMAL_SUMMON_SUCCESS, second};
+	const auto triggered = interpreter.collect_triggered(window, player);
+	REQUIRE(triggered.size() == 2);
+	execution::Chain chain{};
+	auto returned = false;
+	SUBCASE("按顺序检查共享次数") {}
+	SUBCASE("排序后第一张离场又回到原处")
+	{
+		returned = true;
+		modify.move_to_hand(first, {domain::Reason::EFFECT});
+		modify.place(first, domain::MonsterPlacement{.column = domain::FieldColumn::C1, .position = domain::Position::FACE_UP_ATTACK});
+	}
+	REQUIRE(interpreter.build_chain(chain, triggered).has_value());
+	REQUIRE(chain.size() == 1);
+	CHECK(chain.front().source() == (returned ? second : first));
+	CHECK(interpreter.collect_triggered(window, player).empty());
+}
+
+TEST_CASE("execution::Interpreter B2 确认或撤回已入链的表侧次数")
+{
+	constexpr auto player = domain::Player::FIRST;
+	constexpr domain::CardCode code{70500058};
+	const RootsGuard guard{std::array{std::filesystem::path{CG_TEST_CARDS_DIR}}};
+	const auto cards = content::CardLibrary::instance().build(std::array{code});
+	REQUIRE(cards.has_value());
+	state::State world{};
+	state::Modify modify{world};
+	TestSelector selector{};
+	execution::Interpreter interpreter{world, g_random, selector};
+	interpreter.set_card_set(*cards);
+	auto& source = world.create_card(player, code);
+	modify.place(source, domain::MonsterPlacement{.column = domain::FieldColumn::C1, .position = domain::Position::FACE_UP_ATTACK});
+	const execution::EventWindow window{domain::EventCode::NORMAL_SUMMON_SUCCESS, source};
+	execution::Chain chain{};
+	REQUIRE(interpreter.build_chain(chain, interpreter.collect_triggered(window, player)).has_value());
+	REQUIRE(chain.size() == 1);
+	REQUIRE(source.effect_uses().size() == 2);
+	CHECK(std::ranges::count(source.effect_uses(), 1, &state::EffectUse::pending) == 1);
+	auto revoked = false;
+	auto failed = false;
+	SUBCASE("发动无效撤回两种次数")
+	{
+		chain.front().negate_activation();
+		revoked = true;
+	}
+	SUBCASE("仅效果无效保留发动次数")
+	{
+		chain.front().negate_effect();
+	}
+	SUBCASE("后环引用错误,结束待确认状态并保留已成立的次数")
+	{
+		chain.emplace_back(player, domain::EffectSpeed::NORMAL, source, dsl::EffectRef{.code = code, .index = 99}, execution::Context{player, source});
+		failed = true;
+	}
+	CHECK(interpreter.resolve(chain).has_value() == !failed);
+	for (const auto& use: source.effect_uses())
+	{
+		CHECK(use.pending == 0);
+		CHECK(use.count == (revoked ? 0 : 1));
+	}
+}
+
+TEST_CASE("execution::Interpreter B2 错误效果引用不能作为合法空处理")
+{
+	constexpr auto player = domain::Player::FIRST;
+	constexpr domain::CardCode code{70500058};
+	state::State world{};
+	auto& source = world.create_card(player, code);
+	TestSelector selector{};
+	execution::Interpreter interpreter{world, g_random, selector};
+	execution::ChainLink link{player, domain::EffectSpeed::NORMAL, source, {.code = code, .index = 99}, {player, source}};
+	CHECK_FALSE(interpreter.resolve_link(link).has_value());
+}
+
 TEST_CASE("execution::Interpreter 次数用尽的诱发效果不再触发")
 {
 	constexpr domain::CardCode source_code{70300050};
@@ -1956,11 +2253,11 @@ TEST_CASE("execution::Interpreter 次数用尽的诱发效果不再触发")
 	CHECK(interpreter.collect_triggered(window, domain::Player::FIRST).size() == 1);
 
 	// 记一次使用后:次数已到上限,不再触发
-	modify.record_use(source, domain::Player::FIRST, effect);
+	modify.record_use(state::CardRelation{source}, domain::Player::FIRST, effect);
 	CHECK(interpreter.collect_triggered(window, domain::Player::FIRST).empty());
 
 	// 撤回后又能触发(发动被无效时回滚)
-	modify.revoke_use(source, domain::Player::FIRST, effect);
+	modify.finish_use(source, domain::Player::FIRST, effect, true);
 	CHECK(interpreter.collect_triggered(window, domain::Player::FIRST).size() == 1);
 }
 

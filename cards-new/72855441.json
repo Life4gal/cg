@@ -168,6 +168,7 @@
 				}
 			],
 			"effect": [
+				{"guard": {"eq": [{"call": "group_size", "args": {"group": {"var": "target"}}}, 1]}},
 				{
 					"call": "send_to_graveyard",
 					"args": {"cards": {"var": "target"}}

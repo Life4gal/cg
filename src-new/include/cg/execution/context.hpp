@@ -18,6 +18,8 @@ namespace cg::execution
 	// 求值模式
 	enum class InvokeMode : std::uint8_t
 	{
+		// 实付代价时,移动原因记为COST
+		PAY_COST,
 		// 真实执行:会修改状态
 		EXECUTE,
 		// 干跑:只校验可行性,不修改状态;选择类原语不消耗外部决策

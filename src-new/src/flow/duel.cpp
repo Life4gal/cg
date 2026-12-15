@@ -497,17 +497,17 @@ namespace cg::flow
 		}
 
 		execution::ChainLink link{context.controller, *speed, source, effect, std::move(context)};
-		if (!interpreter_.activate_link(*activated, link, chain))
+		if (const auto result = interpreter_.commit_link(*activated, link, chain);
+			!result.feasible())
 		{
-			return fail(domain::RejectReason::CANNOT_ACTIVATE, "activation failed");
+			return fail(result.reason.value_or(domain::RejectReason::CANNOT_ACTIVATE), "activation failed");
 		}
 
 		// 发动成功即记账;被无效时由 settle_chain 按 RestrictionVerb 撤回
 		if (definition->usage.has_value())
 		{
 			state::Modify modify{state_};
-
-			modify.record_use(modify.acquire(source), link.controller(), *definition);
+			modify.record_use(link.source_relation(), link.controller(), *definition);
 		}
 
 		chain.push_back(std::move(link));
@@ -544,11 +544,15 @@ namespace cg::flow
 				}
 			);
 
-			if (!chosen.has_value() || *chosen >= candidates.size())
+			if (!chosen.has_value())
 			{
 				priority.pass();
-
 				continue;
+			}
+			if (*chosen >= candidates.size())
+			{
+				result = fail(domain::RejectReason::INVALID_TARGET, "chain choice out of range");
+				break;
 			}
 
 			const auto& choice = candidates[*chosen];
@@ -573,6 +577,7 @@ namespace cg::flow
 		resolving.build();
 
 		// 逆序结算:效果体 → 确认胜负 → 待办动作 → 下一环
+		result_type<> result{};
 		for (auto& link: resolving | std::views::reverse)
 		{
 			const auto resolved = interpreter_.resolve_link(link);
@@ -580,71 +585,41 @@ namespace cg::flow
 			{
 				// 本环执行失败时报告具体效果,已执行的语句和已支付的代价不会自动回滚
 				const auto effect = link.effect_ref();
-				return fail(
+				result = fail(
 					domain::RejectReason::RESOLUTION_FAILED,
 					std::format("failed to resolve card {} effect {}", std::to_underlying(effect.code), effect.index)
 				);
+				break;
 			}
 
 			// 本环已决胜时,即使下一环能将卡放回卡组也不再结算
-			// - 直接返回以保留决胜时的场面,跳过通常的连锁结束送墓和事件收集
+			// - 仅结束次数记账,跳过通常的连锁结束送墓和事件收集
 			if (settle_losses(resolved->losers, resolved->reason) || settle_life_points())
 			{
 				windows.clear();
-				return {};
+				break;
 			}
 
-			if (auto performed = perform_pending_actions(link.context().pending_actions, windows);
-				!performed)
+			result = perform_pending_actions(link.context().pending_actions, windows);
+			if (!result)
 			{
-				return performed;
+				break;
 			}
 
 			// 追加召唤等动作可能在嵌套连锁中决胜,外层连锁也要在此停止
 			if (outcome_.has_value())
 			{
 				windows.clear();
-				return {};
+				break;
 			}
 		}
 
-		// 被无效的发动/适用:按 RestrictionVerb 决定是否撤回这次使用
-		// - USE:使用过就算用过,不撤
-		// - ACTIVATE:发动被无效 = 没发动过,撤
-		// - APPLY:效果被无效/改动 = 没适用过,撤
-		for (const auto& link: resolving)
+		const auto completed = result.has_value() && !outcome_.has_value();
+		interpreter_.finish_uses(resolving, completed);
+
+		if (!completed)
 		{
-			const auto* definition = interpreter_.card_set().find_effect(link.effect_ref());
-			if (definition == nullptr || !definition->usage.has_value())
-			{
-				continue;
-			}
-
-			const auto should_revoke = [&]() noexcept -> bool
-			{
-				switch (definition->usage->verb)
-				{
-					case dsl::RestrictionVerb::USE:
-					{
-						return false;
-					}
-					case dsl::RestrictionVerb::ACTIVATE:
-					{
-						return link.activation_negated();
-					}
-					case dsl::RestrictionVerb::APPLY:
-					{
-						return link.activation_negated() || link.effect_negated();
-					}
-				}
-
-				return false;
-			}();
-
-			if (should_revoke)
-			{
-				modify.revoke_use(modify.acquire(link.source()), link.controller(), *definition);
-			}
+			return result;
 		}
 
 		// 各链环结算产生的事件(动作已在环内落地,事件统一交给调用方开时点)
@@ -655,7 +630,7 @@ namespace cg::flow
 		{
 			const auto card = link.source();
 
-			if (!link.source_related() || !state::is_backrow_zone(card) || !state::is_face_up(card))
+			if (!link.source_relation().related() || !state::is_backrow_zone(card) || !state::is_face_up(card))
 			{
 				continue;
 			}
@@ -1062,7 +1037,7 @@ namespace cg::flow
 
 	auto Duel::resolve_damage_steps(const state::reference_slot_type attacker, const std::optional<state::reference_slot_type> target) noexcept -> result_type<>
 	{
-		std::vector<BattleDestruction> destroyed{};
+		std::vector<state::CardRelation> destroyed{};
 		while (true)
 		{
 			const auto step = battle_.damage_step();
@@ -1131,7 +1106,7 @@ namespace cg::flow
 		const state::reference_slot_type attacker,
 		const std::optional<state::reference_slot_type> target,
 		execution::EventWindowList& windows
-	) noexcept -> std::vector<BattleDestruction>
+	) noexcept -> std::vector<state::CardRelation>
 	{
 		// 伤害计算前任一参战怪兽离场,不再计算这次战斗
 		if (!state::is_monster_zone(attacker) || (target.has_value() && !state::is_monster_zone(*target)))
@@ -1167,12 +1142,12 @@ namespace cg::flow
 			return {};
 		}
 
-		std::vector<BattleDestruction> destroyed{};
+		std::vector<state::CardRelation> destroyed{};
 		const auto mark_destroyed = [&](const state::reference_slot_type card) noexcept -> void
 		{
 			if (!resolver.contains_protection(card, domain::Protection::BATTLE))
 			{
-				destroyed.push_back({.card = card, .generation = card.get().relation_generation()});
+				destroyed.emplace_back(card);
 			}
 		};
 
@@ -1208,12 +1183,13 @@ namespace cg::flow
 		return destroyed;
 	}
 
-	auto Duel::apply_battle_destruction(const std::span<const BattleDestruction> destroyed, execution::EventWindowList& windows) noexcept -> void
+	auto Duel::apply_battle_destruction(const std::span<const state::CardRelation> destroyed, execution::EventWindowList& windows) noexcept -> void
 	{
 		for (state::Modify modify{state_};
-		     const auto& [card, generation]: destroyed)
+		     const auto& relation: destroyed)
 		{
-			if (!state::is_monster_zone(card) || card.get().relation_generation() != generation)
+			const auto card = relation.card();
+			if (!relation.related() || !state::is_monster_zone(card))
 			{
 				continue;
 			}
@@ -1275,7 +1251,7 @@ namespace cg::flow
 						return
 						{
 								.controller = entry.controller,
-								.source = {.card = entry.instance, .index = entry.effect.get().index},
+								.source = {.card = entry.instance.card(), .index = entry.effect.get().index},
 								.window = entry.window,
 								.optional = optional,
 						};
@@ -1316,12 +1292,14 @@ namespace cg::flow
 
 		const auto result = [this, &query, first]() noexcept -> result_type<>
 		{
+			// 本次输入失败时停止追加,已有链环及其后续事件仍须处理
+			result_type<> decision{};
 			auto first_player = first;
 			for (std::size_t round = 0; round < max_timing_rounds; round += 1)
 			{
 				if (current_windows_.empty())
 				{
-					return {};
+					return decision;
 				}
 
 				const auto turn_player = turn_.turn_player();
@@ -1332,14 +1310,15 @@ namespace cg::flow
 					triggered,
 					[this, &query](const execution::TriggeredEffect& entry) noexcept -> bool
 					{
-						const auto zone = state::zone_of(entry.instance);
+						const auto zone = state::zone_of(entry.instance.card());
 						const auto anchored = zone == domain::Zone::SPELL_TRAP || zone == domain::Zone::FIELD_SPELL;
 
-						return anchored && state::is_face_down(entry.instance.get()) && query.set_this_turn(entry.instance);
+						return anchored && state::is_face_down(entry.instance.card()) && query.set_this_turn(entry.instance.card());
 					}
 				);
 
 				execution::Chain chain{};
+				result_type<> opened{};
 				if (!triggered.empty())
 				{
 					const auto chosen = decide_trigger_order(triggered, turn_player);
@@ -1348,34 +1327,26 @@ namespace cg::flow
 						return fail(domain::RejectReason::CANNOT_ACTIVATE, "trigger decision rejected");
 					}
 
-					chain = interpreter_.build_chain(*chosen);
-				}
-
-				if (chain.empty() && !first_player.has_value())
-				{
-					return {};
-				}
-
-				// 诱发链建好即记账:诱发发动与主动发动走同一条次数规则
-				// (撤回仍由 settle_chain 按 RestrictionVerb 处理)
-				for (state::Modify modify{state_};
-				     const auto& link: chain)
-				{
-					const auto* definition = interpreter_.card_set().find_effect(link.effect_ref());
-					if (definition == nullptr || !definition->usage.has_value())
+					if (const auto built = interpreter_.build_chain(chain, *chosen);
+						!built)
 					{
-						continue;
+						opened = fail(built.error(), "trigger activation failed");
 					}
-
-					modify.record_use(modify.acquire(link.source()), link.controller(), *definition);
 				}
 
 				// 已有诱发入链时,从末环发动者的对方开始响应
-				const auto holder = chain.empty() ? *first_player : domain::opponent_of(chain.back().controller());
-				if (auto opened = run_chain_window(chain, holder);
-					!opened || chain.empty())
+				if (opened && (!chain.empty() || first_player.has_value()))
 				{
-					return opened;
+					const auto holder = chain.empty() ? *first_player : domain::opponent_of(chain.back().controller());
+					opened = run_chain_window(chain, holder);
+				}
+				if (!opened && decision)
+				{
+					decision = std::move(opened);
+				}
+				if (chain.empty())
+				{
+					return decision;
 				}
 
 				execution::EventWindowList next{};
@@ -1387,10 +1358,11 @@ namespace cg::flow
 
 				if (outcome_.has_value())
 				{
-					return {};
+					return decision;
 				}
 
-				// 下一轮只响应结算产生的新事件。没有诱发入链时,由回合玩家先响应
+				// 下一轮只响应结算产生的新事件
+				// 没有诱发入链时,由回合玩家先响应
 				current_windows_ = std::move(next);
 				first_player = turn_.turn_player();
 			}
@@ -2078,7 +2050,7 @@ namespace cg::flow
 				mix(static_cast<std::uint64_t>(link.effect_ref().index));
 				mix(link.activation_negated() ? 1ull : 0ull);
 				mix(link.effect_negated() ? 1ull : 0ull);
-				mix(link.source_related() ? 1ull : 0ull);
+				mix(link.source_relation().related() ? 1ull : 0ull);
 				mix_card(std::optional{link.source()});
 			}
 
@@ -3046,11 +3018,9 @@ namespace cg::flow
 		}
 
 		// 连锁窗口 → 结算
-		if (auto opened = run_chain_window(chain, domain::opponent_of(chain.back().controller()));
-			!opened)
-		{
-			return opened;
-		}
+		// 拒绝响应不会撤销已成立的发动
+		// 先结算已有链环,再报告本次响应错误
+		auto response = run_chain_window(chain, domain::opponent_of(chain.back().controller()));
 
 		execution::EventWindowList windows{};
 		if (auto settled = settle_chain(chain, windows);
@@ -3059,7 +3029,12 @@ namespace cg::flow
 			return settled;
 		}
 
-		return open_timing(windows, turn_.turn_player());
+		if (auto next = open_timing(windows, turn_.turn_player());
+			!next)
+		{
+			return next;
+		}
+		return response;
 	}
 
 	auto Duel::set_spell_trap(const state::reference_slot_type card, const domain::Placement placement) noexcept -> result_type<>
@@ -3227,11 +3202,10 @@ namespace cg::flow
 										.owner = card_state.owner,
 										.controller = card_state.controller,
 										.placement = card_state.placement,
-										.overlays = instance.overlays() | std::views::transform(to_handle) | std::ranges::to<Snapshot::reference_slots_type>(),
-										.face_up_generation = card_state.face_up_generation,
-										.relation_generation = card_state.relation_generation,
 										.permanent_flags = card_state.permanent_flags,
 										.turn_flags = card_state.turn_flags,
+										.overlays = instance.overlays() | std::views::transform(to_handle) | std::ranges::to<Snapshot::reference_slots_type>(),
+										.generation = card_state.generation,
 										.move_provenance =
 										{
 												.controller = card_state.move_provenance.controller,
@@ -3248,9 +3222,9 @@ namespace cg::flow
 												.from = card_state.summon_record.from,
 												.materials = card_state.summon_record.materials | std::views::transform(to_handle) | std::ranges::to<Snapshot::reference_slots_type>(),
 										},
-										.script_states = [&]() noexcept -> std::vector<Snapshot::CardState::ScriptStatePerCard>
+										.script_states = [&]() noexcept -> Snapshot::CardState::ScriptStatePerCardList
 										{
-											std::vector<Snapshot::CardState::ScriptStatePerCard> script_states{};
+											Snapshot::CardState::ScriptStatePerCardList script_states{};
 											script_states.reserve(card_state.script_states.size());
 
 											for (const auto& [key, lifetime, payload]: card_state.script_states)
@@ -3456,11 +3430,10 @@ namespace cg::flow
 					.owner = record.owner,
 					.controller = record.controller,
 					.placement = record.placement,
-					.overlays = {},
-					.face_up_generation = record.face_up_generation,
-					.relation_generation = record.relation_generation,
 					.permanent_flags = record.permanent_flags,
 					.turn_flags = record.turn_flags,
+					.overlays = {},
+					.generation = record.generation,
 					.move_provenance =
 					{
 							.controller = record.move_provenance.controller,
@@ -3509,18 +3482,7 @@ namespace cg::flow
 
 						return result;
 					}(),
-					.effect_uses = [&record] noexcept -> state::EffectUseList
-					{
-						state::EffectUseList result{};
-						result.reserve(record.effect_uses.size());
-
-						for (const auto& [effect, kind, count, user, generation]: record.effect_uses)
-						{
-							result.emplace_back(effect, kind, count, user, generation);
-						}
-
-						return result;
-					}(),
+					.effect_uses = record.effect_uses,
 			};
 
 			for (const auto overlay: record.overlays)

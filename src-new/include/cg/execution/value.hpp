@@ -7,7 +7,7 @@
 
 #include <cg/domain/player.hpp>
 
-#include <cg/state/slot.hpp>
+#include <cg/state/card.hpp>
 
 namespace cg::execution
 {
@@ -204,6 +204,22 @@ namespace cg::execution
 		[[nodiscard]] constexpr auto operator==(const DrawResult&) const noexcept -> bool = default;
 	};
 
+	// 仅在选定对象到本环开始处理之间保存关联周期,DSL读取的值仍为Group
+	// FIXME: 有没有更好的设计?
+	class Targets
+	{
+	public:
+		using value_type = std::vector<state::CardRelation>;
+
+	private:
+		value_type cards_;
+
+	public:
+		explicit Targets(const Group& cards) noexcept;
+
+		[[nodiscard]] auto related() const noexcept -> Group;
+	};
+
 	// 表达式求值与原语调用结果
 	class Value : public std::variant<
 				// dsl::ValueClass::VOID
@@ -219,7 +235,9 @@ namespace cg::execution
 				// dsl::ValueClass::ENUM_SET
 				EnumMask,
 				// 仅用于原语返回,不直接写入脚本绑定
-				DrawResult
+				DrawResult,
+				// 仅用于取对象的绑定
+				Targets
 			>
 	{
 	public:

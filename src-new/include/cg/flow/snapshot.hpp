@@ -56,6 +56,12 @@ namespace cg::flow
 				payload_type payload;
 			};
 
+			class ScriptStatePerCardList : public std::vector<ScriptStatePerCard>
+			{
+			public:
+				using vector::vector;
+			};
+
 			// 卡密;空 = 该视角下不可知(里侧卡)
 			std::optional<domain::CardCode> code;
 
@@ -66,30 +72,25 @@ namespace cg::flow
 			// 当前位置
 			domain::Placement placement;
 
-			// 当前持有的超量素材
-			reference_slots_type overlays;
-
-			// 表侧存在周期:离场或翻里侧时递增
-			// 用于 dsl::UsageKind::ONCE_PER_CARD 的限制;控制权转移不改变该值
-			// 类型为 flow::Duel::UsageOncePerCard::generation_type
-			std::uint32_t face_up_generation;
-			// 效果关联周期:跨区域后即使又回到原处,也不再是原链环关联的卡
-			// 类型为 flow::Duel::UsageOncePerCard::generation_type
-			std::uint32_t relation_generation;
-
 			// 持续的状态标记
 			utility::EnumMask<state::PermanentFlag> permanent_flags;
 			// 本回合的状态标记
 			utility::EnumMask<state::TurnFlag> turn_flags;
+
+			// 当前持有的超量素材
+			reference_slots_type overlays;
+
+			// 跨区域后即使回到原位置也不能恢复旧关联,翻面和同类场区内移动保留关联
+			state::CardRelation::generation_type generation;
 
 			// 最近一次移动前的快照
 			state::MoveProvenance move_provenance;
 			// 最近一次召唤的记录
 			SummonRecord summon_record;
 			// 脚本私有状态
-			std::vector<ScriptStatePerCard> script_states;
+			ScriptStatePerCardList script_states;
 			// 各效果的使用记录
-			std::vector<state::EffectUse> effect_uses;
+			state::EffectUseList effect_uses;
 		};
 
 		// state::State

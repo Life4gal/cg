@@ -12,6 +12,7 @@
 					"players": ["SELF", "OPPONENT"],
 					"zones": ["SPELL_TRAP", "FIELD_SPELL"],
 					"min": 1,
+					"exclude_source": true,
 					"filter": {
 						"or": [
 							{
@@ -52,6 +53,7 @@
 						"zones": ["SPELL_TRAP", "FIELD_SPELL"],
 						"min": 1,
 						"max": 2,
+						"exclude_source": true,
 						"filter": {
 							"or": [
 								{

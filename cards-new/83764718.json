@@ -35,6 +35,7 @@
 				}
 			],
 			"effect": [
+				{"guard": {"eq": [{"call": "group_size", "args": {"group": {"var": "target"}}}, 1]}},
 				{
 					"call": "special_summon",
 					"args": {

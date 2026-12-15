@@ -3353,6 +3353,109 @@ TEST_CASE("flow::Duel 手牌速攻魔法只在主要/战斗阶段的窗口发动
 	CHECK(zone_count(duel, domain::Player::FIRST, domain::Zone::HAND) == 4);
 }
 
+TEST_CASE("flow::Duel B2 旋风和双龙卷不能选正在发动的自身")
+{
+	constexpr auto player = domain::Player::FIRST;
+	constexpr domain::CardCode cyclone{5318639};
+	constexpr domain::CardCode twin{43898403};
+	const RootsGuard guard{std::array{std::filesystem::path{CG_CARDS_NEW_DIR}}};
+	const auto cards = content::CardLibrary::instance().build(std::array{cyclone, twin});
+	REQUIRE(cards.has_value());
+	TestSelector selector{};
+	auto spell = cyclone;
+	SUBCASE("旋风") {}
+	SUBCASE("双龙卷")
+	{
+		spell = twin;
+	}
+	flow::DuelConfig config{};
+	config.hand_size = spell == cyclone ? 2 : 3;
+	config.decks[0] = make_deck(config.hand_size, spell);
+	config.decks[1] = config.decks[0];
+	flow::Duel duel{*cards, selector, config};
+	REQUIRE(duel.initialize().has_value());
+	advance_to(duel, domain::Phase::MAIN_1);
+	const auto hand = hand_of(duel, player);
+	const auto source = hand.back();
+	const auto target = hand.front();
+	const dsl::EffectRef effect{.code = spell, .index = 0};
+	CHECK_FALSE(duel.can_activate(source, effect).has_value());
+	REQUIRE(duel.set_spell_trap(target, domain::SpellTrapPlacement{.column = domain::FieldColumn::C5, .position = domain::Position::FACE_DOWN_DEFENSE}).has_value());
+	const auto before = duel.hash();
+	REQUIRE(duel.can_activate(source, effect).has_value());
+	CHECK(selector.calls == 0);
+	CHECK(duel.hash() == before);
+	const auto activated = duel.activate(source, effect);
+	REQUIRE(activated.has_value());
+	CHECK(state::zone_of(target) == domain::Zone::GRAVEYARD);
+	CHECK(target.get().move_provenance().reason.contains(domain::Reason::DESTROY));
+	CHECK(source.get().move_provenance().reason.contains(domain::Reason::RULE));
+	CHECK(selector.calls == (spell == cyclone ? 1 : 2));
+}
+
+TEST_CASE("flow::Duel B2 拒绝非法响应后仍结算已成立的前环")
+{
+	constexpr auto response = quick_spell;
+	const RootsGuard guard{std::array{std::filesystem::path{CG_TEST_CARDS_DIR}}};
+	const auto cards = content::CardLibrary::instance().build(std::array{response, weak_defense_monster, damage_spell});
+	REQUIRE(cards.has_value());
+	flow::DuelConfig config{};
+	config.hand_size = 4;
+	config.decks[0] = {damage_spell, response, weak_defense_monster, weak_defense_monster};
+	config.decks[1] = make_deck(config.hand_size, weak_defense_monster);
+	TestSelector selector{};
+	flow::Duel duel{*cards, selector, config};
+	REQUIRE(duel.initialize().has_value());
+	advance_to(duel, domain::Phase::MAIN_1);
+	auto hand = hand_of(duel, config.first);
+	const auto spell = std::ranges::find_if(hand, [](const auto card) noexcept -> bool
+	{
+		return card.get().code() == damage_spell;
+	});
+	REQUIRE(spell != hand.end());
+	selector.chain_accepts = 1;
+	selector.invalid_chain_index = true;
+	const auto result = duel.activate(*spell, {.code = damage_spell, .index = 0});
+	REQUIRE_FALSE(result.has_value());
+	CHECK(result.error().reason == domain::RejectReason::INVALID_TARGET);
+	CHECK(life_of(duel, domain::Player::SECOND) == config.life_points - 1000);
+	CHECK(state::zone_of(*spell) == domain::Zone::GRAVEYARD);
+	hand.erase(spell);
+	CHECK(hand_of(duel, config.first) == hand);
+	CHECK(zone_count(duel, config.first, domain::Zone::SPELL_TRAP) == 0);
+}
+
+TEST_CASE("flow::Duel B2 诱发结算后确认次数并保留在快照中")
+{
+	constexpr domain::CardCode trigger{70500058};
+	const RootsGuard guard{std::array{std::filesystem::path{CG_TEST_CARDS_DIR}}};
+	const auto cards = content::CardLibrary::instance().build(std::array{trigger, plain_monster});
+	REQUIRE(cards.has_value());
+	TestSelector selector{};
+	flow::DuelConfig config{};
+	config.hand_size = 1;
+	config.decks[0] = {trigger, trigger};
+	config.decks[1] = make_deck(2, plain_monster);
+	flow::Duel duel{*cards, selector, config};
+	REQUIRE(duel.initialize().has_value());
+	advance_to(duel, domain::Phase::MAIN_1);
+	const auto hand = hand_of(duel, config.first);
+	REQUIRE(hand.size() == 1);
+	REQUIRE(duel.normal_summon(hand.front(), main_phase_column(), false).has_value());
+	CHECK(life_of(duel, config.first) == config.life_points + 100);
+	const auto& uses = hand.front().get().effect_uses();
+	REQUIRE(uses.size() == 2);
+	for (const auto& use: uses)
+	{
+		CHECK(use.count == 1);
+		CHECK(use.pending == 0);
+	}
+	const auto hash = duel.hash();
+	const auto snapshot = duel.snapshot();
+	REQUIRE(duel.restore(snapshot).has_value());
+	CHECK(duel.hash() == hash);
+}
+
 TEST_CASE("flow::Duel 强欲之壶发动时必须能抽两张")
 {
 	constexpr domain::CardCode draw_two{55144522};

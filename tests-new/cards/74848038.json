@@ -1,0 +1,87 @@
+{
+	"identity": {
+		"spell": {
+			"tags": [
+				"NORMAL"
+			]
+		}
+	},
+	"effects": [
+		{
+			"type": "activated",
+			"activation": {
+				"mode": "activation"
+			},
+			"condition": {
+				"call": "exists_matching",
+				"args": {
+					"players": ["SELF"],
+					"zones": ["GRAVEYARD"],
+					"min": 1,
+					"filter": {
+						"call": "is_card_type",
+						"args": {
+							"card": {
+								"call": "$"
+							},
+							"card_type": "MONSTER"
+						}
+					}
+				}
+			},
+			"cost": [
+				{
+					"call": "pick_cost",
+					"args": {
+						"players": ["SELF"],
+						"zones": ["HAND"],
+						"min": 1,
+						"max": 1,
+						"filter": true,
+						"exclude_source": true
+					},
+					"bind": "cost"
+				},
+				{
+					"call": "discard",
+					"args": {
+						"cards": {
+							"var": "cost"
+						}
+					}
+				}
+			],
+			"target": [
+				{
+					"call": "pick_target",
+					"args": {
+						"players": ["SELF"],
+						"zones": ["GRAVEYARD"],
+						"min": 1,
+						"filter": {
+							"call": "is_card_type",
+							"args": {
+								"card": {
+									"call": "$"
+								},
+								"card_type": "MONSTER"
+							}
+						},
+						"max": 1
+					},
+					"bind": "target"
+				}
+			],
+			"effect": [
+				{
+					"call": "add_to_hand",
+					"args": {
+						"cards": {
+							"var": "target"
+						}
+					}
+				}
+			]
+		}
+	]
+}

@@ -1,5 +1,6 @@
 #pragma once
 
+#include <expected>
 #include <random>
 #include <span>
 
@@ -107,6 +108,7 @@ namespace cg::execution
 		[[nodiscard]] auto players_of(const Context& context, EnumMask mask) const noexcept -> std::vector<domain::Player>;
 		[[nodiscard]] auto collect(std::span<const domain::Player> players, utility::EnumMask<domain::Zone> zones) const noexcept -> Group;
 		[[nodiscard]] auto select(const Context& context, const Group& candidates, std::size_t min, std::size_t max) const noexcept -> std::optional<Group>;
+		[[nodiscard]] auto candidates_for(const dsl::PrimitiveCall& call, const argument_list_type& args, std::size_t filter_index, Context& context) const noexcept -> std::optional<Group>;
 
 		[[nodiscard]] auto evaluate_arguments(const dsl::PrimitiveDefinition& definition, const dsl::PrimitiveCall& call, Context& context) const noexcept -> std::optional<argument_list_type>;
 		[[nodiscard]] auto invoke(const dsl::PrimitiveCall& call, Context& context) const noexcept -> std::optional<Value>;
@@ -116,8 +118,8 @@ namespace cg::execution
 		// null-opt表示执行失败,RETURN逐层传到本段入口,不影响下一段或下一环
 		[[nodiscard]] auto execute_statements(const dsl::StatementList& statements, Context& context) const noexcept -> std::optional<StatementResult>;
 
-		// 真实执行三段,不做可行性检查
-		[[nodiscard]] auto activate_unchecked(const dsl::ActivatedEffect& effect, Context& context) const noexcept -> bool;
+		// 试判与实付使用同一套代价和取对象语句,由 context.mode 区分
+		[[nodiscard]] auto pay_and_target(const dsl::ActivatedEffect& effect, Context& context) const noexcept -> ActivationCheck;
 
 		// 同时破坏时先统一检查抗性,再移动并记录事件
 		auto destroy_cards(std::span<const state::reference_slot_type> cards, domain::Reason reason, Context& context) const noexcept -> void;
@@ -277,7 +279,7 @@ namespace cg::execution
 		// ============================
 
 		// 能否发动:条件成立 + 代价可支付 + 对象可选定
-		// - 在 Context 副本上以干跑模式执行三段,不消耗 Selector、不留下绑定
+		// - 在 Context 副本上干跑三段,不消耗 Selector、不留下绑定
 		// - INFEASIBLE 时给出拒绝理由;UNKNOWN 表示需要本地未知信息(投影执行)
 		[[nodiscard]] auto can_activate(const dsl::ActivatedEffect& effect, const Context& context) const noexcept -> ActivationCheck;
 
@@ -286,13 +288,16 @@ namespace cg::execution
 		// ============================
 
 		// 激活(condition → cost → target);不执行效果处理
-		// - 先做只读判定:确定不可行时直接拒绝,不在代价段留下副作用
+		// - 通过只读判定后,实际支付代价并选取对象
 		[[nodiscard]] auto activate(const dsl::ActivatedEffect& effect, Context& context) const noexcept -> bool;
-		// 仅发动期间借用待追加的链,入链后由Chain::build重新绑定
-		[[nodiscard]] auto activate_link(const dsl::ActivatedEffect& effect, ChainLink& link, Chain& chain) const noexcept -> bool;
+		// 主动发动与响应已在翻面/落场前检查条件,入链时只执行支付和取对象
+		[[nodiscard]] auto commit_link(const dsl::ActivatedEffect& effect, ChainLink& link, Chain& chain) const noexcept -> ActivationCheck;
 
 		// 逆序结算整条连锁,遇到执行失败或决胜时直接返回该环的结果
 		[[nodiscard]] auto resolve(Chain& chain) const noexcept -> std::optional<Resolution>;
+
+		// 两个整链入口都在退出前确认使用次数,提前终止时保留已成立的发动
+		auto finish_uses(const Chain& chain, bool completed) const noexcept -> void;
 
 		// 只处理已发动的效果体,不重新检查发动条件(如发动后卡组余量可能已改变)
 		// - 被无效的环返回空败方集合,流程层确认未决胜后才执行待办动作并继续下一环
@@ -301,10 +306,7 @@ namespace cg::execution
 		// 执行一张发动类效果:condition → cost → target → resolve
 		[[nodiscard]] auto execute(const dsl::ActivatedEffect& effect, Context& context) const noexcept -> std::optional<Resolution>;
 
-		// 构造单个连锁环(激活 + Context);SEGOC/选择/usage 由 Duel 负责
-		[[nodiscard]] auto make_link(const TriggeredEffect& entry, Chain& chain) const noexcept -> std::optional<ChainLink>;
-
-		// 由触发列表逐条 make_link 构建连锁
-		[[nodiscard]] auto build_chain(const TriggeredEffectList& triggered) const noexcept -> Chain;
+		// 按已选顺序逐环追加诱发效果,错误时保留已经成立的前环
+		[[nodiscard]] auto build_chain(Chain& chain, const TriggeredEffectList& triggered) const noexcept -> std::expected<void, domain::RejectReason>;
 	};
 }

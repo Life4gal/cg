@@ -219,10 +219,93 @@ TEST_CASE("state:: CardInstance:正规召唤与表侧周期由行为推导")
 	CHECK(card.properly_summoned());
 
 	modify.place(card, domain::MonsterPlacement{.column = domain::FieldColumn::C1, .position = domain::Position::FACE_UP_ATTACK});
-	CHECK(card.face_up_generation() == 0);
+	const state::CardRelation original{card};
+	CHECK(original.related());
 
 	modify.move_to_graveyard(card, {domain::Reason::EFFECT});
-	CHECK(card.face_up_generation() == 1);
+	CHECK_FALSE(original.related());
+}
+
+TEST_CASE("state::CardRelation B2 翻里侧结束表侧次数,离场切断怪兽关联")
+{
+	constexpr auto player = domain::Player::FIRST;
+	state::State world{};
+	state::Modify modify{world};
+	const state::Query query{world};
+	auto& card = world.create_card(player, domain::CardCode{89631139});
+	constexpr domain::MonsterPlacement original{.column = domain::FieldColumn::C1, .position = domain::Position::FACE_UP_ATTACK};
+	modify.place(card, original);
+	const state::CardRelation relation{card};
+	dsl::Effect effect{};
+	effect.usage = dsl::UsageRestriction{.kind = {dsl::UsageKind::ONCE_PER_CARD}, .count = 1, .verb = dsl::RestrictionVerb::USE};
+	modify.record_use(state::CardRelation{card}, player, effect);
+	modify.place(card, domain::Player::SECOND, domain::MonsterPlacement{.column = domain::FieldColumn::C2, .position = domain::Position::FACE_UP_DEFENSE});
+	CHECK(relation.related());
+	CHECK_FALSE(query.can_use(card, effect));
+	modify.place(card, player, original);
+	modify.change_position(card, domain::Position::FACE_DOWN_DEFENSE);
+	CHECK(relation.related());
+	CHECK(card.effect_uses().empty());
+	CHECK(query.can_use(card, effect));
+	modify.change_position(card, domain::Position::FACE_UP_ATTACK);
+	CHECK(relation.related());
+	modify.record_use(state::CardRelation{card}, player, effect);
+	CHECK_FALSE(query.can_use(card, effect));
+	modify.move_to_graveyard(card, {domain::Reason::EFFECT});
+	const state::CardRelation graveyard{card};
+	modify.place(card, original);
+	CHECK_FALSE(graveyard.related());
+	CHECK_FALSE(relation.related());
+	CHECK(relation.card() == card);
+	CHECK(query.can_use(card, effect));
+}
+
+TEST_CASE("state::Modify B2 旧环撤回只影响仍有效的使用次数")
+{
+	constexpr auto player = domain::Player::FIRST;
+	state::State world{};
+	state::Modify modify{world};
+	const state::Query query{world};
+	auto& card = world.create_card(player, domain::CardCode{89631139});
+	modify.place(card, domain::MonsterPlacement{.column = domain::FieldColumn::C1, .position = domain::Position::FACE_UP_ATTACK});
+	dsl::Effect effect{};
+	effect.usage = dsl::UsageRestriction{.kind = {dsl::UsageKind::ONCE_PER_CARD}, .count = 1, .verb = dsl::RestrictionVerb::ACTIVATE};
+	auto combined = effect;
+	combined.usage->kind.add_with(dsl::UsageKind::TURN_PER_NAME);
+	const state::CardRelation source{card};
+	SUBCASE("以自身为代价离场后仅记录卡名次数")
+	{
+		modify.move_to_graveyard(card, {domain::Reason::COST});
+		modify.record_use(source, player, combined);
+		REQUIRE(card.effect_uses().size() == 1);
+		CHECK(card.effect_uses().front().kind == dsl::UsageKind::TURN_PER_NAME);
+		CHECK_FALSE(query.can_use(card, combined));
+		CHECK(query.can_use(card, effect));
+		modify.finish_use(card, player, combined, true);
+		CHECK(query.can_use(card, combined));
+	}
+	SUBCASE("支付后仍在原区域")
+	{
+		modify.record_use(source, player, combined);
+		SUBCASE("同一周期撤回全部维度")
+		{
+			modify.finish_use(card, player, combined, true);
+			CHECK(query.can_use(card, combined));
+		}
+		SUBCASE("翻面后新环已经确认,旧环仅撤回卡名次数")
+		{
+			modify.change_position(card, domain::Position::FACE_DOWN_DEFENSE);
+			modify.change_position(card, domain::Position::FACE_UP_ATTACK);
+			REQUIRE(query.can_use(card, effect));
+			CHECK_FALSE(query.can_use(card, combined));
+			modify.record_use(state::CardRelation{card}, player, effect);
+			modify.finish_use(card, player, effect, false);
+			modify.finish_use(card, player, combined, true);
+			CHECK_FALSE(query.can_use(card, effect));
+			combined.usage->kind.remove_with(dsl::UsageKind::ONCE_PER_CARD);
+			CHECK(query.can_use(card, combined));
+		}
+	}
 }
 
 TEST_CASE("state:: LP 与回合")
@@ -289,13 +372,13 @@ TEST_CASE("state:: 使用次数:回合维度随回合清空,一次性维度保�
 	const auto duel_once = make_effect(dsl::UsageKind::ONCE_PER_DUEL);
 
 	CHECK(query.can_use(card, turn));
-	modify.record_use(card, domain::Player::FIRST, turn);
+	modify.record_use(state::CardRelation{card}, domain::Player::FIRST, turn);
 	CHECK_FALSE(query.can_use(card, turn));
 
-	modify.record_use(card, domain::Player::FIRST, name);
+	modify.record_use(state::CardRelation{card}, domain::Player::FIRST, name);
 	CHECK_FALSE(query.can_use(card, name));
 
-	modify.record_use(card, domain::Player::FIRST, duel_once);
+	modify.record_use(state::CardRelation{card}, domain::Player::FIRST, duel_once);
 	CHECK_FALSE(query.can_use(card, duel_once));
 
 	// 回合切换:只清 TURN_*
@@ -305,8 +388,8 @@ TEST_CASE("state:: 使用次数:回合维度随回合清空,一次性维度保�
 	CHECK_FALSE(query.can_use(card, duel_once));
 
 	// 撤回(发动被无效)
-	modify.record_use(card, domain::Player::FIRST, name);
-	modify.revoke_use(card, domain::Player::FIRST, name);
+	modify.record_use(state::CardRelation{card}, domain::Player::FIRST, name);
+	modify.finish_use(card, domain::Player::FIRST, name, true);
 	CHECK(query.can_use(card, name));
 
 	// 卡名维度按"使用时的玩家"记:控制权转移后对方可以用,原控制者仍然不行
@@ -316,7 +399,7 @@ TEST_CASE("state:: 使用次数:回合维度随回合清空,一次性维度保�
 		modify.move_to_hand(first_copy, {domain::Reason::RULE});
 		modify.move_to_hand(second_copy, {domain::Reason::RULE});
 
-		modify.record_use(first_copy, domain::Player::FIRST, name);
+		modify.record_use(state::CardRelation{first_copy}, domain::Player::FIRST, name);
 		CHECK_FALSE(query.can_use(second_copy, name));
 
 		// 控制权交给 SECOND:同名限制按玩家算,对方可以用
@@ -334,7 +417,7 @@ TEST_CASE("state:: 使用次数:回合维度随回合清空,一次性维度保�
 		auto both = make_effect(dsl::UsageKind::TURN_PER_CARD);
 		both.usage->kind.add_with(dsl::UsageKind::ONCE_PER_CARD);
 
-		modify.record_use(card, domain::Player::FIRST, both);
+		modify.record_use(state::CardRelation{card}, domain::Player::FIRST, both);
 		CHECK_FALSE(query.can_use(card, both));
 
 		modify.clear_turn_flags();
@@ -342,8 +425,8 @@ TEST_CASE("state:: 使用次数:回合维度随回合清空,一次性维度保�
 	}
 
 	// 记录进入 State 指纹
-	modify.record_use(card, domain::Player::FIRST, turn);
+	modify.record_use(state::CardRelation{card}, domain::Player::FIRST, turn);
 	const auto before = world.hash();
-	modify.record_use(card, domain::Player::FIRST, turn);
+	modify.record_use(state::CardRelation{card}, domain::Player::FIRST, turn);
 	CHECK(world.hash() != before);
 }
