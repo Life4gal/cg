@@ -15,75 +15,6 @@ namespace cg::content
 {
 	namespace
 	{
-		// 只对怪兽有意义的标签
-		constexpr utility::EnumMask monster_only_tags
-		{
-				domain::CardSubtype::FLIP,
-				domain::CardSubtype::SPECIAL_SUMMON,
-				domain::CardSubtype::EFFECT,
-				domain::CardSubtype::FUSION,
-				domain::CardSubtype::SYNCHRO,
-				domain::CardSubtype::XYZ,
-				domain::CardSubtype::PENDULUM,
-				domain::CardSubtype::LINK,
-				domain::CardSubtype::TRAP_MONSTER,
-				domain::CardSubtype::TOKEN_MONSTER,
-				domain::CardSubtype::SPIRIT,
-				domain::CardSubtype::UNION,
-				domain::CardSubtype::GEMINI,
-				domain::CardSubtype::TUNER,
-				domain::CardSubtype::TOON,
-		};
-
-		// 只对魔法有意义的标签(RITUAL/NORMAL魔法怪兽都可以用)
-		constexpr utility::EnumMask spell_only_tags
-		{
-				domain::CardSubtype::QUICK_PLAY,
-				domain::CardSubtype::EQUIP,
-				domain::CardSubtype::FIELD,
-		};
-
-		// 只对陷阱有意义的标签
-		constexpr utility::EnumMask trap_only_tags
-		{
-				domain::CardSubtype::COUNTER,
-		};
-
-		// 怪兽不能带的标签(魔法/陷阱专属 + 永续)
-		constexpr utility::EnumMask monster_forbidden_tags
-		{
-				domain::CardSubtype::CONTINUOUS,
-				domain::CardSubtype::QUICK_PLAY,
-				domain::CardSubtype::EQUIP,
-				domain::CardSubtype::FIELD,
-				domain::CardSubtype::COUNTER,
-		};
-
-		// 魔法卡的"类别"标签互斥
-		constexpr utility::EnumMask spell_exclusive_tags
-		{
-				domain::CardSubtype::NORMAL,
-				domain::CardSubtype::CONTINUOUS,
-				domain::CardSubtype::QUICK_PLAY,
-				domain::CardSubtype::EQUIP,
-				domain::CardSubtype::FIELD,
-				domain::CardSubtype::RITUAL,
-		};
-
-		// 陷阱不能带的标签
-		constexpr utility::EnumMask trap_forbidden_tags
-		{
-				domain::CardSubtype::RITUAL,
-		};
-
-		// 陷阱卡的"类别"标签互斥
-		constexpr utility::EnumMask trap_exclusive_tags
-		{
-				domain::CardSubtype::NORMAL,
-				domain::CardSubtype::CONTINUOUS,
-				domain::CardSubtype::COUNTER,
-		};
-
 		// 检查json中的key都在keys列表中
 		[[nodiscard]] auto only_specified_keys(const nlohmann::json& json, const std::initializer_list<std::string_view> keys) noexcept -> bool
 		{
@@ -146,7 +77,7 @@ namespace cg::content
 		return dsl::BindingId{current};
 	}
 
-	auto CardReaderJson::read_statement_list(const nlohmann::json& json, const dsl::Phase phase, const std::string_view path) noexcept -> std::optional<dsl::StatementList>
+	auto CardReaderJson::read_statement_list(const nlohmann::json& json, const std::string_view path) noexcept -> std::optional<dsl::StatementList>
 	{
 		if (!json.is_array())
 		{
@@ -161,7 +92,7 @@ namespace cg::content
 		{
 			const auto item_path = std::format("{}[{}]", path, index);
 
-			auto statement = read_statement(item, phase, item_path);
+			auto statement = read_statement(item, item_path);
 			if (!statement.has_value())
 			{
 				return std::nullopt;
@@ -173,7 +104,7 @@ namespace cg::content
 		return list;
 	}
 
-	auto CardReaderJson::read_statement(const nlohmann::json& json, const dsl::Phase phase, const std::string_view path) noexcept -> std::optional<dsl::Statement>
+	auto CardReaderJson::read_statement(const nlohmann::json& json, const std::string_view path) noexcept -> std::optional<dsl::Statement>
 	{
 		if (!json.is_object())
 		{
@@ -196,7 +127,7 @@ namespace cg::content
 
 		if (json.contains("call"))
 		{
-			auto body = read_call_statement_body(json, phase, path);
+			auto body = read_call_statement_body(json, path);
 			if (!body.has_value())
 			{
 				return std::nullopt;
@@ -218,7 +149,7 @@ namespace cg::content
 
 		if (json.contains("if"))
 		{
-			auto body = read_if_statement_body(json, phase, path);
+			auto body = read_if_statement_body(json, path);
 			if (!body.has_value())
 			{
 				return std::nullopt;
@@ -229,7 +160,7 @@ namespace cg::content
 
 		if (json.contains("foreach"))
 		{
-			auto body = read_foreach_statement_body(json, phase, path);
+			auto body = read_foreach_statement_body(json, path);
 			if (!body.has_value())
 			{
 				return std::nullopt;
@@ -266,7 +197,7 @@ namespace cg::content
 		return c;
 	}
 
-	auto CardReaderJson::read_call_statement_body(const nlohmann::json& json, const dsl::Phase phase, const std::string_view path) noexcept -> std::optional<dsl::ActionCall>
+	auto CardReaderJson::read_call_statement_body(const nlohmann::json& json, const std::string_view path) noexcept -> std::optional<dsl::ActionCall>
 	{
 		LIBASSERT_DEBUG_ASSERT(json.contains("call"));
 		LIBASSERT_DEBUG_ASSERT(TypeRegistry::instance().contains("void"));
@@ -294,18 +225,6 @@ namespace cg::content
 			return std::nullopt;
 		}
 
-		if (def->kind != dsl::PrimitiveKind::SELECT && def->kind != dsl::PrimitiveKind::ACTION && def->kind != dsl::PrimitiveKind::CONTROL && def->kind != dsl::PrimitiveKind::STATIC)
-		{
-			fail(std::move(item_path), std::format("primitive `{}` is not usable as a statement", text));
-			return std::nullopt;
-		}
-
-		if (!def->phases.contains(phase))
-		{
-			fail(std::move(item_path), std::format("primitive `{}` is not usable in the `{}` phase", text, utility::to_string(phase)));
-			return std::nullopt;
-		}
-
 		auto args = read_call_arguments(*def, json, path);
 		if (!args.has_value())
 		{
@@ -317,13 +236,6 @@ namespace cg::content
 			it != json.end())
 		{
 			auto binding_path = std::format("{}.bind", path);
-
-			// 无返回值的动作不会在效果帧中写入绑定,读取时就拒绝这类引用
-			if (def->returns == TypeRegistry::instance().find("void")->id)
-			{
-				fail(std::move(binding_path), std::format("cannot bind the void result of `{}`", text));
-				return std::nullopt;
-			}
 
 			if (!it.value().is_string())
 			{
@@ -369,7 +281,7 @@ namespace cg::content
 		return dsl::Guard{.condition = *std::move(condition)};
 	}
 
-	auto CardReaderJson::read_if_statement_body(const nlohmann::json& json, const dsl::Phase phase, const std::string_view path) noexcept -> std::optional<dsl::If>
+	auto CardReaderJson::read_if_statement_body(const nlohmann::json& json, const std::string_view path) noexcept -> std::optional<dsl::If>
 	{
 		LIBASSERT_DEBUG_ASSERT(json.contains("if"));
 		LIBASSERT_DEBUG_ASSERT(TypeRegistry::instance().contains("bool"));
@@ -396,7 +308,7 @@ namespace cg::content
 			const auto then_path = std::format("{}.then", path);
 
 			scopes_.emplace_back();
-			auto list = read_statement_list(it.value(), phase, then_path);
+			auto list = read_statement_list(it.value(), then_path);
 			scopes_.pop_back();
 
 			if (!list.has_value())
@@ -414,7 +326,7 @@ namespace cg::content
 			const auto else_path = std::format("{}.else", path);
 
 			scopes_.emplace_back();
-			auto list = read_statement_list(it.value(), phase, else_path);
+			auto list = read_statement_list(it.value(), else_path);
 			scopes_.pop_back();
 
 			if (!list.has_value())
@@ -428,7 +340,7 @@ namespace cg::content
 		return dsl::If{.condition = *std::move(condition), .then_body = std::move(then_body), .else_body = std::move(else_body)};
 	}
 
-	auto CardReaderJson::read_foreach_statement_body(const nlohmann::json& json, const dsl::Phase phase, const std::string_view path) noexcept -> std::optional<dsl::ForEach>
+	auto CardReaderJson::read_foreach_statement_body(const nlohmann::json& json, const std::string_view path) noexcept -> std::optional<dsl::ForEach>
 	{
 		LIBASSERT_DEBUG_ASSERT(json.contains("foreach"));
 		LIBASSERT_DEBUG_ASSERT(TypeRegistry::instance().contains("group"));
@@ -474,7 +386,7 @@ namespace cg::content
 		{
 			const auto do_path = std::format("{}.do", path);
 
-			auto list = read_statement_list(do_it.value(), phase, do_path);
+			auto list = read_statement_list(do_it.value(), do_path);
 			if (!list.has_value())
 			{
 				scopes_.pop_back();
@@ -757,12 +669,6 @@ namespace cg::content
 			return std::nullopt;
 		}
 
-		if (def->kind != dsl::PrimitiveKind::PREDICATE && def->kind != dsl::PrimitiveKind::QUERY)
-		{
-			fail(std::move(item_path), std::format("primitive `{}` is not usable in an expression", text));
-			return std::nullopt;
-		}
-
 		auto args = read_call_arguments(*def, json, path);
 		if (!args.has_value())
 		{
@@ -1005,50 +911,6 @@ namespace cg::content
 		return list;
 	}
 
-	auto CardReaderJson::reject_tags(const utility::EnumMask<domain::CardSubtype> tags, const utility::EnumMask<domain::CardSubtype> forbidden, const std::string_view path) noexcept -> bool
-	{
-		return std::ranges::all_of(
-			forbidden,
-			[this, tags, path](const domain::CardSubtype tag) noexcept -> bool
-			{
-				if (tags.contains(tag))
-				{
-					fail(path, std::format("tag `{}` is not allowed for this card kind", utility::to_string(tag)));
-					return false;
-				}
-
-				return true;
-			}
-		);
-	}
-
-	auto CardReaderJson::reject_multiple_tags(const utility::EnumMask<domain::CardSubtype> tags, const utility::EnumMask<domain::CardSubtype> exclusive, const std::string_view path) noexcept -> bool
-	{
-		std::size_t count = 0;
-		domain::CardSubtype first{};
-
-		for (const auto tag: exclusive)
-		{
-			if (tags.contains(tag))
-			{
-				if (count == 0)
-				{
-					first = tag;
-				}
-
-				++count;
-			}
-		}
-
-		if (count > 1)
-		{
-			fail(path, std::format("tags `{}` and others are mutually exclusive", utility::to_string(first)));
-			return false;
-		}
-
-		return true;
-	}
-
 	auto CardReaderJson::read_identity(domain::CardCode code, const nlohmann::json::const_iterator& identity, const std::string_view path) noexcept -> std::optional<dsl::CardIdentity>
 	{
 		if (!identity.value().is_object())
@@ -1287,58 +1149,6 @@ namespace cg::content
 			}
 		}
 
-		// 怪兽不能带魔法/陷阱专属标签
-		if (!reject_tags(out_subtypes, monster_forbidden_tags, tags_path))
-		{
-			return std::nullopt;
-		}
-
-		// NORMAL(通常怪兽)与EFFECT(效果怪兽)互斥
-		if (!reject_multiple_tags(out_subtypes, {domain::CardSubtype::NORMAL, domain::CardSubtype::EFFECT}, tags_path))
-		{
-			return std::nullopt;
-		}
-
-		// 灵摆与连接互斥
-		const auto has_pendulum_tag = out_subtypes.contains(domain::CardSubtype::PENDULUM);
-		const auto has_link_tag = out_subtypes.contains(domain::CardSubtype::LINK);
-
-		if (has_pendulum_tag && has_link_tag)
-		{
-			fail(std::move(tags_path), "`PENDULUM` and `LINK` tags are mutually exclusive");
-			return std::nullopt;
-		}
-
-		if (pendulum_scale.has_value() && link_marker.has_value())
-		{
-			fail(std::move(monster_path), "`pendulum` and `link_marker` are mutually exclusive");
-			return std::nullopt;
-		}
-
-		// 有标签必须有事实
-		if (has_pendulum_tag && !pendulum_scale.has_value())
-		{
-			fail(std::move(tags_path), "tag `PENDULUM` requires `pendulum` data");
-			return std::nullopt;
-		}
-		// 有标签必须有事实
-		if (has_link_tag && !link_marker.has_value())
-		{
-			fail(std::move(tags_path), "tag `LINK` requires `link_marker` data");
-			return std::nullopt;
-		}
-
-		// 有事实自动补标签
-		if (pendulum_scale.has_value())
-		{
-			out_subtypes.add_with(domain::CardSubtype::PENDULUM);
-		}
-		// 有事实自动补标签
-		if (link_marker.has_value())
-		{
-			out_subtypes.add_with(domain::CardSubtype::LINK);
-		}
-
 		return dsl::CardIdentity::Monster
 		{
 				.attribute = *attribute,
@@ -1475,16 +1285,6 @@ namespace cg::content
 			out_subtypes = *result;
 		}
 
-		// 魔法不能带怪兽/陷阱专属标签;类别标签互斥
-		if (
-			!reject_tags(out_subtypes, monster_only_tags, tags_path) ||
-			!reject_tags(out_subtypes, trap_only_tags, tags_path) ||
-			!reject_multiple_tags(out_subtypes, spell_exclusive_tags, tags_path)
-		)
-		{
-			return std::nullopt;
-		}
-
 		return dsl::CardIdentity::Spell{};
 	}
 
@@ -1520,17 +1320,6 @@ namespace cg::content
 			}
 
 			out_subtypes = *result;
-		}
-
-		// 陷阱不能带怪兽/魔法专属标签;类别标签互斥
-		if (
-			!reject_tags(out_subtypes, monster_only_tags, tags_path) ||
-			!reject_tags(out_subtypes, spell_only_tags, tags_path) ||
-			!reject_tags(out_subtypes, trap_forbidden_tags, tags_path) ||
-			!reject_multiple_tags(out_subtypes, trap_exclusive_tags, tags_path)
-		)
-		{
-			return std::nullopt;
 		}
 
 		return dsl::CardIdentity::Trap{};
@@ -2086,7 +1875,7 @@ namespace cg::content
 			{
 				const auto cost_path = std::format("{}.cost", path);
 
-				if (auto c = read_statement_list(it.value(), dsl::Phase::COST, cost_path);
+				if (auto c = read_statement_list(it.value(), cost_path);
 					!c.has_value())
 				{
 					error = true;
@@ -2429,7 +2218,7 @@ namespace cg::content
 		dsl::StatementList target;
 		dsl::StatementList effect;
 		bool error = false;
-		const auto do_read = [&](const std::string_view name, const dsl::Phase phase, dsl::StatementList& out) noexcept -> void
+		const auto do_read = [&](const std::string_view name, dsl::StatementList& out) noexcept -> void
 		{
 			if (error)
 			{
@@ -2441,7 +2230,7 @@ namespace cg::content
 			{
 				const auto name_path = std::format("{}.{}", path, name);
 
-				if (auto list = read_statement_list(it.value(), phase, name_path);
+				if (auto list = read_statement_list(it.value(), name_path);
 					!list.has_value())
 				{
 					error = true;
@@ -2455,9 +2244,9 @@ namespace cg::content
 
 		// 效果帧作用域(cost/target/effect共享)
 		scopes_.emplace_back();
-		do_read("cost", dsl::Phase::COST, cost);
-		do_read("target", dsl::Phase::TARGET, target);
-		do_read("effect", dsl::Phase::RESOLVE, effect);
+		do_read("cost", cost);
+		do_read("target", target);
+		do_read("effect", effect);
 		scopes_.pop_back();
 
 		if (error)
@@ -2915,12 +2704,6 @@ namespace cg::content
 			return std::nullopt;
 		}
 
-		if (def->kind != dsl::PrimitiveKind::STATIC)
-		{
-			fail(std::move(call_path), std::format("primitive `{}` is not a static modifier", def->name));
-			return std::nullopt;
-		}
-
 		auto args = read_call_arguments(*def, json, path);
 		if (!args.has_value())
 		{
@@ -2965,7 +2748,7 @@ namespace cg::content
 			{
 				const auto cost_path = std::format("{}.cost", path);
 
-				if (auto c = read_statement_list(it.value(), dsl::Phase::COST, cost_path);
+				if (auto c = read_statement_list(it.value(), cost_path);
 					!c.has_value())
 				{
 					error = true;
@@ -3383,6 +3166,7 @@ namespace cg::content
 
 	auto CardReaderJson::read_card_script(const domain::CardCode code, const nlohmann::json& json, const std::string_view path) noexcept -> std::optional<dsl::CardScript>
 	{
+		binding_id_ = 1;
 		if (!json.is_object())
 		{
 			fail(path, "card script must be an object");
@@ -3459,40 +3243,13 @@ namespace cg::content
 			effects = *std::move(list);
 		}
 
-		// ================================================================
-		// 整卡校验:通常/效果 与 怪兽/魔法/陷阱 的关系
-		// - 没效果的魔法/陷阱没有意义
-		// - 有效果的怪兽不能带NORMAL(通常怪兽没有效果)
-		// - 没有效果的怪兽一定带NORMAL(缺失时自动补上)
-		// ================================================================
-
-		const auto is_monster = std::holds_alternative<dsl::CardIdentity::Monster>(identity->kind);
-		const auto has_effects = !effects.empty();
-
-		if (!has_effects && !is_monster)
+		dsl::CardScript script{.identity = *std::move(identity), .summons = std::move(summons), .states = std::move(states), .effects = std::move(effects)};
+		if (auto error = validate_script(script, path))
 		{
-			fail(path, "card without effects must be a monster");
+			diagnostics_.push_back(*std::move(error));
 			return std::nullopt;
 		}
 
-		if (is_monster && has_effects && identity->subtypes.contains(domain::CardSubtype::NORMAL))
-		{
-			fail(path, "monster with effects must not have `NORMAL` tag");
-			return std::nullopt;
-		}
-
-		if (!has_effects && identity->subtypes.contains(domain::CardSubtype::EFFECT))
-		{
-			fail(path, "monster without effects must not have `EFFECT` tag");
-			return std::nullopt;
-		}
-
-		// 怪兽的印刷标签:有效果 = EFFECT,没有效果 = NORMAL(缺哪个补哪个)
-		if (is_monster)
-		{
-			identity->subtypes.add_with(has_effects ? domain::CardSubtype::EFFECT : domain::CardSubtype::NORMAL);
-		}
-
-		return dsl::CardScript{.identity = *std::move(identity), .summons = std::move(summons), .states = std::move(states), .effects = std::move(effects)};
+		return script;
 	}
 }

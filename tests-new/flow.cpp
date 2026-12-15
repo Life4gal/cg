@@ -8,6 +8,7 @@
 #include <cg/state/modify.hpp>
 #include <cg/state/query.hpp>
 #include <cg/content/card_library.hpp>
+#include <cg/content/state_registry.hpp>
 #include <cg/flow/duel.hpp>
 
 #include "support.hpp"
@@ -2905,6 +2906,40 @@ TEST_CASE("flow::Duel 伤害步骤限制:只允许声明 DAMAGE_STEP 的效果")
 
 	CHECK(state::zone_of(prop_trap_card->get()) == domain::Zone::GRAVEYARD);
 	CHECK(state::zone_of(plain_trap_card->get()) == domain::Zone::SPELL_TRAP);
+}
+
+TEST_CASE("flow::DSL 快照恢复后按原状态继续发动并在回合结束时清理")
+{
+	constexpr domain::CardCode code{70300060};
+	constexpr dsl::EffectRef setter{.code = code, .index = 0};
+	constexpr dsl::EffectRef reader{.code = code, .index = 1};
+	const RootsGuard guard{std::array{std::filesystem::path{CG_TEST_CARDS_DIR}}};
+	const auto cards = content::CardLibrary::instance().build(std::array{code});
+	REQUIRE(cards.has_value());
+	TestSelector selector{};
+	flow::DuelConfig config{};
+	config.hand_size = 1;
+	config.decks[0] = make_deck(4, code);
+	config.decks[1] = make_deck(4, code);
+	flow::Duel duel{*cards, selector, config};
+	REQUIRE(duel.initialize().has_value());
+	advance_to(duel, domain::Phase::MAIN_1);
+	const auto source = hand_of(duel, config.first).front();
+	REQUIRE(duel.normal_summon(source, main_phase_column(), false).has_value());
+	CHECK_FALSE(duel.can_activate(source, reader).has_value());
+	REQUIRE(duel.activate(source, setter).has_value());
+	const auto snapshot = duel.snapshot();
+	REQUIRE(duel.activate(source, reader).has_value());
+	const auto after = duel.hash();
+	REQUIRE(duel.restore(snapshot).has_value());
+	const auto restored = field_of(duel, config.first).front();
+	REQUIRE(duel.activate(restored, reader).has_value());
+	CHECK(duel.hash() == after);
+	advance_to(duel, domain::Phase::END);
+	REQUIRE(duel.advance_phase().has_value());
+	const state::Query query{duel.state()};
+	CHECK_FALSE(query.has_state(restored, content::StateRegistry::instance().find("guard_active")));
+	CHECK(query.state_card(restored, content::StateRegistry::instance().find("marked_card"), restored));
 }
 
 TEST_CASE("flow::Duel 条件判不出来时不把效果当成可用")

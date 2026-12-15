@@ -22,6 +22,7 @@ add_library(
 	src/content/vocabulary.cpp
 	src/content/card_reader_json.cpp
 	src/content/state_registry.cpp
+	src/content/script_validation.cpp
 	src/content/script_registry.cpp
 	src/content/card_set.cpp
 	src/content/card_library.cpp
@@ -119,6 +120,7 @@ target_sources(
 	include/cg/content/vocabulary.hpp
 	include/cg/content/card_reader_json.hpp
 	include/cg/content/state_registry.hpp
+	include/cg/content/script_validation.hpp
 	include/cg/content/script_registry.hpp
 	include/cg/content/card_set.hpp
 	include/cg/content/card_library.hpp

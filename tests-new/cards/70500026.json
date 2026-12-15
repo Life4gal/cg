@@ -13,8 +13,8 @@
 				"mode": "activation"
 			},
 			"condition": {
-				"call": "event_card",
-				"args": {}
+				"call": "is_face_up",
+				"args": {"card": {"call": "event_card"}}
 			},
 			"cost": [
 				{

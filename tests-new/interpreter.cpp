@@ -19,6 +19,7 @@
 #include <cg/content/card_reader_json.hpp>
 #include <cg/content/state_registry.hpp>
 #include <cg/content/card_library.hpp>
+#include <cg/content/types.hpp>
 
 #include "support.hpp"
 
@@ -469,16 +470,166 @@ TEST_CASE("execution::Interpreter 空组与单张及多张的数量查询")
 	}
 }
 
-TEST_CASE("execution::Interpreter 嵌套条件求值失败向上传播")
+TEST_CASE("execution::DSL 直接构造与 JSON 读取的程序按相同规则校验和执行")
+{
+	constexpr domain::CardCode code{70100006};
+	dsl::CardScript direct{.identity = dsl::CardIdentity{code, dsl::CardIdentity::Spell{}, {domain::CardSubtype::NORMAL}}};
+	dsl::ActivatedEffect activated{};
+	activated.condition = dsl::Expression{dsl::Literal{.value = true}};
+	dsl::ActionCall payment{.primitive = dsl::Primitive::PAY_LIFE};
+	payment.args.push_back(dsl::Expression{dsl::Literal{.value = std::int64_t{500}}});
+	activated.cost.push_back({.body = std::move(payment)});
+	auto json = nlohmann::json::parse(R"({
+		"identity":{"spell":{"tags":["NORMAL"]}},
+		"effects":[{"type":"activated","activation":{"mode":"activation"},"condition":true,
+			"cost":[{"call":"pay_life","args":{"amount":500}}],"effect":[]}]
+	})");
+	auto& effect = json["effects"][0];
+	auto& action = std::get<dsl::ActionCall>(activated.cost.front().body);
+	auto valid = false;
+	SUBCASE("合法支付")
+	{
+		valid = true;
+	}
+	SUBCASE("条件不能直接返回卡片")
+	{
+		activated.condition = dsl::Expression{dsl::PrimitiveCall{.primitive = dsl::Primitive::EVENT_CARD}};
+		effect["condition"] = {{"call", "event_card"}};
+	}
+	SUBCASE("离开候选作用域")
+	{
+		dsl::PrimitiveCall query{.primitive = dsl::Primitive::IS_FACE_UP};
+		query.args.push_back(dsl::Expression{dsl::PrimitiveCall{.primitive = dsl::Primitive::CANDIDATE_CARD}});
+		activated.condition = dsl::Expression{std::move(query)};
+		effect["condition"] = nlohmann::json::parse(R"({"call":"is_face_up","args":{"card":{"call":"$"}}})");
+	}
+	SUBCASE("支付金额类型错误")
+	{
+		action.args.front() = dsl::Expression{dsl::Literal{.value = false}};
+		effect["cost"][0]["args"]["amount"] = false;
+	}
+	SUBCASE("缺少必填参数")
+	{
+		action.args.clear();
+		effect["cost"][0]["args"].clear();
+	}
+	SUBCASE("查询不能作为动作")
+	{
+		action = {.primitive = dsl::Primitive::THIS_CARD};
+		effect["cost"][0] = {{"call", "this_card"}};
+	}
+	SUBCASE("动作不能作为查询")
+	{
+		activated.condition = dsl::Expression{dsl::PrimitiveCall{.primitive = dsl::Primitive::PAY_HALF_LIFE}};
+		effect["condition"] = {{"call", "pay_half_life"}};
+	}
+	SUBCASE("支付阶段错误")
+	{
+		activated.effect.swap(activated.cost);
+		effect["effect"].swap(effect["cost"]);
+	}
+	SUBCASE("无返回值不能绑定")
+	{
+		action.binding = dsl::BindingId{1};
+		effect["cost"][0]["bind"] = "paid";
+	}
+	SUBCASE("引用未定义的绑定")
+	{
+		action.args.front() = dsl::Expression{dsl::BindingRef{dsl::BindingId{1}}};
+		effect["cost"][0]["args"]["amount"] = {{"var", "missing"}};
+	}
+	SUBCASE("绑定的整数不能用于布尔条件")
+	{
+		dsl::ActionCall draw{.primitive = dsl::Primitive::DRAW, .binding = dsl::BindingId{1}};
+		const auto* players = content::TypeRegistry::instance().find("players");
+		REQUIRE(players != nullptr);
+		draw.args.push_back(dsl::Expression{dsl::EnumSetConstant{.type = players->id, .mask = 1}});
+		draw.args.push_back(dsl::Expression{dsl::Literal{.value = std::int64_t{1}}});
+		activated.effect.push_back({.body = std::move(draw)});
+		activated.effect.push_back({.body = dsl::Guard{dsl::Expression{dsl::BindingRef{dsl::BindingId{1}}}}});
+		effect["effect"] = nlohmann::json::parse(R"([{"call":"draw","args":{"players":["SELF"],"count":1},"bind":"count"},{"guard":{"var":"count"}}])");
+	}
+	SUBCASE("卡种与标签不符")
+	{
+		direct.identity.subtypes.add_with(domain::CardSubtype::COUNTER);
+		json["identity"]["spell"]["tags"].push_back("COUNTER");
+	}
+
+	direct.effects.push_back({.index = 0, .body = std::move(activated)});
+	const auto error = content::validate_script(direct, "<direct>");
+	const auto parsed = read_inline_script(code, json.dump());
+	const auto diagnostics = g_reader.take_diagnostics();
+	REQUIRE(error.has_value() == !valid);
+	REQUIRE(parsed.has_value() == valid);
+	if (!valid)
+	{
+		CHECK(error->path.starts_with("<direct>."));
+		REQUIRE_FALSE(diagnostics.empty());
+		CHECK(diagnostics.front().path.starts_with("<inline>."));
+		return;
+	}
+
+	for (const auto* script: std::array<const dsl::CardScript*, 2>{&direct, &*parsed})
+	{
+		state::State world{};
+		TestSelector selector{};
+		execution::Interpreter interpreter{world, g_random, selector};
+		constexpr auto player = domain::Player::FIRST;
+		state::Modify{world}.set_life_points(player, 8000);
+		execution::Context context{player, world.create_card(player, code)};
+		const auto* body = first_activated(*script);
+		REQUIRE(body != nullptr);
+		REQUIRE(interpreter.execute(*body, context).has_value());
+		CHECK(state::Query{world}.life_points(player) == 7500);
+	}
+}
+
+TEST_CASE("execution::DSL 缺少当前事件时保留未知判定")
+{
+	constexpr domain::CardCode code{70500026};
+	const RootsGuard guard{std::array{std::filesystem::path{CG_TEST_CARDS_DIR}}};
+	const auto cards = content::CardLibrary::instance().build(std::array{code});
+	REQUIRE(cards.has_value());
+	const auto* activated = first_activated(*cards->find_script(code));
+	REQUIRE(activated != nullptr);
+	state::State world{};
+	TestSelector selector{};
+	execution::Interpreter interpreter{world, g_random, selector};
+	interpreter.set_card_set(*cards);
+	constexpr auto player = domain::Player::FIRST;
+	state::Modify{world}.set_life_points(player, 8000);
+	execution::Context context{player, world.create_card(player, code)};
+	CHECK(interpreter.can_activate(*activated, context).verdict == execution::Feasibility::UNKNOWN);
+}
+
+TEST_CASE("execution::DSL 拒绝在分支中把抽卡张数当作卡片组")
 {
 	constexpr domain::CardCode code{70100006};
 	// 绑定的实抽数是整数,不能当成卡片组
-	const auto script = read_inline_script(code,
-	                                       trigger_monster(R"(
+	const auto script = read_inline_script(
+		code,
+		trigger_monster(R"(
 		{"call":"draw","args":{"players":["SELF"],"count":1},"bind":"drawn"},
 		{"if":true,"then":[{"guard":{"gt":[{"call":"group_size","args":{"group":{"var":"drawn"}}},0]}}]}
 	)",
-	                                                       false));
+		                false)
+	);
+	CHECK_FALSE(script.has_value());
+	const auto errors = g_reader.take_diagnostics();
+	REQUIRE(errors.size() == 1);
+	CHECK(errors.front().path == "<inline>.effects[0].effect[1].then[0].guard.gt[0].args.group");
+}
+
+TEST_CASE("execution::DSL 嵌套条件缺少事件卡时求值失败向上传播")
+{
+	constexpr domain::CardCode code{70100006};
+	const auto script = read_inline_script(
+		code,
+		trigger_monster(R"(
+		{"if":true,"then":[{"guard":{"call":"is_face_up","args":{"card":{"call":"event_card"}}}}]}
+	)",
+		                false)
+	);
 	REQUIRE(script.has_value());
 	const auto* activated = first_activated(*script);
 	REQUIRE(activated != nullptr);

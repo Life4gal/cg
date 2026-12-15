@@ -2,7 +2,7 @@
 
 #include <cg/utility/hash.hpp>
 
-#include <cg/dsl/card_script.hpp>
+#include <cg/content/script_validation.hpp>
 
 #include <cg/content/vocabulary.hpp>
 
@@ -10,22 +10,6 @@
 
 namespace cg::content
 {
-	class Diagnostic
-	{
-	public:
-		// 定位路径,如 $.effects[0].cost[1]
-		std::string path;
-		std::string message;
-
-		[[nodiscard]] auto operator==(const Diagnostic&) const -> bool = default;
-	};
-
-	class Diagnostics : public std::vector<Diagnostic>
-	{
-	public:
-		using vector::vector;
-	};
-
 	class CardReaderJson
 	{
 	public:
@@ -54,14 +38,14 @@ namespace cg::content
 		// dsl::Statement
 		// =====================================================================================
 
-		[[nodiscard]] auto read_statement_list(const nlohmann::json& json, dsl::Phase phase, std::string_view path) noexcept -> std::optional<dsl::StatementList>;
-		[[nodiscard]] auto read_statement(const nlohmann::json& json, dsl::Phase phase, std::string_view path) noexcept -> std::optional<dsl::Statement>;
+		[[nodiscard]] auto read_statement_list(const nlohmann::json& json, std::string_view path) noexcept -> std::optional<dsl::StatementList>;
+		[[nodiscard]] auto read_statement(const nlohmann::json& json, std::string_view path) noexcept -> std::optional<dsl::Statement>;
 
 		[[nodiscard]] auto read_statement_conjunction(const nlohmann::json::const_iterator& conjunction, std::string_view path) noexcept -> std::optional<dsl::Conjunction>;
-		[[nodiscard]] auto read_call_statement_body(const nlohmann::json& json, dsl::Phase phase, std::string_view path) noexcept -> std::optional<dsl::ActionCall>;
+		[[nodiscard]] auto read_call_statement_body(const nlohmann::json& json, std::string_view path) noexcept -> std::optional<dsl::ActionCall>;
 		[[nodiscard]] auto read_guard_statement_body(const nlohmann::json& json, std::string_view path) noexcept -> std::optional<dsl::Guard>;
-		[[nodiscard]] auto read_if_statement_body(const nlohmann::json& json, dsl::Phase phase, std::string_view path) noexcept -> std::optional<dsl::If>;
-		[[nodiscard]] auto read_foreach_statement_body(const nlohmann::json& json, dsl::Phase phase, std::string_view path) noexcept -> std::optional<dsl::ForEach>;
+		[[nodiscard]] auto read_if_statement_body(const nlohmann::json& json, std::string_view path) noexcept -> std::optional<dsl::If>;
+		[[nodiscard]] auto read_foreach_statement_body(const nlohmann::json& json, std::string_view path) noexcept -> std::optional<dsl::ForEach>;
 
 		// =====================================================================================
 		// dsl::Expression
@@ -106,11 +90,6 @@ namespace cg::content
 		// =====================================================================================
 		// dsl::CardScript::identity
 		// =====================================================================================
-
-		// 标签与该类卡是否匹配:出现不合适的标签即报错
-		[[nodiscard]] auto reject_tags(utility::EnumMask<domain::CardSubtype> tags, utility::EnumMask<domain::CardSubtype> forbidden, std::string_view path) noexcept -> bool;
-		// 一组互斥标签里最多出现一个
-		[[nodiscard]] auto reject_multiple_tags(utility::EnumMask<domain::CardSubtype> tags, utility::EnumMask<domain::CardSubtype> exclusive, std::string_view path) noexcept -> bool;
 
 		[[nodiscard]] auto read_identity(domain::CardCode code, const nlohmann::json::const_iterator& identity, std::string_view path) noexcept -> std::optional<dsl::CardIdentity>;
 

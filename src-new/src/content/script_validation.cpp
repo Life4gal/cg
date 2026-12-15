@@ -1,0 +1,608 @@
+#include <cg/content/script_validation.hpp>
+
+#include <algorithm>
+#include <bit>
+#include <format>
+#include <ranges>
+
+#include <cg/dsl/expression_names.hpp>
+#include <cg/content/types.hpp>
+#include <cg/content/vocabulary.hpp>
+
+namespace cg::content
+{
+	namespace
+	{
+		using dsl::TypeId;
+		using dsl::Phase;
+		using dsl::Primitive;
+		using dsl::PrimitiveKind;
+
+		// 只对怪兽有意义的标签
+		constexpr utility::EnumMask monster_only_tags
+		{
+				domain::CardSubtype::FLIP,
+				domain::CardSubtype::SPECIAL_SUMMON,
+				domain::CardSubtype::EFFECT,
+				domain::CardSubtype::FUSION,
+				domain::CardSubtype::SYNCHRO,
+				domain::CardSubtype::XYZ,
+				domain::CardSubtype::PENDULUM,
+				domain::CardSubtype::LINK,
+				domain::CardSubtype::TRAP_MONSTER,
+				domain::CardSubtype::TOKEN_MONSTER,
+				domain::CardSubtype::SPIRIT,
+				domain::CardSubtype::UNION,
+				domain::CardSubtype::GEMINI,
+				domain::CardSubtype::TUNER,
+				domain::CardSubtype::TOON,
+		};
+
+		// 只对魔法有意义的标签(RITUAL/NORMAL魔法怪兽都可以用)
+		constexpr utility::EnumMask spell_only_tags
+		{
+				domain::CardSubtype::QUICK_PLAY,
+				domain::CardSubtype::EQUIP,
+				domain::CardSubtype::FIELD,
+		};
+
+		// 只对陷阱有意义的标签
+		constexpr utility::EnumMask trap_only_tags
+		{
+				domain::CardSubtype::COUNTER,
+		};
+
+		// 怪兽不能带的标签(魔法/陷阱专属 + 永续)
+		constexpr utility::EnumMask monster_forbidden_tags
+		{
+				domain::CardSubtype::CONTINUOUS,
+				domain::CardSubtype::QUICK_PLAY,
+				domain::CardSubtype::EQUIP,
+				domain::CardSubtype::FIELD,
+				domain::CardSubtype::COUNTER,
+		};
+
+		// 魔法卡的"类别"标签互斥
+		constexpr utility::EnumMask spell_exclusive_tags
+		{
+				domain::CardSubtype::NORMAL,
+				domain::CardSubtype::CONTINUOUS,
+				domain::CardSubtype::QUICK_PLAY,
+				domain::CardSubtype::EQUIP,
+				domain::CardSubtype::FIELD,
+				domain::CardSubtype::RITUAL,
+		};
+
+		// 陷阱不能带的标签
+		constexpr utility::EnumMask trap_forbidden_tags
+		{
+				domain::CardSubtype::RITUAL,
+		};
+
+		// 陷阱卡的"类别"标签互斥
+		constexpr utility::EnumMask trap_exclusive_tags
+		{
+				domain::CardSubtype::NORMAL,
+				domain::CardSubtype::CONTINUOUS,
+				domain::CardSubtype::COUNTER,
+		};
+
+		[[nodiscard]] auto check_identity(const dsl::CardScript& script, const std::string_view path) noexcept -> std::optional<Diagnostic>
+		{
+			using domain::CardSubtype;
+
+			const auto& identity = script.identity;
+			const auto tags = identity.subtypes;
+
+			const auto* monster = std::get_if<dsl::CardIdentity::Monster>(&identity.kind);
+			const auto spell = std::holds_alternative<dsl::CardIdentity::Spell>(identity.kind);
+
+			const auto name = monster ? "monster" : spell ? "spell" : "trap";
+			auto location = std::format("{}.identity.{}.tags", path, name);
+
+			const auto [forbidden, exclusive] = [&] noexcept -> std::pair<utility::EnumMask<CardSubtype>, utility::EnumMask<CardSubtype>>
+			{
+				if (monster)
+				{
+					return std::make_pair(monster_forbidden_tags, utility::EnumMask{CardSubtype::NORMAL, CardSubtype::EFFECT});
+				}
+
+				if (spell)
+				{
+					return std::make_pair(monster_only_tags.unite(trap_only_tags), spell_exclusive_tags);
+				}
+
+				return std::make_pair(monster_only_tags.unite(spell_only_tags).unite(trap_forbidden_tags), trap_exclusive_tags);
+			}();
+
+			if (!tags.intersect(forbidden).empty())
+			{
+				return Diagnostic{.path = std::move(location), .message = "tag is not allowed for this card kind"};
+			}
+			if (tags.intersect(exclusive).size() > 1)
+			{
+				return Diagnostic{.path = std::move(location), .message = "tags are mutually exclusive"};
+			}
+			if (monster == nullptr)
+			{
+				if (script.effects.empty())
+				{
+					return Diagnostic{.path = std::string{path}, .message = "card without effects must be a monster"};
+				}
+
+				return std::nullopt;
+			}
+
+			if ((tags.contains(CardSubtype::PENDULUM) && tags.contains(CardSubtype::LINK)) || (monster->pendulum_scale && monster->link_marker))
+			{
+				return Diagnostic{.path = std::move(location), .message = "pendulum and link are mutually exclusive"};
+			}
+			if (tags.contains(CardSubtype::PENDULUM) && !monster->pendulum_scale)
+			{
+				return Diagnostic{.path = std::move(location), .message = "tag `PENDULUM` requires `pendulum` data"};
+			}
+			if (tags.contains(CardSubtype::LINK) && !monster->link_marker)
+			{
+				return Diagnostic{.path = std::move(location), .message = "tag `LINK` requires `link_marker` data"};
+			}
+			if (!script.effects.empty() && tags.contains(CardSubtype::NORMAL))
+			{
+				return Diagnostic{.path = std::move(location), .message = "monster with effects must not have `NORMAL` tag"};
+			}
+			if (script.effects.empty() && tags.contains(CardSubtype::EFFECT))
+			{
+				return Diagnostic{.path = std::move(location), .message = "monster without effects must not have `EFFECT` tag"};
+			}
+
+			return std::nullopt;
+		}
+
+		enum class CallSite : std::uint8_t
+		{
+			EXPRESSION,
+			STATEMENT,
+			MODIFIER,
+		};
+
+		class Validator
+		{
+		public:
+			// 一条效果共享绑定,分支和循环退出时只去掉本层新建的绑定
+			using binding_type = std::pair<dsl::BindingId, TypeId>;
+
+		private:
+			std::reference_wrapper<const dsl::CardScript> script_;
+			TypeId type_void_;
+			TypeId type_boolean_;
+			TypeId type_integer_;
+			TypeId type_card_;
+			TypeId type_group_;
+
+			std::vector<binding_type> bindings_;
+			Phase phase_;
+			std::optional<Diagnostic> error_;
+
+			auto fail(const std::string_view path, std::string message) noexcept -> void
+			{
+				if (!error_)
+				{
+					error_.emplace(std::string{path}, std::move(message));
+				}
+			}
+
+			auto bind(const dsl::BindingId id, const TypeId type, const std::string_view path) noexcept -> void
+			{
+				if (!id.valid() || std::ranges::contains(bindings_, id, &binding_type::first))
+				{
+					fail(path, "invalid or duplicate binding");
+				}
+				else if (type == type_void_)
+				{
+					fail(path, "cannot bind a void result");
+				}
+				else
+				{
+					bindings_.emplace_back(id, type);
+				}
+			}
+
+			auto call(const Primitive primitive, const dsl::ExpressionList& args, const CallSite site, const std::string_view path, const TypeId element = {}) noexcept -> TypeId
+			{
+				const auto* definition = Vocabulary::instance().find(primitive);
+				if (definition == nullptr)
+				{
+					fail(path, "unknown primitive");
+					return {};
+				}
+
+				const auto kind = definition->kind;
+				const auto is_expression = kind == PrimitiveKind::PREDICATE || kind == PrimitiveKind::QUERY;
+
+				if ((site == CallSite::EXPRESSION) != is_expression || (site == CallSite::MODIFIER) != (kind == PrimitiveKind::STATIC))
+				{
+					fail(path, std::format("invalid use of primitive '{}'", definition->name));
+				}
+				else if (!definition->phases.contains(phase_))
+				{
+					fail(path, std::format("primitive `{}` is not usable in the `{}` phase", definition->name, utility::to_string(phase_)));
+				}
+				else if (primitive == Primitive::CANDIDATE_CARD && element != type_card_)
+				{
+					fail(path, "$ requires a card candidate");
+				}
+				else if (args.size() > definition->params.size())
+				{
+					fail(path, "too many arguments");
+				}
+
+				for (std::size_t index = 0; !error_ && index < definition->params.size(); ++index)
+				{
+					const auto& param = definition->params[index];
+					const auto item = std::format("{}.args.{}", path, param.name);
+
+					if (index >= args.size())
+					{
+						if (param.required)
+						{
+							fail(item, "missing required argument");
+						}
+						continue;
+					}
+
+					if (const auto* scoped = std::get_if<dsl::ParamDefinition::Scoped>(&param.kind))
+					{
+						check(args[index], scoped->type, item, scoped->element);
+					}
+					else
+					{
+						check(args[index], std::get<dsl::ParamDefinition::Value>(param.kind).type, item, element);
+					}
+				}
+				return definition->returns;
+			}
+
+			auto infer(const dsl::Expression& expression, const std::string_view path, const TypeId element) noexcept -> TypeId
+			{
+				if (const auto* literal = std::get_if<dsl::Literal>(&expression))
+				{
+					if (const auto* symbol = std::get_if<dsl::Literal::Symbol>(&literal->value))
+					{
+						const auto* type = TypeRegistry::instance().find(symbol->type);
+
+						if (type == nullptr || (type->value_class != dsl::ValueClass::ENUM && type->value_class != dsl::ValueClass::SYMBOL))
+						{
+							fail(path, "invalid symbol type");
+						}
+						else if (type->value_class == dsl::ValueClass::ENUM && type->symbol_resolver.symbol(type->symbol_resolver.symbol_name(symbol->value)) != symbol->value)
+						{
+							fail(path, "invalid enum value");
+						}
+
+						return symbol->type;
+					}
+
+					return std::holds_alternative<bool>(literal->value) ? type_boolean_ : type_integer_;
+				}
+				if (const auto* enums = std::get_if<dsl::EnumSetConstant>(&expression))
+				{
+					const auto* type = TypeRegistry::instance().find(enums->type);
+
+					if (type == nullptr || type->value_class != dsl::ValueClass::ENUM_SET)
+					{
+						fail(path, "invalid enum set type");
+						return {};
+					}
+					for (auto bits = enums->mask; bits != 0; bits &= bits - 1)
+					{
+						if (type->symbol_resolver.symbol_name(std::countr_zero(bits)).empty())
+						{
+							fail(path, "invalid enum set member");
+						}
+					}
+
+					return enums->type;
+				}
+				if (const auto* binding = std::get_if<dsl::BindingRef>(&expression))
+				{
+					const auto it = std::ranges::find(bindings_, binding->id, &binding_type::first);
+					if (it == bindings_.end())
+					{
+						fail(path, "unknown binding");
+						return {};
+					}
+
+					return it->second;
+				}
+				if (const auto* query = std::get_if<dsl::PrimitiveCall>(&expression))
+				{
+					return call(query->primitive, query->args, CallSite::EXPRESSION, path, element);
+				}
+				if (const auto* operation = std::get_if<dsl::BooleanOperation>(&expression))
+				{
+					const auto negation = operation->op == dsl::BooleanOperator::NOT;
+					if (operation->op > dsl::BooleanOperator::NOT || (negation ? operation->operands.size() != 1 : operation->operands.size() < 2))
+					{
+						fail(path, "invalid boolean operation");
+						return {};
+					}
+
+					const auto name = dsl::boolean_operator_names[std::to_underlying(operation->op)];
+					for (const auto [index, operand]: operation->operands | std::views::enumerate)
+					{
+						check(operand, type_boolean_, negation ? std::format("{}.not", path) : std::format("{}.{}[{}]", path, name, index), element);
+					}
+
+					return type_boolean_;
+				}
+				if (const auto* comparison = std::get_if<dsl::CompareOperation>(&expression))
+				{
+					if (comparison->op > dsl::CompareOperator::GREATER_EQUAL || comparison->operands.size() != 2)
+					{
+						fail(path, "invalid comparison");
+						return {};
+					}
+
+					const auto name = dsl::compare_operator_names[std::to_underlying(comparison->op)];
+					const auto lhs = infer(comparison->operands[0], std::format("{}.{}[0]", path, name), element);
+					const auto equality = comparison->op == dsl::CompareOperator::EQUAL || comparison->op == dsl::CompareOperator::NOT_EQUAL;
+
+					if (lhs != type_integer_ && !(equality && (lhs == type_card_ || lhs == type_group_)))
+					{
+						fail(path, "unsupported comparison");
+					}
+
+					check(comparison->operands[1], lhs, std::format("{}.{}[1]", path, name), element);
+					return type_boolean_;
+				}
+				if (const auto* arithmetic = std::get_if<dsl::ArithmeticOperation>(&expression))
+				{
+					if (arithmetic->op > dsl::ArithmeticOperator::MAX || arithmetic->operands.size() != 2)
+					{
+						fail(path, "invalid arithmetic operation");
+						return {};
+					}
+
+					const auto name = dsl::arithmetic_operator_names[std::to_underlying(arithmetic->op)];
+
+					check(arithmetic->operands[0], type_integer_, std::format("{}.{}[0]", path, name), element);
+					check(arithmetic->operands[1], type_integer_, std::format("{}.{}[1]", path, name), element);
+					return type_integer_;
+				}
+
+				fail(path, "unknown expression");
+				return {};
+			}
+
+			auto check(const dsl::Expression& expression, const TypeId expected, const std::string_view path, const TypeId element = {}) noexcept -> void
+			{
+				if (error_)
+				{
+					return;
+				}
+
+				const auto type = infer(expression, path, element);
+				if (!error_ && type != expected)
+				{
+					fail(path, std::format("expected {}, got {}", TypeRegistry::instance().find(expected)->name, TypeRegistry::instance().find(type)->name));
+				}
+			}
+
+			auto statements(const dsl::StatementList& list, const Phase phase, const std::string_view path) noexcept -> void
+			{
+				phase_ = phase;
+				for (const auto [index, statement]: list | std::views::enumerate)
+				{
+					if (error_)
+					{
+						return;
+					}
+
+					const auto item = std::format("{}[{}]", path, index);
+					if (const auto* action = std::get_if<dsl::ActionCall>(&statement.body))
+					{
+						const auto type = call(action->primitive, action->args, CallSite::STATEMENT, item);
+						if (action->binding && !error_)
+						{
+							bind(*action->binding, type, item + ".bind");
+						}
+					}
+					else if (const auto* guard = std::get_if<dsl::Guard>(&statement.body))
+					{
+						check(guard->condition, type_boolean_, item + ".guard");
+					}
+					else if (const auto* branch = std::get_if<dsl::If>(&statement.body))
+					{
+						check(branch->condition, type_boolean_, item + ".if");
+						const auto size = bindings_.size();
+						statements(branch->then_body, phase, item + ".then");
+						bindings_.resize(size);
+						statements(branch->else_body, phase, item + ".else");
+						bindings_.resize(size);
+					}
+					else if (const auto* loop = std::get_if<dsl::ForEach>(&statement.body))
+					{
+						check(loop->group, type_group_, item + ".foreach");
+						const auto size = bindings_.size();
+						bind(loop->binding, type_card_, item + ".as");
+						statements(loop->body, phase, item + ".do");
+						bindings_.resize(size);
+					}
+				}
+			}
+
+			auto summon(const dsl::SummonProcedure& procedure, const std::string& path) noexcept -> void
+			{
+				bindings_.clear();
+				phase_ = Phase::REQUIRE;
+				std::visit(
+					utility::Overloaded
+					{
+							[&](const dsl::FusionProcedure& body) noexcept -> void
+							{
+								for (const auto [index, material]: body.materials | std::views::enumerate)
+								{
+									if (const auto* filter = std::get_if<dsl::Expression>(&material.selector))
+									{
+										check(*filter, type_boolean_, std::format("{}.materials[{}].filter", path, index), type_card_);
+									}
+								}
+							},
+							[&](const dsl::SynchroProcedure& body) noexcept -> void
+							{
+								check(body.tuner, type_boolean_, path + ".tuner", type_card_);
+								check(body.non_tuner, type_boolean_, path + ".non_tuner", type_card_);
+							},
+							[&](const dsl::XyzProcedure& body) noexcept -> void
+							{
+								check(body.material, type_boolean_, path + ".material", type_card_);
+							},
+							[&](const dsl::LinkProcedure& body) noexcept -> void
+							{
+								check(body.material, type_boolean_, path + ".material", type_card_);
+							},
+							[&](const dsl::RitualProcedure& body) noexcept -> void
+							{
+								check(body.material, type_boolean_, path + ".material", type_card_);
+								check(body.level, type_integer_, path + ".level");
+							},
+							[&](const dsl::RuleSpecialProcedure& body) noexcept -> void
+							{
+								if (body.condition)
+								{
+									check(*body.condition, type_boolean_, path + ".condition");
+								}
+								statements(body.cost, Phase::COST, path + ".cost");
+							},
+							[]([[maybe_unused]] const auto& unhandled) noexcept -> void
+							{
+								std::unreachable();
+							}
+					},
+					procedure
+				);
+			}
+
+			auto effect(const dsl::EffectBody& body, const std::string& path) noexcept -> void
+			{
+				bindings_.clear();
+				const auto* passive = std::get_if<dsl::StaticEffect>(&body);
+				phase_ = passive ? Phase::STATIC : Phase::REQUIRE;
+				std::visit(
+					[&]<typename T>(const T& definition) noexcept -> void
+					{
+						if (definition.condition)
+						{
+							this->check(*definition.condition, type_boolean_, path + ".condition", passive ? type_card_ : TypeId{});
+						}
+					},
+					body
+				);
+
+				if (const auto* activated = std::get_if<dsl::ActivatedEffect>(&body))
+				{
+					const auto* trigger = std::get_if<dsl::Trigger>(&activated->activation);
+					const auto* activation = std::get_if<dsl::CardActivation>(&activated->activation);
+					const auto* spec = trigger ? &trigger->spec : activation && activation->timing ? &*activation->timing : nullptr;
+
+					if (spec && spec->sources.empty())
+					{
+						fail(path + ".activation.source", "expected a trigger source");
+					}
+					if (spec && spec->condition)
+					{
+						check(*spec->condition, type_boolean_, path + ".activation.condition");
+					}
+
+					statements(activated->cost, Phase::COST, path + ".cost");
+					statements(activated->target, Phase::TARGET, path + ".target");
+					statements(activated->effect, Phase::RESOLVE, path + ".effect");
+				}
+				else if (passive)
+				{
+					if (passive->apply_to.element != type_card_)
+					{
+						fail(path + ".apply_to", "expected a card candidate");
+					}
+					check(passive->apply_to.expression, type_boolean_, path + ".apply_to", type_card_);
+					for (const auto [index, modifier]: passive->modifiers | std::views::enumerate)
+					{
+						call(modifier.primitive, modifier.args, CallSite::MODIFIER, std::format("{}.modifiers[{}]", path, index));
+					}
+				}
+				else if (const auto* special = std::get_if<dsl::UnclassifiedSpecialSummon>(&body))
+				{
+					statements(special->cost, Phase::COST, path + ".cost");
+				}
+			}
+
+		public:
+			explicit Validator(const dsl::CardScript& script) noexcept
+				: script_{script},
+				  type_void_{TypeRegistry::instance().find("void")->id},
+				  type_boolean_{TypeRegistry::instance().find("bool")->id},
+				  type_integer_{TypeRegistry::instance().find("int")->id},
+				  type_card_{TypeRegistry::instance().find("card")->id},
+				  type_group_{TypeRegistry::instance().find("group")->id},
+				  phase_{Phase::REQUIRE} {}
+
+			auto validate(const std::string_view path) noexcept -> std::optional<Diagnostic>
+			{
+				const auto& script = script_.get();
+
+				for (const auto [index, procedure]: script.summons | std::views::enumerate)
+				{
+					summon(procedure, std::format("{}.summons[{}]", path, index));
+				}
+
+				for (const auto [index, entry]: script.effects | std::views::enumerate)
+				{
+					const auto item = std::format("{}.effects[{}]", path, index);
+
+					if (entry.index != static_cast<dsl::EffectRef::index_type>(index) || (entry.mutex_indices && *entry.mutex_indices > entry.index))
+					{
+						fail(item, "invalid effect index");
+					}
+					if (entry.usage && (entry.usage->kind.empty() || entry.usage->count == 0))
+					{
+						fail(item + ".usage", "expected non-empty usage kinds and a positive count");
+					}
+					effect(entry.body, item);
+				}
+
+				return std::move(error_);
+			}
+		};
+	}
+
+	auto validate_script(dsl::CardScript& script, const std::string_view path) noexcept -> std::optional<Diagnostic>
+	{
+		if (auto error = check_identity(script, path))
+		{
+			return error;
+		}
+		if (script.effects.size() > dsl::EffectRef::max_count)
+		{
+			return Diagnostic{.path = std::string{path}, .message = "too many effects"};
+		}
+		if (auto error = Validator{script}.validate(path))
+		{
+			return error;
+		}
+		if (const auto* monster = std::get_if<dsl::CardIdentity::Monster>(&script.identity.kind))
+		{
+			auto& tags = script.identity.subtypes;
+			tags.add_with(script.effects.empty() ? domain::CardSubtype::NORMAL : domain::CardSubtype::EFFECT);
+
+			if (monster->pendulum_scale)
+			{
+				tags.add_with(domain::CardSubtype::PENDULUM);
+			}
+			if (monster->link_marker)
+			{
+				tags.add_with(domain::CardSubtype::LINK);
+			}
+		}
+
+		return std::nullopt;
+	}
+}

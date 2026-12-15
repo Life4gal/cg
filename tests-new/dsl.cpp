@@ -172,6 +172,17 @@ TEST_CASE("content::CardReaderJson supports the $ candidate primitive in scoped 
 	}
 }
 
+TEST_CASE("content::DSL 发动条件和作用域错误在加载时报告")
+{
+	for (const std::string_view condition: {"1", R"({"call":"event_card"})", R"({"call":"is_face_up","args":{"card":{"call":"$"}}})", R"({"eq":[1,true]})"})
+	{
+		CAPTURE(condition);
+		const auto result = read_card(make_card(condition, default_effect));
+		CHECK_FALSE(result.script.has_value());
+		CHECK_FALSE(result.diagnostics.empty());
+	}
+}
+
 TEST_CASE("content::CardReaderJson omits args only for zero-parameter primitives")
 {
 	SUBCASE("zero-parameter statement may omit args")
