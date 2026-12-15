@@ -81,7 +81,19 @@ namespace cg::execution
 		{
 		public:
 			StatementFlow flow;
+			// 本段实际走到的路径上,是否有 ActionCall 正常返回(包括选择原语)
+			// 供外层 if/foreach 的连接词判断时点
+			// 即使选到空组也算调用,不能据此判定效果生效
+			bool invoked;
 			Resolution resolution;
+
+			StatementResult(const StatementFlow flow, const Resolution resolution) noexcept
+				: flow{flow},
+				  invoked{false},
+				  resolution{resolution} {}
+
+			StatementResult() noexcept
+				: StatementResult{StatementFlow::CONTINUE, {}} {}
 
 			// 同一段只支持一种败因,无法合并时交由调用方报告结算错误
 			[[nodiscard]] auto append(const StatementResult& next) noexcept -> bool;
@@ -261,8 +273,7 @@ namespace cg::execution
 		[[nodiscard]] auto matches(const dsl::TriggerSpec& spec, Context& context) const noexcept -> bool;
 
 		// 收集同一时点多个事件触发的全部效果
-		// - 同一效果被多个事件命中只取首个;不同效果可以进入同一连锁
-		// [[nodiscard]] auto collect_triggered(const EventWindowList& windows, domain::Player turn_player) noexcept -> TriggeredEffectList;
+		// - 同一效果每批取首个匹配事件,不同批次分别保留到选择和入链
 		[[nodiscard]] auto collect_triggered(std::span<const EventWindow> windows, domain::Player turn_player) const noexcept -> TriggeredEffectList;
 
 		// 单窗口便捷重载:使用 context.event;flow 使用 span 版本

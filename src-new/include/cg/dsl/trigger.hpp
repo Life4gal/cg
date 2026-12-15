@@ -35,7 +35,7 @@ namespace cg::dsl
 
 	enum class TriggerTiming : std::uint8_t
 	{
-		// 触发动作须为该时点最后发生的事,否则错过时点(即"xxx时")
+		// 选发「时」和指定「时」的卡片发动要求最后处理,必发诱发不受此限
 		WHEN,
 		// 不受此限(即"xxx场合")
 		IF,

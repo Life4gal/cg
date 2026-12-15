@@ -1,0 +1,23 @@
+{
+	"identity": {"trap": {"tags": ["COUNTER"]}},
+	"effects": [
+		{
+			"type": "activated",
+			"activation": {"mode": "activation"},
+			"condition": {"call": "chain_exists", "args": {}},
+			"effect": [
+				{"call": "negate_activation_and_destroy", "args": {}},
+				{"call": "draw", "args": {"players": ["OPPONENT"], "count": 1}}
+			]
+		},
+		{
+			"type": "activated",
+			"activation": {"mode": "activation"},
+			"condition": {"call": "chain_exists", "args": {}},
+			"effect": [
+				{"call": "negate_effect", "args": {}},
+				{"call": "draw", "args": {"players": ["OPPONENT"], "count": 1}}
+			]
+		}
+	]
+}

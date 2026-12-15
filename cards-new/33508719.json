@@ -15,7 +15,7 @@
 			"activation": {
 				"mode": "trigger",
 				"source": {"event": "FLIP"},
-				"timing": "WHEN",
+				"timing": "IF",
 				"optional": false
 			},
 			"effect": [
@@ -32,6 +32,7 @@
 					}
 				},
 				{
+					"conjunction": "ALSO_AFTER_THAT",
 					"call": "draw",
 					"args": {
 						"players": ["SELF", "OPPONENT"],

@@ -2308,6 +2308,134 @@ TEST_CASE("execution::Interpreter C1 神之宣告的召唤无效、破坏与送�
 	}
 }
 
+TEST_CASE("execution::Interpreter C4 白色灵龙按建链顺序解放,按结算顺序特殊召唤")
+{
+	constexpr domain::CardCode spirit{45467446};
+	constexpr domain::CardCode dragon{89631139};
+	constexpr dsl::EffectRef effect{.code = spirit, .index = 1};
+	const TestEnvironment environment{std::array{std::filesystem::path{CG_CARDS_NEW_DIR}}};
+	const auto cards = environment.library.build(std::array{spirit, dragon});
+	REQUIRE(cards.has_value());
+	const auto* definition = cards->find_effect(effect);
+	REQUIRE(definition != nullptr);
+	const auto& activated = std::get<dsl::ActivatedEffect>(definition->body);
+	state::State world{};
+	state::Modify modify{world};
+	TestSelector selector{};
+	execution::Interpreter interpreter{world, g_random, selector, *cards};
+	execution::Chain chain{};
+	state::reference_slots_type sources{};
+	state::reference_slots_type summoned{};
+	for (const auto player: {domain::Player::FIRST, domain::Player::SECOND})
+	{
+		auto& source = world.create_card(player, spirit);
+		auto& target = world.create_card(player, dragon);
+		modify.place(source, domain::MonsterPlacement{.column = domain::FieldColumn::C1, .position = domain::Position::FACE_UP_ATTACK});
+		modify.move_to_hand(target, {domain::Reason::RULE});
+		sources.emplace_back(source);
+		summoned.emplace_back(target);
+	}
+	// 第一只灵龙解放后,对方场上仍有怪兽,第二只灵龙也能发动
+	modify.place(world.create_card(domain::Player::FIRST, dragon), domain::MonsterPlacement{.column = domain::FieldColumn::C2, .position = domain::Position::FACE_UP_ATTACK});
+	for (const auto source: sources)
+	{
+		const auto player = source.get().controller();
+		execution::ChainLink link{player, domain::EffectSpeed::QUICK, source, effect, {player, source}};
+		REQUIRE(interpreter.can_activate(activated, link.context()).feasible());
+		REQUIRE(interpreter.commit_link(activated, link, chain).feasible());
+		chain.push_back(std::move(link));
+	}
+	REQUIRE(interpreter.resolve(chain).has_value());
+	const auto windows = chain.collect_event_windows();
+	REQUIRE(windows.size() == 6);
+	for (const auto index: {0uz, 1uz})
+	{
+		const auto& release = windows[index * 2];
+		const auto& sent = windows[index * 2 + 1];
+		CHECK(release.source == dsl::TriggerSource{domain::EventCode::RELEASED});
+		CHECK(sent.source == dsl::TriggerSource{domain::EventCode::SENT_TO_GRAVEYARD});
+		CHECK(release.payload.sole_card() == &sources[index].get());
+		CHECK(sent.payload.sole_card() == &sources[index].get());
+		CHECK(release.chain_link == index + 1);
+		CHECK(sent.chain_link == index + 1);
+		CHECK_FALSE(release.current);
+		CHECK_FALSE(sent.current);
+		CHECK_FALSE(release.same_batch);
+		CHECK(sent.same_batch);
+		const auto& success = windows[5 - index];
+		CHECK(success.source == dsl::TriggerSource{domain::EventCode::SPECIAL_SUMMON_SUCCESS});
+		CHECK(success.payload.sole_card() == &summoned[index].get());
+		CHECK(success.chain_link == index + 1);
+		CHECK(success.current == (index == 0));
+	}
+}
+
+TEST_CASE("execution::Interpreter C4 同环的同时处理、后续处理与空分支")
+{
+	constexpr domain::CardCode watcher{70500060};
+	constexpr auto player = domain::Player::FIRST;
+	const TestEnvironment environment{std::array{std::filesystem::path{CG_TEST_CARDS_DIR}}};
+	const auto cards = environment.library.build(std::array{watcher});
+	REQUIRE(cards.has_value());
+	state::State world{};
+	state::Modify modify{world};
+	TestSelector selector{};
+	execution::Interpreter interpreter{world, g_random, selector, *cards};
+	auto& source = world.create_card(player, watcher);
+	modify.place(source, domain::MonsterPlacement{.column = domain::FieldColumn::C1, .position = domain::Position::FACE_UP_ATTACK});
+	modify.move_to_deck_top(world.create_card(player, watcher), {domain::Reason::RULE});
+	modify.move_to_deck_top(world.create_card(player, watcher), {domain::Reason::RULE});
+
+	std::string body{R"({"call":"draw","args":{"players":["SELF"],"count":1}},)"};
+	bool current = true;
+	bool second_draw = false;
+	bool increased = false;
+	SUBCASE("同时处理的两条记录只触发一次")
+	{
+		body += R"({"conjunction":"ALSO","call":"draw","args":{"players":["SELF"],"count":1}})";
+		second_draw = true;
+	}
+	SUBCASE("先后抽卡分别触发场合,只有后一次可选发时")
+	{
+		body += R"({"conjunction":"ALSO_AFTER_THAT","call":"draw","args":{"players":["SELF"],"count":1}})";
+		second_draw = true;
+		current = false;
+	}
+	SUBCASE("后续处理没有卡片事件也会错过抽卡时点")
+	{
+		body += R"({"conjunction":"THEN","call":"grant_numeric_property","args":{
+			"cards":{"call":"find_cards","args":{"players":["SELF"],"zones":["MONSTER"]}},
+			"property":"ATTACK","amount":1000,"lifetime":"UNTIL_END_OF_TURN"}})";
+		current = false;
+		increased = true;
+	}
+	SUBCASE("没有执行的分支不截断时点")
+	{
+		body += R"({"conjunction":"THEN","if":false,"then":[{"call":"recover_life","args":{"players":["SELF"],"amount":100}}]})";
+	}
+	SUBCASE("进入分支后只做判断并提前返回,仍保留抽卡时点")
+	{
+		body += R"({"conjunction":"THEN","if":true,"then":[{"guard":false},{"call":"recover_life","args":{"players":["SELF"],"amount":100}}]})";
+	}
+	const auto script = read_inline_script(watcher, trigger_monster(body, false));
+	REQUIRE(script.has_value());
+	const auto* activated = first_activated(*script);
+	REQUIRE(activated != nullptr);
+	execution::Context context{player, source};
+	REQUIRE(interpreter.execute(activated->effect, context).has_value());
+	CHECK(interpreter.state_resolver().attack(source) == (increased ? 2000 : 1000));
+	const execution::EventWindowList windows{context.pending_events.begin(), context.pending_events.end()};
+	REQUIRE(windows.size() == (second_draw ? 2 : 1));
+	CHECK(windows.front().current == current);
+	if (second_draw)
+	{
+		CHECK(windows.back().current);
+		CHECK(windows.back().same_batch == current);
+	}
+	const auto triggers = interpreter.collect_triggered(windows, player);
+	CHECK(triggers.size() == (increased ? 1 : second_draw && !current ? 3 : 2));
+}
+
 TEST_CASE("execution::Interpreter B4 白色灵龙解放自身后仍能被无效发动,回到原位也不再被破坏")
 {
 	constexpr domain::CardCode spirit{45467446};
@@ -2353,6 +2481,15 @@ TEST_CASE("execution::Interpreter B4 白色灵龙解放自身后仍能被无效�
 	REQUIRE(interpreter.resolve(chain).has_value());
 	CHECK(chain.front().activation_negated());
 	CHECK(chain.back().context().pending_events.empty());
+	// 发动无效也不撤销解放,这两条记录仍来自第一环支付的代价
+	const auto windows = chain.collect_event_windows();
+	REQUIRE(windows.size() == 2);
+	for (const auto& window: windows)
+	{
+		CHECK(window.chain_link == 1);
+		CHECK_FALSE(window.current);
+		CHECK(window.payload.sole_card() == &source);
+	}
 	CHECK(state::zone_of(source) == zone);
 	CHECK(state::zone_of(summon) == domain::Zone::HAND);
 }

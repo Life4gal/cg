@@ -181,6 +181,9 @@ namespace cg::execution
 			resolution.losers.unite_with(next.resolution.losers);
 		}
 
+		// 外层只关心本段是否调用过
+		// 后续 guard 或空迭代不能抹掉此前的调用
+		invoked = invoked || next.invoked;
 		flow = next.flow;
 		return true;
 	}
@@ -510,11 +513,16 @@ namespace cg::execution
 	auto Interpreter::execute_action(const dsl::ActionCall& call, Context& context) const noexcept -> std::optional<StatementResult>
 	{
 		const dsl::PrimitiveCall primitive{.primitive = call.primitive, .args = call.args};
+		const auto before = context.pending_events.size();
 		auto value = invoke(primitive, context);
+
 		if (!value.has_value())
 		{
 			return std::nullopt;
 		}
+
+		// 一次动作可产生多条记录,同一效果只对这批记录触发一次
+		context.pending_events.group_from(before);
 
 		// 向脚本绑定实抽张数,未抽足者随本环返回
 		if (call.primitive == dsl::Primitive::DRAW)
@@ -528,7 +536,7 @@ namespace cg::execution
 			}
 
 			// 即使未抽足,本环仍可能需要按实抽数继续选卡
-			return StatementResult{.flow = StatementFlow::CONTINUE, .resolution = {.losers = draw_result.insufficient, .reason = domain::WinReason::DECK_OUT}};
+			return StatementResult{StatementFlow::CONTINUE, {.losers = draw_result.insufficient, .reason = domain::WinReason::DECK_OUT}};
 		}
 
 		// 同一次效果伤害先处理所有玩家,双方LP同时归零时保留双方败北的结果
@@ -539,7 +547,7 @@ namespace cg::execution
 			if (const auto losers = query.players_without_life_points();
 				!losers.empty())
 			{
-				return StatementResult{.flow = StatementFlow::RETURN, .resolution = {.losers = losers, .reason = domain::WinReason::LIFE_POINTS}};
+				return StatementResult{StatementFlow::RETURN, {.losers = losers, .reason = domain::WinReason::LIFE_POINTS}};
 			}
 		}
 
@@ -548,7 +556,7 @@ namespace cg::execution
 			if (call.binding.has_value())
 			{
 				context.frame.bindings.insert_or_assign(*call.binding, Targets{std::get<Group>(*value)});
-				return StatementResult{.flow = StatementFlow::CONTINUE, .resolution = {}};
+				return StatementResult{StatementFlow::CONTINUE, {}};
 			}
 		}
 
@@ -557,7 +565,7 @@ namespace cg::execution
 			context.frame.bindings.insert_or_assign(*call.binding, *std::move(value));
 		}
 
-		return StatementResult{.flow = StatementFlow::CONTINUE, .resolution = {}};
+		return StatementResult{StatementFlow::CONTINUE, {}};
 	}
 
 	auto Interpreter::execute_statements(const dsl::StatementList& statements, Context& context) const noexcept -> std::optional<StatementResult>
@@ -565,12 +573,18 @@ namespace cg::execution
 		StatementResult result{};
 		for (const auto& statement: statements)
 		{
+			const auto before = context.pending_events.size();
 			const auto next = std::visit(
 				utility::Overloaded
 				{
 						[&](const dsl::ActionCall& call) noexcept -> std::optional<StatementResult>
 						{
-							return execute_action(call, context);
+							auto action = execute_action(call, context);
+							if (action)
+							{
+								action->invoked = true;
+							}
+							return action;
 						},
 						[&](const dsl::Guard& guard) noexcept -> std::optional<StatementResult>
 						{
@@ -586,7 +600,7 @@ namespace cg::execution
 								return std::nullopt;
 							}
 
-							return StatementResult{.flow = *condition ? StatementFlow::CONTINUE : StatementFlow::RETURN, .resolution = {}};
+							return StatementResult{*condition ? StatementFlow::CONTINUE : StatementFlow::RETURN, {}};
 						},
 						[&](const dsl::If& selection) noexcept -> std::optional<StatementResult>
 						{
@@ -619,7 +633,7 @@ namespace cg::execution
 								return std::nullopt;
 							}
 
-							StatementResult loop{.flow = StatementFlow::CONTINUE, .resolution = {}};
+							StatementResult loop{StatementFlow::CONTINUE, {}};
 							for (const auto card: *group)
 							{
 								context.frame.bindings.insert_or_assign(for_each.binding, Card{card});
@@ -646,6 +660,23 @@ namespace cg::execution
 				return std::nullopt;
 			}
 
+			// 连接词属于当前语句,只看next
+			// result已经包含前面的语句,例如此前的抽卡
+			// 抽卡后 THEN 加攻和 THEN 进入空分支都没有新增事件,只有前者执行了后续动作
+			if (next->invoked && statement.conjunction != dsl::Conjunction::NONE && before != 0)
+			{
+				auto& events = context.pending_events;
+				if (statement.conjunction == dsl::Conjunction::THEN || statement.conjunction == dsl::Conjunction::ALSO_AFTER_THAT)
+				{
+					events.break_effect(before);
+				}
+				else if (before < events.size() && events[before - 1].stage == PendingEvent::Stage::CURRENT)
+				{
+					// 同时处理只需连接新旧两批的交界处,保留子语句内部已有的分批
+					events[before].same_batch = true;
+				}
+			}
+
 			if (result.flow == StatementFlow::RETURN)
 			{
 				return result;
@@ -664,8 +695,17 @@ namespace cg::execution
 			{
 				context.mode = InvokeMode::PAY_COST;
 			}
+
+			const auto first = context.pending_events.size();
 			const auto paid = execute_statements(effect.cost, context);
 			context.mode = mode;
+
+			// 代价和效果共用本环的事件列表
+			// 标出本次支付的记录,链后按建链顺序取出
+			for (auto& event: std::span{context.pending_events}.subspan(first))
+			{
+				event.stage = PendingEvent::Stage::ACTIVATION;
+			}
 
 			if (!paid)
 			{
@@ -687,6 +727,7 @@ namespace cg::execution
 		const auto battle = reason == domain::Reason::BATTLE || reason == domain::Reason::BATTLE_DESTROY;
 		const auto effect = reason == domain::Reason::EFFECT || reason == domain::Reason::DESTROY || reason == domain::Reason::SELF_EFFECT;
 		utility::EnumMask reasons{reason};
+
 		if (battle)
 		{
 			reasons = {domain::Reason::BATTLE, domain::Reason::BATTLE_DESTROY};
@@ -3485,9 +3526,20 @@ namespace cg::execution
 					continue;
 				}
 
-				// 命中任一事件时点即可;同一效果只取首个命中的窗口
+				// 同批的多个事件只取首个匹配项
+				// 不同批次保留各自的载荷,次数在实际入链时复查
+				bool matched = false;
 				for (const auto& window: windows)
 				{
+					if (!window.same_batch)
+					{
+						matched = false;
+					}
+					if (matched || (trigger->optional && trigger->spec.timing == dsl::TriggerTiming::WHEN && !window.current))
+					{
+						continue;
+					}
+
 					if (Context context{instance.get().controller(), instance, window};
 						!matches(trigger->spec, context))
 					{
@@ -3504,7 +3556,7 @@ namespace cg::execution
 					};
 
 					result.push_back(triggered_effect);
-					break;
+					matched = true;
 				}
 			}
 		}
@@ -3521,7 +3573,6 @@ namespace cg::execution
 			}
 		);
 
-		// 同一效果被多个事件命中只取首个;不同效果可以进入同一连锁
 		return result;
 	}
 
@@ -3537,10 +3588,15 @@ namespace cg::execution
 		scratch.mode = InvokeMode::DRY_RUN;
 
 		if (const auto* activation = std::get_if<dsl::CardActivation>(&effect.activation);
-			activation != nullptr && activation->timing.has_value() && !matches(*activation->timing, scratch))
+			activation != nullptr && activation->timing.has_value())
 		{
-			return {.verdict = Feasibility::INFEASIBLE, .reason = domain::RejectReason::WRONG_PHASE};
+			const auto& timing = *activation->timing;
+			if (!scratch.event || (!scratch.event->current && timing.timing == dsl::TriggerTiming::WHEN) || !matches(timing, scratch))
+			{
+				return {.verdict = Feasibility::INFEASIBLE, .reason = domain::RejectReason::WRONG_PHASE};
+			}
 		}
+
 		if (effect.condition.has_value())
 		{
 			const auto value = evaluate(*effect.condition, scratch);

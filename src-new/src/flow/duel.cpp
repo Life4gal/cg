@@ -191,7 +191,7 @@ namespace cg::flow
 
 		std::vector<execution::EventWindow> windows{};
 		windows.emplace_back(dsl::PeriodRef{domain::Phase::DRAW});
-		windows.emplace_back(domain::EventCode::CARD_DRAWN, std::move(cards), turn_player, amount);
+		windows.emplace_back(domain::EventCode::CARD_DRAWN, std::move(cards), turn_player, amount).same_batch = true;
 
 		return open_timing(windows, FreeChain::TURN_PLAYER);
 	}
@@ -246,6 +246,7 @@ namespace cg::flow
 				windows.emplace_back(domain::EventCode::SENT_TO_GRAVEYARD, card);
 			}
 
+			windows.group_from(0);
 			if (auto adjusted = open_timing(windows, FreeChain::NONE);
 				!adjusted || outcome_.has_value())
 			{
@@ -351,6 +352,7 @@ namespace cg::flow
 			windows.emplace_back(domain::EventCode::RELEASED, tribute);
 			windows.emplace_back(domain::EventCode::SENT_TO_GRAVEYARD, tribute);
 		}
+		windows.group_from(0);
 
 		const auto from = card.get().placement();
 		const domain::MonsterPlacement placement{.column = column, .position = setting ? domain::Position::FACE_DOWN_DEFENSE : domain::Position::FACE_UP_ATTACK};
@@ -358,6 +360,7 @@ namespace cg::flow
 		if (setting)
 		{
 			// 盖放与召唤共用次数,但没有召唤宣言和召唤成功时点
+			windows.break_effect();
 			windows.emplace_back(domain::EventCode::MONSTER_SET, card);
 			return open_timing(windows, FreeChain::TURN_PLAYER);
 		}
@@ -393,6 +396,9 @@ namespace cg::flow
 		const std::span<const state::reference_slot_type> tributes
 	) noexcept -> result_type<>
 	{
+		// 解放或原链处理仍能引发诱发,召唤宣言已越过它们的即时响应时点
+		windows.break_effect();
+
 		const auto flip = method == domain::SummonMethod::FLIP;
 		const auto declared = flip ? domain::EventCode::FLIP_SUMMON_DECLARED : domain::EventCode::NORMAL_SUMMON_DECLARED;
 		const state::CardRelation relation{card};
@@ -440,6 +446,10 @@ namespace cg::flow
 		}
 		else if (still_present)
 		{
+			// 宣言后的响应链可能又产生了事件
+			// 召唤成功时,这些事件也已越过即时响应时点
+			windows.break_effect();
+
 			// 召唤成立后才记录召唤方式与素材,无效时保留此前的正规召唤经历
 			modify.set_summon_record(
 				modify.acquire(card),
@@ -453,7 +463,7 @@ namespace cg::flow
 			{
 				windows.emplace_back(domain::EventCode::FLIP, card);
 			}
-			windows.emplace_back(flip ? domain::EventCode::FLIP_SUMMON_SUCCESS : domain::EventCode::NORMAL_SUMMON_SUCCESS, card);
+			windows.emplace_back(flip ? domain::EventCode::FLIP_SUMMON_SUCCESS : domain::EventCode::NORMAL_SUMMON_SUCCESS, card).same_batch = flip;
 		}
 
 		return {};
@@ -769,7 +779,8 @@ namespace cg::flow
 		// 各链环结算产生的事件(动作已在环内落地,事件统一交给调用方开时点)
 		windows.append_range(resolving.collect_event_windows() | std::views::as_rvalue);
 
-		// 使用后的魔陷送墓(永续/装备/场地留场)
+		// 使用后的魔陷同批送墓,不截断最后一个效果的响应时点
+		const auto cleanup = windows.size();
 		for (const auto& link: resolving)
 		{
 			const auto card = link.source();
@@ -793,6 +804,8 @@ namespace cg::flow
 
 			windows.emplace_back(domain::EventCode::SENT_TO_GRAVEYARD, card);
 		}
+
+		windows.group_from(cleanup);
 
 		// 连锁结束:本连锁寿命的脚本状态失效
 		modify.clear_states(dsl::StateLifetime::UNTIL_CHAIN_END);
@@ -928,6 +941,7 @@ namespace cg::flow
 		modify.place(modify.acquire(card), domain::MonsterPlacement{.column = zones.front().column, .position = domain::Position::FACE_UP_ATTACK});
 		modify.set_summon_record(modify.acquire(card), resolver.card_subtypes(card), request.player, domain::SummonMethod::NORMAL, from, {});
 
+		context.pending_events.break_effect(context.pending_events.size());
 		context.pending_events.emplace_back(domain::EventCode::NORMAL_SUMMON_SUCCESS, card);
 	}
 
@@ -1130,7 +1144,7 @@ namespace cg::flow
 		{
 			const auto step = battle_.damage_step();
 
-			std::vector<execution::EventWindow> windows{};
+			execution::EventWindowList windows{};
 
 			// 里侧守备在伤害计算时翻面;翻面本身也进同一时点
 			if (step == domain::DamageStep::PERFORM_CALCULATION && target.has_value() && state::is_face_down(target->get()))
@@ -1145,6 +1159,7 @@ namespace cg::flow
 
 			const execution::EventWindow period{dsl::PeriodRef{step}, attacker};
 			windows.emplace_back(period);
+			windows.group_from(0);
 
 			if (auto opened = open_timing(windows, FreeChain::TURN_PLAYER);
 				!opened || outcome_.has_value())
@@ -1175,6 +1190,7 @@ namespace cg::flow
 			{
 				execution::EventWindowList events{};
 				apply_battle_destruction(destroyed, events);
+				events.group_from(0);
 
 				if (auto opened = open_timing(events);
 					!opened)
@@ -2156,6 +2172,9 @@ namespace cg::flow
 		mix(static_cast<std::uint64_t>(current_windows_.size()));
 		for (const auto& window: current_windows_)
 		{
+			mix(window.chain_link);
+			mix(window.same_batch);
+			mix(window.current);
 			mix(window.payload.player.has_value() ? static_cast<std::uint64_t>(*window.payload.player) + 1 : 0);
 			mix(window.payload.amount.has_value() ? static_cast<std::uint64_t>(*window.payload.amount) : 0);
 			mix(window.payload.cards.size());
@@ -2923,7 +2942,7 @@ namespace cg::flow
 
 		if (flipped)
 		{
-			windows.emplace_back(domain::EventCode::FLIP, card);
+			windows.emplace_back(domain::EventCode::FLIP, card).same_batch = true;
 		}
 
 		return open_timing(windows, FreeChain::TURN_PLAYER);

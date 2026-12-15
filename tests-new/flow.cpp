@@ -4475,6 +4475,147 @@ TEST_CASE("flow::Duel 变形壶必发并同时检查双方抽卡不足")
 	CHECK(duel.outcome()->winner == winner);
 }
 
+TEST_CASE("flow::Duel C4 抽卡批次、选发时点与链后响应")
+{
+	constexpr domain::CardCode pot{55144522};
+	constexpr domain::CardCode mandatory{70500041};
+	constexpr domain::CardCode optional{70500060};
+	constexpr domain::CardCode response{70500051};
+	constexpr domain::CardCode negate{70500061};
+	const TestEnvironment environment{std::array{std::filesystem::path{CG_TEST_CARDS_DIR}, std::filesystem::path{CG_CARDS_NEW_DIR}}};
+	const auto cards = environment.library.build(std::array{plain_monster, quick_spell, damage_spell, pot, mandatory, optional, response, negate});
+	REQUIRE(cards.has_value());
+
+	class DrawSelector final : public TestSelector
+	{
+	public:
+		bool negate_effect{};
+		bool offered{};
+		execution::EventWindowList forced{};
+		execution::EventWindowList when{};
+		execution::EventWindowList whenever{};
+
+		[[nodiscard]] auto choose_chain(const execution::ChainDecision& decision) noexcept -> std::optional<std::size_t> override
+		{
+			for (const auto& [index, choice]: decision.candidates | std::views::enumerate)
+			{
+				// 只响应最初的发动。链后记录是否能响应抽一张,不发动盖卡
+				if (choice.effect.code == domain::CardCode{70500051} && choice.effect.index == 3)
+				{
+					offered = true;
+				}
+				if (choice.effect.code == quick_spell || (choice.effect.code == domain::CardCode{70500061} && choice.effect.index == (negate_effect ? 1 : 0)))
+				{
+					return static_cast<std::size_t>(index);
+				}
+			}
+			return std::nullopt;
+		}
+
+		[[nodiscard]] auto choose_triggers(const execution::TriggerDecision& decision) noexcept -> std::vector<std::size_t> override
+		{
+			for (const auto& choice: decision.candidates)
+			{
+				auto& events = !decision.optional ? forced : choice.source.index == 0 ? when : whenever;
+				events.push_back(choice.window);
+			}
+			// 倒序入链。限一次的选发「场合」应使用玩家先选的那一批
+			auto order = TestSelector::choose_triggers(decision);
+			std::ranges::reverse(order);
+			return order;
+		}
+	};
+
+	DrawSelector selector{};
+	auto first = quick_spell;
+	std::optional<domain::CardCode> second{};
+	SUBCASE("单独抽一张") {}
+	SUBCASE("一次抽二是一批")
+	{
+		first = pot;
+	}
+	SUBCASE("抽一后处理伤害,错过抽卡时点")
+	{
+		first = damage_spell;
+		second = quick_spell;
+	}
+	SUBCASE("同链先抽一再抽二,只有抽二仍可选发时")
+	{
+		first = pot;
+		second = quick_spell;
+	}
+	SUBCASE("无效第一环的发动再抽一,保留抽卡时点")
+	{
+		first = damage_spell;
+		second = negate;
+	}
+	SUBCASE("仅无效第一环效果再抽一,第一环仍经过处理")
+	{
+		first = pot;
+		second = negate;
+		selector.negate_effect = true;
+	}
+
+	flow::DuelConfig config{};
+	config.decks[0] = make_deck(10, plain_monster);
+	config.decks[1] = make_deck(10, plain_monster);
+	flow::Duel duel{*cards, selector, config};
+	REQUIRE(duel.initialize().has_value());
+	advance_to(duel, domain::Phase::MAIN_1);
+	// 直接预置局面,避免通常抽卡提前消耗观察怪兽的次数
+	auto snapshot = duel.snapshot();
+	const auto own = hand_of(duel, config.first);
+	const auto other = hand_of(duel, domain::Player::SECOND);
+	const auto source = duel.handles().handle_of(own.front());
+	REQUIRE(source.has_value());
+	snapshot.state.cards.at(*source).code = first;
+	const auto place = [&](const auto card, const domain::CardCode code, const domain::Placement& placement) -> void
+	{
+		auto& entry = snapshot.state.cards.at(*duel.handles().handle_of(card));
+		entry.code = code;
+		entry.placement = placement;
+	};
+	place(other[0], mandatory, domain::MonsterPlacement{.column = domain::FieldColumn::C1, .position = domain::Position::FACE_UP_ATTACK});
+	place(other[1], optional, domain::MonsterPlacement{.column = domain::FieldColumn::C2, .position = domain::Position::FACE_UP_ATTACK});
+	place(other[2], response, domain::SpellTrapPlacement{.column = domain::FieldColumn::C1, .position = domain::Position::FACE_DOWN_DEFENSE});
+	if (second)
+	{
+		place(*second == negate ? other[3] : own[1], *second, domain::SpellTrapPlacement{.column = domain::FieldColumn::C2, .position = domain::Position::FACE_DOWN_DEFENSE});
+	}
+	REQUIRE(duel.restore(snapshot).has_value());
+	const auto top = state::Query{duel.state()}.deck_peek(config.first, 3);
+	const auto spell = duel.handles().resolve(*source);
+	REQUIRE(spell.has_value());
+	REQUIRE(duel.activate(*spell, {.code = first, .index = 0}).has_value());
+
+	const auto double_draw = first == pot && second != negate;
+	const auto two_batches = double_draw && second == quick_spell;
+	const auto damage = first == damage_spell && second == quick_spell;
+	const auto missed = damage || selector.negate_effect;
+	CHECK(selector.offered == (!missed && !double_draw));
+	REQUIRE(selector.forced.size() == (two_batches ? 2 : 1));
+	REQUIRE(selector.whenever.size() == selector.forced.size());
+	REQUIRE(selector.when.size() == (missed ? 0 : 1));
+	if (!missed)
+	{
+		CHECK(selector.when.front().payload.amount == (double_draw ? 2 : 1));
+	}
+	std::size_t offset{};
+	for (const auto& [index, window]: selector.forced | std::views::enumerate)
+	{
+		const auto count = double_draw && (!two_batches || index == 1) ? 2uz : 1uz;
+		CHECK(window.chain_link == (second && index == 0 ? 2 : 1));
+		CHECK(window.current == (!missed && (!two_batches || index == 1)));
+		CHECK(window.payload.player == config.first);
+		CHECK(window.payload.amount == count);
+		CHECK(std::ranges::equal(window.payload.cards, std::span{top.cards}.subspan(offset, count)));
+		CHECK(selector.whenever[index].payload.cards == window.payload.cards);
+		offset += count;
+	}
+	CHECK(life_of(duel, config.first) == 8000 + 11 * offset);
+	CHECK(life_of(duel, domain::Player::SECOND) == 8000 - (damage ? 1000 : 0) + (two_batches ? 200 : 100) + (missed ? 0 : 1000) + (double_draw ? 2 : 1));
+}
+
 TEST_CASE("flow::Duel 通常抽卡和效果抽卡按次触发并保留抽卡玩家与张数")
 {
 	constexpr domain::CardCode watcher{70500041};
