@@ -1,0 +1,43 @@
+{
+	"identity": {
+		"spell": {"tags": ["QUICK_PLAY"]}
+	},
+	"effects": [
+		{
+			"type": "activated",
+			"activation": {"mode": "activation"},
+			"properties": ["ATK_DEF_CHANGE"],
+			"target": [
+				{
+					"call": "pick_target",
+					"args": {
+						"players": ["SELF", "OPPONENT"],
+						"zones": ["MONSTER", "EXTRA_MONSTER"],
+						"min": 1,
+						"max": 1,
+						"filter": {"call": "is_face_up", "args": {"card": {"call": "$"}}}
+					},
+					"bind": "target"
+				}
+			],
+			"effect": [
+				{"guard": {"eq": [{"call": "group_size", "args": {"group": {"var": "target"}}}, 1]}},
+				{
+					"guard": {
+						"call": "is_face_up",
+						"args": {"card": {"call": "sole_card", "args": {"group": {"var": "target"}}}}
+					}
+				},
+				{
+					"call": "grant_numeric_property",
+					"args": {
+						"cards": {"var": "target"},
+						"property": "ATTACK",
+						"amount": 700,
+						"lifetime": "UNTIL_END_OF_TURN"
+					}
+				}
+			]
+		}
+	]
+}

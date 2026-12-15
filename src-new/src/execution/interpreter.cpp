@@ -2248,8 +2248,9 @@ namespace cg::execution
 		}
 
 		const auto life = query.life_points(context.controller);
-		// 规则:一半生命值,出现小数时向上取整
-		const auto amount = (life + 1) / 2;
+		// 支付一半时对剩余 LP 四舍五入,如 125 支付 62 后剩 63
+		const auto amount = life / 2;
+
 		// 干跑:校验已过,不落地副作用
 		if (context.mode == InvokeMode::DRY_RUN)
 		{

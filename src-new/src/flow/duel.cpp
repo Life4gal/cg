@@ -162,10 +162,10 @@ namespace cg::flow
 
 	auto Duel::enter_draw_phase() noexcept -> result_type<>
 	{
-		// 先手第一回合不抽卡
+		// 先手第一回合不通常抽卡,仍有抽卡阶段的响应窗口
 		if (turn_.is_first_turn())
 		{
-			return {};
+			return open_current_phase_window();
 		}
 
 		const state::Query query{state_};
@@ -1285,12 +1285,10 @@ namespace cg::flow
 			return {};
 		}
 
-		const state::Query query{state_};
-
 		// 判定"发动时点"要用当前窗口事件;嵌套时点结束后必须恢复
 		auto saved = std::exchange(current_windows_, execution::EventWindowList{windows.begin(), windows.end()});
 
-		const auto result = [this, &query, first]() noexcept -> result_type<>
+		const auto result = [this, first]() noexcept -> result_type<>
 		{
 			// 本次输入失败时停止追加,已有链环及其后续事件仍须处理
 			result_type<> decision{};
@@ -1303,19 +1301,7 @@ namespace cg::flow
 				}
 
 				const auto turn_player = turn_.turn_player();
-				auto triggered = interpreter_.collect_triggered(current_windows_, turn_player);
-
-				// 盖放当回合的魔陷不能发动:诱发路径与主动发共用同一条件
-				std::erase_if(
-					triggered,
-					[this, &query](const execution::TriggeredEffect& entry) noexcept -> bool
-					{
-						const auto zone = state::zone_of(entry.instance.card());
-						const auto anchored = zone == domain::Zone::SPELL_TRAP || zone == domain::Zone::FIELD_SPELL;
-
-						return anchored && state::is_face_down(entry.instance.card()) && query.set_this_turn(entry.instance.card());
-					}
-				);
+				const auto triggered = interpreter_.collect_triggered(current_windows_, turn_player);
 
 				execution::Chain chain{};
 				result_type<> opened{};
@@ -2535,29 +2521,25 @@ namespace cg::flow
 				return fail(domain::RejectReason::INVALID_TARGET, "hand card requires a card activation");
 			}
 
+			// 自己回合才能从手牌发动魔法,是否能进入响应窗口由下方的咒文速度判定
+			if (actor != turn_.turn_player())
+			{
+				return fail(domain::RejectReason::WRONG_PHASE, "hand activation requires your own turn");
+			}
+
 			if (!spell_activation_placement(source).has_value())
 			{
 				return fail(domain::RejectReason::ZONE_OCCUPIED, "no zone for spell activation");
 			}
-
-			// 手牌发动(卡的发动)只能在自己回合的主要阶段/战斗阶段
-			// - 阶段优先权窗口让"非主阶段"也能发动,但手牌速攻魔法不能借此进入准备/结束阶段
-			if (actor != turn_.turn_player() || !(domain::is_main_phase(turn_.phase()) || turn_.phase() == domain::Phase::BATTLE))
-			{
-				return fail(domain::RejectReason::WRONG_PHASE, "hand activation requires your own main or battle phase");
-			}
-
-			// 伤害步骤里不能从手牌发动(盖放的魔陷另由伤害步骤的属性规则决定)
-			if (battle_.is_in_damage_step())
-			{
-				return fail(domain::RejectReason::WRONG_PHASE, "hand activation is not allowed during the damage step");
-			}
 		}
-
-		// 盖放的魔陷:盖放的当回合不能发动(读移动来源,不额外存状态)
-		if (!from_hand && (zone == domain::Zone::SPELL_TRAP || zone == domain::Zone::FIELD_SPELL) && state::is_face_down(source) && query.set_this_turn(source))
+		else if (card_activation != nullptr && domain::backrow_zones.contains(zone) && query.set_this_turn(source))
 		{
-			return fail(domain::RejectReason::CANNOT_ACTIVATE, "spell/trap set this turn cannot be activated");
+			// 盖放当回合的限制只适用于陷阱和速攻魔法
+			const auto& resolver = interpreter_.state_resolver();
+			if (resolver.origin_is_trap_card(source) || resolver.origin_is_card_subtype(source, domain::CardSubtype::QUICK_PLAY))
+			{
+				return fail(domain::RejectReason::CANNOT_ACTIVATE, "trap or quick-play spell set this turn cannot be activated");
+			}
 		}
 
 		// 里侧表示的怪兽不能发动效果(翻面之后才行;翻转触发的收集发生在翻面之后)
@@ -2578,54 +2560,24 @@ namespace cg::flow
 			return fail(domain::RejectReason::WRONG_PHASE, "activation requires main phase");
 		}
 
-		// 伤害步骤内:按对应步骤只允许特定效果(属性声明;速度另由下面的连锁规则约束)
-		if (battle_.is_in_damage_step())
+		const auto speed = effect_speed(source, effect);
+
+		// 反击陷阱和无效发动的效果仍需满足下方的连锁条件
+		if (const auto& properties = definition->properties;
+			battle_.is_in_damage_step() && speed != domain::EffectSpeed::COUNTER && !properties.contains(dsl::EffectProperty::ACTIVATION_NEGATE))
 		{
-			const auto& properties = definition->properties;
-			const auto affects_stats =
-					properties.contains(dsl::EffectProperty::ATK_DEF_CHANGE) ||
-					properties.contains(dsl::EffectProperty::DAMAGE_CALCULATION);
-
-			const auto damage_step_allowed = [&]() noexcept -> bool
-			{
-				switch (battle_.damage_step())
-				{
-					case domain::DamageStep::PERFORM_CALCULATION:
-					{
-						// 伤害计算时:只有影响攻守的效果可以发动
-						return affects_stats;
-					}
-					case domain::DamageStep::AFTER_CALCULATION:
-					case domain::DamageStep::END:
-					{
-						// 计算后/结束时:攻守已定,只允许明确声明可在伤害步骤发动/无效发动的效果
-						return
-								properties.contains(dsl::EffectProperty::DAMAGE_STEP) ||
-								properties.contains(dsl::EffectProperty::ACTIVATION_NEGATE);
-					}
-					case domain::DamageStep::START:
-					case domain::DamageStep::BEFORE_CALCULATION:
-					{
-						// 开始/计算前:可以影响攻守,也可以声明可在伤害步骤发动的效果
-						return
-								affects_stats ||
-								properties.contains(dsl::EffectProperty::DAMAGE_STEP) ||
-								properties.contains(dsl::EffectProperty::ACTIVATION_NEGATE);
-					}
-					default: // NOLINT(clang-diagnostic-covered-switch-default)
-					{
-						std::unreachable();
-					}
-				}
-			}();
-
-			if (!damage_step_allowed)
+			const auto step = battle_.damage_step();
+			const auto before_calculation = step == domain::DamageStep::START || step == domain::DamageStep::BEFORE_CALCULATION;
+			// 直接改变攻守只允许到伤害计算前,伤害计算时需另有说明
+			const auto allowed = step == domain::DamageStep::PERFORM_CALCULATION
+				                     ? properties.contains(dsl::EffectProperty::DAMAGE_CALCULATION)
+				                     : properties.contains(dsl::EffectProperty::DAMAGE_STEP) || (before_calculation && properties.contains(dsl::EffectProperty::ATK_DEF_CHANGE));
+			if (!allowed)
 			{
 				return fail(domain::RejectReason::CANNOT_ACTIVATE, "effect cannot be activated in this damage step");
 			}
 		}
 
-		const auto speed = effect_speed(source, effect);
 		if (chain_window_.has_value())
 		{
 			auto& chain = chain_window_->chain.get();

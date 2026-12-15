@@ -2271,6 +2271,55 @@ TEST_CASE("execution::Interpreter B2 双龙卷逐张检查对象关联")
 	CHECK(state::zone_of(second) == (both_left ? domain::Zone::HAND : domain::Zone::GRAVEYARD));
 }
 
+TEST_CASE("execution::Interpreter B4 白色灵龙解放自身后仍能被无效发动,回到原位也不再被破坏")
+{
+	constexpr domain::CardCode spirit{45467446};
+	constexpr domain::CardCode blue_eyes{89631139};
+	constexpr domain::CardCode counter{70500012};
+	constexpr auto first = domain::Player::FIRST;
+	constexpr auto second = domain::Player::SECOND;
+	const TestEnvironment environment{std::array{std::filesystem::path{CG_TEST_CARDS_DIR}, std::filesystem::path{CG_CARDS_NEW_DIR}}};
+	const auto cards = environment.library.build(std::array{spirit, blue_eyes, counter});
+	REQUIRE(cards.has_value());
+	state::State world{};
+	state::Modify modify{world};
+	TestSelector selector{};
+	execution::Interpreter interpreter{world, g_random, selector, *cards};
+	constexpr domain::MonsterPlacement slot{.column = domain::FieldColumn::C1, .position = domain::Position::FACE_UP_ATTACK};
+	auto& source = world.create_card(first, spirit);
+	auto& summon = world.create_card(first, blue_eyes);
+	auto& trap = world.create_card(second, counter);
+	modify.place(source, slot);
+	modify.place(world.create_card(second, blue_eyes), slot);
+	modify.move_to_hand(summon, {domain::Reason::RULE});
+	modify.place(trap, domain::SpellTrapPlacement{.column = domain::FieldColumn::C1, .position = domain::Position::FACE_UP_ATTACK});
+	constexpr dsl::EffectRef effect{.code = spirit, .index = 1};
+	const auto* definition = cards->find_effect(effect);
+	REQUIRE(definition != nullptr);
+	const auto& activated = std::get<dsl::ActivatedEffect>(definition->body);
+	execution::Chain chain{};
+	execution::ChainLink link{first, domain::EffectSpeed::QUICK, source, effect, execution::Context{first, source}};
+	REQUIRE(interpreter.can_activate(activated, link.context()).feasible());
+	REQUIRE(interpreter.commit_link(activated, link, chain).feasible());
+	REQUIRE(state::zone_of(source) == domain::Zone::GRAVEYARD);
+	CHECK(source.move_provenance().reason.contains(domain::Reason::COST));
+	CHECK(source.move_provenance().reason.contains(domain::Reason::RELEASE));
+	chain.push_back(std::move(link));
+	chain.emplace_back(second, domain::EffectSpeed::COUNTER, trap, dsl::EffectRef{.code = counter, .index = 0}, execution::Context{second, trap});
+	// 直接设置结算前的区域,只检查原链环的关联,不模拟额外的连锁手续
+	SUBCASE("来源仍在墓地") {}
+	SUBCASE("同一实例已回到原位")
+	{
+		modify.place(source, slot);
+	}
+	const auto zone = state::zone_of(source);
+	REQUIRE(interpreter.resolve(chain).has_value());
+	CHECK(chain.front().activation_negated());
+	CHECK(chain.back().context().pending_events.empty());
+	CHECK(state::zone_of(source) == zone);
+	CHECK(state::zone_of(summon) == domain::Zone::HAND);
+}
+
 TEST_CASE("execution::Interpreter B2 同名诱发在前一环成立后即消耗共享次数")
 {
 	constexpr auto player = domain::Player::FIRST;

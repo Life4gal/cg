@@ -737,7 +737,7 @@ namespace cg::content
 			{dsl::Phase::COST},
 			{},
 			type_id("void"),
-			"支付一半生命值(向上取整)"
+			"支付一半生命值(剩余生命值四舍五入)"
 		);
 		do_register(
 			"send_to_graveyard",

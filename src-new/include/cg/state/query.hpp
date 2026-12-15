@@ -41,7 +41,7 @@ namespace cg::state
 		// - 卡名维度(TURN_PER_NAME / ONCE_PER_DUEL):按"同卡密 + 使用时的玩家"聚合全部实例
 		[[nodiscard]] auto can_use(const CardInstance& card, const dsl::Effect& effect) const noexcept -> bool;
 
-		// 该卡是否"本回合盖放"(盖放当回合不能发动;主动与诱发共用)
+		// 该卡是否在本回合盖放,能否发动由流程层按卡种判定
 		[[nodiscard]] auto set_this_turn(reference_slot_type card) const noexcept -> bool;
 
 		// 该卡的效果是否被无效化(例如被`效果遮蔽者`影响)

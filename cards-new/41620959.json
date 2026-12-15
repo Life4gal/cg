@@ -6,7 +6,7 @@
 		{
 			"type": "activated",
 			"activation": {"mode": "activation"},
-			"usage": {"kind": "TURN_PER_NAME", "count": 1},
+			"usage": {"kind": "TURN_PER_NAME", "count": 1, "verb": "ACTIVATE"},
 			"condition": {
 				"call": "exists_matching",
 				"args": {

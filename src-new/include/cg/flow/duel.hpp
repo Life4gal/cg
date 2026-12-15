@@ -367,9 +367,9 @@ namespace cg::flow
 		// 能否发动效果
 		// - 来源:自己场上四区,或手牌里的魔法卡
 		// - 优先权:窗口内由 priority_holder() 决定,否则是回合玩家
-		// - 速度:连锁中必须 >= 最后一环且 >= 2 速;首环不限
-		// - 阶段:非连锁中只允许主阶段
-		// - 盖放的魔陷:当回合盖放的不能发动
+		// - 速度:响应窗口内首环也必须 >= 2 速,后续不得低于上一环
+		// - 阶段:窗口外只允许主要阶段,手牌魔法只能在自己回合发动
+		// - 盖放当回合:速攻魔法和陷阱通常不能发动
 		[[nodiscard]] auto can_activate(state::reference_slot_type source, dsl::EffectRef effect) const noexcept -> result_type<>;
 
 		// 能否盖放魔法/陷阱:主阶段、自己手牌、魔法或陷阱、落点可用(魔陷列/场地魔法区)
@@ -393,7 +393,7 @@ namespace cg::flow
 		// 攻击某只怪兽
 		auto declare_attack(state::reference_slot_type attacker, state::reference_slot_type target) noexcept -> result_type<>;
 		auto activate(state::reference_slot_type source, dsl::EffectRef effect) noexcept -> result_type<>;
-		// 盖放魔法/陷阱(里侧);当回合不能发动
+		// 盖放魔法/陷阱(里侧)
 		auto set_spell_trap(state::reference_slot_type card, domain::Placement placement) noexcept -> result_type<>;
 
 		// ================================================================

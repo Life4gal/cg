@@ -84,7 +84,8 @@ namespace cg::test
 		std::optional<std::size_t> select_last_on_call{};
 		std::optional<std::size_t> select_max_on_call{};
 
-		// 连锁窗口:接受前 N 次;同时记录每次的候选
+		// 连锁窗口:先放过指定次数的非空候选,再接受前 N 次
+		std::size_t chain_passes{0};
 		std::size_t chain_accepts{0};
 		bool invalid_chain_index{false};
 		std::vector<execution::ChainDecision::size_type> chain_lengths{};
@@ -137,8 +138,13 @@ namespace cg::test
 			chain_windows.emplace_back(decision.candidates.begin(), decision.candidates.end());
 			chain_lengths.push_back(decision.length);
 
-			if (chain_windows.back().empty() || chain_accepts == 0)
+			if (decision.candidates.empty() || chain_accepts == 0)
 			{
+				return std::nullopt;
+			}
+			if (chain_passes != 0)
+			{
+				chain_passes -= 1;
 				return std::nullopt;
 			}
 
