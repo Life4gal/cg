@@ -1,0 +1,17 @@
+{
+	"identity": {"trap": {"tags": ["NORMAL"]}},
+	"effects": [
+		{
+			"type": "activated",
+			"activation": {"mode": "activation", "source": [{"event": "ATTACK_DECLARED"}]},
+			"target": [
+				{
+					"call": "pick_target",
+					"args": {"players": ["SELF"], "zones": ["MONSTER"], "min": 1, "max": 1},
+					"bind": "target"
+				}
+			],
+			"effect": [{"call": "add_to_hand", "args": {"cards": {"var": "target"}}}]
+		}
+	]
+}

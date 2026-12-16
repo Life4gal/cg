@@ -263,6 +263,8 @@ namespace cg::flow
 
 		// 攻击者可否攻击宣言(阶段/控制者/表侧攻击/本回合未攻击)
 		[[nodiscard]] auto attack_checks(state::reference_slot_type attacker) const noexcept -> result_type<>;
+		// 宣言和卷回共用直击资格,卷回时攻击次数已经消耗
+		[[nodiscard]] auto direct_attack_allowed(state::reference_slot_type attacker, bool opponent_empty) const noexcept -> bool;
 
 		// ================================================================
 		// ---- 战斗 ----
@@ -270,8 +272,8 @@ namespace cg::flow
 
 		// 攻击宣言流程(直接攻击传空目标):标记已攻击 → ATTACK_DECLARED 时点 → 响应窗口 → 卷回 → 结算
 		auto resolve_attack(state::reference_slot_type attacker, std::optional<state::reference_slot_type> target) noexcept -> result_type<>;
-		// 攻击卷回:对方怪兽数量变化 / 对象失效时重问攻方;返回 false = 取消这次攻击
-		[[nodiscard]] auto replay_attack(state::reference_slot_type attacker, PendingAttack& attack) const noexcept -> bool;
+		// false 表示放弃本次攻击,非法答复单独报告错误
+		[[nodiscard]] auto replay_attack(state::reference_slot_type attacker, PendingAttack& attack) const noexcept -> result_type<bool>;
 
 		// 一次攻击的结算:战斗步骤 4 段(伤害步骤 5 段 + 伤害计算与破坏)
 		auto resolve_battle(state::reference_slot_type attacker, std::optional<state::reference_slot_type> target) noexcept -> result_type<>;

@@ -2,6 +2,7 @@
 
 #include <optional>
 #include <span>
+#include <variant>
 
 #include <cg/domain/effect.hpp>
 #include <cg/domain/field.hpp>
@@ -106,6 +107,32 @@ namespace cg::execution
 		std::span<const ChainChoice> candidates;
 	};
 
+	// 卷回时放弃是一个独立选项,直击也可以和攻击怪兽同时可选
+	class CancelAttack {};
+
+	class DirectAttack {};
+
+	class AttackMonster
+	{
+	public:
+		state::reference_slot_type target;
+	};
+
+	class ReplayChoice : public std::variant<CancelAttack, DirectAttack, AttackMonster>
+	{
+	public:
+		using variant::variant;
+	};
+
+	class ReplayDecision
+	{
+	public:
+		domain::Player player;
+		state::reference_slot_type attacker;
+		// 仅在本次回调期间有效,驱动不得保存 span
+		std::span<const ReplayChoice> candidates;
+	};
+
 	class Selector
 	{
 	public:
@@ -146,5 +173,8 @@ namespace cg::execution
 
 		// 连锁窗口:返回要追加的候选下标;返回空 = 放过本次优先权
 		[[nodiscard]] virtual auto choose_chain(const ChainDecision& decision) noexcept -> std::optional<std::size_t> = 0;
+
+		// 返回本次卷回的候选下标,包括选择放弃时
+		[[nodiscard]] virtual auto choose_replay(const ReplayDecision& decision) noexcept -> std::size_t = 0;
 	};
 }

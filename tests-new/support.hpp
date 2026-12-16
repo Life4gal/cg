@@ -91,6 +91,13 @@ namespace cg::test
 		std::vector<execution::ChainDecision::size_type> chain_lengths{};
 		std::vector<std::vector<execution::ChainChoice>> chain_windows{};
 
+		// 未指定答复时返回越界下标,让意外的卷回询问暴露在测试中
+		std::optional<std::size_t> replay_index{};
+		std::size_t replay_calls{0};
+		std::optional<domain::Player> replay_player{};
+		std::optional<state::reference_slot_type> replay_attacker{};
+		std::vector<execution::ReplayChoice> replay_choices{};
+
 		[[nodiscard]] auto select_cards(
 			domain::Player,
 			const execution::Group& candidates,
@@ -160,6 +167,15 @@ namespace cg::test
 			chain_accepts -= 1;
 
 			return invalid_chain_index ? decision.candidates.size() : 0;
+		}
+
+		[[nodiscard]] auto choose_replay(const execution::ReplayDecision& decision) noexcept -> std::size_t override
+		{
+			replay_calls += 1;
+			replay_player = decision.player;
+			replay_attacker = decision.attacker;
+			replay_choices.assign(decision.candidates.begin(), decision.candidates.end());
+			return replay_index.value_or(replay_choices.size());
 		}
 
 		[[nodiscard]] auto choose_triggers(const execution::TriggerDecision& decision) noexcept -> std::vector<std::size_t> override

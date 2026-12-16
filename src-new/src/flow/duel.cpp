@@ -1038,6 +1038,11 @@ namespace cg::flow
 		return {};
 	}
 
+	auto Duel::direct_attack_allowed(const state::reference_slot_type attacker, const bool opponent_empty) const noexcept -> bool
+	{
+		return opponent_empty || executor_.state_resolver().can_attack_directly(attacker);
+	}
+
 	auto Duel::resolve_attack(const state::reference_slot_type attacker, const std::optional<state::reference_slot_type> target) noexcept -> result_type<>
 	{
 		state::Modify modify{state_};
@@ -1068,7 +1073,12 @@ namespace cg::flow
 
 		// 攻击已经中止时不再询问卷回
 		// 中止或放弃都不撤销已作出的攻击宣言
-		if (!replay_attack(attacker, window.attack))
+		auto continued = replay_attack(attacker, window.attack);
+		if (!continued)
+		{
+			return std::unexpected{std::move(continued.error())};
+		}
+		if (!*continued)
 		{
 			return {};
 		}
@@ -1076,71 +1086,65 @@ namespace cg::flow
 		return resolve_battle(attacker, window.attack.target);
 	}
 
-	auto Duel::replay_attack(const state::reference_slot_type attacker, PendingAttack& attack) const noexcept -> bool
+	auto Duel::replay_attack(const state::reference_slot_type attacker, PendingAttack& attack) const noexcept -> result_type<bool>
 	{
-		// 效果把攻击对象改过了:直接按新对象打,不再重选
+		// 效果改换对象本身不引起卷回
+		// 改换后再次发生的场面变化还需单独跟踪
 		if (attack.target != attack.declared_target)
 		{
 			return true;
 		}
 
-		state::Query query{state_};
-
+		const state::Query query{state_};
 		const auto opponents = query.collect_zones_card(domain::opponent_of(turn_.turn_player()), domain::monster_zones);
-		const auto target = attack.target;
-
-		// 规则:宣言后到伤害步骤前,对方场上怪兽数量发生变化 → 卷回(攻方重新选择)
-		const auto count_changed = opponents.size() != attack.opponent_monsters;
-
-		if (!count_changed)
+		if (opponents.size() == attack.opponent_monsters)
 		{
-			if (target.has_value())
+			if (const auto valid = attack.target.has_value() ? std::ranges::contains(opponents, *attack.target) : direct_attack_allowed(attacker, opponents.empty());
+				valid)
 			{
-				if (std::ranges::contains(opponents, *target))
-				{
-					return true;
-				}
-			}
-			else
-			{
-				if (opponents.empty())
-				{
-					return true;
-				}
-
-				if (executor_.state_resolver().can_attack_directly(attacker))
-				{
-					return true;
-				}
+				return true;
 			}
 		}
 
-		// 卷回:对方空场直接变成直接攻击
-		if (opponents.empty())
+		// 空场时仍可放弃,有直击效果时也可以重新选择场上的怪兽
+		std::vector<execution::ReplayChoice> candidates{};
+		candidates.reserve(opponents.size() + 2);
+		candidates.emplace_back(execution::CancelAttack{});
+		if (direct_attack_allowed(attacker, opponents.empty()))
 		{
-			attack.target = std::nullopt;
-
-			return true;
+			candidates.emplace_back(execution::DirectAttack{});
+		}
+		for (const auto opponent: opponents)
+		{
+			candidates.emplace_back(execution::AttackMonster{opponent});
 		}
 
-		// 重问攻方:选新对象;不选 = 取消
-		const execution::Group candidates{opponents};
-		const auto chosen = selector_.get().select_cards(attacker.get().controller(), candidates, 0, 1);
-
-		if (chosen.empty())
+		const auto index = selector_.get().choose_replay({.player = attacker.get().controller(), .attacker = attacker, .candidates = candidates});
+		if (index >= candidates.size())
 		{
-			return false;
+			return fail(domain::RejectReason::INVALID_TARGET, "replay choice out of range");
 		}
 
-		const auto picked = *chosen.begin();
-		if (!std::ranges::contains(opponents, picked))
-		{
-			return false;
-		}
-
-		attack.target = picked;
-
-		return true;
+		return std::visit(
+			utility::Overloaded
+			{
+					[](execution::CancelAttack) noexcept -> bool
+					{
+						return false;
+					},
+					[&attack](execution::DirectAttack) noexcept -> bool
+					{
+						attack.target.reset();
+						return true;
+					},
+					[&attack](const execution::AttackMonster& choice) noexcept -> bool
+					{
+						attack.target = choice.target;
+						return true;
+					},
+			},
+			candidates[index]
+		);
 	}
 
 	auto Duel::resolve_battle(const state::reference_slot_type attacker, const std::optional<state::reference_slot_type> target) noexcept -> result_type<>
@@ -2447,14 +2451,8 @@ namespace cg::flow
 
 		const state::Query query{state_};
 
-		// 对方空场:总是可以直击
-		if (query.is_zones_empty(domain::opponent_of(turn_.turn_player()), domain::monster_zones))
-		{
-			return {};
-		}
-
-		// 对方有怪兽:只有"可以直接攻击"的效果才能直击
-		if (!executor_.state_resolver().can_attack_directly(attacker))
+		if (const auto opponent_empty = query.is_zones_empty(domain::opponent_of(turn_.turn_player()), domain::monster_zones);
+			!direct_attack_allowed(attacker, opponent_empty))
 		{
 			return fail(domain::RejectReason::INVALID_TARGET, "direct attack requires an empty opponent field or a direct-attack effect");
 		}
