@@ -216,4 +216,18 @@ namespace cg::execution
 
 		return std::nullopt;
 	}
+
+	// FIXME: 放到一个合适的地方
+	[[nodiscard]] constexpr auto is_end_phase_window(const EventWindow& window) noexcept -> bool
+	{
+		constexpr auto end = dsl::TriggerSource{dsl::PeriodRef{domain::Phase::END}};
+
+		return window.source == end;
+	}
+
+	// FIXME: 放到一个合适的地方
+	[[nodiscard]] constexpr auto is_end_phase_window(const EventWindowList& windows) noexcept -> bool
+	{
+		return windows.size() == 1 && is_end_phase_window(windows.front());
+	}
 }

@@ -234,6 +234,15 @@ namespace cg::execution
 			}
 		}
 
+		// 结束阶段选发由玩家直接开链,此处检查期间和附加条件
+		// 普通诱发以收集时的局面为准
+		if (const auto* trigger = std::get_if<dsl::Trigger>(&effect.activation);
+			trigger != nullptr && trigger->optional && scratch.event.has_value() &&
+			scratch.event->source == dsl::TriggerSource{dsl::PeriodRef{domain::Phase::END}} && !matches(trigger->spec, scratch))
+		{
+			return {.verdict = Feasibility::INFEASIBLE, .reason = domain::RejectReason::WRONG_PHASE};
+		}
+
 		if (effect.condition.has_value())
 		{
 			const auto value = interpreter_.evaluate(*effect.condition, scratch);

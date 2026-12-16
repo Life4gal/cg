@@ -163,6 +163,34 @@ namespace cg::flow
 	{
 		const execution::EventWindow window{dsl::PeriodRef{turn_.phase()}};
 
+		if (turn_.phase() == domain::Phase::END)
+		{
+			// 阶段入口的必发只收集一次
+			// 选发由持有优先权的玩家逐次决定,可以和快速效果一起选择
+			if (auto opened = open_timing({&window, 1});
+				!opened || outcome_.has_value())
+			{
+				return opened;
+			}
+
+			auto holder = turn_.turn_player();
+			for (std::size_t round = 0; round < max_timing_rounds; round += 1)
+			{
+				execution::Chain chain{};
+				current_windows_.push_back(window);
+				auto resolved = resolve_chain(chain, Priority{holder});
+				current_windows_.clear();
+				if (!resolved || outcome_.has_value() || chain.empty())
+				{
+					return resolved;
+				}
+
+				// 链后事件和快速效果机会都结束后,由刚才开链的玩家继续决定阶段动作
+				holder = chain.front().controller();
+			}
+			return fail(domain::RejectReason::CANNOT_ACTIVATE, "end phase rounds exceeded");
+		}
+
 		// 主要阶段由回合玩家直接选择动作,时点有诱发入链才进入响应
 		if (domain::is_main_phase(turn_.phase()))
 		{
@@ -530,6 +558,12 @@ namespace cg::flow
 		return false;
 	}
 
+	auto Duel::can_start_end_phase_effect() const noexcept -> bool
+	{
+		// 同在结束阶段的链后快速窗口、手牌调整都不能发动阶段选发效果
+		return chain_window_.has_value() && chain_window_->chain.get().empty() && is_end_phase_window(current_windows_);
+	}
+
 	auto Duel::chain_candidates(const domain::Player player) const noexcept -> std::vector<execution::ChainChoice>
 	{
 		const state::Query query{state_};
@@ -537,6 +571,7 @@ namespace cg::flow
 		const auto& resolver = executor_.state_resolver();
 
 		std::vector<execution::ChainChoice> choices{};
+		const auto end_phase = can_start_end_phase_effect();
 
 		const auto append = [&](const state::reference_slot_type card) noexcept -> void
 		{
@@ -560,8 +595,7 @@ namespace cg::flow
 					continue;
 				}
 
-				// 诱发效果由时点收集、排序后另行建链
-				if (std::holds_alternative<dsl::Trigger>(activated->activation))
+				if (!end_phase && std::holds_alternative<dsl::Trigger>(activated->activation))
 				{
 					continue;
 				}
@@ -585,6 +619,14 @@ namespace cg::flow
 		for (const auto card: query.collect_zone_card(player, domain::Zone::HAND))
 		{
 			if (resolver.origin_is_spell_card(card))
+			{
+				append(card);
+			}
+		}
+
+		if (end_phase)
+		{
+			for (const auto card: query.collect_zone_card(player, domain::Zone::GRAVEYARD))
 			{
 				append(card);
 			}
@@ -1360,6 +1402,16 @@ namespace cg::flow
 
 				const auto turn_player = turn_.turn_player();
 				auto triggered = current_windows_.empty() ? execution::TriggeredEffectList{} : executor_.collect_triggered(current_windows_, turn_player);
+				if (is_end_phase_window(current_windows_))
+				{
+					std::erase_if(
+						triggered,
+						[](const execution::TriggeredEffect& entry) noexcept -> bool
+						{
+							return entry.optional;
+						}
+					);
+				}
 
 				execution::Chain chain{};
 				result_type<> opened{};
@@ -1727,7 +1779,13 @@ namespace cg::flow
 							? is_graveyard_ignition(*activated)
 							: std::holds_alternative<dsl::CardActivation>(activated->activation) || std::holds_alternative<dsl::Ignition>(activated->activation);
 
-				if (!proactive)
+				const auto* trigger = std::get_if<dsl::Trigger>(&activated->activation);
+				const auto phase_choice =
+						trigger != nullptr &&
+						trigger->optional &&
+						can_start_end_phase_effect() &&
+						std::ranges::contains(trigger->spec.sources, current_windows_.front().source);
+				if (!proactive && !phase_choice)
 				{
 					continue;
 				}
@@ -2534,16 +2592,22 @@ namespace cg::flow
 			return fail(domain::RejectReason::INVALID_TARGET, "effect cannot be activated");
 		}
 
-		if (const auto from_graveyard = zone == domain::Zone::GRAVEYARD && is_graveyard_ignition(*activated);
+		const auto* trigger = std::get_if<dsl::Trigger>(&activated->activation);
+		if (trigger != nullptr)
+		{
+			// 普通诱发由 open_timing 排序建链,只有结束阶段选发可以在这里开链
+			if (!trigger->optional || !can_start_end_phase_effect())
+			{
+				return fail(domain::RejectReason::WRONG_PHASE, "trigger requires a matching event");
+			}
+			context.event = current_windows_.front();
+		}
+
+		const auto graveyard_trigger = trigger != nullptr && activated->activation_zones.contains(domain::Zone::GRAVEYARD);
+		if (const auto from_graveyard = zone == domain::Zone::GRAVEYARD && (is_graveyard_ignition(*activated) || graveyard_trigger);
 			!domain::field_zones.contains(zone) && !from_hand && !from_graveyard)
 		{
 			return fail(domain::RejectReason::INVALID_TARGET, "invalid activation zone for this effect");
-		}
-
-		// 诱发效果由 open_timing 收集和排序,不能通过主动入口绕过触发源检查
-		if (std::holds_alternative<dsl::Trigger>(activated->activation))
-		{
-			return fail(domain::RejectReason::WRONG_PHASE, "trigger requires a matching event");
 		}
 
 		const state::Query query{state_};
@@ -2657,8 +2721,8 @@ namespace cg::flow
 				}
 			}
 
-			// 响应窗口的第一环也必须是快速效果(2速+)
-			if (!domain::is_fast_effect(speed))
+			// 阶段选发只能作为连锁1,其余响应仍要求快速效果
+			if (trigger == nullptr && !domain::is_fast_effect(speed))
 			{
 				return fail(domain::RejectReason::CANNOT_ACTIVATE, "response window requires a fast effect");
 			}

@@ -1,0 +1,40 @@
+{
+	"identity": {
+		"trap": {"tags": ["NORMAL"]}
+	},
+	"effects": [
+		{
+			"type": "activated",
+			"activation": {"mode": "activation"},
+			"condition": {"call": "has_free_main_monster_zone"},
+			"target": [
+				{
+					"call": "pick_target",
+					"args": {
+						"players": ["SELF"],
+						"zones": ["GRAVEYARD"],
+						"min": 1,
+						"max": 1,
+						"filter": {"call": "meets_revive_limit", "args": {"card": {"call": "$"}}}
+					},
+					"bind": "target"
+				}
+			],
+			"effect": [
+				{"guard": {"eq": [{"call": "group_size", "args": {"group": {"var": "target"}}}, 1]}},
+				{"guard": {"call": "has_free_main_monster_zone"}},
+				{
+					"call": "special_summon",
+					"args": {
+						"card": {
+							"call": "sole_card",
+							"args": {"group": {"var": "target"}}
+						},
+						"method": "EFFECT_SPECIAL",
+						"positions": ["FACE_UP_ATTACK"]
+					}
+				}
+			]
+		}
+	]
+}

@@ -284,7 +284,7 @@ namespace cg::state
 
 		// 以支付前的来源关联记账,作为代价离场后,卡名次数仍须记录
 		auto record_use(const CardRelation& source, domain::Player user, const dsl::Effect& effect) noexcept -> void;
-		// 按入链的逆序确认或撤回使用,已失效的表侧次数不能从新记录扣除
+		// 按入链的逆序确认或撤回使用,已失效的实例次数不能从新记录扣除
 		auto finish_use(CardInstance& card, domain::Player user, const dsl::Effect& effect, bool revoke) noexcept -> void;
 	};
 }

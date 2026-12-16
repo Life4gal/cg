@@ -386,9 +386,16 @@ TEST_CASE("flow::Duel C3 结束阶段效果处理后才按最终手牌数调整"
 	CHECK(zone_count(duel, config.first, domain::Zone::GRAVEYARD) == 2);
 }
 
-TEST_CASE("flow::Duel C3 调整手牌弃掉传说的白石,必发检索后再次调整")
+TEST_CASE("flow::Duel C3 调整手牌时弃掉白石")
 {
-	constexpr domain::CardCode stone{79814787};
+	constexpr domain::CardCode legend{79814787};
+	constexpr domain::CardCode ancient{71039903};
+	auto stone = legend;
+	SUBCASE("传说的白石必发检索后再次调整") {}
+	SUBCASE("太古的白石不能在手牌调整后发动")
+	{
+		stone = ancient;
+	}
 	constexpr domain::CardCode dragon{89631139};
 	const TestEnvironment environment{std::array{std::filesystem::path{CG_TEST_CARDS_DIR}, std::filesystem::path{CG_CARDS_NEW_DIR}}};
 	const auto cards = environment.library.build(std::array{stone, dragon, quick_spell});
@@ -400,7 +407,7 @@ TEST_CASE("flow::Duel C3 调整手牌弃掉传说的白石,必发检索后再次
 		{
 			for (const auto card: candidates)
 			{
-				if (card.get().code() == domain::CardCode{79814787})
+				if (card.get().code() == domain::CardCode{79814787} || card.get().code() == domain::CardCode{71039903})
 				{
 					return execution::Group{state::reference_slots_type{card}};
 				}
@@ -426,6 +433,15 @@ TEST_CASE("flow::Duel C3 调整手牌弃掉传说的白石,必发检索后再次
 	REQUIRE(duel.advance_phase().has_value());
 	CHECK(duel.turn().turn_player() == domain::Player::SECOND);
 	CHECK(hand_of(duel, config.first).size() == 6);
+	if (stone == ancient)
+	{
+		CHECK(selector.chain_windows.empty());
+		CHECK(zone_count(duel, config.first, domain::Zone::DECK) == 3);
+		const auto grave = state::Query{duel.state()}.collect_zone_card(config.first, domain::Zone::GRAVEYARD);
+		REQUIRE(grave.size() == 1);
+		CHECK(grave.front().get().code() == ancient);
+		return;
+	}
 	CHECK(zone_count(duel, config.first, domain::Zone::DECK) == 2);
 	// 允许连锁白石,处理完不再空链询问速攻魔法
 	CHECK(selector.chain_lengths == std::vector<execution::ChainDecision::size_type>{1, 1});
@@ -439,6 +455,273 @@ TEST_CASE("flow::Duel C3 调整手牌弃掉传说的白石,必发检索后再次
 		CHECK(card.get().move_provenance().reason.contains(domain::Reason::RULE));
 		CHECK(card.get().move_provenance().reason.contains(domain::Reason::DISCARD));
 	}
+}
+
+TEST_CASE("flow::Duel D2 太古的白石在结束阶段逐张另开连锁")
+{
+	constexpr domain::CardCode stone{71039903};
+	constexpr domain::CardCode dragon{89631139};
+	constexpr domain::CardCode alternative{38517737};
+	constexpr domain::CardCode hole{53129443};
+	constexpr domain::CardCode thunder{4178474};
+	constexpr auto first = domain::Player::FIRST;
+	constexpr auto second = domain::Player::SECOND;
+	const TestEnvironment environment{std::array{std::filesystem::path{CG_CARDS_NEW_DIR}}};
+	const auto cards = environment.library.build(std::array{stone, dragon, alternative, hole, thunder});
+	REQUIRE(cards.has_value());
+
+	class StoneSelector final : public TestSelector
+	{
+	public:
+		const flow::Duel* duel{};
+		bool pass_first{};
+		std::vector<domain::Player> offered{};
+		std::vector<std::size_t> counts{};
+		std::vector<domain::Player> summoned{};
+
+		[[nodiscard]] auto choose_chain(const execution::ChainDecision& decision) noexcept -> std::optional<std::size_t> override
+		{
+			const auto choices = decision.candidates;
+			const auto stones = std::ranges::count_if(choices, [](const auto& choice) noexcept { return choice.effect.code == domain::CardCode{71039903}; });
+			if (stones != 0)
+			{
+				CHECK(duel->turn().phase() == domain::Phase::END);
+				CHECK(decision.length == 0);
+				const auto entries = duel->expand(flow::CatalogAction::ACTIVATE);
+				CHECK(std::ranges::count(entries, true, &flow::CatalogEntry::available) == stones);
+				offered.push_back(decision.player);
+				counts.push_back(static_cast<std::size_t>(stones));
+				if (pass_first && offered.size() == 1)
+				{
+					return std::nullopt;
+				}
+			}
+			if (duel->turn().phase() == domain::Phase::END && decision.length == 0 && !choices.empty())
+			{
+				const auto& choice = choices.back();
+				CHECK(duel->can_activate(choice.source, choice.effect).has_value());
+				return choices.size() - 1;
+			}
+			return std::nullopt;
+		}
+
+		[[nodiscard]] auto select_monster_location(
+			const domain::Player player,
+			const state::reference_slot_type card,
+			const std::span<const domain::MonsterLocation> candidates
+		) noexcept -> std::optional<domain::MonsterLocation> override
+		{
+			CHECK(card.get().code() == domain::CardCode{89631139});
+			summoned.push_back(player);
+			return TestSelector::select_monster_location(player, card, candidates);
+		}
+
+		[[nodiscard]] auto select_cards(
+			const domain::Player player,
+			const execution::Group& candidates,
+			const std::size_t min,
+			const std::size_t max
+		) noexcept -> execution::Group override
+		{
+			for (const auto card: candidates)
+			{
+				if (state::zone_of(card) == domain::Zone::DECK)
+				{
+					CHECK(card.get().code() == domain::CardCode{89631139});
+				}
+			}
+			return TestSelector::select_cards(player, candidates, min, max);
+		}
+	};
+
+	StoneSelector selector{};
+	flow::DuelConfig config{};
+	config.hand_size = 4;
+	config.decks[0] = make_deck(10, dragon);
+	config.decks[1] = make_deck(10, dragon);
+	flow::Duel duel{*cards, selector, config};
+	selector.duel = &duel;
+	REQUIRE(duel.initialize().has_value());
+	advance_to(duel, domain::Phase::MAIN_1);
+	auto snapshot = duel.snapshot();
+	const auto hand = hand_of(duel, first);
+	const auto spell = *duel.handles().handle_of(hand.front());
+	const auto source = *duel.handles().handle_of(hand.back());
+	auto& magic = snapshot.state.cards.at(spell);
+	magic.code = hole;
+	const auto place_stone = [&](const flow::Handle handle, const domain::FieldColumn column)
+	{
+		auto& record = snapshot.state.cards.at(handle);
+		record.code = stone;
+		record.placement = domain::MonsterPlacement{.column = column, .position = domain::Position::FACE_UP_ATTACK};
+	};
+	place_stone(source, domain::FieldColumn::C1);
+	auto& deck = snapshot.state.player_boards[0].deck_zones;
+	snapshot.state.cards.at(deck.front()).code = alternative;
+	std::vector<domain::Player> expected{first};
+	std::vector<domain::Player> offers{first};
+	std::vector<std::size_t> counts{1};
+	SUBCASE("黑洞同时送墓两张,由玩家先选后一张")
+	{
+		place_stone(*duel.handles().handle_of(hand[1]), domain::FieldColumn::C2);
+		expected = {first, first};
+		offers = expected;
+		counts = {2, 1};
+	}
+	SUBCASE("回合玩家先放过,对方连续处理两张,回合玩家仍可发动")
+	{
+		const auto other = hand_of(duel, second);
+		place_stone(*duel.handles().handle_of(other.front()), domain::FieldColumn::C1);
+		place_stone(*duel.handles().handle_of(other.back()), domain::FieldColumn::C2);
+		selector.pass_first = true;
+		expected = {second, second, first};
+		offers = {first, second, second, first};
+		counts = {1, 2, 1, 1};
+	}
+	SUBCASE("双方放过,下个回合不能再用上回合送墓的白石")
+	{
+		selector.pass_first = true;
+		expected.clear();
+	}
+	SUBCASE("只有亚白龙时不询问")
+	{
+		for (const auto handle: deck)
+		{
+			snapshot.state.cards.at(handle).code = alternative;
+		}
+		expected.clear();
+		offers.clear();
+		counts.clear();
+	}
+	SUBCASE("两张白石只有一个合法候选,第一条连锁处理后不再询问")
+	{
+		place_stone(*duel.handles().handle_of(hand[1]), domain::FieldColumn::C2);
+		for (const auto handle: deck | std::views::drop(1))
+		{
+			snapshot.state.cards.at(handle).code = alternative;
+		}
+		snapshot.state.cards.at(deck.front()).code = dragon;
+		counts = {2};
+	}
+	SUBCASE("雷破在结束阶段将白石送墓,处理后再起链")
+	{
+		magic.code = thunder;
+		magic.placement = domain::SpellTrapPlacement{.column = domain::FieldColumn::C1, .position = domain::Position::FACE_DOWN_DEFENSE};
+	}
+	REQUIRE(duel.restore(snapshot).has_value());
+	if (magic.code == hole)
+	{
+		REQUIRE(duel.activate(*duel.handles().resolve(spell), {.code = hole, .index = 0}).has_value());
+		CHECK_FALSE(duel.can_activate(*duel.handles().resolve(source), {.code = stone, .index = 0}).has_value());
+	}
+	CHECK(selector.offered.empty());
+	advance_to(duel, domain::Phase::END);
+	CHECK(selector.offered == offers);
+	CHECK(selector.counts == counts);
+	CHECK(selector.summoned == expected);
+	CHECK(state::zone_of(*duel.handles().resolve(source)) == domain::Zone::GRAVEYARD);
+	const auto settled = duel.snapshot();
+	const auto hash = duel.hash();
+	REQUIRE(duel.restore(settled).has_value());
+	CHECK(duel.hash() == hash);
+	REQUIRE(duel.advance_phase().has_value());
+	advance_to(duel, domain::Phase::END);
+	CHECK(selector.offered == offers);
+	CHECK(selector.summoned == expected);
+}
+
+TEST_CASE("flow::Duel D2 太古的白石只需留墓至发动时,再次送墓可以再发动")
+{
+	constexpr domain::CardCode stone{71039903};
+	constexpr domain::CardCode dragon{89631139};
+	constexpr domain::CardCode torrential{53582587};
+	// 仅模拟呼声在连锁中以攻击表示苏生白石,不涉及永续陷阱和怪兽之间的关联
+	constexpr domain::CardCode revive{70500062};
+	const TestEnvironment environment{std::array{std::filesystem::path{CG_TEST_CARDS_DIR}, std::filesystem::path{CG_CARDS_NEW_DIR}}};
+	const auto cards = environment.library.build(std::array{stone, dragon, torrential, revive});
+	REQUIRE(cards.has_value());
+
+	class ReviveSelector final : public TestSelector
+	{
+	public:
+		bool revive_first{};
+		std::vector<domain::CardCode> activated{};
+
+		[[nodiscard]] auto choose_chain(const execution::ChainDecision& decision) noexcept -> std::optional<std::size_t> override
+		{
+			const auto choices = decision.candidates;
+			if (choices.empty())
+			{
+				return std::nullopt;
+			}
+			if (activated.empty())
+			{
+				CHECK(choices.size() == 2);
+			}
+			const auto first = revive_first ? domain::CardCode{70500062} : domain::CardCode{71039903};
+			const auto index = choices.size() == 2 && choices.front().effect.code != first ? 1u : 0u;
+			const auto code = choices[index].effect.code;
+			CHECK(decision.length == (code == domain::CardCode{70500062} && !revive_first ? 1 : 0));
+			activated.push_back(code);
+			return index;
+		}
+	};
+	ReviveSelector selector{};
+	flow::DuelConfig config{};
+	config.hand_size = 7;
+	config.decks[0] = make_deck(12, dragon);
+	config.decks[1] = make_deck(12, dragon);
+	flow::Duel duel{*cards, selector, config};
+	REQUIRE(duel.initialize().has_value());
+	advance_to(duel, domain::Phase::MAIN_1);
+	auto snapshot = duel.snapshot();
+	const auto hand = hand_of(duel, config.first);
+	const auto record = [&](const std::size_t index) -> flow::Snapshot::CardState&
+	{
+		return snapshot.state.cards.at(*duel.handles().handle_of(hand[index]));
+	};
+	record(0).code = stone;
+	record(0).placement = domain::GraveyardPlacement{};
+	record(0).move_provenance.turn_id = snapshot.turn_id;
+	record(1).code = revive;
+	record(1).placement = domain::SpellTrapPlacement{.column = domain::FieldColumn::C1, .position = domain::Position::FACE_DOWN_DEFENSE};
+	std::vector<domain::CardCode> expected{stone, revive};
+	std::size_t occupied = 0;
+	std::size_t summons = 1;
+	SUBCASE("先苏生白石,失去发动机会")
+	{
+		selector.revive_first = true;
+		expected = {revive};
+		summons = 0;
+	}
+	SUBCASE("连锁苏生白石,仍能从卡组特殊召唤") {}
+	SUBCASE("连锁苏生占满主怪兽区,不再选卡")
+	{
+		occupied = 4;
+		summons = 0;
+	}
+	SUBCASE("发动前已经没有空位")
+	{
+		occupied = 5;
+		expected.clear();
+		summons = 0;
+	}
+	SUBCASE("激流葬将苏生的白石再送墓,重新开链")
+	{
+		record(2).code = torrential;
+		record(2).placement = domain::SpellTrapPlacement{.column = domain::FieldColumn::C2, .position = domain::Position::FACE_DOWN_DEFENSE};
+		expected = {stone, revive, torrential, stone};
+		summons = 2;
+	}
+	for (std::size_t index = 0; index < occupied; ++index)
+	{
+		record(index + 2).placement = domain::MonsterPlacement{.column = domain::field_columns[index], .position = domain::Position::FACE_UP_ATTACK};
+	}
+	REQUIRE(duel.restore(snapshot).has_value());
+	advance_to(duel, domain::Phase::END);
+	CHECK(selector.activated == expected);
+	CHECK(selector.calls == (expected.empty() ? 0 : 1) + summons);
+	CHECK(zone_count(duel, config.first, domain::Zone::DECK) == 5 - summons);
 }
 
 TEST_CASE("flow::Duel C3 结束阶段手牌调整")

@@ -253,6 +253,9 @@ TEST_CASE("state::CardRelation B2 翻里侧结束表侧次数,离场切断怪兽
 	CHECK_FALSE(query.can_use(card, effect));
 	modify.move_to_graveyard(card, {domain::Reason::EFFECT});
 	const state::CardRelation graveyard{card};
+	CHECK(query.can_use(card, effect));
+	modify.record_use(graveyard, player, effect);
+	CHECK_FALSE(query.can_use(card, effect));
 	modify.place(card, original);
 	CHECK_FALSE(graveyard.related());
 	CHECK_FALSE(relation.related());

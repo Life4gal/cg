@@ -18,17 +18,11 @@
 				"timing": "WHEN",
 				"optional": true
 			},
-			"usage": {"kind": "TURN_PER_NAME", "count": 1},
+			"zones": ["GRAVEYARD"],
+			"usage": {"kind": "ONCE_PER_CARD", "count": 1},
 			"condition": {
 				"and": [
 					{"call": "has_free_main_monster_zone"},
-					{
-						"call": "is_in_zone",
-						"args": {
-							"card": {"call": "this_card", "args": {}},
-							"zones": ["GRAVEYARD"]
-						}
-					},
 					{
 						"call": "sent_to_graveyard_this_turn",
 						"args": {"card": {"call": "this_card", "args": {}}}
@@ -40,11 +34,10 @@
 							"zones": ["DECK"],
 							"min": 1,
 							"filter": {
-								"call": "is_archetype",
-								"args": {
-									"card": {"call": "$"},
-									"archetype": "BLUE-EYES"
-								}
+								"and": [
+									{"call": "is_archetype", "args": {"card": {"call": "$"}, "archetype": "BLUE-EYES"}},
+									{"call": "meets_revive_limit", "args": {"card": {"call": "$"}}}
+								]
 							}
 						}
 					}
@@ -60,11 +53,10 @@
 						"min": 1,
 						"max": 1,
 						"filter": {
-							"call": "is_archetype",
-							"args": {
-								"card": {"call": "$"},
-								"archetype": "BLUE-EYES"
-							}
+							"and": [
+								{"call": "is_archetype", "args": {"card": {"call": "$"}, "archetype": "BLUE-EYES"}},
+								{"call": "meets_revive_limit", "args": {"card": {"call": "$"}}}
+							]
 						}
 					},
 					"bind": "selected"

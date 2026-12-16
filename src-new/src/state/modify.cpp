@@ -228,11 +228,11 @@ namespace cg::state
 		const auto turned_face_down = domain::is_field_zone(old_placement) && domain::is_face_up(old_placement) && domain::is_face_down(new_placement);
 
 		// 翻面、转移控制权和怪兽区之间移动不切断效果关联
-		if (
-			domain::zone_of(old_placement) != domain::zone_of(new_placement) &&
-			!(domain::is_monster_zone(old_placement) && domain::is_monster_zone(new_placement)) &&
-			!(domain::is_backrow_zone(old_placement) && domain::is_backrow_zone(new_placement))
-		)
+		const auto changed_zone =
+				domain::zone_of(old_placement) != domain::zone_of(new_placement) &&
+				!(domain::is_monster_zone(old_placement) && domain::is_monster_zone(new_placement)) &&
+				!(domain::is_backrow_zone(old_placement) && domain::is_backrow_zone(new_placement));
+		if (changed_zone)
 		{
 			card_state.generation += 1;
 		}
@@ -262,8 +262,8 @@ namespace cg::state
 			}
 		}
 
-		// 表侧次数直接失效,按卡名、回合、决斗统计的记录另行维护。
-		if (left_field || turned_face_down)
+		// 同一张卡离开墓地再送墓时,也不能沿用上一次留在墓地时的次数
+		if (changed_zone || turned_face_down)
 		{
 			std::erase_if(
 				card_state.effect_uses,
@@ -272,7 +272,10 @@ namespace cg::state
 					return use.kind == dsl::UsageKind::ONCE_PER_CARD;
 				}
 			);
+		}
 
+		if (left_field || turned_face_down)
+		{
 			// 只有 PERMANENT/MANUAL 例外
 			std::erase_if(
 				card_state.script_states,
@@ -787,7 +790,7 @@ namespace cg::state
 
 		for (const auto kind: effect.usage->kind)
 		{
-			// 来源可能已作为代价离场,不能把原来的表侧次数记到新位置
+			// 来源可能已作为代价移动,不能把原来的次数记到新位置
 			if (kind == dsl::UsageKind::ONCE_PER_CARD && !source.related())
 			{
 				continue;

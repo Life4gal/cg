@@ -222,6 +222,7 @@ namespace cg::flow
 		// ---- 连锁 ----
 		// ================================================================
 
+		[[nodiscard]] auto can_start_end_phase_effect() const noexcept -> bool;
 		// 连锁窗口的候选(已按速度与判定过滤)
 		[[nodiscard]] auto chain_candidates(domain::Player player) const noexcept -> std::vector<execution::ChainChoice>;
 		// 把一环加入连锁(执行 condition → cost → target,不结算)
