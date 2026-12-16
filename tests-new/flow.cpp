@@ -6784,3 +6784,74 @@ TEST_CASE("flow::DuelSession D6 连锁、付费选对象、卷回可分别等待
 		}
 	}
 }
+
+TEST_CASE("flow::DuelSession 银龙的轰咆在响应、选对象、落点和表示形式之间恢复")
+{
+	using Status = flow::DuelSession::Status;
+	using Request = flow::DecisionRequest;
+	constexpr domain::CardCode cry{87025064}, dragon{89631139};
+	constexpr auto defender = domain::Player::FIRST;
+	constexpr auto attacker = domain::Player::SECOND;
+	const TestEnvironment environment{std::array{std::filesystem::path{CG_CARDS_NEW_DIR}}};
+	const auto cards = environment.library.build(std::array{cry, dragon});
+	REQUIRE(cards.has_value());
+	flow::DuelConfig config{};
+	config.decks[0] = make_deck(10, dragon);
+	config.decks[1] = make_deck(10, dragon);
+	TestSelector selector{};
+	flow::Duel baseline{*cards, selector, config};
+	REQUIRE(baseline.initialize().has_value());
+	advance_to(baseline, domain::Phase::MAIN_1);
+	auto setup = baseline.snapshot();
+	const auto hand = hand_of(baseline, defender);
+	const auto spell = baseline.handles().handle_of(hand.at(0)).value();
+	const auto target = baseline.handles().handle_of(hand.at(1)).value();
+	setup.state.cards.at(spell).code = cry;
+	setup.state.cards.at(target).placement = domain::GraveyardPlacement{};
+	REQUIRE(baseline.restore(setup).has_value());
+	const domain::SpellTrapPlacement placement{domain::FieldColumn::C1, domain::Position::FACE_DOWN_DEFENSE};
+	REQUIRE(baseline.set_spell_trap(*baseline.handles().resolve(spell), placement).has_value());
+	advance_to(baseline, domain::Phase::BATTLE);
+	setup = baseline.snapshot();
+	const auto source = baseline.handles().handle_of(hand_of(baseline, attacker).front()).value();
+	setup.state.cards.at(source).placement = domain::MonsterPlacement{domain::FieldColumn::C1, domain::Position::FACE_UP_ATTACK};
+
+	flow::DuelSession session{1, *cards, config};
+	REQUIRE(session.restore(setup).has_value());
+	REQUIRE(session.start({source, std::nullopt}).value() == Status::WAITING);
+	const auto response = session.pending().value();
+	CHECK(std::get<Request::ChainResponseDecision>(response.payload).candidates.at(0).source == spell);
+	REQUIRE(session.reply(defender, response.id, {0}).value() == Status::WAITING);
+	const auto selection = session.pending().value();
+	CHECK(std::get<Request::CardSelectionDecision>(selection.payload).candidates == std::vector{target});
+	REQUIRE(session.reply(defender, selection.id, {0}).value() == Status::WAITING);
+	const auto location = session.pending().value();
+	const auto& zones = std::get<Request::MonsterLocationDecision>(location.payload);
+	CHECK(zones.card == target);
+	REQUIRE(zones.candidates.size() == domain::total_field_columns);
+	CHECK_FALSE(session.reply(defender, location.id, {zones.candidates.size()}).has_value());
+	REQUIRE(session.reply(defender, location.id, {0}).value() == Status::WAITING);
+	const auto position = session.pending().value();
+	const auto& positions = std::get<Request::MonsterPositionDecision>(position.payload);
+	CHECK(positions.card == target);
+	REQUIRE(positions.candidates.size() == 2);
+	CHECK_FALSE(session.reply(defender, location.id, {0}).has_value());
+	CHECK_FALSE(session.reply(defender, position.id, {}).has_value());
+	REQUIRE(session.reply(defender, position.id, {0}).value() == Status::WAITING);
+	const auto replay = session.pending().value();
+	const auto& choices = std::get<Request::AttackReplayDecision>(replay.payload).candidates;
+	REQUIRE(std::holds_alternative<execution::CancelAttack>(choices.at(0)));
+	CHECK(std::get<flow::Handle>(choices.at(1)) == target);
+	REQUIRE(session.reply(attacker, replay.id, {0}).value() == Status::IDLE);
+
+	// 落点和表示形式来自不同的等待点,恢复后应同时作用于同一实例。
+	const auto actual = session.snapshot().value();
+	const auto& monster = std::get<domain::MonsterPlacement>(actual.state.cards.at(target).placement);
+	CHECK(monster.column == zones.candidates.front().column);
+	CHECK(monster.position == positions.candidates.front());
+	REQUIRE(baseline.restore(setup).has_value());
+	selector.chain_accepts = 1;
+	selector.replay_index = 0;
+	REQUIRE(baseline.declare_direct_attack(*baseline.handles().resolve(source)).has_value());
+	CHECK(session.hash() == baseline.hash());
+}

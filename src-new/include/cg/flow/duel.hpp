@@ -183,11 +183,11 @@ namespace cg::flow
 		// 抽初始手牌
 		auto draw_initial_hands() noexcept -> void;
 		// 回合边界:同步回合信息、重置回合内状态、处理抽卡阶段
-		auto begin_turn() noexcept -> result_type<>;
+		auto begin_turn() noexcept -> execution::Task<result_type<>>;
 		// 进入阶段时打开该阶段的期间时点
-		auto open_current_phase_window() noexcept -> result_type<>;
+		auto open_current_phase_window() noexcept -> execution::Task<result_type<>>;
 		// 抽卡阶段入场:抽 1(先手第一回合不抽);卡组耗尽判负
-		auto enter_draw_phase() noexcept -> result_type<>;
+		auto enter_draw_phase() noexcept -> execution::Task<result_type<>>;
 		// 结束阶段的规则处理:回合玩家手牌超过上限的部分自选弃掉
 		auto enforce_hand_limit() noexcept -> execution::Task<result_type<>>;
 
@@ -199,13 +199,15 @@ namespace cg::flow
 		[[nodiscard]] auto normal_summon_checks(state::reference_slot_type card, domain::FieldColumn column) const noexcept -> result_type<>;
 		// 祭品落在哪个来源类别(自己场上/对方场上/手牌/墓地)
 		[[nodiscard]] auto tribute_source_of(state::reference_slot_type card) const noexcept -> std::optional<domain::SummonMaterialSource>;
-		// 次数由调用方扣除,通常召唤与上级召唤共用解放和放置流程
+		// 先按召唤方式检查,通过后再扣除次数和解放祭品
+		// 祭品列表由调用方保留至召唤结果确定
 		auto place_normal_summon(
 			state::reference_slot_type card,
 			domain::FieldColumn column,
 			bool setting,
+			domain::SummonMethod method,
 			std::span<const state::reference_slot_type> tributes = {}
-		) noexcept -> result_type<>;
+		) noexcept -> execution::Task<result_type<>>;
 		// 召唤宣言响应和结果处理,成功或无效事件交给调用方统一开时点
 		auto resolve_summon(
 			state::reference_slot_type card,
@@ -222,7 +224,7 @@ namespace cg::flow
 			const domain::Placement& from,
 			execution::EventWindowList windows = {},
 			std::span<const state::reference_slot_type> tributes = {}
-		) noexcept -> result_type<>;
+		) noexcept -> execution::Task<result_type<>>;
 
 		// ================================================================
 		// ---- 魔陷辅助 ----
@@ -245,7 +247,7 @@ namespace cg::flow
 		// 连锁窗口:双方轮流获得优先权,连续放过(或达到环数上限)则关闭
 		auto run_chain_window(execution::Chain& chain, Priority initial) noexcept -> execution::Task<result_type<>>;
 		// 玩家主动发动或请求退出阶段:响应结束后结算已成立的链,处理链后时点
-		auto resolve_chain(execution::Chain& chain, Priority initial) noexcept -> result_type<>;
+		auto resolve_chain(execution::Chain& chain, Priority initial) noexcept -> execution::Task<result_type<>>;
 
 		// ================================================================
 		// ---- 结算 ----
@@ -340,6 +342,17 @@ namespace cg::flow
 		[[nodiscard]] auto expand_set_spell_trap() const noexcept -> CatalogEntries;
 		[[nodiscard]] auto expand_change_position() const noexcept -> CatalogEntries;
 		[[nodiscard]] auto expand_flip_summon() const noexcept -> CatalogEntries;
+
+		// ================================================================
+		// ---- 可暂停的主动动作 ----
+		// ================================================================
+
+		auto initialize_task() noexcept -> execution::Task<result_type<>>;
+		auto advance_phase_task() noexcept -> execution::Task<result_type<>>;
+		auto change_position_task(state::reference_slot_type card, domain::Position position) noexcept -> execution::Task<result_type<>>;
+		auto flip_summon_task(state::reference_slot_type card) noexcept -> execution::Task<result_type<>>;
+		auto activate_task(state::reference_slot_type source, dsl::EffectRef effect) noexcept -> execution::Task<result_type<>>;
+		auto set_spell_trap_task(state::reference_slot_type card, domain::Placement placement) noexcept -> execution::Task<result_type<>>;
 
 		// ================================================================
 		// ---- 构造与生命周期 ----
