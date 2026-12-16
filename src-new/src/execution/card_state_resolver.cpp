@@ -7,7 +7,6 @@
 #include <cg/state/query.hpp>
 #include <cg/execution/context.hpp>
 #include <cg/execution/interpreter.hpp>
-#include <cg/content/vocabulary.hpp>
 #include <cg/content/card_set.hpp>
 
 #include <libassert/assert.hpp>
@@ -417,7 +416,7 @@ namespace cg::execution
 		return result;
 	}
 
-	CardStateResolver::CardStateResolver(Interpreter& interpreter, state::State& state, content::CardSet& card_set) noexcept
+	CardStateResolver::CardStateResolver(const Interpreter& interpreter, const state::State& state, const content::CardSet& card_set) noexcept
 		: interpreter_{interpreter},
 		  state_{state},
 		  card_set_{card_set} {}

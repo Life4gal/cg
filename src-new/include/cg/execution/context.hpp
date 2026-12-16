@@ -58,7 +58,7 @@ namespace cg::execution
 		// 事件快照;condition / activation / resolution 均可查询 event_*
 		std::optional<EventWindow> event;
 
-		// 连锁位置;Duel在激活前设置,Interpreter::resolve在结算时覆盖为真实下标
+		// 发动时指向待追加的位置,结算时由Chain::build设置实际下标
 		std::optional<ChainCursor> chain;
 
 		// 本次执行产生的事件,流程层在结算后统一开时点

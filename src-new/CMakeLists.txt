@@ -34,6 +34,7 @@ add_library(
 	src/execution/chain.cpp
 	src/execution/card_state_resolver.cpp
 	src/execution/interpreter.cpp
+	src/execution/effect_executor.cpp
 	src/execution/primitives/handler.cpp
 	src/execution/primitives/query.cpp
 	src/execution/primitives/selection.cpp
@@ -147,6 +148,7 @@ target_sources(
 	include/cg/execution/card_state_resolver.hpp
 	include/cg/execution/resolution.hpp
 	include/cg/execution/interpreter.hpp
+	include/cg/execution/effect_executor.hpp
 	include/cg/execution/primitive/handler.hpp
 
 	# ===================================

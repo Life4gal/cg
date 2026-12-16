@@ -4,6 +4,8 @@
 #include <ranges>
 
 #include <cg/state/query.hpp>
+#include <cg/execution/context.hpp>
+#include <cg/execution/decision.hpp>
 #include <cg/execution/interpreter.hpp>
 
 namespace cg::execution::primitives

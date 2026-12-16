@@ -49,17 +49,14 @@ namespace cg::execution::primitives
 		// - 小容量内联,避免每次原语调用一次堆分配
 		using argument_list_type = utility::InlineVector<std::optional<Value>, 6>;
 
-		// 引用Interpreter的state::State
+		// 借用本局的状态、随机源和选择器
 		std::reference_wrapper<state::State> state;
-		// 引用Interpreter的std::mt19937_64
 		std::reference_wrapper<std::mt19937_64> random;
-		// 引用Interpreter的Selector
 		std::reference_wrapper<Selector> selector;
-		// 引用Interpreter的content::CardSet
+
+		// 同一局的脚本集合、属性解析器和解释器
 		std::reference_wrapper<const content::CardSet> card_set;
-		// 引用Interpreter的CardStateResolver
 		std::reference_wrapper<const CardStateResolver> card_state_resolver;
-		// 引用Interpreter
 		std::reference_wrapper<const Interpreter> interpreter;
 
 		dsl::Primitive primitive;

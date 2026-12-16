@@ -293,7 +293,7 @@ namespace cg::flow
 			return fail(domain::RejectReason::INVALID_TARGET, "summon requires a card in hand");
 		}
 
-		const auto& resolver = interpreter_.state_resolver();
+		const auto& resolver = executor_.state_resolver();
 
 		if (!resolver.origin_is_monster_card(card))
 		{
@@ -459,7 +459,7 @@ namespace cg::flow
 			// 召唤成立后才记录召唤方式与素材,无效时保留此前的正规召唤经历
 			modify.set_summon_record(
 				modify.acquire(card),
-				interpreter_.state_resolver().card_subtypes(card),
+				executor_.state_resolver().card_subtypes(card),
 				card.get().controller(),
 				method,
 				from,
@@ -479,7 +479,7 @@ namespace cg::flow
 	{
 		const state::Query query{state_};
 
-		const auto& resolver = interpreter_.state_resolver();
+		const auto& resolver = executor_.state_resolver();
 		const auto player = turn_.turn_player();
 
 		// 场地魔法:进场地魔法区(被占用时的顶替规则暂未实现)
@@ -506,7 +506,7 @@ namespace cg::flow
 
 	auto Duel::resolves_to_graveyard(const state::reference_slot_type card) const noexcept -> bool
 	{
-		const auto& resolver = interpreter_.state_resolver();
+		const auto& resolver = executor_.state_resolver();
 		const auto subtypes = resolver.card_subtypes(card);
 
 		// 通常魔法/速攻魔法:使用后送墓;永续/装备/场地留场
@@ -534,7 +534,7 @@ namespace cg::flow
 	{
 		const state::Query query{state_};
 
-		const auto& resolver = interpreter_.state_resolver();
+		const auto& resolver = executor_.state_resolver();
 
 		std::vector<execution::ChainChoice> choices{};
 
@@ -546,7 +546,7 @@ namespace cg::flow
 				return;
 			}
 
-			const auto* script = interpreter_.card_set().find_script(*code);
+			const auto* script = executor_.card_set().find_script(*code);
 			if (script == nullptr)
 			{
 				return;
@@ -604,18 +604,6 @@ namespace cg::flow
 			return std::unexpected{speed.error()};
 		}
 
-		const auto* definition = interpreter_.card_set().find_effect(effect);
-		if (definition == nullptr)
-		{
-			return fail(domain::RejectReason::INVALID_TARGET, "effect not found");
-		}
-
-		const auto* activated = std::get_if<dsl::ActivatedEffect>(&definition->body);
-		if (activated == nullptr)
-		{
-			return fail(domain::RejectReason::INVALID_TARGET, "effect cannot be activated");
-		}
-
 		// 盖放的魔陷发动时翻到表侧(结算/后续查询都靠表里判定)
 		if (const auto zone = state::zone_of(source);
 			domain::field_zones.contains(zone) && state::is_face_down(source))
@@ -638,20 +626,11 @@ namespace cg::flow
 		}
 
 		execution::ChainLink link{context.controller, *speed, source, effect, std::move(context)};
-		if (const auto result = interpreter_.commit_link(*activated, link, chain);
+		if (const auto result = executor_.commit_link(chain, std::move(link));
 			!result.feasible())
 		{
 			return fail(result.reason.value_or(domain::RejectReason::CANNOT_ACTIVATE), "activation failed");
 		}
-
-		// 发动成功即记账;被无效时由 settle_chain 按 RestrictionVerb 撤回
-		if (definition->usage.has_value())
-		{
-			state::Modify modify{state_};
-			modify.record_use(link.source_relation(), link.controller(), *definition);
-		}
-
-		chain.push_back(std::move(link));
 
 		return {};
 	}
@@ -751,7 +730,7 @@ namespace cg::flow
 		result_type<> result{};
 		for (auto& link: resolving | std::views::reverse)
 		{
-			const auto resolved = interpreter_.resolve_link(link);
+			const auto resolved = executor_.resolve_link(link);
 			if (!resolved.has_value())
 			{
 				// 本环执行失败时报告具体效果,已执行的语句和已支付的代价不会自动回滚
@@ -775,7 +754,7 @@ namespace cg::flow
 		}
 
 		const auto completed = result.has_value() && !outcome_.has_value();
-		interpreter_.finish_uses(resolving, completed);
+		executor_.finish_uses(resolving, completed);
 
 		if (!completed)
 		{
@@ -798,7 +777,7 @@ namespace cg::flow
 
 			// 仅卡片发动需要收尾
 			// 场地、永续等卡片的发动被无效时也不能留场
-			const auto* effect = interpreter_.card_set().find_effect(link.effect_ref());
+			const auto* effect = executor_.card_set().find_effect(link.effect_ref());
 			const auto* activated = effect != nullptr ? std::get_if<dsl::ActivatedEffect>(&effect->body) : nullptr;
 			if (activated == nullptr || !std::holds_alternative<dsl::CardActivation>(activated->activation) ||
 			    (!link.activation_negated() && !resolves_to_graveyard(card)))
@@ -876,7 +855,7 @@ namespace cg::flow
 		state::reference_slots_type& after_chain
 	) noexcept -> void
 	{
-		const auto& resolver = interpreter_.state_resolver();
+		const auto& resolver = executor_.state_resolver();
 		const state::Query query{state_};
 		state::Modify modify{state_};
 
@@ -1073,7 +1052,7 @@ namespace cg::flow
 					return true;
 				}
 
-				if (interpreter_.state_resolver().can_attack_directly(attacker))
+				if (executor_.state_resolver().can_attack_directly(attacker))
 				{
 					return true;
 				}
@@ -1226,7 +1205,7 @@ namespace cg::flow
 
 		state::Modify modify{state_};
 
-		const auto& resolver = interpreter_.state_resolver();
+		const auto& resolver = executor_.state_resolver();
 		const auto attacker_controller = attacker.get().controller();
 
 		const auto battle_damage = [&](const domain::Player player, const std::underlying_type_t<domain::AttackDefense> damage) noexcept -> void
@@ -1312,80 +1291,47 @@ namespace cg::flow
 		}
 	}
 
-	auto Duel::decide_trigger_order(const execution::TriggeredEffectList& triggered, const domain::Player turn_player) const noexcept -> std::optional<execution::TriggeredEffectList>
+	auto Duel::decide_trigger_order(execution::TriggeredEffectList triggered) const noexcept -> std::optional<execution::TriggeredEffectList>
 	{
-		// SEGOC:必发优先;同组内回合玩家优先
-		const auto opponent = domain::opponent_of(turn_player);
+		// 收集时已按SEGOC稳定排序,每个连续分组只询问一次。所有组都选完后再开始支付。
+		const auto same_group = [](const execution::TriggeredEffect& lhs, const execution::TriggeredEffect& rhs) noexcept -> bool
+		{
+			return lhs.optional == rhs.optional && lhs.controller == rhs.controller;
+		};
 
 		execution::TriggeredEffectList chosen{};
-
-		for (const auto optional: {false, true})
+		chosen.reserve(triggered.size());
+		for (const auto group: triggered | std::views::as_rvalue | std::views::chunk_by(same_group))
 		{
-			for (const auto player: {turn_player, opponent})
+			const auto& first = group.front();
+
+			std::vector<execution::TriggerChoice> candidates{};
+			candidates.reserve(group.size());
+			for (const auto& entry: group)
 			{
-				const auto group =
-						triggered |
-						std::views::filter(
-							[optional, player](const execution::TriggeredEffect& entry) noexcept -> bool
-							{
-								return entry.trigger.get().optional == optional && entry.controller == player;
-							}
-						) |
-						std::ranges::to<execution::TriggeredEffectList>();
+				candidates.push_back(
+					{
+							.controller = entry.controller,
+							.source = {.card = entry.instance.card(), .index = entry.effect.get().index},
+							.window = entry.window,
+							.optional = entry.optional,
+					}
+				);
+			}
 
-				const auto selected = choose_trigger_group(group, player, optional);
-				if (!selected.has_value())
-				{
-					return std::nullopt;
-				}
+			const auto indices = selector_.get().choose_triggers({.player = first.controller, .optional = first.optional, .candidates = candidates});
+			if (!valid_selection(indices, group.size(), first.optional))
+			{
+				return std::nullopt;
+			}
 
-				chosen.insert(chosen.end(), selected->begin(), selected->end());
+			for (const auto index: indices)
+			{
+				chosen.push_back(std::move(group[static_cast<std::ptrdiff_t>(index)]));
 			}
 		}
 
 		return chosen;
-	}
-
-	auto Duel::choose_trigger_group(const execution::TriggeredEffectList& group, const domain::Player player, const bool optional) const noexcept -> std::optional<execution::TriggeredEffectList>
-	{
-		if (group.empty())
-		{
-			return execution::TriggeredEffectList{};
-		}
-
-		const auto candidates =
-				group |
-				std::views::transform(
-					[optional](const execution::TriggeredEffect& entry) noexcept -> execution::TriggerChoice
-					{
-						return
-						{
-								.controller = entry.controller,
-								.source = {.card = entry.instance.card(), .index = entry.effect.get().index},
-								.window = entry.window,
-								.optional = optional,
-						};
-					}
-				) |
-				std::ranges::to<std::vector<execution::TriggerChoice>>();
-
-		const execution::TriggerDecision decision{.player = player, .optional = optional, .candidates = candidates};
-
-		const auto indices = selector_.get().choose_triggers(decision);
-		if (!valid_selection(indices, group.size(), optional))
-		{
-			return std::nullopt;
-		}
-
-		return
-				indices |
-				std::views::transform(
-					[&](const std::size_t index) noexcept -> execution::TriggeredEffect
-					{
-						return group[index];
-					}
-				) |
-				std::ranges::to<execution::TriggeredEffectList>();
 	}
 
 	auto Duel::open_timing(const std::span<const execution::EventWindow> windows, const FreeChain free_chain) noexcept -> result_type<>
@@ -1413,19 +1359,19 @@ namespace cg::flow
 				}
 
 				const auto turn_player = turn_.turn_player();
-				const auto triggered = current_windows_.empty() ? execution::TriggeredEffectList{} : interpreter_.collect_triggered(current_windows_, turn_player);
+				auto triggered = current_windows_.empty() ? execution::TriggeredEffectList{} : executor_.collect_triggered(current_windows_, turn_player);
 
 				execution::Chain chain{};
 				result_type<> opened{};
 				if (!triggered.empty())
 				{
-					const auto chosen = decide_trigger_order(triggered, turn_player);
+					const auto chosen = decide_trigger_order(std::move(triggered));
 					if (!chosen.has_value())
 					{
 						return fail(domain::RejectReason::CANNOT_ACTIVATE, "trigger decision rejected");
 					}
 
-					if (const auto built = interpreter_.build_chain(chain, *chosen);
+					if (const auto built = executor_.build_chain(chain, *chosen);
 						!built)
 					{
 						opened = fail(built.error(), "trigger activation failed");
@@ -1549,7 +1495,7 @@ namespace cg::flow
 	{
 		const state::Query query{state_};
 
-		const auto& resolver = interpreter_.state_resolver();
+		const auto& resolver = executor_.state_resolver();
 		const auto own_monsters = query.collect_zones_card(turn_.turn_player(), domain::monster_zones);
 		const auto enemy_monsters = query.collect_zones_card(domain::opponent_of(turn_.turn_player()), domain::monster_zones);
 
@@ -1755,7 +1701,7 @@ namespace cg::flow
 				return;
 			}
 
-			const auto* script = interpreter_.card_set().find_script(*code);
+			const auto* script = executor_.card_set().find_script(*code);
 			if (script == nullptr)
 			{
 				return;
@@ -1808,7 +1754,7 @@ namespace cg::flow
 		}
 
 		// 手牌里的魔法也可以直接发动
-		const auto& resolver = interpreter_.state_resolver();
+		const auto& resolver = executor_.state_resolver();
 
 		for (const auto card: query.collect_zone_card(actor, domain::Zone::HAND))
 		{
@@ -1831,7 +1777,7 @@ namespace cg::flow
 	{
 		const state::Query query{state_};
 
-		const auto& resolver = interpreter_.state_resolver();
+		const auto& resolver = executor_.state_resolver();
 		const auto empty_columns = query.collect_spell_trap_empty_zone(turn_.turn_player());
 		const auto field_zone_empty = query.count_zone_card(turn_.turn_player(), domain::Zone::FIELD_SPELL) == 0;
 
@@ -1940,7 +1886,7 @@ namespace cg::flow
 		  state_{},
 		  random_{config_.seed},
 		  selector_{selector},
-		  interpreter_{state_, random_, selector_, std::move(cards)},
+		  executor_{state_, random_, selector_, std::move(cards)},
 		  handles_{},
 		  turn_state_{},
 		  outcome_{std::nullopt} {}
@@ -2201,7 +2147,7 @@ namespace cg::flow
 
 	auto Duel::effect_speed(const state::reference_slot_type source, const dsl::EffectRef effect) const noexcept -> domain::EffectSpeed
 	{
-		const auto* definition = interpreter_.card_set().find_effect(effect);
+		const auto* definition = executor_.card_set().find_effect(effect);
 		if (definition == nullptr)
 		{
 			return domain::EffectSpeed::NONE;
@@ -2213,7 +2159,7 @@ namespace cg::flow
 			return domain::EffectSpeed::NONE;
 		}
 
-		const auto& resolver = interpreter_.state_resolver();
+		const auto& resolver = executor_.state_resolver();
 		const auto origin_kind = resolver.origin_kind(source);
 		const auto subtypes = resolver.card_subtypes(source);
 
@@ -2222,7 +2168,7 @@ namespace cg::flow
 
 	auto Duel::normal_summon_requirements(const state::reference_slot_type card) const noexcept -> std::vector<NormalSummonRequirement>
 	{
-		const auto& resolver = interpreter_.state_resolver();
+		const auto& resolver = executor_.state_resolver();
 
 		// 规则基线:原本等级(5-6一只,7以上两只),祭品来自自己场上
 		const auto level = resolver.origin_level(card);
@@ -2261,7 +2207,7 @@ namespace cg::flow
 		};
 
 		const auto code = card.get().code();
-		const auto* script = code.has_value() ? interpreter_.card_set().find_script(*code) : nullptr;
+		const auto* script = code.has_value() ? executor_.card_set().find_script(*code) : nullptr;
 
 		if (script != nullptr)
 		{
@@ -2277,7 +2223,7 @@ namespace cg::flow
 				{
 					execution::Context context{turn_.turn_player(), card};
 
-					const auto value = interpreter_.evaluate(*permission->condition, context);
+					const auto value = executor_.interpreter().evaluate(*permission->condition, context);
 					if (!value.has_value())
 					{
 						// 求不出来 = 条件不成立(判定侧保守)
@@ -2429,7 +2375,7 @@ namespace cg::flow
 		}
 
 		// 对方有怪兽:只有"可以直接攻击"的效果才能直击
-		if (!interpreter_.state_resolver().can_attack_directly(attacker))
+		if (!executor_.state_resolver().can_attack_directly(attacker))
 		{
 			return fail(domain::RejectReason::INVALID_TARGET, "direct attack requires an empty opponent field or a direct-attack effect");
 		}
@@ -2576,7 +2522,7 @@ namespace cg::flow
 		const auto zone = state::zone_of(source);
 		const auto from_hand = zone == domain::Zone::HAND;
 
-		const auto* definition = interpreter_.card_set().find_effect(effect);
+		const auto* definition = executor_.card_set().find_effect(effect);
 		if (definition == nullptr)
 		{
 			return fail(domain::RejectReason::INVALID_TARGET, "effect not found");
@@ -2630,7 +2576,7 @@ namespace cg::flow
 		// 手牌发动:只有魔法卡的"卡的发动"
 		if (from_hand)
 		{
-			if (!interpreter_.state_resolver().origin_is_spell_card(source))
+			if (!executor_.state_resolver().origin_is_spell_card(source))
 			{
 				return fail(domain::RejectReason::INVALID_TARGET, "only spells can be activated from hand (set traps first)");
 			}
@@ -2654,7 +2600,7 @@ namespace cg::flow
 		else if (card_activation != nullptr && domain::backrow_zones.contains(zone) && query.set_this_turn(source))
 		{
 			// 盖放当回合的限制只适用于陷阱和速攻魔法
-			const auto& resolver = interpreter_.state_resolver();
+			const auto& resolver = executor_.state_resolver();
 			if (resolver.origin_is_trap_card(source) || resolver.origin_is_card_subtype(source, domain::CardSubtype::QUICK_PLAY))
 			{
 				return fail(domain::RejectReason::CANNOT_ACTIVATE, "trap or quick-play spell set this turn cannot be activated");
@@ -2738,7 +2684,7 @@ namespace cg::flow
 				}
 
 				context.event = window;
-				const auto candidate = interpreter_.can_activate(*activated, context);
+				const auto candidate = executor_.can_activate(*activated, context);
 				if (candidate.feasible())
 				{
 					return speed;
@@ -2752,7 +2698,7 @@ namespace cg::flow
 		}
 		else
 		{
-			check = interpreter_.can_activate(*activated, context);
+			check = executor_.can_activate(*activated, context);
 		}
 
 		// 判不出来(求值失败/缺实现)不等于"可用":拒绝,不把半截状态留给执行段
@@ -2802,7 +2748,7 @@ namespace cg::flow
 			return fail(domain::RejectReason::INVALID_TARGET, "set requires a card in hand");
 		}
 
-		const auto& resolver = interpreter_.state_resolver();
+		const auto& resolver = executor_.state_resolver();
 
 		const auto is_spell = resolver.origin_is_spell_card(card);
 		const auto is_trap = resolver.origin_is_trap_card(card);

@@ -13,7 +13,7 @@
 #include <cg/state/query.hpp>
 #include <cg/execution/context.hpp>
 #include <cg/execution/decision.hpp>
-#include <cg/execution/interpreter.hpp>
+#include <cg/execution/effect_executor.hpp>
 #include <cg/content/card_set.hpp>
 #include <cg/content/card_library.hpp>
 
@@ -152,14 +152,14 @@ TEST_CASE("判定不改变状态:遍历 cards-new 的全部激活效果")
 				World world{definition->code};
 				auto& source = world.place_source(definition->code, zone);
 
-				execution::Interpreter interpreter{world.state, g_random, world.selector, card_set};
+				execution::EffectExecutor executor{world.state, g_random, world.selector, card_set};
 
 				execution::Context context{domain::Player::FIRST, source};
 				context.mode = execution::InvokeMode::DRY_RUN;
 
 				const auto before = world.state.hash();
 
-				const auto result = interpreter.execute(*activated, context);
+				const auto result = executor.execute(*activated, context);
 				std::ignore = result;
 
 				INFO("code=" << static_cast<std::uint32_t>(definition->code) << " zone=" << static_cast<int>(zone));

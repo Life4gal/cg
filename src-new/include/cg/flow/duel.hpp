@@ -12,8 +12,7 @@
 
 #include <cg/content/card_set.hpp>
 
-#include <cg/execution/chain.hpp>
-#include <cg/execution/interpreter.hpp>
+#include <cg/execution/effect_executor.hpp>
 
 #include <cg/flow/outcome.hpp>
 #include <cg/flow/rejection.hpp>
@@ -134,7 +133,7 @@ namespace cg::flow
 		// 卡脚本与执行
 		// ================================================================
 
-		execution::Interpreter interpreter_;
+		execution::EffectExecutor executor_;
 
 		// ================================================================
 		// 边界与句柄
@@ -284,10 +283,8 @@ namespace cg::flow
 		// ---- 时点与 SEGOC ----
 		// ================================================================
 
-		// 同一时点的诱发效果按"必发优先、回合玩家优先"分组,再逐组询问驱动
-		[[nodiscard]] auto decide_trigger_order(const execution::TriggeredEffectList& triggered, domain::Player turn_player) const noexcept -> std::optional<execution::TriggeredEffectList>;
-		// 询问一组候选(必发组必须全选且为合法排列)
-		[[nodiscard]] auto choose_trigger_group(const execution::TriggeredEffectList& group, domain::Player player, bool optional) const noexcept -> std::optional<execution::TriggeredEffectList>;
+		// 按已排序的连续分组询问驱动,选中项按玩家指定的顺序移入结果
+		[[nodiscard]] auto decide_trigger_order(execution::TriggeredEffectList triggered) const noexcept -> std::optional<execution::TriggeredEffectList>;
 		// 打开一个时点并处理到底:收集 → SEGOC → 建链 → 响应窗口 → 结算 → 下一轮
 		auto open_timing(std::span<const execution::EventWindow> windows, FreeChain free_chain = FreeChain::AFTER_CHAIN) noexcept -> result_type<>;
 

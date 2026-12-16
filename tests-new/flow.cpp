@@ -4475,6 +4475,92 @@ TEST_CASE("flow::Duel 变形壶必发并同时检查双方抽卡不足")
 	CHECK(duel.outcome()->winner == winner);
 }
 
+TEST_CASE("flow::Duel SEGOC 逐组询问双方,只将选中的效果入链")
+{
+	constexpr domain::CardCode mandatory{70500041};
+	constexpr domain::CardCode optional{70500060};
+	const TestEnvironment environment{std::array{std::filesystem::path{CG_TEST_CARDS_DIR}}};
+	const auto cards = environment.library.build(std::array{plain_monster, quick_spell, mandatory, optional});
+	REQUIRE(cards.has_value());
+
+	class TriggerSelector final : public TestSelector
+	{
+	public:
+		std::vector<std::pair<domain::Player, bool>> groups;
+		bool duplicate{};
+
+		[[nodiscard]] auto choose_triggers(const execution::TriggerDecision& decision) noexcept -> std::vector<std::size_t> override
+		{
+			groups.emplace_back(decision.player, decision.optional);
+			CHECK(decision.candidates.size() == (decision.optional ? 2 : 1));
+			for (const auto& choice: decision.candidates)
+			{
+				CHECK(choice.controller == decision.player);
+				CHECK(choice.optional == decision.optional);
+			}
+			if (!decision.optional)
+			{
+				return {0};
+			}
+
+			// 第一位玩家放弃,第二位玩家只选按实抽数回复的效果
+			if (decision.player == domain::Player::FIRST)
+			{
+				return {};
+			}
+			return duplicate ? std::vector<std::size_t>{1, 1} : std::vector<std::size_t>{1};
+		}
+	};
+
+	TriggerSelector selector{};
+	SUBCASE("放弃和部分选择") {}
+	SUBCASE("最后一组重复选择,此前各组也不入链")
+	{
+		selector.duplicate = true;
+	}
+
+	flow::DuelConfig config{};
+	config.decks[0] = make_deck(10, plain_monster);
+	config.decks[1] = make_deck(10, plain_monster);
+	flow::Duel duel{*cards, selector, config};
+	REQUIRE(duel.initialize().has_value());
+	advance_to(duel, domain::Phase::MAIN_1);
+	auto snapshot = duel.snapshot();
+	for (const auto player: {domain::Player::FIRST, domain::Player::SECOND})
+	{
+		const auto hand = hand_of(duel, player);
+		REQUIRE(hand.size() >= 3);
+		auto& forced = snapshot.state.cards.at(*duel.handles().handle_of(hand[0]));
+		forced.code = mandatory;
+		forced.placement = domain::MonsterPlacement{.column = domain::FieldColumn::C1, .position = domain::Position::FACE_UP_ATTACK};
+		auto& choice = snapshot.state.cards.at(*duel.handles().handle_of(hand[1]));
+		choice.code = optional;
+		choice.placement = domain::MonsterPlacement{.column = domain::FieldColumn::C2, .position = domain::Position::FACE_UP_ATTACK};
+	}
+	const auto source = duel.handles().handle_of(hand_of(duel, config.first)[2]);
+	REQUIRE(source.has_value());
+	snapshot.state.cards.at(*source).code = quick_spell;
+	REQUIRE(duel.restore(snapshot).has_value());
+	const auto spell = duel.handles().resolve(*source);
+	REQUIRE(spell.has_value());
+	const auto activated = duel.activate(*spell, {.code = quick_spell, .index = 0});
+
+	const auto opponent = domain::opponent_of(config.first);
+	CHECK(selector.groups == decltype(selector.groups){{config.first, false}, {opponent, false}, {config.first, true}, {opponent, true}});
+	if (selector.duplicate)
+	{
+		REQUIRE_FALSE(activated.has_value());
+		CHECK(activated.error().reason == domain::RejectReason::CANNOT_ACTIVATE);
+		CHECK(life_of(duel, config.first) == config.life_points);
+		CHECK(life_of(duel, opponent) == config.life_points);
+		return;
+	}
+	REQUIRE(activated.has_value());
+	// 两张必发各为控制者回复100、为抽卡玩家回复11,选发只为第二位玩家回复1
+	CHECK(life_of(duel, config.first) == config.life_points + 122);
+	CHECK(life_of(duel, opponent) == config.life_points + 101);
+}
+
 TEST_CASE("flow::Duel C4 抽卡批次、选发时点与链后响应")
 {
 	constexpr domain::CardCode pot{55144522};

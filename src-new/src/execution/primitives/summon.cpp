@@ -2,6 +2,10 @@
 
 #include <cg/state/query.hpp>
 #include <cg/state/modify.hpp>
+#include <cg/content/card_set.hpp>
+#include <cg/execution/card_state_resolver.hpp>
+#include <cg/execution/context.hpp>
+#include <cg/execution/decision.hpp>
 #include <cg/execution/interpreter.hpp>
 
 #include <libassert/assert.hpp>

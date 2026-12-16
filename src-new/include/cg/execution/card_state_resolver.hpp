@@ -44,12 +44,10 @@ namespace cg::execution
 		using effect_stack_type = std::vector<const dsl::Effect*>;
 
 	private:
-		// 引用Interpreter
-		std::reference_wrapper<Interpreter> interpreter_;
-		// 引用Interpreter的state::State
-		std::reference_wrapper<state::State> state_;
-		// 引用Interpreter的CardSet
-		std::reference_wrapper<content::CardSet> card_set_;
+		// 借用同一局的解释器、状态和脚本集合
+		std::reference_wrapper<const Interpreter> interpreter_;
+		std::reference_wrapper<const state::State> state_;
+		std::reference_wrapper<const content::CardSet> card_set_;
 
 		// 正在求值 apply_to/condition 的静态效果;递归求值 effective 属性时跳过它们
 		// 单实例共享的递归守卫(靠 RAII 作用域配对),没有对外输出;
@@ -89,7 +87,7 @@ namespace cg::execution
 		// 是否拥有某个静态修饰(只判存在;如"可以直接攻击")
 
 	public:
-		CardStateResolver(Interpreter& interpreter, state::State& state, content::CardSet& card_set) noexcept;
+		CardStateResolver(const Interpreter& interpreter, const state::State& state, const content::CardSet& card_set) noexcept;
 
 		// ================================================================
 		// 有效值 -- 印刷值 + 场上静态修饰
