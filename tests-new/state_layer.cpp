@@ -130,6 +130,17 @@ TEST_CASE("state:: 额外怪兽区共享,归属按控制者")
 	CHECK(query.count_zone_card(domain::Player::FIRST, domain::Zone::EXTRA_MONSTER) == 2);
 	CHECK(query.count_zone_card_controlled(domain::Player::FIRST, domain::Zone::EXTRA_MONSTER) == 1);
 	CHECK(query.count_zone_card_controlled(domain::Player::SECOND, domain::Zone::EXTRA_MONSTER) == 1);
+
+	const state::CardRelation original{first};
+	CHECK_FALSE(modify.change_position(first, domain::Position::FACE_DOWN_DEFENSE));
+	CHECK(state::zone_of(first) == domain::Zone::EXTRA_MONSTER);
+	CHECK(state::column_of(first) == domain::FieldColumn::EX1);
+	CHECK(state::is_face_down(first));
+	CHECK(modify.change_position(first, domain::Position::FACE_UP_DEFENSE));
+	CHECK(state::zone_of(first) == domain::Zone::EXTRA_MONSTER);
+	CHECK(state::is_face_up_defense(first));
+	CHECK(original.related());
+	CHECK(query.count_zone_card_controlled(domain::Player::FIRST, domain::Zone::EXTRA_MONSTER) == 1);
 }
 
 TEST_CASE("state:: 未知卡 = 真实实例 + 空身份")

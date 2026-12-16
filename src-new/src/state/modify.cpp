@@ -580,17 +580,23 @@ namespace cg::state
 
 	auto Modify::change_position(CardInstance& card, const domain::Position position) noexcept -> bool
 	{
+		LIBASSERT_DEBUG_ASSERT(is_field_zone(card));
+
 		const auto flipped = is_face_down(card);
-		const auto column = column_of(card);
 
-		// 不在场上?
-		LIBASSERT_DEBUG_ASSERT(column.has_value());
-
-		this->place(
-			card,
-			card.controller(),
-			domain::MonsterPlacement{.column = *column, .position = position}
+		// 只改表示形式,保留原区域和格位,无需从场上取下再放回
+		auto placement = card.placement();
+		std::visit(
+			[position](auto& current) noexcept -> void
+			{
+				if constexpr (requires { current.position; })
+				{
+					current.position = position;
+				}
+			},
+			placement
 		);
+		apply_placement(card, placement);
 
 		return flipped && is_face_up(card);
 	}

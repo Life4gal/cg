@@ -1,0 +1,15 @@
+{
+	"identity": {"trap": {"tags": ["NORMAL"]}},
+	"effects": [
+		{
+			"type": "activated",
+			"activation": {"mode": "activation", "source": [{"event": "ATTACK_DECLARED"}]},
+			"effect": [
+				{
+					"call": "change_position",
+					"args": {"card": {"call": "event_card"}, "position": "FACE_UP_DEFENSE"}
+				}
+			]
+		}
+	]
+}

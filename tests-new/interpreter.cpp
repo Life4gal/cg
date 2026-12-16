@@ -2723,6 +2723,15 @@ TEST_CASE("execution::EffectExecutor B2 月之书的唯一对象离场又返回�
 	{
 		REQUIRE(executor.resolve_effect(*activated, context).has_value());
 		CHECK(state::is_face_down(target));
+		REQUIRE(context.pending_events.size() == 1);
+		CHECK(context.pending_events.front().code == domain::EventCode::POSITION_CHANGED);
+		CHECK(context.pending_events.front().payload.sole_card() == &target);
+	}
+	SUBCASE("处理前已变为里侧守备,不重复产生表示形式变更事件")
+	{
+		modify.change_position(target, domain::Position::FACE_DOWN_DEFENSE);
+		REQUIRE(executor.resolve_effect(*activated, context).has_value());
+		CHECK(context.pending_events.empty());
 	}
 	SUBCASE("回到原位置")
 	{

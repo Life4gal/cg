@@ -84,6 +84,16 @@ namespace cg::flow
 		};
 
 	private:
+		// 宣言时的攻击怪兽和响应期间可变的攻击对象
+		class AttackWindow
+		{
+		public:
+			state::CardRelation attacker;
+			PendingAttack attack;
+
+			[[nodiscard]] auto interrupted(domain::Player player, const execution::PendingEventList& events) const noexcept -> bool;
+		};
+
 		// 回合内状态(每回合开始时重置)
 		class TurnState
 		{
@@ -147,8 +157,8 @@ namespace cg::flow
 
 		// 当前优先权窗口(空 = 不在窗口里;发起者/持有者都由它自己回答)
 		std::optional<ChainWindow> chain_window_;
-		// 进行中的攻击(宣言之后、结算之前;空 = 不在攻击流程里)
-		std::optional<PendingAttack> pending_attack_;
+		// 仅在宣言响应期间借用本次攻击,中止时解除关联
+		AttackWindow* pending_attack_;
 		// 当前正在处理的时点事件(判定"发动时点"要用;嵌套时点结束后恢复)
 		execution::EventWindowList current_windows_;
 
@@ -261,7 +271,7 @@ namespace cg::flow
 		// 攻击宣言流程(直接攻击传空目标):标记已攻击 → ATTACK_DECLARED 时点 → 响应窗口 → 卷回 → 结算
 		auto resolve_attack(state::reference_slot_type attacker, std::optional<state::reference_slot_type> target) noexcept -> result_type<>;
 		// 攻击卷回:对方怪兽数量变化 / 对象失效时重问攻方;返回 false = 取消这次攻击
-		[[nodiscard]] auto replay_attack(state::reference_slot_type attacker) noexcept -> bool;
+		[[nodiscard]] auto replay_attack(state::reference_slot_type attacker, PendingAttack& attack) const noexcept -> bool;
 
 		// 一次攻击的结算:战斗步骤 4 段(伤害步骤 5 段 + 伤害计算与破坏)
 		auto resolve_battle(state::reference_slot_type attacker, std::optional<state::reference_slot_type> target) noexcept -> result_type<>;

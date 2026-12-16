@@ -111,6 +111,31 @@ namespace cg::flow
 		}
 	}
 
+	auto Duel::AttackWindow::interrupted(const domain::Player player, const execution::PendingEventList& events) const noexcept -> bool
+	{
+		const auto card = attacker.card();
+		if (
+			!attacker.related() ||
+			!state::is_monster_zone(card) ||
+			card.get().controller() != player ||
+			!state::is_face_up_attack(card) ||
+			card.get().cannot_attack()
+		)
+		{
+			return true;
+		}
+
+		// 当前可宣言攻击的怪兽均为表侧攻击表示
+		// 若本环内先转守备再转回,仅检查最终表示形式会漏判
+		return std::ranges::any_of(
+			events,
+			[card](const execution::PendingEvent& event) noexcept -> bool
+			{
+				return event.code == domain::EventCode::POSITION_CHANGED && std::ranges::contains(event.payload.cards, card);
+			}
+		);
+	}
+
 	auto Duel::build_decks() noexcept -> void
 	{
 		state::Modify modify{state_};
@@ -793,6 +818,12 @@ namespace cg::flow
 			}
 
 			perform_pending_actions(link.context(), after_chain);
+
+			// 攻击中止后仍需结算整条连锁,后续链环不能恢复这次攻击
+			if (pending_attack_ != nullptr && pending_attack_->interrupted(turn_.turn_player(), link.context().pending_events))
+			{
+				pending_attack_ = nullptr;
+			}
 		}
 
 		const auto completed = result.has_value() && !outcome_.has_value();
@@ -873,16 +904,16 @@ namespace cg::flow
 						},
 						[&](const execution::ChangeAttackTargetAction& change) noexcept -> void
 						{
-							if (pending_attack_.has_value() && state::is_monster_zone(change.target.get()))
+							if (pending_attack_ != nullptr && state::is_monster_zone(change.target.get()))
 							{
-								pending_attack_->target = change.target;
+								pending_attack_->attack.target = change.target;
 							}
 						},
 						[&](const execution::NegateAttackAction&) noexcept -> void
 						{
-							if (pending_attack_.has_value())
+							if (pending_attack_ != nullptr)
 							{
-								pending_attack_->negated = true;
+								pending_attack_->attack.negated = true;
 							}
 						},
 				},
@@ -1014,58 +1045,41 @@ namespace cg::flow
 
 		modify.mark_attacked(modify.acquire(attacker));
 
-		pending_attack_ =
+		AttackWindow window
 		{
-				.declared_target = target,
-				.target = target,
-				.opponent_monsters = query.count_zones_card(domain::opponent_of(turn_.turn_player()), domain::monster_zones),
+				.attacker = state::CardRelation{attacker},
+				.attack =
+				{
+						.declared_target = target,
+						.target = target,
+						.opponent_monsters = query.count_zones_card(domain::opponent_of(turn_.turn_player()), domain::monster_zones),
+				},
 		};
 
-		// 攻击宣言时点
 		const execution::EventWindow declared{domain::EventCode::ATTACK_DECLARED, attacker};
-		if (auto opened = open_timing({&declared, 1}, FreeChain::OPPONENT);
-			!opened)
-		{
-			pending_attack_.reset();
+		pending_attack_ = &window;
+		auto opened = open_timing({&declared, 1}, FreeChain::OPPONENT);
 
+		if (const auto interrupted = std::exchange(pending_attack_, nullptr) == nullptr;
+			!opened || outcome_.has_value() || interrupted || window.attack.negated)
+		{
 			return opened;
 		}
 
-		// 被无效:攻击不发生(宣言本身已经作出,攻方本回合不能再攻击)
-		if (outcome_.has_value() || pending_attack_->negated)
-		{
-			pending_attack_.reset();
-
-			return {};
-		}
-
-		// 攻击怪兽在宣言窗口里离场:攻击不成立(不进入战斗步骤)
-		if (!domain::monster_zones.contains(state::zone_of(attacker)))
-		{
-			pending_attack_.reset();
-
-			return {};
-		}
-
-		// 卷回:对象失效或对方怪兽数量变化时重新确认
-		const auto proceed = replay_attack(attacker);
-		const auto actual = pending_attack_->target;
-
-		pending_attack_.reset();
-
-		// 攻方取消这次攻击
-		if (!proceed)
+		// 攻击已经中止时不再询问卷回
+		// 中止或放弃都不撤销已作出的攻击宣言
+		if (!replay_attack(attacker, window.attack))
 		{
 			return {};
 		}
 
-		return resolve_battle(attacker, actual);
+		return resolve_battle(attacker, window.attack.target);
 	}
 
-	auto Duel::replay_attack(const state::reference_slot_type attacker) noexcept -> bool
+	auto Duel::replay_attack(const state::reference_slot_type attacker, PendingAttack& attack) const noexcept -> bool
 	{
 		// 效果把攻击对象改过了:直接按新对象打,不再重选
-		if (pending_attack_->target != pending_attack_->declared_target)
+		if (attack.target != attack.declared_target)
 		{
 			return true;
 		}
@@ -1073,10 +1087,10 @@ namespace cg::flow
 		state::Query query{state_};
 
 		const auto opponents = query.collect_zones_card(domain::opponent_of(turn_.turn_player()), domain::monster_zones);
-		const auto target = pending_attack_->target;
+		const auto target = attack.target;
 
 		// 规则:宣言后到伤害步骤前,对方场上怪兽数量发生变化 → 卷回(攻方重新选择)
-		const auto count_changed = opponents.size() != pending_attack_->opponent_monsters;
+		const auto count_changed = opponents.size() != attack.opponent_monsters;
 
 		if (!count_changed)
 		{
@@ -1104,7 +1118,7 @@ namespace cg::flow
 		// 卷回:对方空场直接变成直接攻击
 		if (opponents.empty())
 		{
-			pending_attack_->target = std::nullopt;
+			attack.target = std::nullopt;
 
 			return true;
 		}
@@ -1124,7 +1138,7 @@ namespace cg::flow
 			return false;
 		}
 
-		pending_attack_->target = picked;
+		attack.target = picked;
 
 		return true;
 	}
@@ -1950,6 +1964,7 @@ namespace cg::flow
 		  selector_{selector},
 		  executor_{state_, random_, selector_, std::move(cards)},
 		  handles_{},
+		  pending_attack_{nullptr},
 		  turn_state_{},
 		  outcome_{std::nullopt} {}
 
@@ -2165,13 +2180,15 @@ namespace cg::flow
 		}
 
 		// ---- 进行中的攻击 ----
-		mix(pending_attack_.has_value() ? 1ull : 0ull);
-		if (pending_attack_.has_value())
+		mix(pending_attack_ != nullptr ? 1ull : 0ull);
+		if (pending_attack_ != nullptr)
 		{
-			mix_card(pending_attack_->declared_target);
-			mix_card(pending_attack_->target);
-			mix(static_cast<std::uint64_t>(pending_attack_->opponent_monsters));
-			mix(pending_attack_->negated ? 1ull : 0ull);
+			mix_card(pending_attack_->attacker.card());
+			const auto& attack = pending_attack_->attack;
+			mix_card(attack.declared_target);
+			mix_card(attack.target);
+			mix(static_cast<std::uint64_t>(attack.opponent_monsters));
+			mix(attack.negated ? 1ull : 0ull);
 		}
 
 		// ---- 当前窗口事件 ----
@@ -3131,7 +3148,7 @@ namespace cg::flow
 	{
 		// 连锁/优先权/进行中攻击/当前窗口都不进入快照:只允许在"动作处理完"的安全同步点取快照
 		LIBASSERT_DEBUG_ASSERT(!chain_window_.has_value() && "snapshot requires no chain window");
-		LIBASSERT_DEBUG_ASSERT(!pending_attack_.has_value() && "snapshot requires no pending attack");
+		LIBASSERT_DEBUG_ASSERT(pending_attack_ == nullptr && "snapshot requires no pending attack");
 		LIBASSERT_DEBUG_ASSERT(current_windows_.empty() && "snapshot requires no active event window");
 
 		const state::Query query{state_};
@@ -3519,7 +3536,7 @@ namespace cg::flow
 
 		// 连锁/优先权/进行中攻击/当前窗口都不进入快照:恢复后一律清空
 		chain_window_.reset();
-		pending_attack_.reset();
+		pending_attack_ = nullptr;
 		current_windows_.clear();
 
 		initialized_ = true;

@@ -3639,6 +3639,128 @@ TEST_CASE("flow::Duel C1 只无效通常召唤时按规则送墓")
 	CHECK_FALSE(monster.get().properly_summoned());
 }
 
+TEST_CASE("flow::Duel D5 攻击宣言后变更表示形式,先确认攻击是否继续")
+{
+	constexpr domain::CardCode moon{14087893};
+	constexpr domain::CardCode dragon{89631139};
+	constexpr domain::CardCode stone{71039903};
+	constexpr domain::CardCode defense{70500067};
+	constexpr domain::CardCode attack{70500068};
+	constexpr auto first = domain::Player::FIRST;
+	constexpr auto second = domain::Player::SECOND;
+	const TestEnvironment environment{std::array{std::filesystem::path{CG_TEST_CARDS_DIR}, std::filesystem::path{CG_CARDS_NEW_DIR}}};
+	const auto cards = environment.library.build(std::array{moon, dragon, stone, defense, attack, damage_step_monster});
+	REQUIRE(cards.has_value());
+
+	TestSelector selector{};
+	flow::DuelConfig config{};
+	config.hand_size = 3;
+	config.decks[0] = make_deck(10, dragon);
+	config.decks[1] = make_deck(10, dragon);
+	flow::Duel duel{*cards, selector, config};
+	REQUIRE(duel.initialize().has_value());
+	advance_to(duel, domain::Phase::END);
+	REQUIRE(duel.advance_phase().has_value());
+	advance_to(duel, domain::Phase::BATTLE);
+
+	bool direct = false;
+	bool book_defender = false;
+	bool turn_back = false;
+	bool same_link = false;
+	SUBCASE("月之书盖放攻击怪兽") {}
+	SUBCASE("直接攻击时月之书盖放攻击怪兽")
+	{
+		direct = true;
+	}
+	SUBCASE("月之书盖放攻击对象,不卷回且照常翻面战破")
+	{
+		book_defender = true;
+	}
+	SUBCASE("连锁2将攻击怪兽变为守备,连锁1恢复攻击表示也不能继续攻击")
+	{
+		turn_back = true;
+	}
+	SUBCASE("同一环内转为守备再转回攻击表示")
+	{
+		turn_back = true;
+		same_link = true;
+	}
+
+	auto snapshot = duel.snapshot();
+	const auto own = hand_of(duel, first);
+	const auto other = hand_of(duel, second);
+	const auto attacker = *duel.handles().handle_of(other.front());
+	const auto defender = *duel.handles().handle_of(own.front());
+	const auto spell = *duel.handles().handle_of(own[1]);
+	constexpr domain::MonsterPlacement monster{.column = domain::FieldColumn::C1, .position = domain::Position::FACE_UP_ATTACK};
+	snapshot.state.cards.at(attacker).placement = domain::MonsterPlacement{.column = domain::FieldColumn::C2, .position = domain::Position::FACE_UP_ATTACK};
+	if (!direct)
+	{
+		auto& target = snapshot.state.cards.at(defender);
+		target.code = stone;
+		target.placement = monster;
+	}
+	// 攻方场上的测试怪兽在伤害计算时抽一张,用于区分攻击中止和没有战斗伤害
+	auto& watcher = snapshot.state.cards.at(*duel.handles().handle_of(other[1]));
+	watcher.code = damage_step_monster;
+	watcher.placement = domain::MonsterPlacement{.column = domain::FieldColumn::C1, .position = domain::Position::FACE_UP_DEFENSE};
+	constexpr domain::SpellTrapPlacement set{.column = domain::FieldColumn::C1, .position = domain::Position::FACE_DOWN_DEFENSE};
+	auto& response = snapshot.state.cards.at(spell);
+	response.code = turn_back ? attack : moon;
+	response.placement = set;
+	if (turn_back && !same_link)
+	{
+		auto& chained = snapshot.state.cards.at(*duel.handles().handle_of(other[2]));
+		chained.code = defense;
+		chained.placement = set;
+	}
+	REQUIRE(duel.restore(snapshot).has_value());
+	const auto source = *duel.handles().resolve(attacker);
+	const auto target = *duel.handles().resolve(defender);
+	const auto before = hand_of(duel, second).size();
+	selector.chain_accepts = turn_back && !same_link ? 2 : 1;
+	if (!book_defender && !turn_back)
+	{
+		selector.select_last_on_call = 1;
+	}
+	if (direct)
+	{
+		REQUIRE(duel.declare_direct_attack(source).has_value());
+	}
+	else
+	{
+		REQUIRE(duel.declare_attack(source, target).has_value());
+	}
+	CHECK(selector.chain_accepts == 0);
+	CHECK(state::zone_of(*duel.handles().resolve(spell)) == domain::Zone::GRAVEYARD);
+	CHECK(source.get().has_attacked());
+	CHECK(life_of(duel, first) == config.life_points);
+	CHECK(life_of(duel, second) == config.life_points);
+	CHECK(hand_of(duel, second).size() == before + (book_defender ? 1 : 0));
+	CHECK(selector.calls == (turn_back ? 0 : 1));
+	if (book_defender)
+	{
+		CHECK(state::is_face_up_attack(source));
+		CHECK(state::zone_of(target) == domain::Zone::GRAVEYARD);
+		CHECK(domain::is_face_up_defense(target.get().move_provenance().placement));
+		return;
+	}
+	if (turn_back)
+	{
+		CHECK(state::is_face_up_attack(source));
+		CHECK(source.get().position_changed());
+		CHECK_FALSE(duel.can_declare_attack(source, target).has_value());
+	}
+	else
+	{
+		CHECK(state::is_face_down(source));
+	}
+	if (!direct)
+	{
+		CHECK(state::is_face_up_attack(target));
+	}
+}
+
 TEST_CASE("flow::Duel 攻击卷回:宣言后对象消失改为直接攻击")
 {
 	const Fixture fixture{};

@@ -1,6 +1,5 @@
 #include <cg/execution/primitive/handler.hpp>
 
-#include <cg/utility/functional.hpp>
 #include <cg/state/query.hpp>
 #include <cg/state/modify.hpp>
 #include <cg/execution/context.hpp>
@@ -299,48 +298,20 @@ namespace cg::execution::primitives
 			return std::nullopt;
 		}
 
-		const auto placement = static_cast<const state::CardInstance&>(*card).placement();
-		const auto value = static_cast<domain::Position>(static_cast<std::underlying_type_t<domain::Position>>(*position));
-
-		const auto updated = std::visit(
-			utility::Overloaded
-			{
-					[&](const domain::MonsterPlacement p) noexcept -> std::optional<domain::Placement>
-					{
-						return domain::Placement{domain::MonsterPlacement{.column = p.column, .position = value}};
-					},
-					[&](const domain::ExtraMonsterPlacement p) noexcept -> std::optional<domain::Placement>
-					{
-						return domain::Placement{domain::ExtraMonsterPlacement{.column = p.column, .position = value}};
-					},
-					[&](const domain::SpellTrapPlacement p) noexcept -> std::optional<domain::Placement>
-					{
-						return domain::Placement{domain::SpellTrapPlacement{.column = p.column, .position = value}};
-					},
-					[&](const domain::FieldSpellPlacement) noexcept -> std::optional<domain::Placement>
-					{
-						return domain::Placement{domain::FieldSpellPlacement{.position = value}};
-					},
-					[]([[maybe_unused]] const auto& unhandled) noexcept -> std::optional<domain::Placement>
-					{
-						return std::nullopt;
-					},
-			},
-			placement
-		);
-
-		if (!updated.has_value())
+		if (!state::is_field_zone(*card))
 		{
 			return std::nullopt;
 		}
 
-		// 干跑:校验已过,不落地副作用
-		if (context.mode == InvokeMode::DRY_RUN)
+		const auto value = static_cast<domain::Position>(static_cast<std::underlying_type_t<domain::Position>>(*position));
+		if (context.mode == InvokeMode::DRY_RUN || state::is_position_of(*card, value))
 		{
 			return Void{};
 		}
 
-		if (modify.change_position(modify.acquire(*card), value))
+		const auto flipped = modify.change_position(modify.acquire(*card), value);
+		context.pending_events.emplace_back(domain::EventCode::POSITION_CHANGED, *card);
+		if (flipped)
 		{
 			// 里侧 → 表侧:翻转时点(效果翻面不是反转召唤)
 			context.pending_events.emplace_back(domain::EventCode::FLIP, *card);
