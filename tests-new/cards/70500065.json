@@ -1,0 +1,24 @@
+{
+	"identity": {
+		"monster": {
+			"tags": ["EFFECT"],
+			"attribute": "EARTH",
+			"race": "ROCK",
+			"level": 4,
+			"attack": 1000,
+			"defense": 1000
+		}
+	},
+	"effects": [
+		{
+			"type": "activated",
+			"activation": {"mode": "trigger", "source": {"event": "BATTLE_DAMAGE"}, "optional": false},
+			"effect": [{"call": "recover_life", "args": {"players": ["SELF"], "amount": 100}}]
+		},
+		{
+			"type": "activated",
+			"activation": {"mode": "trigger", "source": {"damage_step": "AFTER_CALCULATION"}, "optional": false},
+			"effect": [{"call": "recover_life", "args": {"players": ["SELF"], "amount": 100}}]
+		}
+	]
+}

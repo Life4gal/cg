@@ -16,8 +16,10 @@
 				"mode": "trigger",
 				"source": {"event": "FLIP"},
 				"timing": "IF",
+				"condition": {"eq": [{"call": "event_card"}, {"call": "this_card"}]},
 				"optional": false
 			},
+			"zones": ["MONSTER", "EXTRA_MONSTER"],
 			"effect": [
 				{
 					"call": "discard",

@@ -3076,7 +3076,7 @@ TEST_CASE("flow::Duel 战斗:守备被战破不产生战斗伤害")
 
 	REQUIRE(duel.declare_attack(attacker, defender).has_value());
 
-	// 守备战破:对手不扣血;里侧守备在伤害计算时翻面
+	// 守备战破:对手不扣血,里侧守备在伤害计算前翻面
 	CHECK(life_of(duel, domain::Player::SECOND) == 8000);
 	CHECK(life_of(duel, domain::Player::FIRST) == 8000);
 	CHECK(zone_count(duel, domain::Player::SECOND, domain::Zone::GRAVEYARD) == 1);
@@ -4883,6 +4883,204 @@ TEST_CASE("flow::Duel 抽卡张数求值失败时报告结算错误")
 	CHECK(result.error().detail.contains("70500049"));
 	CHECK_FALSE(duel.outcome().has_value());
 	CHECK(duel.chain().empty());
+}
+
+TEST_CASE("flow::Duel D4 变形壶在伤害计算前翻面,计算后发动")
+{
+	constexpr domain::CardCode jar{33508719};
+	constexpr domain::CardCode dragon{89631139};
+	constexpr domain::CardCode legend{79814787};
+	constexpr domain::CardCode stone{71039903};
+	constexpr domain::CardCode rush{70046172};
+	constexpr domain::CardCode watcher{70500065};
+	constexpr auto first = domain::Player::FIRST;
+	constexpr auto second = domain::Player::SECOND;
+	const TestEnvironment environment{std::array{std::filesystem::path{CG_TEST_CARDS_DIR}, std::filesystem::path{CG_CARDS_NEW_DIR}}};
+	const auto cards = environment.library.build(std::array{jar, dragon, legend, stone, rush, watcher});
+	REQUIRE(cards.has_value());
+
+	class JarSelector final : public TestSelector
+	{
+	public:
+		const flow::Duel* duel{};
+		const state::CardInstance* defender{};
+		std::vector<bool> face_up{};
+		std::vector<int> attacker_lp{};
+
+		[[nodiscard]] auto choose_chain(const execution::ChainDecision& decision) noexcept -> std::optional<std::size_t> override
+		{
+			if (decision.length == 0 && defender != nullptr)
+			{
+				// 突进依次可在攻击宣言、伤害步骤开始、伤害计算前发动
+				CHECK(decision.candidates.front().effect.code == domain::CardCode{70046172});
+				face_up.push_back(state::is_face_up_defense(*defender));
+			}
+			return TestSelector::choose_chain(decision);
+		}
+
+		[[nodiscard]] auto choose_triggers(const execution::TriggerDecision& decision) noexcept -> std::vector<std::size_t> override
+		{
+			for (const auto& choice: decision.candidates)
+			{
+				if (choice.window.source == dsl::TriggerSource{domain::EventCode::FLIP})
+				{
+					CHECK_FALSE(decision.optional);
+					CHECK(choice.window.payload.sole_card() == defender);
+					CHECK(&choice.source.card.get() == defender);
+					CHECK(state::is_face_up_defense(*defender));
+					attacker_lp.push_back(life_of(*duel, domain::Player::SECOND));
+				}
+			}
+			return TestSelector::choose_triggers(decision);
+		}
+	};
+
+	JarSelector selector{};
+	flow::DuelConfig config{};
+	config.hand_size = 2;
+	config.decks[0] = make_deck(8, dragon);
+	config.decks[1] = make_deck(8, dragon);
+	auto attack = dragon;
+	auto target = jar;
+	bool another = false;
+	bool observe = false;
+	SUBCASE("战破确定后仍在场上发动,结算后才送墓") {}
+	SUBCASE("未战破时先扣除攻击方的战斗伤害")
+	{
+		attack = legend;
+	}
+	SUBCASE("战斗伤害决胜时不发动")
+	{
+		attack = legend;
+		config.life_points = 300;
+	}
+	SUBCASE("另一张表侧变形壶不发动")
+	{
+		another = true;
+		SUBCASE("被攻击的是变形壶") {}
+		SUBCASE("被攻击的是其他怪兽")
+		{
+			target = stone;
+		}
+	}
+	SUBCASE("抽卡不足决胜时不继续送墓")
+	{
+		config.decks[0].resize(6);
+	}
+	SUBCASE("战斗伤害、伤害计算后和反转诱发在同一条链")
+	{
+		attack = legend;
+		observe = true;
+	}
+
+	flow::Duel duel{*cards, selector, config};
+	selector.duel = &duel;
+	REQUIRE(duel.initialize().has_value());
+	advance_to(duel, domain::Phase::END);
+	REQUIRE(duel.advance_phase().has_value());
+	advance_to(duel, domain::Phase::BATTLE);
+	auto snapshot = duel.snapshot();
+	const auto own = hand_of(duel, first);
+	const auto other = hand_of(duel, second);
+	const auto defender = *duel.handles().handle_of(own.front());
+	const auto attacker = *duel.handles().handle_of(other.front());
+	auto& defending = snapshot.state.cards.at(defender);
+	defending.code = target;
+	defending.placement = domain::MonsterPlacement{.column = domain::FieldColumn::C1, .position = domain::Position::FACE_DOWN_DEFENSE};
+	auto& attacking = snapshot.state.cards.at(attacker);
+	attacking.code = attack;
+	attacking.placement = domain::MonsterPlacement{.column = domain::FieldColumn::C1, .position = domain::Position::FACE_UP_ATTACK};
+	snapshot.state.cards.at(*duel.handles().handle_of(other.back())).code = rush;
+	if (another || observe)
+	{
+		auto& extra = snapshot.state.cards.at(*duel.handles().handle_of(own.back()));
+		extra.code = another ? jar : watcher;
+		extra.placement = domain::MonsterPlacement{.column = domain::FieldColumn::C2, .position = domain::Position::FACE_UP_ATTACK};
+	}
+	REQUIRE(duel.restore(snapshot).has_value());
+	const auto monster = *duel.handles().resolve(defender);
+	selector.defender = &monster.get();
+	REQUIRE(duel.declare_attack(*duel.handles().resolve(attacker), monster).has_value());
+	CHECK(selector.face_up == std::vector<bool>{false, false, true});
+	if (config.life_points == 300)
+	{
+		REQUIRE(duel.outcome().has_value());
+		CHECK(duel.outcome()->reason == domain::WinReason::LIFE_POINTS);
+		CHECK(duel.outcome()->winner == first);
+		CHECK(selector.attacker_lp.empty());
+		CHECK(hand_of(duel, second).size() == 2);
+		return;
+	}
+	if (target != jar)
+	{
+		CHECK(selector.attacker_lp.empty());
+		CHECK(hand_of(duel, second).size() == 2);
+		CHECK(state::zone_of(monster) == domain::Zone::GRAVEYARD);
+		return;
+	}
+	CHECK(selector.attacker_lp == std::vector<int>{attack == legend ? 7700 : 8000});
+	CHECK(hand_of(duel, second).size() == 5);
+	if (observe)
+	{
+		CHECK(selector.chain_lengths == std::vector<execution::ChainDecision::size_type>{0, 0, 0, 3, 3});
+	}
+	if (config.decks[0].size() == 6)
+	{
+		REQUIRE(duel.outcome().has_value());
+		CHECK(duel.outcome()->reason == domain::WinReason::DECK_OUT);
+		CHECK(duel.outcome()->winner == second);
+		CHECK(hand_of(duel, first).size() == 4);
+		CHECK(state::is_face_up_defense(monster));
+		return;
+	}
+	CHECK_FALSE(duel.outcome().has_value());
+	CHECK(hand_of(duel, first).size() == 5);
+	CHECK(state::zone_of(monster) == (attack == legend ? domain::Zone::MONSTER : domain::Zone::GRAVEYARD));
+}
+
+TEST_CASE("flow::Duel D4 效果翻面和反转召唤都只发动本次反转的变形壶")
+{
+	constexpr domain::CardCode jar{33508719};
+	constexpr domain::CardCode flip_spell{70500066};
+	const TestEnvironment environment{std::array{std::filesystem::path{CG_TEST_CARDS_DIR}, std::filesystem::path{CG_CARDS_NEW_DIR}}};
+	const auto cards = environment.library.build(std::array{jar, flip_spell});
+	REQUIRE(cards.has_value());
+	TestSelector selector{};
+	flow::DuelConfig config{};
+	config.hand_size = 3;
+	config.decks[0] = make_deck(8, jar);
+	config.decks[1] = make_deck(8, jar);
+	flow::Duel duel{*cards, selector, config};
+	REQUIRE(duel.initialize().has_value());
+	advance_to(duel, domain::Phase::MAIN_1);
+	auto snapshot = duel.snapshot();
+	const auto hand = hand_of(duel, config.first);
+	const auto target = *duel.handles().handle_of(hand[0]);
+	const auto other = *duel.handles().handle_of(hand[1]);
+	const auto spell = *duel.handles().handle_of(hand[2]);
+	snapshot.state.cards.at(target).placement = domain::MonsterPlacement{.column = domain::FieldColumn::C1, .position = domain::Position::FACE_DOWN_DEFENSE};
+	snapshot.state.cards.at(other).placement = domain::MonsterPlacement{.column = domain::FieldColumn::C2, .position = domain::Position::FACE_UP_ATTACK};
+	snapshot.state.cards.at(spell).code = flip_spell;
+	REQUIRE(duel.restore(snapshot).has_value());
+	const auto monster = *duel.handles().resolve(target);
+	SUBCASE("魔法结算后另开一条连锁,不算反转召唤")
+	{
+		REQUIRE(duel.activate(*duel.handles().resolve(spell), {.code = flip_spell, .index = 0}).has_value());
+		CHECK_FALSE(monster.get().flip_summoned());
+		CHECK(selector.chain_lengths == std::vector<execution::ChainDecision::size_type>{1, 1, 1, 1});
+	}
+	SUBCASE("反转召唤成功后发动一次")
+	{
+		REQUIRE(duel.flip_summon(monster).has_value());
+		CHECK(monster.get().flip_summoned());
+		CHECK(selector.chain_lengths == std::vector<execution::ChainDecision::size_type>{1, 1});
+	}
+	CHECK_FALSE(duel.outcome().has_value());
+	CHECK(monster.get().flipped());
+	CHECK(state::is_face_up_attack(monster));
+	CHECK_FALSE(duel.handles().resolve(other)->get().flipped());
+	CHECK(hand_of(duel, domain::Player::FIRST).size() == 5);
+	CHECK(hand_of(duel, domain::Player::SECOND).size() == 5);
 }
 
 TEST_CASE("flow::Duel 变形壶必发并同时检查双方抽卡不足")

@@ -1166,22 +1166,27 @@ namespace cg::flow
 
 	auto Duel::resolve_damage_steps(const state::reference_slot_type attacker, const std::optional<state::reference_slot_type> target) noexcept -> result_type<>
 	{
+		std::optional<state::CardRelation> flipped{};
 		std::vector<state::CardRelation> destroyed{};
+		execution::EventWindowList windows{};
 		while (true)
 		{
 			const auto step = battle_.damage_step();
 
-			execution::EventWindowList windows{};
-
-			// 里侧守备在伤害计算时翻面;翻面本身也进同一时点
-			if (step == domain::DamageStep::PERFORM_CALCULATION && target.has_value() && state::is_face_down(target->get()))
+			// 伤害计算前先翻面,双方可以看到守备怪兽
+			// 反转诱发要等到伤害计算后
+			if (step == domain::DamageStep::BEFORE_CALCULATION && target.has_value() && state::is_monster_zone(*target) && state::is_face_down(*target))
 			{
 				state::Modify modify{state_};
 
 				if (modify.change_position(modify.acquire(*target), domain::Position::FACE_UP_DEFENSE))
 				{
-					windows.emplace_back(domain::EventCode::FLIP, *target);
+					flipped.emplace(*target);
 				}
+			}
+			if (step == domain::DamageStep::AFTER_CALCULATION && flipped.has_value() && flipped->related())
+			{
+				windows.emplace_back(domain::EventCode::FLIP, flipped->card());
 			}
 
 			// 计算后时点怪兽仍在场上
@@ -1201,21 +1206,15 @@ namespace cg::flow
 				return opened;
 			}
 
+			windows.clear();
 			if (step == domain::DamageStep::PERFORM_CALCULATION)
 			{
-				// 按同一时点的攻守和抗性确定战斗结果,送墓留到计算后窗口结束
-				execution::EventWindowList aftermath{};
-				destroyed = apply_battle_damage(attacker, target, aftermath);
+				// 先确定战斗结果,若未决胜,战斗伤害、反转和伤害计算后的诱发在下一轮一起建链
+				destroyed = apply_battle_damage(attacker, target, windows);
 
 				if (settle_life_points())
 				{
 					return {};
-				}
-
-				if (auto opened = open_timing(aftermath);
-					!opened)
-				{
-					return opened;
 				}
 			}
 
