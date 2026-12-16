@@ -5223,7 +5223,7 @@ TEST_CASE("flow::Duel D1 墓地起动只列出明确声明的效果,由所选实
 			entries,
 			[&](const flow::CatalogEntry& entry) noexcept -> bool
 			{
-				return entry.available && std::get<flow::ActivateAction>(entry.action) == expected;
+			return entry.available && std::get<flow::ActivateAction>(entry.action) == expected;
 			}
 		));
 	}
@@ -5248,6 +5248,100 @@ TEST_CASE("flow::Duel D1 墓地起动只列出明确声明的效果,由所选实
 	const auto second = duel.can_activate(other, effect);
 	REQUIRE_FALSE(second.has_value());
 	CHECK(second.error().reason == domain::RejectReason::ALREADY_PERFORMED);
+}
+
+TEST_CASE("flow::Duel D2 死者苏生只能选择满足苏生限制的墓地怪兽")
+{
+	constexpr domain::CardCode reborn{83764718};
+	constexpr domain::CardCode fusion{23995346};
+	constexpr domain::CardCode dragon{89631139};
+	constexpr dsl::EffectRef effect{.code = reborn, .index = 0};
+	const TestEnvironment environment{std::array{std::filesystem::path{CG_CARDS_NEW_DIR}}};
+	const auto cards = environment.library.build(std::array{reborn, fusion, dragon});
+	REQUIRE(cards.has_value());
+
+	class RebornSelector final : public TestSelector
+	{
+	public:
+		[[nodiscard]] auto select_cards(
+			const domain::Player controller,
+			const execution::Group& candidates,
+			const std::size_t min,
+			const std::size_t max
+		) noexcept -> execution::Group override
+		{
+			CHECK(controller == domain::Player::FIRST);
+			CHECK(candidates.size() == 1);
+			CHECK(min == 1);
+			CHECK(max == 1);
+			return TestSelector::select_cards(controller, candidates, min, max);
+		}
+	};
+
+	RebornSelector selector{};
+	flow::DuelConfig config{};
+	config.hand_size = 2;
+	config.decks[0] = make_deck(3, dragon);
+	config.decks[1] = make_deck(3, dragon);
+	flow::Duel duel{*cards, selector, config};
+	REQUIRE(duel.initialize().has_value());
+	advance_to(duel, domain::Phase::MAIN_1);
+	const auto hand = hand_of(duel, config.first);
+	const auto spell = *duel.handles().handle_of(hand.front());
+	const auto improper = *duel.handles().handle_of(hand.back());
+	const auto target = *duel.handles().handle_of(hand_of(duel, domain::Player::SECOND).back());
+	auto snapshot = duel.snapshot();
+	snapshot.state.cards.at(spell).code = reborn;
+	snapshot.state.cards.at(improper).code = fusion;
+	snapshot.state.cards.at(improper).placement = domain::GraveyardPlacement{};
+	auto available = true;
+	SUBCASE("双方墓地均为空,发动不可用")
+	{
+		snapshot.state.cards.at(improper).placement = domain::ExtraDeckPlacement{};
+		available = false;
+	}
+	SUBCASE("仅有直接送墓的究极龙,发动不可用")
+	{
+		available = false;
+	}
+	SUBCASE("混有对方墓地的青眼白龙,只选它并召唤到自己场上") {}
+	SUBCASE("对方另一张究极龙有正规召唤记录,可以苏生")
+	{
+		auto& record = snapshot.state.cards.at(target);
+		record.code = fusion;
+		record.permanent_flags.add_with(state::PermanentFlag::PROPERLY_SUMMONED);
+	}
+	if (available)
+	{
+		snapshot.state.cards.at(target).placement = domain::GraveyardPlacement{};
+	}
+
+	REQUIRE(duel.restore(snapshot).has_value());
+	const auto source = duel.handles().resolve(spell).value();
+	const auto before = duel.hash();
+	const auto entries = duel.expand(flow::CatalogAction::ACTIVATE);
+	REQUIRE(entries.size() == 1);
+	CHECK(entries.front().available == available);
+	const auto check = duel.can_activate(source, effect);
+	REQUIRE(check.has_value() == available);
+	CHECK(selector.calls == 0);
+	CHECK(duel.hash() == before);
+	const auto activated = duel.activate(source, effect);
+	REQUIRE(activated.has_value() == available);
+	if (!available)
+	{
+		CHECK(entries.front().reason == domain::RejectReason::INVALID_TARGET);
+		CHECK(check.error().reason == entries.front().reason);
+		CHECK(activated.error().reason == entries.front().reason);
+		CHECK(selector.calls == 0);
+		CHECK(duel.hash() == before);
+		return;
+	}
+	CHECK(selector.calls == 1);
+	CHECK(state::zone_of(*duel.handles().resolve(improper)) == domain::Zone::GRAVEYARD);
+	const auto field = field_of(duel, config.first);
+	REQUIRE(field.size() == 1);
+	CHECK(duel.handles().handle_of(field.front()) == target);
 }
 
 TEST_CASE("flow::Duel C2 神之宣告只能响应死者苏生的发动,不能响应处理中的特殊召唤")
