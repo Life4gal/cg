@@ -623,6 +623,98 @@ TEST_CASE("execution::DSL 拒绝在分支中把抽卡张数当作卡片组")
 	CHECK(errors.front().path == "<inline>.effects[0].effect[1].then[0].guard.gt[0].args.group");
 }
 
+TEST_CASE("execution::Interpreter 嵌套筛选在短路和失败后恢复外围候选")
+{
+	constexpr domain::CardCode code{70100006};
+	constexpr auto player = domain::Player::FIRST;
+	const auto script = read_inline_script(code,
+	                                       R"({
+		"identity":{"spell":{"tags":["NORMAL"]}},
+		"effects":[{
+			"type":"activated","activation":{"mode":"activation"},
+			"condition":{"call":"exists_matching","args":{
+				"players":["SELF"],"zones":["HAND"],"min":1,
+				"filter":{"and":[
+					{"call":"exists_matching","args":{
+						"players":["SELF"],"zones":["GRAVEYARD"],"min":1,
+						"filter":{"or":[
+							{"ne":[{"call":"$"},{"call":"this_card"}]},
+							{"eq":[{"call":"$"},{"call":"event_card"}]}
+						]}
+					}},
+					{"eq":[{"call":"$"},{"call":"this_card"}]}
+				]}
+			}},"effect":[]
+		}]
+	})");
+	REQUIRE(script.has_value());
+	const auto* activated = first_activated(*script);
+	REQUIRE(activated != nullptr);
+	REQUIRE(activated->condition.has_value());
+	state::State world{};
+	state::Modify modify{world};
+	TestSelector selector{};
+	execution::Interpreter interpreter{world, g_random, selector, content::CardSet{inline_environment.vocabulary}};
+	auto& source = world.create_card(player, code);
+	auto& other = world.create_card(player, code);
+	execution::Context context{player, source};
+	modify.move_to_hand(source, {domain::Reason::RULE});
+	modify.move_to_graveyard(other, {domain::Reason::RULE});
+	// 内层候选是另一张同名卡,短路跳过缺失的事件卡。回到外层后 $ 应重新指向来源
+	const auto value = interpreter.evaluate(*activated->condition, context);
+	REQUIRE(value.has_value());
+	CHECK(std::get<execution::Boolean>(*value));
+	CHECK(context.frame.element_scopes.empty());
+
+	// 交换两张卡后内层必须读取事件卡,失败时也要退出两层作用域
+	modify.move_to_graveyard(source, {domain::Reason::RULE});
+	modify.move_to_hand(other, {domain::Reason::RULE});
+	CHECK_FALSE(interpreter.evaluate(*activated->condition, context).has_value());
+	CHECK(context.frame.element_scopes.empty());
+}
+
+TEST_CASE("execution::Interpreter 作用域参数之后的普通实参仍在选卡前求值")
+{
+	constexpr domain::CardCode code{70100006};
+	constexpr auto player = domain::Player::FIRST;
+	const auto script = read_inline_script(code,
+	                                       R"({
+		"identity":{"spell":{"tags":["NORMAL"]}},
+		"effects":[{
+			"type":"activated","activation":{"mode":"activation"},
+			"target":[{"call":"pick_target","args":{
+				"players":["SELF"],"zones":["HAND"],"min":1,"max":1,
+				"filter":true,"exclude_source":{"eq":[{"call":"event_card"},{"call":"this_card"}]}
+			},"bind":"target"}],"effect":[]
+		}]
+	})");
+	REQUIRE(script.has_value());
+	const auto* activated = first_activated(*script);
+	REQUIRE(activated != nullptr);
+	state::State world{};
+	state::Modify modify{world};
+	TestSelector selector{};
+	execution::Interpreter interpreter{world, g_random, selector, content::CardSet{inline_environment.vocabulary}};
+	auto& source = world.create_card(player, code);
+	auto& other = world.create_card(player, code);
+	modify.move_to_hand(source, {domain::Reason::RULE});
+	modify.move_to_hand(other, {domain::Reason::RULE});
+	execution::Context context{player, source};
+	CHECK_FALSE(interpreter.execute(activated->target, context).has_value());
+	CHECK(context.frame.bindings.empty());
+	CHECK(selector.calls == 0);
+
+	context.event.emplace(domain::EventCode::RETURNED_TO_HAND, source);
+	REQUIRE(interpreter.can_activate(*activated, context).feasible());
+	CHECK(selector.calls == 0);
+	REQUIRE(interpreter.activate(*activated, context));
+	CHECK(selector.calls == 1);
+	REQUIRE(context.frame.bindings.size() == 1);
+	const auto selected = std::get<execution::Targets>(context.frame.bindings.begin()->second).related();
+	REQUIRE(selected.size() == 1);
+	CHECK(&selected.begin()->get() == &other);
+}
+
 TEST_CASE("execution::DSL 嵌套条件缺少事件卡时求值失败向上传播")
 {
 	constexpr domain::CardCode code{70100006};

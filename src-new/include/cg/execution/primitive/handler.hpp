@@ -1,0 +1,185 @@
+#pragma once
+
+#include <optional>
+#include <random>
+
+#include <cg/utility/inline_vector.hpp>
+
+#include <cg/dsl/vocabulary.hpp>
+
+#include <cg/execution/value.hpp>
+#include <cg/execution/resolution.hpp>
+
+namespace cg
+{
+	namespace dsl
+	{
+		class ActionCall;
+		class Expression;
+		class ExpressionList;
+	}
+
+	namespace state
+	{
+		class State;
+	}
+
+	namespace content
+	{
+		class CardSet;
+	}
+
+	namespace execution
+	{
+		class Context;
+		class Selector;
+		class CardStateResolver;
+		class Interpreter;
+	};
+}
+
+namespace cg::execution::primitives
+{
+	// 只在本次分派期间借用对局资源
+	// 作用域参数保留原表达式,其余参数按原位置读取
+	class Call
+	{
+	public:
+		// 原语实参(位置参数)
+		// - 小容量内联,避免每次原语调用一次堆分配
+		using argument_list_type = utility::InlineVector<std::optional<Value>, 6>;
+
+		// 引用Interpreter的state::State
+		std::reference_wrapper<state::State> state;
+		// 引用Interpreter的std::mt19937_64
+		std::reference_wrapper<std::mt19937_64> random;
+		// 引用Interpreter的Selector
+		std::reference_wrapper<Selector> selector;
+		// 引用Interpreter的content::CardSet
+		std::reference_wrapper<const content::CardSet> card_set;
+		// 引用Interpreter的CardStateResolver
+		std::reference_wrapper<const CardStateResolver> card_state_resolver;
+		// 引用Interpreter
+		std::reference_wrapper<const Interpreter> interpreter;
+
+		dsl::Primitive primitive;
+		std::reference_wrapper<const dsl::ExpressionList> expressions;
+		argument_list_type arguments;
+
+		template<typename T>
+		[[nodiscard]] constexpr auto argument(const std::size_t index) const noexcept -> const T*
+		{
+			if (index >= arguments.size() || !arguments[index].has_value())
+			{
+				return nullptr;
+			}
+
+			return std::get_if<T>(&*arguments[index]);
+		}
+	};
+
+	using handler_type = auto(const Call&, Context&) noexcept -> std::optional<Value>;
+
+	[[nodiscard]] auto find_handler(dsl::Primitive primitive) noexcept -> handler_type*;
+	[[nodiscard]] auto finish_action(const dsl::ActionCall& action, Value& value, const state::State& state, const Context& context) noexcept -> StatementResult;
+
+	handler_type is_code;
+	handler_type is_card_type;
+	handler_type origin_is_card_type;
+	handler_type is_card_subtype;
+	handler_type origin_is_card_subtype;
+	handler_type is_attribute;
+	handler_type origin_is_attribute;
+	handler_type is_race;
+	handler_type origin_is_race;
+	handler_type is_archetype;
+	handler_type origin_is_archetype;
+	handler_type is_level;
+	handler_type origin_is_level;
+	handler_type can_change_to_face_down;
+	handler_type is_in_zone;
+	handler_type is_face_up;
+	handler_type sent_to_graveyard_this_turn;
+	handler_type summoned_from_hand;
+	handler_type level;
+	handler_type origin_level;
+	handler_type attack;
+	handler_type origin_attack;
+	handler_type defense;
+	handler_type origin_defense;
+	handler_type this_card;
+	handler_type candidate_card;
+	handler_type event_card;
+	handler_type event_cards;
+	handler_type event_amount;
+	handler_type event_player;
+	handler_type group_size;
+	handler_type sole_card;
+	handler_type equipped_card;
+
+	handler_type find_cards;
+	handler_type exists_matching;
+	handler_type pick;
+
+	handler_type discard;
+	handler_type reveal;
+	handler_type send_to_graveyard;
+	handler_type return_to_deck;
+	handler_type release;
+	handler_type draw;
+	handler_type add_to_hand;
+	handler_type banish;
+	handler_type change_position;
+
+	handler_type meets_revive_limit;
+	handler_type grant_normal_summon;
+	handler_type special_summon;
+	handler_type ritual_summon;
+	handler_type negate_summon;
+
+	handler_type chain_exists;
+	handler_type chain_is_card_activation;
+	handler_type destroy;
+	handler_type negate_activation;
+	handler_type negate_activation_and_destroy;
+	handler_type negate_effect;
+	handler_type negate_effect_and_destroy;
+	handler_type change_attack_target;
+	handler_type negate_attack;
+
+	handler_type effect_damage;
+	handler_type recover_life;
+	handler_type pay_life;
+	handler_type pay_half_life;
+
+	handler_type has_state;
+	handler_type card_state;
+	handler_type state_card;
+	handler_type has_player_state;
+	handler_type player_state;
+	handler_type set_state;
+	handler_type set_state_card;
+	handler_type set_player_state;
+	handler_type grant_numeric_property;
+	handler_type negate_effects;
+	handler_type cannot_activate_effects;
+	handler_type prevent_attack_this_turn;
+
+	template<typename T>
+	[[nodiscard]] auto to_enum_mask(const EnumMask mask) noexcept -> utility::EnumMask<T>
+	{
+		return utility::EnumMask<T>{static_cast<typename utility::EnumMask<T>::value_type>(mask)};
+	}
+
+	inline constexpr utility::EnumMask extra_deck_subtypes
+	{
+			domain::CardSubtype::FUSION,
+			domain::CardSubtype::SYNCHRO,
+			domain::CardSubtype::XYZ,
+			domain::CardSubtype::LINK,
+	};
+
+	[[nodiscard]] auto players_of(const Context& context, EnumMask mask) noexcept -> std::vector<domain::Player>;
+	[[nodiscard]] auto collect(const state::State& state, std::span<const domain::Player> players, utility::EnumMask<domain::Zone> zones) noexcept -> Group;
+	[[nodiscard]] auto select(Selector& selector, const Context& context, const Group& candidates, std::size_t min, std::size_t max) noexcept -> std::optional<Group>;
+}

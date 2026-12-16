@@ -1,0 +1,378 @@
+#include <cg/execution/primitive/handler.hpp>
+
+#include <cg/state/query.hpp>
+#include <cg/state/modify.hpp>
+#include <cg/execution/interpreter.hpp>
+
+#include <libassert/assert.hpp>
+
+namespace cg::execution::primitives
+{
+	namespace
+	{
+		// 发动条件、结算选卡和实际特殊召唤共用正规召唤经历的检查
+		// 选卡前可能还要送墓场上的对象,此处不能提前要求有空位
+		[[nodiscard]] auto satisfies_revive_limit(const CardStateResolver& resolver, const state::CardInstance& card) noexcept -> bool
+		{
+			constexpr auto restricted = extra_deck_subtypes.add(domain::CardSubtype::RITUAL).add(domain::CardSubtype::SPECIAL_SUMMON);
+			return card.properly_summoned() || !resolver.contains_card_subtypes(card, restricted);
+		}
+	}
+
+	auto meets_revive_limit(const Call& call, Context&) noexcept -> std::optional<Value>
+	{
+		const auto* card = call.argument<Card>(0);
+		if (card == nullptr)
+		{
+			return std::nullopt;
+		}
+
+		return Boolean{call.card_state_resolver.get().contains_card_type(*card, domain::CardType::MONSTER) && satisfies_revive_limit(call.card_state_resolver, *card)};
+	}
+
+	auto grant_normal_summon(const Call& call, Context& context) noexcept -> std::optional<Value>
+	{
+		const auto* cards = call.argument<Group>(0);
+		if (cards == nullptr || cards->empty())
+		{
+			return std::nullopt;
+		}
+
+		auto consume_turn_limit = false;
+		if (const auto* value = call.argument<Boolean>(1);
+			value != nullptr)
+		{
+			consume_turn_limit = static_cast<bool>(*value);
+		}
+
+		// 干跑:只确认候选成立,不真的授予
+		if (context.mode == InvokeMode::DRY_RUN)
+		{
+			return Void{};
+		}
+
+		context.pending_actions.emplace_back(
+			AdditionalNormalSummonRequestAction
+			{
+					.player = context.controller,
+					.consume_turn_limit = consume_turn_limit,
+					.candidates = *cards,
+			}
+		);
+
+		return Void{};
+	}
+
+	auto special_summon(const Call& call, Context& context) noexcept -> std::optional<Value>
+	{
+		const state::Query query{call.state};
+		state::Modify modify{call.state};
+
+		const auto* card = call.argument<Card>(0);
+		const auto* method = call.argument<Integer>(1);
+		const auto* position = call.argument<Integer>(2);
+
+		if (card == nullptr || method == nullptr || position == nullptr)
+		{
+			return std::nullopt;
+		}
+
+		if (!call.card_state_resolver.get().contains_card_type(*card, domain::CardType::MONSTER))
+		{
+			return std::nullopt;
+		}
+
+		const auto value = static_cast<domain::Position>(static_cast<std::underlying_type_t<domain::Position>>(*position));
+		if (value != domain::Position::FACE_UP_ATTACK && value != domain::Position::FACE_UP_DEFENSE)
+		{
+			return std::nullopt;
+		}
+
+		const auto method_value = static_cast<domain::SummonMethod>(static_cast<std::underlying_type_t<domain::SummonMethod>>(*method));
+		const auto from = static_cast<const state::CardInstance&>(*card).placement();
+		const auto source_zone = state::zone_of(*card);
+		if (source_zone != domain::Zone::MONSTER && source_zone != domain::Zone::EXTRA_MONSTER && !satisfies_revive_limit(call.card_state_resolver, *card))
+		{
+			return std::nullopt;
+		}
+
+		auto candidates = query.collect_monster_empty_zone(context.controller);
+
+		// 干跑:有落点即可行,不消耗落点决策
+		if (context.mode == InvokeMode::DRY_RUN)
+		{
+			if (candidates.empty())
+			{
+				return std::nullopt;
+			}
+
+			return Void{};
+		}
+
+		// 效果特招在结算到这一环时立刻落地(不另开连锁,也没有可被"无效召唤"的宣言窗口)
+		// - 落地成功的事件进pending_events,由流程层在本条连锁结算完之后开新时点
+		const auto location = call.selector.get().select_monster_location(context.controller, *card, candidates);
+		if (!location.has_value() || !std::ranges::contains(candidates, *location))
+		{
+			return std::nullopt;
+		}
+
+		modify.move_to_monster(modify.acquire(*card), context.controller, {domain::Reason::EFFECT}, domain::MonsterPlacement{.column = location->column, .position = value});
+		modify.set_summon_record(modify.acquire(*card), call.card_state_resolver.get().card_subtypes(*card), context.controller, method_value, from, {});
+
+		context.pending_events.emplace_back(domain::EventCode::SPECIAL_SUMMON_SUCCESS, *card);
+
+		return Void{};
+	}
+
+	auto ritual_summon(const Call& call, Context& context) noexcept -> std::optional<Value>
+	{
+		const state::Query query{call.state};
+		state::Modify modify{call.state};
+
+		const auto* position_value = call.argument<Integer>(0);
+		if (position_value == nullptr)
+		{
+			return std::nullopt;
+		}
+
+		const auto position = static_cast<domain::Position>(static_cast<std::underlying_type_t<domain::Position>>(*position_value));
+		if (position != domain::Position::FACE_UP_ATTACK && position != domain::Position::FACE_UP_DEFENSE)
+		{
+			return std::nullopt;
+		}
+
+		// 仪式怪兽:自己手牌、仪式怪兽、脚本含RitualProcedure
+		auto monster_candidates = collect(call.state, {&context.controller, 1}, utility::EnumMask{domain::Zone::HAND});
+		std::erase_if(
+			monster_candidates.operator Group::value_type&(),
+			[&](const state::reference_slot_type card) noexcept -> bool
+			{
+				const auto code = card.get().code();
+				LIBASSERT_DEBUG_ASSERT(code.has_value());
+				if (!code.has_value())
+				{
+					// 里侧?
+					return true;
+				}
+
+				if (
+					!call.card_state_resolver.get().contains_card_type(card, domain::CardType::MONSTER) ||
+					!call.card_state_resolver.get().contains_card_subtype(card, domain::CardSubtype::RITUAL)
+				)
+				{
+					return true;
+				}
+
+				const auto* script = call.card_set.get().find_script(*code);
+				if (script == nullptr)
+				{
+					return true;
+				}
+
+				return std::ranges::none_of(
+					script->summons,
+					[](const dsl::SummonProcedure& summon) noexcept -> bool
+					{
+						return std::holds_alternative<dsl::RitualProcedure>(summon);
+					}
+				);
+			}
+		);
+
+		if (call.expressions.get().size() > 1)
+		{
+			auto filtered = call.interpreter.get().filter(call.expressions.get()[1], monster_candidates, context);
+			if (!filtered.has_value())
+			{
+				return std::nullopt;
+			}
+
+			monster_candidates = *std::move(filtered);
+		}
+
+		const auto selected_monster = select(call.selector, context, monster_candidates, 1, 1);
+		if (!selected_monster.has_value() || selected_monster->empty())
+		{
+			return std::nullopt;
+		}
+
+		const auto& monster = selected_monster->begin()->get();
+		const auto code = monster.code();
+		LIBASSERT_DEBUG_ASSERT(code.has_value());
+		if (!code.has_value())
+		{
+			// 里侧?
+			return std::nullopt;
+		}
+
+		const auto* script = call.card_set.get().find_script(*code);
+		if (script == nullptr)
+		{
+			return std::nullopt;
+		}
+
+		const auto* procedure = [&]() noexcept -> const dsl::RitualProcedure*
+		{
+			for (const auto& summon: script->summons)
+			{
+				if (const auto* ritual = std::get_if<dsl::RitualProcedure>(&summon);
+					ritual != nullptr)
+				{
+					return ritual;
+				}
+			}
+			return nullptr;
+		}();
+		if (procedure == nullptr)
+		{
+			return std::nullopt;
+		}
+
+		Context monster_context{monster.controller(), monster};
+		const auto target = call.interpreter.get().evaluate(procedure->level, monster_context);
+		if (!target.has_value())
+		{
+			return std::nullopt;
+		}
+
+		const auto* target_level = std::get_if<Integer>(&*target);
+		if (target_level == nullptr || *target_level < 0)
+		{
+			return std::nullopt;
+		}
+
+		// 素材:自己手牌/场上表侧怪兽,排除仪式怪兽自身,再按 procedure 谓词过滤
+		auto material_candidates = collect(
+			call.state,
+			{&context.controller, 1},
+			utility::EnumMask{domain::Zone::HAND, domain::Zone::MONSTER, domain::Zone::EXTRA_MONSTER}
+		);
+		std::erase_if(
+			material_candidates.operator Group::value_type&(),
+			[&](const state::reference_slot_type card) noexcept -> bool
+			{
+				if (card == monster)
+				{
+					return true;
+				}
+
+				const auto* instance = &card.get();
+				if (instance->controller() != context.controller)
+				{
+					return true;
+				}
+
+				const auto zone = state::zone_of(card);
+				if (zone != domain::Zone::MONSTER && zone != domain::Zone::EXTRA_MONSTER)
+				{
+					return false;
+				}
+
+				const auto field_info = domain::field_info_of(instance->placement());
+				return
+						!field_info.has_value() ||
+						(
+							field_info->position != domain::Position::FACE_UP_ATTACK &&
+							field_info->position != domain::Position::FACE_UP_DEFENSE
+						);
+			}
+		);
+
+		auto filtered = call.interpreter.get().filter(procedure->material, material_candidates, monster_context);
+		if (!filtered.has_value())
+		{
+			return std::nullopt;
+		}
+
+		const auto selected_materials = select(call.selector, context, *filtered, 1, filtered->size());
+		if (!selected_materials.has_value() || selected_materials->empty())
+		{
+			return std::nullopt;
+		}
+
+		std::uint64_t total_level{};
+		for (const auto material: *selected_materials)
+		{
+			total_level += static_cast<std::uint64_t>(call.card_state_resolver.get().level(material));
+		}
+
+		if (std::cmp_not_equal(total_level, target_level->operator Integer::value_type()))
+		{
+			return std::nullopt;
+		}
+
+		auto candidates = query.collect_monster_empty_zone(context.controller);
+
+		// 干跑:有落点即可行,不消耗落点决策
+		if (context.mode == InvokeMode::DRY_RUN)
+		{
+			if (candidates.empty())
+			{
+				return std::nullopt;
+			}
+
+			return Void{};
+		}
+
+		const auto location = call.selector.get().select_monster_location(context.controller, monster, candidates);
+		if (!location.has_value() || !std::ranges::contains(candidates, *location))
+		{
+			return std::nullopt;
+		}
+
+		const auto from = monster.placement();
+		for (const auto material: *selected_materials)
+		{
+			auto* material_instance = &modify.acquire(material);
+
+			modify.move_to_graveyard(*material_instance, {domain::Reason::RITUAL});
+			context.pending_events.emplace_back(domain::EventCode::SENT_TO_GRAVEYARD, material);
+		}
+
+		modify.move_to_monster(
+			modify.acquire(monster),
+			{domain::Reason::EFFECT},
+			{.column = location->column, .position = position}
+		);
+		modify.set_summon_record(
+			modify.acquire(monster),
+			call.card_state_resolver.get().card_subtypes(monster),
+			context.controller,
+			domain::SummonMethod::RITUAL,
+			from,
+			{selected_materials->begin(), selected_materials->end()}
+		);
+
+		context.pending_events.emplace_back(domain::EventCode::SPECIAL_SUMMON_SUCCESS, monster);
+
+		return Void{};
+	}
+
+	auto negate_summon(const Call& call, Context& context) noexcept -> std::optional<Value>
+	{
+		const auto* card = call.argument<Card>(0);
+		if (card == nullptr)
+		{
+			return std::nullopt;
+		}
+
+		// 只无效本次宣言中的怪兽,后续破坏由卡片效果另行处理,离场不撤销无效事实
+		const state::reference_slot_type target = *card;
+		if (!context.event.has_value() || context.event->payload.sole_card() != &target.get())
+		{
+			return Void{};
+		}
+
+		if (context.mode == InvokeMode::EXECUTE)
+		{
+			if (const auto code = summon_negated_event(*context.event);
+				code.has_value())
+			{
+				context.pending_events.emplace_back(*code, target);
+			}
+		}
+
+		return Void{};
+	}
+}

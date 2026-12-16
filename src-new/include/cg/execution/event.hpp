@@ -7,6 +7,8 @@
 #include <cg/domain/player.hpp>
 #include <cg/domain/card.hpp>
 
+#include <cg/state/slot.hpp>
+
 #include <cg/dsl/trigger.hpp>
 
 namespace cg::execution

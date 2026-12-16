@@ -34,6 +34,14 @@ add_library(
 	src/execution/chain.cpp
 	src/execution/card_state_resolver.cpp
 	src/execution/interpreter.cpp
+	src/execution/primitives/handler.cpp
+	src/execution/primitives/query.cpp
+	src/execution/primitives/selection.cpp
+	src/execution/primitives/movement.cpp
+	src/execution/primitives/summon.cpp
+	src/execution/primitives/chain.cpp
+	src/execution/primitives/life.cpp
+	src/execution/primitives/state.cpp
 	
 	# ===================================
 	# FLOW
@@ -137,7 +145,9 @@ target_sources(
 	include/cg/execution/context.hpp
 	include/cg/execution/chain.hpp
 	include/cg/execution/card_state_resolver.hpp
+	include/cg/execution/resolution.hpp
 	include/cg/execution/interpreter.hpp
+	include/cg/execution/primitive/handler.hpp
 
 	# ===================================
 	# FLOW
