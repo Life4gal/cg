@@ -1,0 +1,12 @@
+{
+	"identity": {
+		"monster": {
+			"tags": ["SPECIAL_SUMMON"],
+			"attribute": "EARTH",
+			"race": "BEAST",
+			"level": 4,
+			"attack": 1500,
+			"defense": 1200
+		}
+	}
+}

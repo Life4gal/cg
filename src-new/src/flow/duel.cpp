@@ -1184,6 +1184,13 @@ namespace cg::flow
 				}
 			}
 
+			// 计算后时点怪兽仍在场上
+			// 伤害步骤结束时才送墓,战破和结束时点的诱发一起建链
+			if (step == domain::DamageStep::END)
+			{
+				apply_battle_destruction(destroyed, windows);
+			}
+
 			const execution::EventWindow period{dsl::PeriodRef{step}, attacker};
 			windows.emplace_back(period);
 			windows.group_from(0);
@@ -1206,20 +1213,6 @@ namespace cg::flow
 				}
 
 				if (auto opened = open_timing(aftermath);
-					!opened)
-				{
-					return opened;
-				}
-			}
-
-			// 计算后窗口里怪兽仍在场上;窗口之后再破坏与送墓
-			if (step == domain::DamageStep::AFTER_CALCULATION)
-			{
-				execution::EventWindowList events{};
-				apply_battle_destruction(destroyed, events);
-				events.group_from(0);
-
-				if (auto opened = open_timing(events);
 					!opened)
 				{
 					return opened;
@@ -1335,6 +1328,28 @@ namespace cg::flow
 
 	auto Duel::decide_trigger_order(execution::TriggeredEffectList triggered) const noexcept -> std::optional<execution::TriggeredEffectList>
 	{
+		// 匹配事件的选发效果未必可以发动
+		// 询问前试判,入链时仍要按前环支付后的局面复查
+		// 结束阶段选发由持有优先权的玩家另开连锁,不参加本次排序
+		std::erase_if(
+			triggered,
+			[this, end_phase = is_end_phase_window(current_windows_)](const execution::TriggeredEffect& entry) noexcept -> bool
+			{
+				if (!entry.optional)
+				{
+					return false;
+				}
+				if (end_phase)
+				{
+					return true;
+				}
+
+				const auto& effect = std::get<dsl::ActivatedEffect>(entry.effect.get().body);
+				const execution::Context context{entry.controller, entry.instance.card(), entry.window};
+				return executor_.can_activate(effect, context).rejected();
+			}
+		);
+
 		// 收集时已按SEGOC稳定排序,每个连续分组只询问一次。所有组都选完后再开始支付。
 		const auto same_group = [](const execution::TriggeredEffect& lhs, const execution::TriggeredEffect& rhs) noexcept -> bool
 		{
@@ -1402,16 +1417,6 @@ namespace cg::flow
 
 				const auto turn_player = turn_.turn_player();
 				auto triggered = current_windows_.empty() ? execution::TriggeredEffectList{} : executor_.collect_triggered(current_windows_, turn_player);
-				if (is_end_phase_window(current_windows_))
-				{
-					std::erase_if(
-						triggered,
-						[](const execution::TriggeredEffect& entry) noexcept -> bool
-						{
-							return entry.optional;
-						}
-					);
-				}
 
 				execution::Chain chain{};
 				result_type<> opened{};

@@ -482,7 +482,11 @@ TEST_CASE("flow::Duel D2 太古的白石在结束阶段逐张另开连锁")
 		[[nodiscard]] auto choose_chain(const execution::ChainDecision& decision) noexcept -> std::optional<std::size_t> override
 		{
 			const auto choices = decision.candidates;
-			const auto stones = std::ranges::count_if(choices, [](const auto& choice) noexcept { return choice.effect.code == domain::CardCode{71039903}; });
+			const auto stones = std::ranges::count_if(choices,
+			                                          [](const auto& choice) noexcept
+			                                          {
+				                                          return choice.effect.code == domain::CardCode{71039903};
+			                                          });
 			if (stones != 0)
 			{
 				CHECK(duel->turn().phase() == domain::Phase::END);
@@ -2842,6 +2846,197 @@ TEST_CASE("flow::Duel B1 战破抗性在伤害计算时同时判定,不抵消伤
 	{
 		CHECK(life_of(duel, domain::Player::SECOND) == (protected_defender ? 8000 : 7500));
 		CHECK(state::is_monster_zone(defender));
+	}
+}
+
+TEST_CASE("flow::Duel D3 巨大老鼠在伤害步骤结束时由原持有者选发")
+{
+	constexpr domain::CardCode rat{97017120};
+	constexpr domain::CardCode dragon{89631139};
+	constexpr domain::CardCode stone{71039903};
+	constexpr domain::CardCode watcher{70500063};
+	constexpr domain::CardCode restricted{70500064};
+	constexpr auto first = domain::Player::FIRST;
+	constexpr auto second = domain::Player::SECOND;
+	const TestEnvironment environment{std::array{std::filesystem::path{CG_TEST_CARDS_DIR}, std::filesystem::path{CG_CARDS_NEW_DIR}}};
+	const auto cards = environment.library.build(std::array{rat, dragon, stone, watcher, restricted, tribute_monster});
+	REQUIRE(cards.has_value());
+
+	class RatSelector final : public TestSelector
+	{
+	public:
+		bool decline{};
+		std::vector<domain::Player> offered{};
+		std::vector<domain::Player> selected{};
+		std::vector<domain::Player> summoned{};
+		std::size_t end_triggers{};
+
+		[[nodiscard]] auto choose_triggers(const execution::TriggerDecision& decision) noexcept -> std::vector<std::size_t> override
+		{
+			CHECK(decision.candidates.size() == 1);
+			for (const auto& choice: decision.candidates)
+			{
+				const auto card = choice.source.card;
+				if (decision.optional)
+				{
+					CHECK(card.get().code() == domain::CardCode{97017120});
+					CHECK(choice.window.source == dsl::TriggerSource{domain::EventCode::BATTLE_DESTROYED});
+					CHECK(choice.window.payload.sole_card() == &card.get());
+					CHECK(state::zone_of(card) == domain::Zone::GRAVEYARD);
+					CHECK(card.get().owner() == decision.player);
+					offered.push_back(decision.player);
+				}
+				else if (choice.window.source == dsl::TriggerSource{domain::EventCode::SPECIAL_SUMMON_SUCCESS})
+				{
+					CHECK(choice.window.payload.sole_card() == &card.get());
+					CHECK(domain::is_face_up_attack(card.get().placement()));
+					summoned.push_back(decision.player);
+				}
+				else
+				{
+					CHECK(choice.window.source == dsl::TriggerSource{dsl::PeriodRef{domain::DamageStep::END}});
+					CHECK(offered.empty());
+					end_triggers += 1;
+				}
+			}
+			if (decision.optional && decline)
+			{
+				return {};
+			}
+			return TestSelector::choose_triggers(decision);
+		}
+
+		[[nodiscard]] auto select_cards(
+			const domain::Player player,
+			const execution::Group& candidates,
+			const std::size_t min,
+			const std::size_t max
+		) noexcept -> execution::Group override
+		{
+			CHECK(min == 1);
+			CHECK(max == 1);
+			CHECK(candidates.size() == 2);
+			selected.push_back(player);
+			execution::Group result{};
+			for (const auto card: candidates)
+			{
+				CHECK(state::zone_of(card) == domain::Zone::DECK);
+				CHECK(card.get().owner() == player);
+				if (card.get().code() == domain::CardCode{70500063})
+				{
+					result.push_back(card);
+				}
+				else
+				{
+					CHECK(card.get().code() == domain::CardCode{97017120});
+				}
+			}
+			return result;
+		}
+	};
+
+	RatSelector selector{};
+	flow::DuelConfig config{};
+	config.hand_size = 5;
+	config.decks[0] = make_deck(11, dragon);
+	config.decks[1] = make_deck(11, dragon);
+	flow::Duel duel{*cards, selector, config};
+	REQUIRE(duel.initialize().has_value());
+	advance_to(duel, domain::Phase::END);
+	REQUIRE(duel.advance_phase().has_value());
+	advance_to(duel, domain::Phase::BATTLE);
+	auto snapshot = duel.snapshot();
+	const auto place = [&](const domain::Player player, const std::size_t index, const domain::CardCode code) -> flow::Handle
+	{
+		const auto handle = *duel.handles().handle_of(hand_of(duel, player)[index]);
+		auto& card = snapshot.state.cards.at(handle);
+		card.code = code;
+		card.placement = domain::MonsterPlacement{.column = domain::field_columns[index], .position = domain::Position::FACE_UP_ATTACK};
+		return handle;
+	};
+	// 在第二回合战斗阶段预置双方场面,以下所有场景都从实际攻击宣言开始
+	const auto attacker = place(second, 0, dragon);
+	const auto defender = place(first, 0, rat);
+	for (const auto& board: snapshot.state.player_boards)
+	{
+		const auto& deck = board.deck_zones;
+		REQUIRE(deck.size() >= 5);
+		snapshot.state.cards.at(deck[0]).code = watcher;
+		snapshot.state.cards.at(deck[1]).code = rat;
+		snapshot.state.cards.at(deck[2]).code = restricted;
+		snapshot.state.cards.at(deck[3]).code = stone;
+		snapshot.state.cards.at(deck[4]).code = tribute_monster;
+	}
+	std::vector<domain::Player> offers{first};
+	std::vector<domain::Player> resolutions{first};
+	bool end_trigger = false;
+	SUBCASE("卡组里同名卡和攻击力恰为1500的地属性怪兽可选") {}
+	SUBCASE("放过后不选卡")
+	{
+		selector.decline = true;
+		resolutions.clear();
+	}
+	SUBCASE("只有属性、攻击力或苏生限制不符的怪兽时不询问")
+	{
+		const auto& deck = snapshot.state.player_boards[0].deck_zones;
+		snapshot.state.cards.at(deck[0]).code = dragon;
+		snapshot.state.cards.at(deck[1]).code = dragon;
+		offers.clear();
+		resolutions.clear();
+	}
+	SUBCASE("场上和墓地的其他老鼠均不触发")
+	{
+		snapshot.state.cards.at(defender).code = tribute_monster;
+		place(first, 1, rat);
+		const auto previous = *duel.handles().handle_of(hand_of(duel, first)[2]);
+		snapshot.state.cards.at(previous).code = rat;
+		snapshot.state.cards.at(previous).placement = domain::GraveyardPlacement{};
+		offers.clear();
+		resolutions.clear();
+	}
+	SUBCASE("同攻互破按回合玩家优先入链,逆序选卡")
+	{
+		snapshot.state.cards.at(attacker).code = rat;
+		offers = {second, first};
+		resolutions = {first, second};
+	}
+	SUBCASE("控制权改变后回到原持有者墓地")
+	{
+		snapshot.state.cards.at(defender).owner = second;
+		offers = {second};
+		resolutions = {second};
+		SUBCASE("由原持有者发动") {}
+		SUBCASE("原持有者满场时不询问")
+		{
+			for (std::size_t index = 1; index < domain::field_columns.size(); ++index)
+			{
+				place(second, index, dragon);
+			}
+			offers.clear();
+			resolutions.clear();
+		}
+	}
+	SUBCASE("伤害步骤结束时的必发和战破选发在同一条链")
+	{
+		place(second, 1, watcher);
+		end_trigger = true;
+	}
+	REQUIRE(duel.restore(snapshot).has_value());
+	REQUIRE(duel.declare_attack(*duel.handles().resolve(attacker), *duel.handles().resolve(defender)).has_value());
+	CHECK(state::zone_of(*duel.handles().resolve(defender)) == domain::Zone::GRAVEYARD);
+	CHECK(selector.offered == offers);
+	CHECK(selector.selected == resolutions);
+	CHECK(selector.end_triggers == (end_trigger ? 1 : 0));
+	CHECK(std::ranges::is_permutation(selector.summoned, resolutions));
+	const auto links = resolutions.size() + (end_trigger ? 1 : 0);
+	if (links == 0)
+	{
+		CHECK(selector.chain_lengths.empty());
+	}
+	else
+	{
+		REQUIRE_FALSE(selector.chain_lengths.empty());
+		CHECK(selector.chain_lengths.front() == links);
 	}
 }
 

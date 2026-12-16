@@ -17,15 +17,29 @@
 				"source": {"event": "BATTLE_DESTROYED"},
 				"timing": "WHEN",
 				"optional": true,
-				"condition": {
-					"call": "is_in_zone",
-					"args": {
-						"card": {"call": "this_card", "args": {}},
-						"zones": ["GRAVEYARD"]
-					}
-				}
+				"condition": {"eq": [{"call": "event_card"}, {"call": "this_card"}]}
 			},
-			"condition": {"call": "has_free_main_monster_zone"},
+			"zones": ["GRAVEYARD"],
+			"condition": {
+				"and": [
+					{"call": "has_free_main_monster_zone"},
+					{
+						"call": "exists_matching",
+						"args": {
+							"players": ["SELF"],
+							"zones": ["DECK"],
+							"min": 1,
+							"filter": {
+								"and": [
+									{"call": "meets_revive_limit", "args": {"card": {"call": "$"}}},
+									{"call": "is_attribute", "args": {"card": {"call": "$"}, "attribute": "EARTH"}},
+									{"le": [{"call": "origin_attack", "args": {"card": {"call": "$"}}}, 1500]}
+								]
+							}
+						}
+					}
+				]
+			},
 			"effect": [
 				{"guard": {"call": "has_free_main_monster_zone"}},
 				{
@@ -37,26 +51,9 @@
 						"max": 1,
 						"filter": {
 							"and": [
-								{
-									"call": "is_card_type",
-									"args": {
-										"card": {"call":"$"},
-										"card_type": "MONSTER"
-									}
-								},
-								{
-									"call": "is_attribute",
-									"args": {
-										"card": {"call":"$"},
-										"attribute": "EARTH"
-									}
-								},
-								{
-									"le": [
-										{"call": "origin_attack", "args": {"card": {"call":"$"}}},
-										1500
-									]
-								}
+								{"call": "meets_revive_limit", "args": {"card": {"call": "$"}}},
+								{"call": "is_attribute", "args": {"card": {"call": "$"}, "attribute": "EARTH"}},
+								{"le": [{"call": "origin_attack", "args": {"card": {"call": "$"}}}, 1500]}
 							]
 						}
 					},
