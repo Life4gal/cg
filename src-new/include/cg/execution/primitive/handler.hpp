@@ -8,6 +8,8 @@
 #include <cg/dsl/vocabulary.hpp>
 
 #include <cg/execution/value.hpp>
+#include <cg/execution/task.hpp>
+#include <cg/execution/decision_driver.hpp>
 #include <cg/execution/resolution.hpp>
 
 namespace cg
@@ -32,7 +34,6 @@ namespace cg
 	namespace execution
 	{
 		class Context;
-		class Selector;
 		class CardStateResolver;
 		class Interpreter;
 	};
@@ -52,7 +53,7 @@ namespace cg::execution::primitives
 		// 借用本局的状态、随机源和选择器
 		std::reference_wrapper<state::State> state;
 		std::reference_wrapper<std::mt19937_64> random;
-		std::reference_wrapper<Selector> selector;
+		DecisionDriver decisions;
 
 		// 同一局的脚本集合、属性解析器和解释器
 		std::reference_wrapper<const content::CardSet> card_set;
@@ -76,8 +77,11 @@ namespace cg::execution::primitives
 	};
 
 	using handler_type = auto(const Call&, Context&) noexcept -> std::optional<Value>;
+	using interactive_handler_type = auto(const Call&, Context&) noexcept -> Task<std::optional<Value>>;
 
 	[[nodiscard]] auto find_handler(dsl::Primitive primitive) noexcept -> handler_type*;
+	[[nodiscard]] auto find_interactive_handler(dsl::Primitive primitive) noexcept -> interactive_handler_type*;
+
 	[[nodiscard]] auto finish_action(const dsl::ActionCall& action, Value& value, const state::State& state, const Context& context) noexcept -> StatementResult;
 
 	handler_type is_code;
@@ -116,7 +120,7 @@ namespace cg::execution::primitives
 
 	handler_type find_cards;
 	handler_type exists_matching;
-	handler_type pick;
+	interactive_handler_type pick;
 
 	handler_type discard;
 	handler_type reveal;
@@ -131,8 +135,8 @@ namespace cg::execution::primitives
 	handler_type has_free_main_monster_zone;
 	handler_type meets_revive_limit;
 	handler_type grant_normal_summon;
-	handler_type special_summon;
-	handler_type ritual_summon;
+	interactive_handler_type special_summon;
+	interactive_handler_type ritual_summon;
 	handler_type negate_summon;
 
 	handler_type chain_exists;
@@ -179,5 +183,5 @@ namespace cg::execution::primitives
 
 	[[nodiscard]] auto players_of(const Context& context, EnumMask mask) noexcept -> std::vector<domain::Player>;
 	[[nodiscard]] auto collect(const state::State& state, std::span<const domain::Player> players, utility::EnumMask<domain::Zone> zones) noexcept -> Group;
-	[[nodiscard]] auto select(Selector& selector, const Context& context, const Group& candidates, std::size_t min, std::size_t max) noexcept -> std::optional<Group>;
+	[[nodiscard]] auto select(DecisionDriver decisions, const Context& context, const Group& candidates, std::size_t min, std::size_t max) noexcept -> Task<std::optional<Group>>;
 }

@@ -17,6 +17,7 @@
 #include <cg/execution/card_state_resolver.hpp>
 #include <cg/execution/chain.hpp>
 #include <cg/execution/decision.hpp>
+#include <cg/execution/effect.hpp>
 #include <cg/execution/effect_executor.hpp>
 #include <cg/content/card_reader_json.hpp>
 #include <cg/content/state_registry.hpp>
@@ -889,42 +890,29 @@ namespace
 		const state::CardInstance* monster{};
 		std::optional<domain::Position> position{domain::Position::FACE_UP_DEFENSE};
 
-		[[nodiscard]] auto select_cards(
-			domain::Player controller,
-			const execution::Group& candidates,
-			const std::size_t min,
-			const std::size_t max
-		) noexcept -> execution::Group override
+		[[nodiscard]] auto select_cards(const execution::CardSelectionDecision& decision) noexcept -> execution::Group override
 		{
-			offered.push_back(candidates);
-			return TestSelector::select_cards(controller, candidates, min, max);
+			offered.emplace_back(decision.candidates.begin(), decision.candidates.end());
+			return TestSelector::select_cards(decision);
 		}
 
-		[[nodiscard]] auto select_monster_location(
-			const domain::Player player,
-			const state::reference_slot_type card,
-			const std::span<const domain::MonsterLocation> candidates
-		) noexcept -> std::optional<domain::MonsterLocation> override
+		[[nodiscard]] auto select_monster_location(const execution::MonsterLocationDecision& decision) noexcept -> std::optional<domain::MonsterLocation> override
 		{
-			CHECK(player == domain::Player::FIRST);
-			CHECK_FALSE(candidates.empty());
-			monster = &card.get();
+			CHECK(decision.player == domain::Player::FIRST);
+			CHECK_FALSE(decision.candidates.empty());
+			monster = &decision.card.get();
 			++locations;
-			return candidates.empty() ? std::nullopt : std::optional{candidates.back()};
+			return decision.candidates.empty() ? std::nullopt : std::optional{decision.candidates.back()};
 		}
 
-		[[nodiscard]] auto select_monster_position(
-			const domain::Player player,
-			const state::reference_slot_type card,
-			const std::span<const domain::Position> candidates
-		) noexcept -> std::optional<domain::Position> override
+		[[nodiscard]] auto select_monster_position(const execution::MonsterPositionDecision& decision) noexcept -> std::optional<domain::Position> override
 		{
-			CHECK(player == domain::Player::FIRST);
-			CHECK(monster == &card.get());
+			CHECK(decision.player == domain::Player::FIRST);
+			CHECK(monster == &decision.card.get());
 			CHECK(locations == 1);
-			CHECK(state::zone_of(card) != domain::Zone::MONSTER);
+			CHECK(state::zone_of(decision.card) != domain::Zone::MONSTER);
 			constexpr std::array expected{domain::Position::FACE_UP_ATTACK, domain::Position::FACE_UP_DEFENSE};
-			CHECK(std::ranges::equal(candidates, expected));
+			CHECK(std::ranges::equal(decision.candidates, expected));
 			++positions;
 			return position;
 		}

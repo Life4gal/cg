@@ -1,0 +1,18 @@
+{
+	"identity": {"trap": {"tags": ["NORMAL"]}},
+	"effects": [
+		{
+			"type": "activated",
+			"activation": {"mode": "activation", "source": [{"event": "ATTACK_DECLARED"}]},
+			"cost": [{"call": "pay_life", "args": {"amount": 500}}],
+			"target": [
+				{
+					"call": "pick_target",
+					"args": {"players": ["SELF"], "zones": ["MONSTER"], "min": 1, "max": 1},
+					"bind": "target"
+				}
+			],
+			"effect": [{"call": "return_to_deck", "args": {"cards": {"var": "target"}, "shuffle": true}}]
+		}
+	]
+}

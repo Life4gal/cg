@@ -87,7 +87,7 @@ namespace cg::execution::primitives
 		return Void{};
 	}
 
-	auto special_summon(const Call& call, Context& context) noexcept -> std::optional<Value>
+	auto special_summon(const Call& call, Context& context) noexcept -> Task<std::optional<Value>>
 	{
 		const state::Query query{call.state};
 		state::Modify modify{call.state};
@@ -98,18 +98,18 @@ namespace cg::execution::primitives
 
 		if (card == nullptr || method == nullptr || positions == nullptr)
 		{
-			return std::nullopt;
+			co_return std::nullopt;
 		}
 
 		if (!call.card_state_resolver.get().contains_card_type(*card, domain::CardType::MONSTER))
 		{
-			return std::nullopt;
+			co_return std::nullopt;
 		}
 
 		auto allowed = to_enum_mask<domain::Position>(*positions);
 		if (!allowed.subtract(domain::face_up_positions).empty())
 		{
-			return std::nullopt;
+			co_return std::nullopt;
 		}
 		// 链接怪兽不能守备表示,即使卡片效果允许任选表侧表示
 		if (allowed.contains(domain::Position::FACE_UP_DEFENSE) && call.card_state_resolver.get().contains_card_subtype(*card, domain::CardSubtype::LINK))
@@ -118,7 +118,7 @@ namespace cg::execution::primitives
 		}
 		if (allowed.empty())
 		{
-			return std::nullopt;
+			co_return std::nullopt;
 		}
 
 		const auto method_value = static_cast<domain::SummonMethod>(static_cast<std::underlying_type_t<domain::SummonMethod>>(*method));
@@ -126,27 +126,27 @@ namespace cg::execution::primitives
 		const auto source_zone = state::zone_of(*card);
 		if (source_zone != domain::Zone::MONSTER && source_zone != domain::Zone::EXTRA_MONSTER && !satisfies_revive_limit(call.card_state_resolver, *card))
 		{
-			return std::nullopt;
+			co_return std::nullopt;
 		}
 
 		const auto candidates = query.collect_monster_empty_zone(context.controller);
 		if (candidates.empty())
 		{
-			return std::nullopt;
+			co_return std::nullopt;
 		}
 
 		// 干跑只检查落点和表示形式,两次选择都留到实际处理时
 		if (context.mode == InvokeMode::DRY_RUN)
 		{
-			return Void{};
+			co_return Void{};
 		}
 
 		// 效果特招在结算到这一环时立刻落地(不另开连锁,也没有可被"无效召唤"的宣言窗口)
 		// - 落地成功的事件进pending_events,由流程层在本条连锁结算完之后开新时点
-		const auto location = call.selector.get().select_monster_location(context.controller, *card, candidates);
+		const auto location = co_await call.decisions.ask<MonsterLocationDecision>({.player = context.controller, .card = *card, .candidates = candidates});
 		if (!location.has_value() || !std::ranges::contains(candidates, *location))
 		{
-			return std::nullopt;
+			co_return std::nullopt;
 		}
 
 		auto position = *allowed.begin();
@@ -156,10 +156,10 @@ namespace cg::execution::primitives
 			std::ranges::copy(allowed, choices.begin());
 
 			const auto options = std::span{choices}.first(allowed.size());
-			const auto selected = call.selector.get().select_monster_position(context.controller, *card, options);
+			const auto selected = co_await call.decisions.ask<MonsterPositionDecision>({.player = context.controller, .card = *card, .candidates = options});
 			if (!selected || !std::ranges::contains(options, *selected))
 			{
-				return std::nullopt;
+				co_return std::nullopt;
 			}
 			position = *selected;
 		}
@@ -169,10 +169,10 @@ namespace cg::execution::primitives
 
 		context.pending_events.emplace_back(domain::EventCode::SPECIAL_SUMMON_SUCCESS, *card);
 
-		return Void{};
+		co_return Void{};
 	}
 
-	auto ritual_summon(const Call& call, Context& context) noexcept -> std::optional<Value>
+	auto ritual_summon(const Call& call, Context& context) noexcept -> Task<std::optional<Value>>
 	{
 		const state::Query query{call.state};
 		state::Modify modify{call.state};
@@ -180,13 +180,13 @@ namespace cg::execution::primitives
 		const auto* position_value = call.argument<Integer>(0);
 		if (position_value == nullptr)
 		{
-			return std::nullopt;
+			co_return std::nullopt;
 		}
 
 		const auto position = static_cast<domain::Position>(static_cast<std::underlying_type_t<domain::Position>>(*position_value));
 		if (position != domain::Position::FACE_UP_ATTACK && position != domain::Position::FACE_UP_DEFENSE)
 		{
-			return std::nullopt;
+			co_return std::nullopt;
 		}
 
 		// 仪式怪兽:自己手牌、仪式怪兽、脚本含RitualProcedure
@@ -232,16 +232,16 @@ namespace cg::execution::primitives
 			auto filtered = call.interpreter.get().filter(call.expressions.get()[1], monster_candidates, context);
 			if (!filtered.has_value())
 			{
-				return std::nullopt;
+				co_return std::nullopt;
 			}
 
 			monster_candidates = *std::move(filtered);
 		}
 
-		const auto selected_monster = select(call.selector, context, monster_candidates, 1, 1);
+		const auto selected_monster = co_await select(call.decisions, context, monster_candidates, 1, 1);
 		if (!selected_monster.has_value() || selected_monster->empty())
 		{
-			return std::nullopt;
+			co_return std::nullopt;
 		}
 
 		const auto& monster = selected_monster->begin()->get();
@@ -250,13 +250,13 @@ namespace cg::execution::primitives
 		if (!code.has_value())
 		{
 			// 里侧?
-			return std::nullopt;
+			co_return std::nullopt;
 		}
 
 		const auto* script = call.card_set.get().find_script(*code);
 		if (script == nullptr)
 		{
-			return std::nullopt;
+			co_return std::nullopt;
 		}
 
 		const auto* procedure = [&]() noexcept -> const dsl::RitualProcedure*
@@ -273,20 +273,20 @@ namespace cg::execution::primitives
 		}();
 		if (procedure == nullptr)
 		{
-			return std::nullopt;
+			co_return std::nullopt;
 		}
 
 		Context monster_context{monster.controller(), monster};
 		const auto target = call.interpreter.get().evaluate(procedure->level, monster_context);
 		if (!target.has_value())
 		{
-			return std::nullopt;
+			co_return std::nullopt;
 		}
 
 		const auto* target_level = std::get_if<Integer>(&*target);
 		if (target_level == nullptr || *target_level < 0)
 		{
-			return std::nullopt;
+			co_return std::nullopt;
 		}
 
 		// 素材:自己手牌/场上表侧怪兽,排除仪式怪兽自身,再按 procedure 谓词过滤
@@ -329,13 +329,13 @@ namespace cg::execution::primitives
 		auto filtered = call.interpreter.get().filter(procedure->material, material_candidates, monster_context);
 		if (!filtered.has_value())
 		{
-			return std::nullopt;
+			co_return std::nullopt;
 		}
 
-		const auto selected_materials = select(call.selector, context, *filtered, 1, filtered->size());
+		const auto selected_materials = co_await select(call.decisions, context, *filtered, 1, filtered->size());
 		if (!selected_materials.has_value() || selected_materials->empty())
 		{
-			return std::nullopt;
+			co_return std::nullopt;
 		}
 
 		std::uint64_t total_level{};
@@ -346,26 +346,25 @@ namespace cg::execution::primitives
 
 		if (std::cmp_not_equal(total_level, target_level->operator Integer::value_type()))
 		{
-			return std::nullopt;
+			co_return std::nullopt;
 		}
 
 		auto candidates = query.collect_monster_empty_zone(context.controller);
+		if (candidates.empty())
+		{
+			co_return std::nullopt;
+		}
 
 		// 干跑:有落点即可行,不消耗落点决策
 		if (context.mode == InvokeMode::DRY_RUN)
 		{
-			if (candidates.empty())
-			{
-				return std::nullopt;
-			}
-
-			return Void{};
+			co_return Void{};
 		}
 
-		const auto location = call.selector.get().select_monster_location(context.controller, monster, candidates);
+		const auto location = co_await call.decisions.ask<MonsterLocationDecision>({.player = context.controller, .card = monster, .candidates = candidates});
 		if (!location.has_value() || !std::ranges::contains(candidates, *location))
 		{
-			return std::nullopt;
+			co_return std::nullopt;
 		}
 
 		const auto from = monster.placement();
@@ -393,7 +392,7 @@ namespace cg::execution::primitives
 
 		context.pending_events.emplace_back(domain::EventCode::SPECIAL_SUMMON_SUCCESS, monster);
 
-		return Void{};
+		co_return Void{};
 	}
 
 	auto negate_summon(const Call& call, Context& context) noexcept -> std::optional<Value>

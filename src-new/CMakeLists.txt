@@ -31,6 +31,7 @@ add_library(
 	# ===================================
 
 	src/execution/value.cpp
+	src/execution/decision_driver.cpp
 	src/execution/chain.cpp
 	src/execution/card_state_resolver.cpp
 	src/execution/interpreter.cpp
@@ -53,6 +54,7 @@ add_library(
 	src/flow/priority.cpp
 	src/flow/turn.cpp
 	src/flow/duel.cpp
+	src/flow/duel_session.cpp
 )
 
 target_sources(
@@ -73,6 +75,7 @@ target_sources(
 	include/cg/utility/variant.hpp
 	include/cg/utility/hash.hpp
 	include/cg/utility/inline_vector.hpp
+	include/cg/utility/scoped_value.hpp
 
 	# ===================================
 	# DOMAIN
@@ -143,6 +146,8 @@ target_sources(
 	include/cg/execution/action.hpp
 	include/cg/execution/frame.hpp
 	include/cg/execution/decision.hpp
+	include/cg/execution/decision_driver.hpp
+	include/cg/execution/task.hpp
 	include/cg/execution/context.hpp
 	include/cg/execution/chain.hpp
 	include/cg/execution/card_state_resolver.hpp
@@ -166,6 +171,7 @@ target_sources(
 	include/cg/flow/observation.hpp
 	include/cg/flow/duel_config.hpp
 	include/cg/flow/duel.hpp
+	include/cg/flow/duel_session.hpp
 )
 
 target_include_directories(

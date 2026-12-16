@@ -9,6 +9,7 @@
 #include <cg/state/query.hpp>
 #include <cg/content/card_library.hpp>
 #include <cg/flow/duel.hpp>
+#include <cg/flow/duel_session.hpp>
 
 #include "support.hpp"
 
@@ -194,7 +195,7 @@ TEST_CASE("flow::Duel C3 链后与请求退出阶段时的优先权")
 	public:
 		const flow::Duel* duel{};
 
-		[[nodiscard]] auto choose_chain(const execution::ChainDecision& decision) noexcept -> std::optional<std::size_t> override
+		[[nodiscard]] auto choose_chain(const execution::ChainResponseDecision& decision) noexcept -> std::optional<std::size_t> override
 		{
 			CHECK_FALSE(duel->can_advance_phase().has_value());
 			return TestSelector::choose_chain(decision);
@@ -232,7 +233,7 @@ TEST_CASE("flow::Duel C3 链后与请求退出阶段时的优先权")
 		selector.chain_accepts = 1;
 		REQUIRE(duel.activate(*monster, {.code = lingering_attack_monster, .index = 0}).has_value());
 		REQUIRE(selector.chain_windows.size() == 7);
-		CHECK(selector.chain_lengths == std::vector<execution::ChainDecision::size_type>{1, 1, 0, 0, 1, 1, 0});
+		CHECK(selector.chain_lengths == std::vector<execution::ChainResponseDecision::size_type>{1, 1, 0, 0, 1, 1, 0});
 		REQUIRE_FALSE(selector.chain_windows[2].empty());
 		CHECK(selector.chain_windows[2].front().effect.code == quick_spell);
 		REQUIRE(selector.chain_windows[3].size() == 1);
@@ -262,7 +263,7 @@ TEST_CASE("flow::Duel C3 链后与请求退出阶段时的优先权")
 			REQUIRE(duel.change_position(*duel.handles().resolve(*handle), domain::Position::FACE_UP_DEFENSE).has_value());
 		}
 		REQUIRE(selector.chain_windows.size() == 2);
-		CHECK(selector.chain_lengths == std::vector<execution::ChainDecision::size_type>{0, 0});
+		CHECK(selector.chain_lengths == std::vector<execution::ChainResponseDecision::size_type>{0, 0});
 		REQUIRE_FALSE(selector.chain_windows.front().empty());
 		CHECK(selector.chain_windows.front().front().effect.code == quick_spell);
 		REQUIRE(selector.chain_windows.back().size() == 1);
@@ -303,7 +304,7 @@ TEST_CASE("flow::Duel C3 链后与请求退出阶段时的优先权")
 		CHECK(duel.turn().phase() == phase);
 		CHECK(state::zone_of(trap) == domain::Zone::GRAVEYARD);
 		REQUIRE(selector.chain_windows.size() == 4);
-		CHECK(selector.chain_lengths == std::vector<execution::ChainDecision::size_type>{0, 1, 1, 0});
+		CHECK(selector.chain_lengths == std::vector<execution::ChainResponseDecision::size_type>{0, 1, 1, 0});
 		REQUIRE(selector.chain_windows.front().size() == 1);
 		CHECK(selector.chain_windows.front().front().source == trap);
 		// 对方发动后回合玩家可以连锁,结算后又由回合玩家先响应
@@ -403,16 +404,16 @@ TEST_CASE("flow::Duel C3 调整手牌时弃掉白石")
 	class StoneSelector final : public TestSelector
 	{
 	public:
-		[[nodiscard]] auto select_cards(domain::Player player, const execution::Group& candidates, std::size_t min, std::size_t max) noexcept -> execution::Group override
+		[[nodiscard]] auto select_cards(const execution::CardSelectionDecision& decision) noexcept -> execution::Group override
 		{
-			for (const auto card: candidates)
+			for (const auto card: decision.candidates)
 			{
 				if (card.get().code() == domain::CardCode{79814787} || card.get().code() == domain::CardCode{71039903})
 				{
 					return execution::Group{state::reference_slots_type{card}};
 				}
 			}
-			return TestSelector::select_cards(player, candidates, min, max);
+			return TestSelector::select_cards(decision);
 		}
 	};
 	StoneSelector selector{};
@@ -444,7 +445,7 @@ TEST_CASE("flow::Duel C3 调整手牌时弃掉白石")
 	}
 	CHECK(zone_count(duel, config.first, domain::Zone::DECK) == 2);
 	// 允许连锁白石,处理完不再空链询问速攻魔法
-	CHECK(selector.chain_lengths == std::vector<execution::ChainDecision::size_type>{1, 1});
+	CHECK(selector.chain_lengths == std::vector<execution::ChainResponseDecision::size_type>{1, 1});
 	REQUIRE(selector.chain_windows.size() == 2);
 	REQUIRE(selector.chain_windows.back().size() == 1);
 	CHECK(selector.chain_windows.back().front().effect.code == quick_spell);
@@ -479,7 +480,7 @@ TEST_CASE("flow::Duel D2 太古的白石在结束阶段逐张另开连锁")
 		std::vector<std::size_t> counts{};
 		std::vector<domain::Player> summoned{};
 
-		[[nodiscard]] auto choose_chain(const execution::ChainDecision& decision) noexcept -> std::optional<std::size_t> override
+		[[nodiscard]] auto choose_chain(const execution::ChainResponseDecision& decision) noexcept -> std::optional<std::size_t> override
 		{
 			const auto choices = decision.candidates;
 			const auto stones = std::ranges::count_if(choices,
@@ -509,32 +510,23 @@ TEST_CASE("flow::Duel D2 太古的白石在结束阶段逐张另开连锁")
 			return std::nullopt;
 		}
 
-		[[nodiscard]] auto select_monster_location(
-			const domain::Player player,
-			const state::reference_slot_type card,
-			const std::span<const domain::MonsterLocation> candidates
-		) noexcept -> std::optional<domain::MonsterLocation> override
+		[[nodiscard]] auto select_monster_location(const execution::MonsterLocationDecision& decision) noexcept -> std::optional<domain::MonsterLocation> override
 		{
-			CHECK(card.get().code() == domain::CardCode{89631139});
-			summoned.push_back(player);
-			return TestSelector::select_monster_location(player, card, candidates);
+			CHECK(decision.card.get().code() == domain::CardCode{89631139});
+			summoned.push_back(decision.player);
+			return TestSelector::select_monster_location(decision);
 		}
 
-		[[nodiscard]] auto select_cards(
-			const domain::Player player,
-			const execution::Group& candidates,
-			const std::size_t min,
-			const std::size_t max
-		) noexcept -> execution::Group override
+		[[nodiscard]] auto select_cards(const execution::CardSelectionDecision& decision) noexcept -> execution::Group override
 		{
-			for (const auto card: candidates)
+			for (const auto card: decision.candidates)
 			{
 				if (state::zone_of(card) == domain::Zone::DECK)
 				{
 					CHECK(card.get().code() == domain::CardCode{89631139});
 				}
 			}
-			return TestSelector::select_cards(player, candidates, min, max);
+			return TestSelector::select_cards(decision);
 		}
 	};
 
@@ -651,7 +643,7 @@ TEST_CASE("flow::Duel D2 太古的白石只需留墓至发动时,再次送墓可
 		bool revive_first{};
 		std::vector<domain::CardCode> activated{};
 
-		[[nodiscard]] auto choose_chain(const execution::ChainDecision& decision) noexcept -> std::optional<std::size_t> override
+		[[nodiscard]] auto choose_chain(const execution::ChainResponseDecision& decision) noexcept -> std::optional<std::size_t> override
 		{
 			const auto choices = decision.candidates;
 			if (choices.empty())
@@ -2871,7 +2863,7 @@ TEST_CASE("flow::Duel D3 巨大老鼠在伤害步骤结束时由原持有者选�
 		std::vector<domain::Player> summoned{};
 		std::size_t end_triggers{};
 
-		[[nodiscard]] auto choose_triggers(const execution::TriggerDecision& decision) noexcept -> std::vector<std::size_t> override
+		[[nodiscard]] auto choose_triggers(const execution::TriggerOrderDecision& decision) noexcept -> std::vector<std::size_t> override
 		{
 			CHECK(decision.candidates.size() == 1);
 			for (const auto& choice: decision.candidates)
@@ -2906,22 +2898,17 @@ TEST_CASE("flow::Duel D3 巨大老鼠在伤害步骤结束时由原持有者选�
 			return TestSelector::choose_triggers(decision);
 		}
 
-		[[nodiscard]] auto select_cards(
-			const domain::Player player,
-			const execution::Group& candidates,
-			const std::size_t min,
-			const std::size_t max
-		) noexcept -> execution::Group override
+		[[nodiscard]] auto select_cards(const execution::CardSelectionDecision& decision) noexcept -> execution::Group override
 		{
-			CHECK(min == 1);
-			CHECK(max == 1);
-			CHECK(candidates.size() == 2);
-			selected.push_back(player);
+			CHECK(decision.min == 1);
+			CHECK(decision.max == 1);
+			CHECK(decision.candidates.size() == 2);
+			selected.push_back(decision.player);
 			execution::Group result{};
-			for (const auto card: candidates)
+			for (const auto card: decision.candidates)
 			{
 				CHECK(state::zone_of(card) == domain::Zone::DECK);
-				CHECK(card.get().owner() == player);
+				CHECK(card.get().owner() == decision.player);
 				if (card.get().code() == domain::CardCode{70500063})
 				{
 					result.push_back(card);
@@ -5231,7 +5218,7 @@ TEST_CASE("flow::Duel D4 变形壶在伤害计算前翻面,计算后发动")
 		std::vector<bool> face_up{};
 		std::vector<int> attacker_lp{};
 
-		[[nodiscard]] auto choose_chain(const execution::ChainDecision& decision) noexcept -> std::optional<std::size_t> override
+		[[nodiscard]] auto choose_chain(const execution::ChainResponseDecision& decision) noexcept -> std::optional<std::size_t> override
 		{
 			if (decision.length == 0 && defender != nullptr)
 			{
@@ -5242,7 +5229,7 @@ TEST_CASE("flow::Duel D4 变形壶在伤害计算前翻面,计算后发动")
 			return TestSelector::choose_chain(decision);
 		}
 
-		[[nodiscard]] auto choose_triggers(const execution::TriggerDecision& decision) noexcept -> std::vector<std::size_t> override
+		[[nodiscard]] auto choose_triggers(const execution::TriggerOrderDecision& decision) noexcept -> std::vector<std::size_t> override
 		{
 			for (const auto& choice: decision.candidates)
 			{
@@ -5346,7 +5333,7 @@ TEST_CASE("flow::Duel D4 变形壶在伤害计算前翻面,计算后发动")
 	CHECK(hand_of(duel, second).size() == 5);
 	if (observe)
 	{
-		CHECK(selector.chain_lengths == std::vector<execution::ChainDecision::size_type>{0, 0, 0, 3, 3});
+		CHECK(selector.chain_lengths == std::vector<execution::ChainResponseDecision::size_type>{0, 0, 0, 3, 3});
 	}
 	if (config.decks[0].size() == 6)
 	{
@@ -5391,13 +5378,13 @@ TEST_CASE("flow::Duel D4 效果翻面和反转召唤都只发动本次反转的�
 	{
 		REQUIRE(duel.activate(*duel.handles().resolve(spell), {.code = flip_spell, .index = 0}).has_value());
 		CHECK_FALSE(monster.get().flip_summoned());
-		CHECK(selector.chain_lengths == std::vector<execution::ChainDecision::size_type>{1, 1, 1, 1});
+		CHECK(selector.chain_lengths == std::vector<execution::ChainResponseDecision::size_type>{1, 1, 1, 1});
 	}
 	SUBCASE("反转召唤成功后发动一次")
 	{
 		REQUIRE(duel.flip_summon(monster).has_value());
 		CHECK(monster.get().flip_summoned());
-		CHECK(selector.chain_lengths == std::vector<execution::ChainDecision::size_type>{1, 1});
+		CHECK(selector.chain_lengths == std::vector<execution::ChainResponseDecision::size_type>{1, 1});
 	}
 	CHECK_FALSE(duel.outcome().has_value());
 	CHECK(monster.get().flipped());
@@ -5489,7 +5476,7 @@ TEST_CASE("flow::Duel SEGOC 逐组询问双方,只将选中的效果入链")
 		std::vector<std::pair<domain::Player, bool>> groups;
 		bool duplicate{};
 
-		[[nodiscard]] auto choose_triggers(const execution::TriggerDecision& decision) noexcept -> std::vector<std::size_t> override
+		[[nodiscard]] auto choose_triggers(const execution::TriggerOrderDecision& decision) noexcept -> std::vector<std::size_t> override
 		{
 			groups.emplace_back(decision.player, decision.optional);
 			CHECK(decision.candidates.size() == (decision.optional ? 2 : 1));
@@ -5581,7 +5568,7 @@ TEST_CASE("flow::Duel C4 抽卡批次、选发时点与链后响应")
 		execution::EventWindowList when{};
 		execution::EventWindowList whenever{};
 
-		[[nodiscard]] auto choose_chain(const execution::ChainDecision& decision) noexcept -> std::optional<std::size_t> override
+		[[nodiscard]] auto choose_chain(const execution::ChainResponseDecision& decision) noexcept -> std::optional<std::size_t> override
 		{
 			for (const auto& [index, choice]: decision.candidates | std::views::enumerate)
 			{
@@ -5598,7 +5585,7 @@ TEST_CASE("flow::Duel C4 抽卡批次、选发时点与链后响应")
 			return std::nullopt;
 		}
 
-		[[nodiscard]] auto choose_triggers(const execution::TriggerDecision& decision) noexcept -> std::vector<std::size_t> override
+		[[nodiscard]] auto choose_triggers(const execution::TriggerOrderDecision& decision) noexcept -> std::vector<std::size_t> override
 		{
 			for (const auto& choice: decision.candidates)
 			{
@@ -6038,7 +6025,7 @@ TEST_CASE("flow::Duel C2 追加召唤按产生请求的链环决定响应,成功
 		bool triggered{};
 		std::size_t activations{};
 
-		[[nodiscard]] auto choose_chain(const execution::ChainDecision& decision) noexcept -> std::optional<std::size_t> override
+		[[nodiscard]] auto choose_chain(const execution::ChainResponseDecision& decision) noexcept -> std::optional<std::size_t> override
 		{
 			if (duel == nullptr)
 			{
@@ -6263,18 +6250,13 @@ TEST_CASE("flow::Duel D2 死者苏生只能选择满足苏生限制的墓地怪�
 	class RebornSelector final : public TestSelector
 	{
 	public:
-		[[nodiscard]] auto select_cards(
-			const domain::Player controller,
-			const execution::Group& candidates,
-			const std::size_t min,
-			const std::size_t max
-		) noexcept -> execution::Group override
+		[[nodiscard]] auto select_cards(const execution::CardSelectionDecision& decision) noexcept -> execution::Group override
 		{
-			CHECK(controller == domain::Player::FIRST);
-			CHECK(candidates.size() == 1);
-			CHECK(min == 1);
-			CHECK(max == 1);
-			return TestSelector::select_cards(controller, candidates, min, max);
+			CHECK(decision.player == domain::Player::FIRST);
+			CHECK(decision.candidates.size() == 1);
+			CHECK(decision.min == 1);
+			CHECK(decision.max == 1);
+			return TestSelector::select_cards(decision);
 		}
 	};
 
@@ -6589,4 +6571,216 @@ TEST_CASE("flow::Duel 不能发动效果时被拒")
 	const auto rejected = duel.can_activate(*monster, monster_effect);
 	REQUIRE_FALSE(rejected.has_value());
 	CHECK(rejected.error().reason == domain::RejectReason::CANNOT_ACTIVATE);
+}
+
+TEST_CASE("flow::DuelSession D6 连锁、付费选对象、卷回可分别等待并只恢复一次")
+{
+	using Status = flow::DuelSession::Status;
+	using Request = flow::DecisionRequest;
+	constexpr auto defender = domain::Player::FIRST;
+	constexpr auto attacker = domain::Player::SECOND;
+	constexpr domain::CardCode watcher{70500070}, trap{70500071};
+	const TestEnvironment environment{std::array{std::filesystem::path{CG_TEST_CARDS_DIR}}};
+	const auto cards = environment.library.build(std::array{plain_monster, weak_defense_monster, direct_attacker, watcher, trap});
+	REQUIRE(cards.has_value());
+	flow::DuelConfig config{};
+	config.seed = 42;
+	for (auto& deck: config.decks)
+	{
+		deck.assign(12, plain_monster);
+	}
+
+	TestSelector selector{};
+	flow::Duel baseline{*cards, selector, config};
+	REQUIRE(baseline.initialize().has_value());
+	advance_to(baseline, domain::Phase::BATTLE);
+	auto setup = baseline.snapshot();
+	const auto put = [&](const state::reference_slot_type card, const domain::CardCode code, const domain::Placement placement)
+	{
+		const auto handle = *baseline.handles().handle_of(card);
+		auto& record = setup.state.cards.at(handle);
+		record.code = code;
+		record.placement = placement;
+		return handle;
+	};
+	const auto own = hand_of(baseline, attacker);
+	const auto other = hand_of(baseline, defender);
+	constexpr domain::MonsterPlacement first{domain::FieldColumn::C1, domain::Position::FACE_UP_ATTACK};
+	constexpr domain::MonsterPlacement second{domain::FieldColumn::C2, domain::Position::FACE_UP_ATTACK};
+	const auto source = put(own.at(0), direct_attacker, first);
+	const auto observer = put(own.at(1), watcher, second);
+	const auto removed = put(other.at(0), plain_monster, first);
+	const auto remaining = put(other.at(1), weak_defense_monster, second);
+	const auto response = put(other.at(2), trap, domain::SpellTrapPlacement{domain::FieldColumn::C1, domain::Position::FACE_DOWN_DEFENSE});
+	const flow::DeclareAttackAction attack{source, removed};
+	flow::DuelSession session{1, *cards, config};
+	CHECK_FALSE(session.start(attack).has_value());
+	REQUIRE(session.restore(setup).has_value());
+	const auto initial = session.hash();
+	CHECK_FALSE(session.start({source, flow::Handle{}}).has_value());
+	CHECK_FALSE(session.start({source, observer}).has_value());
+	CHECK(session.hash() == initial);
+
+	SUBCASE("宣言直击后放过连锁,动作结束后继续下一次攻击")
+	{
+		REQUIRE(session.start({source, std::nullopt}).value() == Status::WAITING);
+		const auto request = session.pending().value();
+		REQUIRE(session.reply(defender, request.id, {}).value() == Status::IDLE);
+		CHECK_FALSE(session.pending().has_value());
+		REQUIRE(session.start({observer, removed}).value() == Status::WAITING);
+		CHECK(session.pending()->id.sequence > request.id.sequence);
+		CHECK_FALSE(session.reply(defender, request.id, {0}).has_value());
+	}
+
+	SUBCASE("攻击直接决胜")
+	{
+		setup.state.player_boards[0].life_points = 500;
+		REQUIRE(session.restore(setup).has_value());
+		REQUIRE(session.start({source, std::nullopt}).value() == Status::WAITING);
+		REQUIRE(session.reply(defender, session.pending()->id, {}).value() == Status::FINISHED);
+		CHECK(session.snapshot()->outcome.has_value());
+		CHECK_FALSE(session.start(attack).has_value());
+	}
+
+	SUBCASE("两局分别等待,关闭其中一局不影响另一局")
+	{
+		REQUIRE(session.start(attack).value() == Status::WAITING);
+		const auto chain = session.pending().value();
+		{
+			flow::DuelSession other_session{2, *cards, config};
+			REQUIRE(other_session.restore(setup).has_value());
+			REQUIRE(other_session.start(attack).value() == Status::WAITING);
+			CHECK_FALSE(other_session.reply(defender, chain.id, {0}).has_value());
+			REQUIRE(other_session.reply(defender, other_session.pending()->id, {0}).value() == Status::WAITING);
+			CHECK(std::holds_alternative<Request::CardSelectionDecision>(other_session.pending()->payload));
+		}
+		CHECK(session.pending()->id == chain.id);
+		REQUIRE(session.reply(defender, chain.id, {}).value() == Status::IDLE);
+	}
+
+	SUBCASE("两项必发需要完整且无重复的顺序")
+	{
+		const auto another = put(own.at(2), watcher, domain::MonsterPlacement{domain::FieldColumn::C3, domain::Position::FACE_UP_ATTACK});
+		REQUIRE(session.restore(setup).has_value());
+		REQUIRE(session.start(attack).value() == Status::WAITING);
+		const auto request = session.pending().value();
+		CHECK(request.player == attacker);
+		const auto& triggers = std::get<Request::TriggerOrderDecision>(request.payload);
+		CHECK_FALSE(triggers.optional);
+		REQUIRE(triggers.candidates.size() == 2);
+		CHECK(triggers.candidates[0].source == observer);
+		CHECK(triggers.candidates[1].source == another);
+		const auto before = session.hash();
+		CHECK_FALSE(session.reply(attacker, request.id, {0}).has_value());
+		CHECK_FALSE(session.reply(attacker, request.id, {1, 1}).has_value());
+		CHECK_FALSE(session.reply(attacker, request.id, {0, 2}).has_value());
+		CHECK(session.pending()->id == request.id);
+		CHECK(session.hash() == before);
+
+		REQUIRE(session.reply(attacker, request.id, {1, 0}).value() == Status::WAITING);
+		const auto chain = session.pending().value();
+		CHECK(std::get<Request::ChainResponseDecision>(chain.payload).length == 2);
+		REQUIRE(session.reply(defender, chain.id, {}).value() == Status::WAITING);
+		const auto damage = session.pending().value();
+		CHECK(std::get<Request::TriggerOrderDecision>(damage.payload).candidates.size() == 2);
+		REQUIRE(session.reply(attacker, damage.id, {0, 1}).value() == Status::IDLE);
+		CHECK(session.snapshot()->state.player_boards[1].life_points == 8200);
+	}
+
+	SUBCASE("等待点与同步结果对照")
+	{
+		const auto verify_pending = [&](const domain::Player player, const std::uint64_t sequence, const std::size_t invalid)
+		{
+			const auto before = session.hash();
+			const auto request = session.pending().value();
+			CHECK(request.player == player);
+			CHECK(request.id.sequence == sequence);
+			CHECK_FALSE(session.snapshot().has_value());
+			CHECK_FALSE(session.restore(setup).has_value());
+			CHECK_FALSE(session.start(attack).has_value());
+			CHECK_FALSE(session.reply(domain::opponent_of(player), request.id, {0}).has_value());
+			CHECK_FALSE(session.reply(player, {2, sequence}, {0}).has_value());
+			CHECK_FALSE(session.reply(player, {1, sequence - 1}, {0}).has_value());
+			CHECK_FALSE(session.reply(player, request.id, {invalid}).has_value());
+			CHECK_FALSE(session.reply(player, request.id, {0, 0}).has_value());
+			CHECK(session.pending()->id == request.id);
+			CHECK(session.hash() == before);
+			return request;
+		};
+
+		REQUIRE(session.start(attack).value() == Status::WAITING);
+		const auto chain = verify_pending(defender, 1, 1);
+		const auto& window = std::get<Request::ChainResponseDecision>(chain.payload);
+		CHECK(window.length == 1);
+		REQUIRE(window.candidates.size() == 1);
+		CHECK(window.candidates.front().source == response);
+		CHECK(window.candidates.front().effect.code == trap);
+		SUBCASE("在连锁询问时关闭")
+		{
+			CHECK(session.pending()->id == chain.id);
+		}
+		SUBCASE("发动响应")
+		{
+			REQUIRE(session.reply(defender, chain.id, {0}).value() == Status::WAITING);
+			CHECK_FALSE(session.reply(defender, chain.id, {0}).has_value());
+			const auto target = verify_pending(defender, 2, 2);
+			CHECK_FALSE(session.reply(defender, target.id, {}).has_value());
+			const auto& selection = std::get<Request::CardSelectionDecision>(target.payload);
+			CHECK(selection.min == 1);
+			CHECK(selection.max == 1);
+			CHECK(selection.candidates == std::vector{removed, remaining});
+			CHECK(std::get<Request::CardSelectionDecision>(session.pending()->payload).candidates == selection.candidates);
+
+			REQUIRE(session.reply(defender, target.id, {0}).value() == Status::WAITING);
+			const auto replay = verify_pending(attacker, 3, 3);
+			CHECK_FALSE(session.reply(attacker, replay.id, {}).has_value());
+			const auto& choices = std::get<Request::AttackReplayDecision>(replay.payload);
+			CHECK(choices.attacker == source);
+			REQUIRE(choices.candidates.size() == 3);
+			CHECK(std::holds_alternative<execution::CancelAttack>(choices.candidates[0]));
+			CHECK(std::holds_alternative<execution::DirectAttack>(choices.candidates[1]));
+			CHECK(std::get<flow::Handle>(choices.candidates[2]) == remaining);
+			SUBCASE("在卷回询问时关闭")
+			{
+				CHECK(session.pending()->id == replay.id);
+			}
+			SUBCASE("完成卷回")
+			{
+				std::size_t answer = 0;
+				SUBCASE("放弃")
+				{
+					answer = 0;
+				}
+				SUBCASE("直击")
+				{
+					answer = 1;
+				}
+				SUBCASE("重选怪兽")
+				{
+					answer = 2;
+				}
+				REQUIRE(session.reply(attacker, replay.id, {answer}).value() == Status::IDLE);
+				CHECK_FALSE(session.reply(attacker, replay.id, {answer}).has_value());
+				CHECK_FALSE(session.pending().has_value());
+				CHECK_FALSE(session.start(attack).has_value());
+				// 先前复制的请求在所有底层执行帧释放后仍可独立读取。
+				CHECK(selection.candidates.front() == removed);
+				CHECK(window.candidates.front().source == response);
+
+				REQUIRE(baseline.restore(setup).has_value());
+				selector.chain_accepts = 1;
+				selector.replay_index = answer;
+				REQUIRE(baseline.declare_attack(*baseline.handles().resolve(source), *baseline.handles().resolve(removed)).has_value());
+				CHECK(session.hash() == baseline.hash());
+				const auto actual = session.snapshot().value();
+				const auto expected = baseline.snapshot();
+				constexpr std::array life{7500, 6500, 7000};
+				CHECK(actual.state.player_boards[0].life_points == life[answer]);
+				CHECK(actual.state.player_boards[1].life_points == (answer == 0 ? 8000 : 8100));
+				CHECK(actual.random_sequence != setup.random_sequence);
+				CHECK(actual.random_sequence == expected.random_sequence);
+				CHECK(actual.state.player_boards[0].deck_zones == expected.state.player_boards[0].deck_zones);
+			}
+		}
+	}
 }

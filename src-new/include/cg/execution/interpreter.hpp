@@ -8,6 +8,8 @@
 #include <cg/dsl/vocabulary.hpp>
 
 #include <cg/execution/value.hpp>
+#include <cg/execution/task.hpp>
+#include <cg/execution/decision_driver.hpp>
 #include <cg/execution/resolution.hpp>
 
 namespace cg::content
@@ -33,36 +35,52 @@ namespace cg::dsl
 
 namespace cg::execution
 {
-	class Selector;
+	namespace primitives
+	{
+		class Call;
+	}
+
 	class Context;
 	class CardStateResolver;
+	class EffectExecutor;
 
 	// 解释表达式和语句,由原语处理具体查询和动作
 	class Interpreter
 	{
+		friend EffectExecutor;
+
 	public:
 		//
 
 	private:
 		std::reference_wrapper<state::State> state_;
 		std::reference_wrapper<std::mt19937_64> random_;
-		std::reference_wrapper<Selector> selector_;
+
+		DecisionDriver decisions_;
 
 		std::reference_wrapper<const content::CardSet> card_set_;
 		std::reference_wrapper<const CardStateResolver> state_resolver_;
 
+		[[nodiscard]] auto prepare(dsl::Primitive primitive, const dsl::ExpressionList& expressions, Context& context) const noexcept -> std::optional<primitives::Call>;
 		[[nodiscard]] auto invoke(dsl::Primitive primitive, const dsl::ExpressionList& expressions, Context& context) const noexcept -> std::optional<Value>;
+		[[nodiscard]] auto invoke_interactive(const dsl::ActionCall& call, Context& context) const noexcept -> Task<std::optional<Value>>;
+		[[nodiscard]] auto complete_action(const dsl::ActionCall& call, Context& context, std::size_t before, Value& value) const noexcept -> StatementResult;
+		// null-opt表示执行失败,RETURN逐层传到本段入口,不影响下一段或下一环
+		[[nodiscard]] auto execute_statements(const dsl::StatementList& statements, Context& context) const noexcept -> Task<std::optional<StatementResult>>;
 
-		// null-opt表示执行失败,RETURN逐层传到本段入口,不影响下一段或下一环
-		[[nodiscard]] auto execute_action(const dsl::ActionCall& call, Context& context) const noexcept -> std::optional<StatementResult>;
-		// null-opt表示执行失败,RETURN逐层传到本段入口,不影响下一段或下一环
-		[[nodiscard]] auto execute_statements(const dsl::StatementList& statements, Context& context) const noexcept -> std::optional<StatementResult>;
+		Interpreter(
+			state::State& state,
+			std::mt19937_64& random,
+			DecisionDriver decisions,
+			const content::CardSet& cards,
+			const CardStateResolver& resolver
+		) noexcept;
 
 	public:
 		Interpreter(
 			state::State& state,
 			std::mt19937_64& random,
-			Selector& selector,
+			ImmediateDecisionProvider& provider,
 			const content::CardSet& cards,
 			const CardStateResolver& resolver
 		) noexcept;

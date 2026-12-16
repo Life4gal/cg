@@ -10,7 +10,7 @@
 #include <vector>
 
 #include <cg/content/environment.hpp>
-#include <cg/execution/decision.hpp>
+#include <cg/execution/decision_driver.hpp>
 
 namespace cg::test
 {
@@ -74,7 +74,7 @@ namespace cg::test
 	// - 落点:取第一个候选
 	// - 连锁:默认放过;可用 chain_accepts 指定"接受几次"
 	// - 触发组:全选
-	class TestSelector : public execution::Selector
+	class TestSelector : public execution::ImmediateDecisionProvider
 	{
 	public:
 		// select_cards 被调用次数(验证"判定不消耗玩家决策")
@@ -88,23 +88,19 @@ namespace cg::test
 		std::size_t chain_passes{0};
 		std::size_t chain_accepts{0};
 		bool invalid_chain_index{false};
-		std::vector<execution::ChainDecision::size_type> chain_lengths{};
-		std::vector<std::vector<execution::ChainChoice>> chain_windows{};
+		std::vector<execution::ChainResponseDecision::size_type> chain_lengths{};
+		std::vector<std::vector<execution::ChainResponseChoice>> chain_windows{};
 
 		// 未指定答复时返回越界下标,让意外的卷回询问暴露在测试中
 		std::optional<std::size_t> replay_index{};
 		std::size_t replay_calls{0};
 		std::optional<domain::Player> replay_player{};
 		std::optional<state::reference_slot_type> replay_attacker{};
-		std::vector<execution::ReplayChoice> replay_choices{};
+		std::vector<execution::AttackReplayChoice> replay_choices{};
 
-		[[nodiscard]] auto select_cards(
-			domain::Player,
-			const execution::Group& candidates,
-			const std::size_t min,
-			const std::size_t max
-		) noexcept -> execution::Group override
+		[[nodiscard]] auto select_cards(const execution::CardSelectionDecision& decision) noexcept -> execution::Group override
 		{
+			const auto candidates = decision.candidates;
 			calls += 1;
 			if (decline_selection)
 			{
@@ -112,8 +108,8 @@ namespace cg::test
 			}
 
 			// 至少要 min 张;可选(min == 0)时测试默认"接受"
-			const auto wanted = candidates.empty() ? std::size_t{0} : std::max(min, std::size_t{1});
-			const auto count = std::min(select_max_on_call == calls ? max : wanted, candidates.size());
+			const auto wanted = candidates.empty() ? std::size_t{0} : std::max(decision.min, std::size_t{1});
+			const auto count = std::min(select_max_on_call == calls ? decision.max : wanted, candidates.size());
 			if (select_last_on_call == calls)
 			{
 				return {candidates.end() - static_cast<std::ptrdiff_t>(count), candidates.end()};
@@ -122,34 +118,17 @@ namespace cg::test
 			return {candidates.begin(), candidates.begin() + static_cast<std::ptrdiff_t>(count)};
 		}
 
-		[[nodiscard]] auto select_monster_location(
-			domain::Player,
-			state::reference_slot_type,
-			const std::span<const domain::MonsterLocation> candidates
-		) noexcept -> std::optional<domain::MonsterLocation> override
+		[[nodiscard]] auto select_monster_location(const execution::MonsterLocationDecision& decision) noexcept -> std::optional<domain::MonsterLocation> override
 		{
-			return candidates.empty() ? std::nullopt : std::optional{candidates.front()};
+			return decision.candidates.empty() ? std::nullopt : std::optional{decision.candidates.front()};
 		}
 
-		[[nodiscard]] auto select_monster_position(
-			domain::Player,
-			state::reference_slot_type,
-			const std::span<const domain::Position> candidates
-		) noexcept -> std::optional<domain::Position> override
+		[[nodiscard]] auto select_monster_position(const execution::MonsterPositionDecision& decision) noexcept -> std::optional<domain::Position> override
 		{
-			return candidates.empty() ? std::nullopt : std::optional{candidates.front()};
+			return decision.candidates.empty() ? std::nullopt : std::optional{decision.candidates.front()};
 		}
 
-		[[nodiscard]] auto select_spell_trap_location(
-			domain::Player,
-			state::reference_slot_type,
-			const std::span<const domain::SpellTrapLocation> candidates
-		) noexcept -> std::optional<domain::SpellTrapLocation> override
-		{
-			return candidates.empty() ? std::nullopt : std::optional{candidates.front()};
-		}
-
-		[[nodiscard]] auto choose_chain(const execution::ChainDecision& decision) noexcept -> std::optional<std::size_t> override
+		[[nodiscard]] auto choose_chain(const execution::ChainResponseDecision& decision) noexcept -> std::optional<std::size_t> override
 		{
 			chain_windows.emplace_back(decision.candidates.begin(), decision.candidates.end());
 			chain_lengths.push_back(decision.length);
@@ -169,7 +148,7 @@ namespace cg::test
 			return invalid_chain_index ? decision.candidates.size() : 0;
 		}
 
-		[[nodiscard]] auto choose_replay(const execution::ReplayDecision& decision) noexcept -> std::size_t override
+		[[nodiscard]] auto choose_replay(const execution::AttackReplayDecision& decision) noexcept -> std::size_t override
 		{
 			replay_calls += 1;
 			replay_player = decision.player;
@@ -178,7 +157,7 @@ namespace cg::test
 			return replay_index.value_or(replay_choices.size());
 		}
 
-		[[nodiscard]] auto choose_triggers(const execution::TriggerDecision& decision) noexcept -> std::vector<std::size_t> override
+		[[nodiscard]] auto choose_triggers(const execution::TriggerOrderDecision& decision) noexcept -> std::vector<std::size_t> override
 		{
 			return
 					decision.candidates |

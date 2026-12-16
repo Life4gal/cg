@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <ranges>
 
+#include <cg/utility/scoped_value.hpp>
 #include <cg/state/query.hpp>
 #include <cg/state/modify.hpp>
 
@@ -10,62 +11,6 @@
 
 namespace cg::execution
 {
-	EffectExecutor::EffectExecutor(state::State& state, std::mt19937_64& random, Selector& selector, content::CardSet cards) noexcept
-		: state_{state},
-		  card_set_{std::move(cards)},
-		  interpreter_{state, random, selector, card_set_, state_resolver_},
-		  state_resolver_{interpreter_, state, card_set_} {}
-
-	auto EffectExecutor::card_set() const noexcept -> const content::CardSet&
-	{
-		return card_set_;
-	}
-
-	auto EffectExecutor::state_resolver() const noexcept -> const CardStateResolver&
-	{
-		return state_resolver_;
-	}
-
-	auto EffectExecutor::interpreter() const noexcept -> const Interpreter&
-	{
-		return interpreter_;
-	}
-
-	auto EffectExecutor::pay_and_target(const dsl::ActivatedEffect& effect, Context& context) const noexcept -> ActivationCheck
-	{
-		if (!effect.cost.empty())
-		{
-			const auto mode = context.mode;
-			if (mode == InvokeMode::EXECUTE)
-			{
-				context.mode = InvokeMode::PAY_COST;
-			}
-
-			const auto first = context.pending_events.size();
-			const auto paid = interpreter_.execute(effect.cost, context);
-			context.mode = mode;
-
-			// 代价和效果共用本环的事件列表
-			// 标出本次支付的记录,链后按建链顺序取出
-			for (auto& event: std::span{context.pending_events}.subspan(first))
-			{
-				event.stage = PendingEvent::Stage::ACTIVATION;
-			}
-
-			if (!paid)
-			{
-				return {.verdict = Feasibility::INFEASIBLE, .reason = domain::RejectReason::CANNOT_ACTIVATE};
-			}
-		}
-
-		if (!effect.target.empty() && !interpreter_.execute(effect.target, context))
-		{
-			return {.verdict = Feasibility::INFEASIBLE, .reason = domain::RejectReason::INVALID_TARGET};
-		}
-
-		return {.verdict = Feasibility::FEASIBLE, .reason = std::nullopt};
-	}
-
 	auto EffectExecutor::matches(const dsl::TriggerSpec& spec, Context& context) const noexcept -> bool
 	{
 		if (!context.event.has_value())
@@ -94,6 +39,184 @@ namespace cg::execution
 		}
 
 		return true;
+	}
+
+	auto EffectExecutor::pay_and_target(const dsl::ActivatedEffect& effect, Context& context) const noexcept -> Task<ActivationCheck>
+	{
+		if (!effect.cost.empty())
+		{
+			const auto first = context.pending_events.size();
+			const auto mode = context.mode == InvokeMode::EXECUTE ? InvokeMode::PAY_COST : context.mode;
+			utility::ScopedValue paying{context.mode, mode};
+			const auto paid = co_await interpreter_.execute_statements(effect.cost, context);
+
+			// 代价和效果共用本环的事件列表
+			// 标出本次支付的记录,链后按建链顺序取出
+			for (auto& event: std::span{context.pending_events}.subspan(first))
+			{
+				event.stage = PendingEvent::Stage::ACTIVATION;
+			}
+
+			if (!paid)
+			{
+				co_return {.verdict = Feasibility::INFEASIBLE, .reason = domain::RejectReason::CANNOT_ACTIVATE};
+			}
+		}
+
+		if (!effect.target.empty() && !(co_await interpreter_.execute_statements(effect.target, context)))
+		{
+			co_return {.verdict = Feasibility::INFEASIBLE, .reason = domain::RejectReason::INVALID_TARGET};
+		}
+
+		co_return {.verdict = Feasibility::FEASIBLE, .reason = std::nullopt};
+	}
+
+	auto EffectExecutor::commit_link_task(Chain& chain, ChainLink link) const noexcept -> Task<ActivationCheck>
+	{
+		const auto* definition = card_set_.find_effect(link.effect_ref());
+		const auto* effect = definition != nullptr ? std::get_if<dsl::ActivatedEffect>(&definition->body) : nullptr;
+		if (effect == nullptr)
+		{
+			co_return {.verdict = Feasibility::INFEASIBLE, .reason = domain::RejectReason::INVALID_TARGET};
+		}
+
+		auto& context = link.context();
+		ActivationCheck activated;
+		{
+			utility::ScopedValue cursor{context.chain, std::optional{Context::ChainCursor{.chain = chain, .link_index = chain.size()}}};
+			activated = co_await pay_and_target(*effect, context);
+		}
+		if (!activated.feasible())
+		{
+			co_return activated;
+		}
+
+		// 支付可能使来源离场
+		// 使用建环时保存的关联,下一环立即可见已用次数
+		chain.push_back(std::move(link));
+		if (definition->usage)
+		{
+			state::Modify modify{state_};
+			modify.record_use(chain.back().source_relation(), chain.back().controller(), *definition);
+		}
+
+		co_return activated;
+	}
+
+	auto EffectExecutor::resolve_effect_task(const dsl::ActivatedEffect& effect, Context& context) const noexcept -> Task<std::optional<Resolution>>
+	{
+		// 本环开始处理时逐张排除已失去关联的对象,之后脚本仍能检查刚由本环送墓的实例
+		for (auto& value: context.frame.bindings | std::views::values)
+		{
+			if (const auto* targets = std::get_if<Targets>(&value))
+			{
+				value = targets->related();
+			}
+		}
+
+		const auto result = co_await interpreter_.execute_statements(effect.effect, context);
+		co_return result ? std::optional{result->resolution} : std::nullopt;
+	}
+
+	auto EffectExecutor::resolve_link_task(ChainLink& link) const noexcept -> Task<std::optional<Resolution>>
+	{
+		const state::Query query{state_};
+
+		// 发动无效 → 不结算;效果无效 → 结算但什么也不做
+		if (link.activation_negated() || link.effect_negated())
+		{
+			co_return Resolution{};
+		}
+
+		const auto* effect = card_set_.find_effect(link.effect_ref());
+		const auto* activated = effect != nullptr ? std::get_if<dsl::ActivatedEffect>(&effect->body) : nullptr;
+		if (activated == nullptr)
+		{
+			// 合法的空处理仍有 ActivatedEffect 定义,引用损坏交由流程层报告具体链环
+			co_return std::nullopt;
+		}
+
+		// 重新入场后施加的无效不追溯到原来的链环
+		if (
+			link.source_relation().related() &&
+			!effect->properties.contains(dsl::EffectProperty::CANNOT_NEGATE_EFFECT) && query.effects_negated(link.source())
+		)
+		{
+			co_return Resolution{};
+		}
+
+		co_return co_await resolve_effect_task(*activated, link.context());
+	}
+
+	auto EffectExecutor::build_chain_task(Chain& chain, const TriggeredEffectList& triggered) const noexcept -> Task<std::expected<void, domain::RejectReason>>
+	{
+		const state::Query query{state_};
+
+		for (const auto& entry: triggered)
+		{
+			const auto instance = entry.instance.card();
+			const auto code = instance.get().code();
+			const auto& effect = entry.effect.get();
+			const auto* activated = std::get_if<dsl::ActivatedEffect>(&effect.body);
+
+			if (!code || activated == nullptr)
+			{
+				co_return std::unexpected{domain::RejectReason::INVALID_TARGET};
+			}
+
+			// 选择诱发顺序后,前一环支付的资源和使用的次数可能使后续效果无法发动
+			if (!entry.instance.related() ||
+			    (state::is_field_zone(instance) && state::is_face_down(instance)) ||
+			    !query.can_use(instance, effect) || query.cannot_activate_effects(instance))
+			{
+				continue;
+			}
+
+			Context context{entry.controller, instance, entry.window};
+			context.chain = {.chain = chain, .link_index = chain.size()};
+
+			const auto check = can_activate(*activated, context);
+			if (check.rejected())
+			{
+				continue;
+			}
+			if (!check.feasible())
+			{
+				co_return std::unexpected{domain::RejectReason::CANNOT_ACTIVATE};
+			}
+
+			ChainLink link{entry.controller, domain::EffectSpeed::NORMAL, instance, {.code = *code, .index = effect.index}, std::move(context)};
+			if (const auto result = co_await commit_link_task(chain, link);
+				!result.feasible())
+			{
+				co_return std::unexpected{result.reason.value_or(domain::RejectReason::CANNOT_ACTIVATE)};
+			}
+		}
+		co_return {};
+	}
+
+	EffectExecutor::EffectExecutor(state::State& state, std::mt19937_64& random, const DecisionDriver decisions, content::CardSet cards) noexcept
+		: state_{state},
+		  card_set_{std::move(cards)},
+		  interpreter_{state, random, decisions, card_set_, state_resolver_},
+		  state_resolver_{interpreter_, state, card_set_} {}
+
+	EffectExecutor::EffectExecutor(state::State& state, std::mt19937_64& random, ImmediateDecisionProvider& provider, content::CardSet cards) noexcept
+		: EffectExecutor{state, random, DecisionDriver{provider}, std::move(cards)} {}
+
+	auto EffectExecutor::card_set() const noexcept -> const content::CardSet&
+	{
+		return card_set_;
+	}
+
+	auto EffectExecutor::state_resolver() const noexcept -> const CardStateResolver&
+	{
+		return state_resolver_;
+	}
+
+	auto EffectExecutor::interpreter() const noexcept -> const Interpreter&
+	{
+		return interpreter_;
 	}
 
 	auto EffectExecutor::collect_triggered(const std::span<const EventWindow> windows, const domain::Player turn_player) const noexcept -> TriggeredEffectList
@@ -257,56 +380,28 @@ namespace cg::execution
 			}
 		}
 
-		return pay_and_target(effect, scratch);
+		// 大量响应候选只有条件,空代价和空对象无需创建执行帧
+		if (effect.cost.empty() && effect.target.empty())
+		{
+			return {.verdict = Feasibility::FEASIBLE, .reason = std::nullopt};
+		}
+
+		return pay_and_target(effect, scratch).run();
 	}
 
 	auto EffectExecutor::activate(const dsl::ActivatedEffect& effect, Context& context) const noexcept -> bool
 	{
-		return can_activate(effect, context).feasible() && pay_and_target(effect, context).feasible();
+		return can_activate(effect, context).feasible() && pay_and_target(effect, context).run().feasible();
 	}
 
-	auto EffectExecutor::commit_link(Chain& chain, ChainLink&& link) const noexcept -> ActivationCheck
+	auto EffectExecutor::commit_link(Chain& chain, ChainLink link) const noexcept -> ActivationCheck
 	{
-		const auto* definition = card_set_.find_effect(link.effect_ref());
-		const auto* effect = definition != nullptr ? std::get_if<dsl::ActivatedEffect>(&definition->body) : nullptr;
-		if (effect == nullptr)
-		{
-			return {.verdict = Feasibility::INFEASIBLE, .reason = domain::RejectReason::INVALID_TARGET};
-		}
-
-		auto& context = link.context();
-		context.chain = {.chain = chain, .link_index = chain.size()};
-		const auto activated = pay_and_target(*effect, context);
-		context.chain.reset();
-		if (!activated.feasible())
-		{
-			return activated;
-		}
-
-		// 支付可能使来源离场
-		// 使用建环时保存的关联,下一环立即可见已用次数
-		chain.push_back(std::move(link));
-		if (definition->usage)
-		{
-			state::Modify modify{state_};
-			modify.record_use(chain.back().source_relation(), chain.back().controller(), *definition);
-		}
-
-		return activated;
+		return commit_link_task(chain, std::move(link)).run();
 	}
 
 	auto EffectExecutor::resolve_effect(const dsl::ActivatedEffect& effect, Context& context) const noexcept -> std::optional<Resolution>
 	{
-		// 本环开始处理时逐张排除已失去关联的对象,之后脚本仍能检查刚由本环送墓的实例
-		for (auto& value: context.frame.bindings | std::views::values)
-		{
-			if (const auto* targets = std::get_if<Targets>(&value))
-			{
-				value = targets->related();
-			}
-		}
-
-		return interpreter_.execute(effect.effect, context);
+		return resolve_effect_task(effect, context).run();
 	}
 
 	auto EffectExecutor::resolve(Chain& chain) const noexcept -> std::optional<Resolution>
@@ -349,32 +444,7 @@ namespace cg::execution
 
 	auto EffectExecutor::resolve_link(ChainLink& link) const noexcept -> std::optional<Resolution>
 	{
-		const state::Query query{state_};
-
-		// 发动无效 → 不结算;效果无效 → 结算但什么也不做
-		if (link.activation_negated() || link.effect_negated())
-		{
-			return Resolution{};
-		}
-
-		const auto* effect = card_set_.find_effect(link.effect_ref());
-		const auto* activated = effect != nullptr ? std::get_if<dsl::ActivatedEffect>(&effect->body) : nullptr;
-		if (activated == nullptr)
-		{
-			// 合法的空处理仍有 ActivatedEffect 定义,引用损坏交由流程层报告具体链环
-			return std::nullopt;
-		}
-
-		// 重新入场后施加的无效不追溯到原来的链环
-		if (
-			link.source_relation().related() &&
-			!effect->properties.contains(dsl::EffectProperty::CANNOT_NEGATE_EFFECT) && query.effects_negated(link.source())
-		)
-		{
-			return Resolution{};
-		}
-
-		return resolve_effect(*activated, link.context());
+		return resolve_link_task(link).run();
 	}
 
 	auto EffectExecutor::execute(const dsl::ActivatedEffect& effect, Context& context) const noexcept -> std::optional<Resolution>
@@ -389,48 +459,6 @@ namespace cg::execution
 
 	auto EffectExecutor::build_chain(Chain& chain, const TriggeredEffectList& triggered) const noexcept -> std::expected<void, domain::RejectReason>
 	{
-		const state::Query query{state_};
-
-		for (const auto& entry: triggered)
-		{
-			const auto instance = entry.instance.card();
-			const auto code = instance.get().code();
-			const auto& effect = entry.effect.get();
-			const auto* activated = std::get_if<dsl::ActivatedEffect>(&effect.body);
-
-			if (!code || activated == nullptr)
-			{
-				return std::unexpected{domain::RejectReason::INVALID_TARGET};
-			}
-
-			// 选择诱发顺序后,前一环支付的资源和使用的次数可能使后续效果无法发动
-			if (!entry.instance.related() ||
-			    (state::is_field_zone(instance) && state::is_face_down(instance)) ||
-			    !query.can_use(instance, effect) || query.cannot_activate_effects(instance))
-			{
-				continue;
-			}
-
-			Context context{entry.controller, instance, entry.window};
-			context.chain = {.chain = chain, .link_index = chain.size()};
-
-			const auto check = can_activate(*activated, context);
-			if (check.rejected())
-			{
-				continue;
-			}
-			if (!check.feasible())
-			{
-				return std::unexpected{domain::RejectReason::CANNOT_ACTIVATE};
-			}
-
-			ChainLink link{entry.controller, domain::EffectSpeed::NORMAL, instance, {.code = *code, .index = effect.index}, std::move(context)};
-			if (const auto result = commit_link(chain, std::move(link));
-				!result.feasible())
-			{
-				return std::unexpected{result.reason.value_or(domain::RejectReason::CANNOT_ACTIVATE)};
-			}
-		}
-		return {};
+		return build_chain_task(chain, triggered).run();
 	}
 }

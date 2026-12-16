@@ -75,29 +75,29 @@ namespace cg::execution::primitives
 		return result;
 	}
 
-	auto select(Selector& selector, const Context& context, const Group& candidates, const std::size_t min, const std::size_t max) noexcept -> std::optional<Group>
+	auto select(const DecisionDriver decisions, const Context& context, const Group& candidates, const std::size_t min, const std::size_t max) noexcept -> Task<std::optional<Group>>
 	{
 		if (min > max || candidates.size() < min)
 		{
-			return std::nullopt;
+			co_return std::nullopt;
 		}
 
 		if (max == 0 || candidates.empty())
 		{
-			return Group{};
+			co_return Group{};
 		}
 
 		// 干跑仅检查候选张数,不消耗玩家决策
 		if (context.mode == InvokeMode::DRY_RUN)
 		{
-			return Group{candidates.begin(), candidates.begin() + static_cast<std::ptrdiff_t>(min)};
+			co_return Group{candidates.begin(), candidates.begin() + static_cast<std::ptrdiff_t>(min)};
 		}
 
 		// 引擎不自动决策:必须由外部提供选择
-		auto selected = selector.select_cards(context.controller, candidates, min, max);
+		auto selected = co_await decisions.ask<CardSelectionDecision>({.player = context.controller, .candidates = candidates, .min = min, .max = max});
 		if (selected.size() < min || selected.size() > max)
 		{
-			return std::nullopt;
+			co_return std::nullopt;
 		}
 
 		Group result{};
@@ -106,13 +106,13 @@ namespace cg::execution::primitives
 		{
 			if (!std::ranges::contains(candidates, card) || std::ranges::contains(result, card))
 			{
-				return std::nullopt;
+				co_return std::nullopt;
 			}
 
 			result.push_back(card);
 		}
 
-		return result;
+		co_return result;
 	}
 
 	namespace
@@ -197,19 +197,19 @@ namespace cg::execution::primitives
 		return Boolean{filtered->size() >= required};
 	}
 
-	auto pick(const Call& call, Context& context) noexcept -> std::optional<Value>
+	auto pick(const Call& call, Context& context) noexcept -> Task<std::optional<Value>>
 	{
 		const auto* min = call.argument<Integer>(2);
 		const auto* max = call.argument<Integer>(3);
 		if (min == nullptr || max == nullptr || *min < 0 || *min > *max)
 		{
-			return std::nullopt;
+			co_return std::nullopt;
 		}
 
 		const auto candidates = candidates_for(call, 4, context);
 		if (!candidates)
 		{
-			return std::nullopt;
+			co_return std::nullopt;
 		}
 
 		// 结算时可能已无候选,不询问玩家
@@ -217,15 +217,15 @@ namespace cg::execution::primitives
 		// - 发动时的代价和对象仍须满足最低张数,玩家的非法答复也不能当成空组
 		if (call.primitive == dsl::Primitive::PICK_RESOLUTION && (candidates->empty() || *max == 0))
 		{
-			return Group{};
+			co_return Group{};
 		}
 
-		auto selected = select(call.selector, context, *candidates, static_cast<std::size_t>(*min), static_cast<std::size_t>(*max));
+		auto selected = co_await select(call.decisions, context, *candidates, static_cast<std::size_t>(*min), static_cast<std::size_t>(*max));
 		if (!selected.has_value())
 		{
-			return std::nullopt;
+			co_return std::nullopt;
 		}
 
-		return *std::move(selected);
+		co_return *std::move(selected);
 	}
 }

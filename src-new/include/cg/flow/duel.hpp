@@ -12,6 +12,7 @@
 
 #include <cg/content/card_set.hpp>
 
+#include <cg/execution/decision_driver.hpp>
 #include <cg/execution/effect_executor.hpp>
 
 #include <cg/flow/outcome.hpp>
@@ -27,11 +28,15 @@
 
 namespace cg::flow
 {
+	class DuelSession;
+
 	// 最小决斗驱动:状态 + 回合/阶段/战斗 + 核心动作 + 卡脚本执行
 	// - 引擎内部一律用state::reference_slot_type;Handle只在边界(投影/快照)
 	// - 动作入口先判定再执行,发动后的结算错误由settle_chain单独上报,不自动回滚
 	class Duel
 	{
+		friend DuelSession;
+
 	public:
 		// 没有诱发入链时的快速效果发动机会
 		// 已有连锁始终由末环发动者的对方先响应
@@ -136,8 +141,8 @@ namespace cg::flow
 		// 外部驱动
 		// ================================================================
 
-		// 玩家决策来源(服务端可换成阻塞/队列实现)
-		std::reference_wrapper<execution::Selector> selector_;
+		// 同步入口立即作答,会话入口保留当前等待点
+		execution::DecisionDriver decisions_;
 
 		// ================================================================
 		// 卡脚本与执行
@@ -184,7 +189,7 @@ namespace cg::flow
 		// 抽卡阶段入场:抽 1(先手第一回合不抽);卡组耗尽判负
 		auto enter_draw_phase() noexcept -> result_type<>;
 		// 结束阶段的规则处理:回合玩家手牌超过上限的部分自选弃掉
-		auto enforce_hand_limit() noexcept -> result_type<>;
+		auto enforce_hand_limit() noexcept -> execution::Task<result_type<>>;
 
 		// ================================================================
 		// ---- 召唤辅助 ----
@@ -209,7 +214,7 @@ namespace cg::flow
 			execution::EventWindowList& windows,
 			result_type<>& decision,
 			std::span<const state::reference_slot_type> tributes
-		) noexcept -> result_type<>;
+		) noexcept -> execution::Task<result_type<>>;
 		// 玩家直接进行的通常/上级/反转召唤,结果确定后立即开时点
 		auto finish_summon(
 			state::reference_slot_type card,
@@ -234,11 +239,11 @@ namespace cg::flow
 
 		[[nodiscard]] auto can_start_end_phase_effect() const noexcept -> bool;
 		// 连锁窗口的候选(已按速度与判定过滤)
-		[[nodiscard]] auto chain_candidates(domain::Player player) const noexcept -> std::vector<execution::ChainChoice>;
+		[[nodiscard]] auto chain_candidates(domain::Player player) const noexcept -> std::vector<execution::ChainResponseChoice>;
 		// 把一环加入连锁(执行 condition → cost → target,不结算)
-		auto append_chain_link(execution::Chain& chain, state::reference_slot_type source, dsl::EffectRef effect) noexcept -> result_type<>;
+		auto append_chain_link(execution::Chain& chain, state::reference_slot_type source, dsl::EffectRef effect) noexcept -> execution::Task<result_type<>>;
 		// 连锁窗口:双方轮流获得优先权,连续放过(或达到环数上限)则关闭
-		auto run_chain_window(execution::Chain& chain, Priority initial) noexcept -> result_type<>;
+		auto run_chain_window(execution::Chain& chain, Priority initial) noexcept -> execution::Task<result_type<>>;
 		// 玩家主动发动或请求退出阶段:响应结束后结算已成立的链,处理链后时点
 		auto resolve_chain(execution::Chain& chain, Priority initial) noexcept -> result_type<>;
 
@@ -248,14 +253,14 @@ namespace cg::flow
 
 		// 连锁正常结束后通过windows交回事件,中途决胜则不再开启下一轮时点
 		// decision保留首次响应错误,返回值只报告结算失败
-		auto settle_chain(execution::Chain& resolving, execution::EventWindowList& windows, result_type<>& decision) noexcept -> result_type<>;
+		auto settle_chain(execution::Chain& resolving, execution::EventWindowList& windows, result_type<>& decision) noexcept -> execution::Task<result_type<>>;
 		// 处理本环的动作,连锁 1 选出的怪兽留到连锁结束后召唤
-		auto perform_pending_actions(execution::Context& context, state::reference_slots_type& after_chain) noexcept -> void;
+		auto perform_pending_actions(execution::Context& context, state::reference_slots_type& after_chain) noexcept -> execution::Task<void>;
 		auto perform_normal_summon_request(
 			const execution::AdditionalNormalSummonRequestAction& request,
 			execution::Context& context,
 			state::reference_slots_type& after_chain
-		) noexcept -> void;
+		) noexcept -> execution::Task<void>;
 
 		// ================================================================
 		// ---- 战斗辅助 ----
@@ -271,14 +276,14 @@ namespace cg::flow
 		// ================================================================
 
 		// 攻击宣言流程(直接攻击传空目标):标记已攻击 → ATTACK_DECLARED 时点 → 响应窗口 → 卷回 → 结算
-		auto resolve_attack(state::reference_slot_type attacker, std::optional<state::reference_slot_type> target) noexcept -> result_type<>;
+		auto resolve_attack(state::reference_slot_type attacker, std::optional<state::reference_slot_type> target) noexcept -> execution::Task<result_type<>>;
 		// false 表示放弃本次攻击,非法答复单独报告错误
-		[[nodiscard]] auto replay_attack(state::reference_slot_type attacker, PendingAttack& attack) const noexcept -> result_type<bool>;
+		[[nodiscard]] auto replay_attack(state::reference_slot_type attacker, PendingAttack& attack) const noexcept -> execution::Task<result_type<bool>>;
 
 		// 一次攻击的结算:战斗步骤 4 段(伤害步骤 5 段 + 伤害计算与破坏)
-		auto resolve_battle(state::reference_slot_type attacker, std::optional<state::reference_slot_type> target) noexcept -> result_type<>;
+		auto resolve_battle(state::reference_slot_type attacker, std::optional<state::reference_slot_type> target) noexcept -> execution::Task<result_type<>>;
 		// 伤害步骤 5 段(里侧翻面、伤害计算与破坏都在这一层)
-		auto resolve_damage_steps(state::reference_slot_type attacker, std::optional<state::reference_slot_type> target) noexcept -> result_type<>;
+		auto resolve_damage_steps(state::reference_slot_type attacker, std::optional<state::reference_slot_type> target) noexcept -> execution::Task<result_type<>>;
 
 		// 伤害计算:结算战斗伤害并确定战破的怪兽
 		// - 攻击力低:攻击方受差值伤害(守备表示同样适用)
@@ -297,9 +302,9 @@ namespace cg::flow
 		// ================================================================
 
 		// 按已排序的连续分组询问驱动,选中项按玩家指定的顺序移入结果
-		[[nodiscard]] auto decide_trigger_order(execution::TriggeredEffectList triggered) const noexcept -> std::optional<execution::TriggeredEffectList>;
+		[[nodiscard]] auto decide_trigger_order(execution::TriggeredEffectList triggered) const noexcept -> execution::Task<std::optional<execution::TriggeredEffectList>>;
 		// 打开一个时点并处理到底:收集 → SEGOC → 建链 → 响应窗口 → 结算 → 下一轮
-		auto open_timing(std::span<const execution::EventWindow> windows, FreeChain free_chain = FreeChain::AFTER_CHAIN) noexcept -> result_type<>;
+		auto open_timing(std::span<const execution::EventWindow> windows, FreeChain free_chain = FreeChain::AFTER_CHAIN) noexcept -> execution::Task<result_type<>>;
 
 		// ================================================================
 		// ---- 胜负 ----
@@ -336,12 +341,14 @@ namespace cg::flow
 		[[nodiscard]] auto expand_change_position() const noexcept -> CatalogEntries;
 		[[nodiscard]] auto expand_flip_summon() const noexcept -> CatalogEntries;
 
-	public:
 		// ================================================================
 		// ---- 构造与生命周期 ----
 		// ================================================================
 
-		explicit Duel(content::CardSet cards, execution::Selector& selector, DuelConfig config);
+		Duel(content::CardSet cards, execution::DecisionDriver decisions, DuelConfig config);
+
+	public:
+		explicit Duel(content::CardSet cards, execution::ImmediateDecisionProvider& provider, DuelConfig config);
 
 		Duel(const Duel&) = delete;
 		auto operator=(const Duel&) -> Duel& = delete;

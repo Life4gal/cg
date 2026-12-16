@@ -110,25 +110,19 @@ namespace cg::execution
 		return true;
 	}
 
-	auto Interpreter::invoke(const dsl::Primitive primitive, const dsl::ExpressionList& expressions, Context& context) const noexcept -> std::optional<Value>
+	auto Interpreter::prepare(const dsl::Primitive primitive, const dsl::ExpressionList& expressions, Context& context) const noexcept -> std::optional<primitives::Call>
 	{
 		const auto* definition = card_set_.get().vocabulary().find(primitive);
-		const auto handler = primitives::find_handler(primitive);
-		if (definition == nullptr || handler == nullptr)
+		if (definition == nullptr)
 		{
 			return std::nullopt;
 		}
-
-		// 试算允许嵌套求值,整个调用结束时对局状态应保持不变。
-#ifndef NDEBUG
-		const auto dry_run_before = context.mode == InvokeMode::DRY_RUN ? state_.get().hash() : std::uint64_t{0};
-#endif
 
 		primitives::Call call
 		{
 				.state = state_,
 				.random = random_,
-				.selector = selector_,
+				.decisions = decisions_,
 				.card_set = card_set_,
 				.card_state_resolver = state_resolver_,
 				.interpreter = *this,
@@ -156,29 +150,64 @@ namespace cg::execution
 			call.arguments.push_back(std::move(value));
 		}
 
-		auto value = handler(call, context);
+		return call;
+	}
+
+	auto Interpreter::invoke(const dsl::Primitive primitive, const dsl::ExpressionList& expressions, Context& context) const noexcept -> std::optional<Value>
+	{
+		// 表达式和普通动作始终同步求值
+		// 仅选择、特殊召唤和仪式召唤需要保留实参
+		const auto handler = primitives::find_handler(primitive);
+		if (handler == nullptr)
+		{
+			return std::nullopt;
+		}
+
+#ifndef NDEBUG
+		const auto dry_run_before = context.mode == InvokeMode::DRY_RUN ? state_.get().hash() : std::uint64_t{0};
+#endif
+
+		const auto call = prepare(primitive, expressions, context);
+		auto value = call ? handler(*call, context) : std::nullopt;
 
 #ifndef NDEBUG
 		if (context.mode == InvokeMode::DRY_RUN)
 		{
-			LIBASSERT_DEBUG_ASSERT(state_.get().hash() == dry_run_before, "dry-run primitive modified state", definition->name);
+			LIBASSERT_DEBUG_ASSERT(state_.get().hash() == dry_run_before, "dry-run primitive modified state", primitive);
 		}
 #endif
 
 		return value;
 	}
 
-	auto Interpreter::execute_action(const dsl::ActionCall& call, Context& context) const noexcept -> std::optional<StatementResult>
+	auto Interpreter::invoke_interactive(const dsl::ActionCall& call, Context& context) const noexcept -> Task<std::optional<Value>>
 	{
-		auto& events = context.pending_events;
-		const auto before = events.size();
-		auto value = invoke(call.primitive, call.args, context);
+#ifndef NDEBUG
+		const auto dry_run_before = context.mode == InvokeMode::DRY_RUN ? state_.get().hash() : std::uint64_t{0};
+#endif
 
-		if (!value.has_value())
+		const auto prepared = prepare(call.primitive, call.args, context);
+		if (!prepared)
 		{
-			return std::nullopt;
+			co_return std::nullopt;
 		}
 
+		const auto handler = primitives::find_interactive_handler(call.primitive);
+		auto value = co_await handler(*prepared, context);
+
+#ifndef NDEBUG
+		if (context.mode == InvokeMode::DRY_RUN)
+		{
+			LIBASSERT_DEBUG_ASSERT(state_.get().hash() == dry_run_before, "dry-run primitive modified state", call.primitive);
+		}
+#endif
+
+		co_return value;
+	}
+
+	auto Interpreter::complete_action(const dsl::ActionCall& call, Context& context, const std::size_t before, Value& value) const noexcept -> StatementResult
+	{
+		auto& events = context.pending_events;
 		// 一次动作可产生多条记录,同一效果只对这批记录触发一次
 		events.group_from(before);
 
@@ -199,120 +228,106 @@ namespace cg::execution
 			events[before].same_batch = true;
 		}
 
-		const auto result = primitives::finish_action(call, *value, state_, context);
+		const auto result = primitives::finish_action(call, value, state_, context);
 		if (result.flow == StatementFlow::CONTINUE && call.binding.has_value())
 		{
-			context.frame.bindings.insert_or_assign(*call.binding, *std::move(value));
+			context.frame.bindings.insert_or_assign(*call.binding, std::move(value));
 		}
 
 		return result;
 	}
 
-	auto Interpreter::execute_statements(const dsl::StatementList& statements, Context& context) const noexcept -> std::optional<StatementResult>
+	auto Interpreter::execute_statements(const dsl::StatementList& statements, Context& context) const noexcept -> Task<std::optional<StatementResult>>
 	{
 		StatementResult result{};
 		for (const auto& statement: statements)
 		{
-			const auto next = std::visit(
-				utility::Overloaded
+			std::optional<StatementResult> next;
+			if (const auto* action = std::get_if<dsl::ActionCall>(&statement))
+			{
+				const auto before = context.pending_events.size();
+				std::optional<Value> value;
+				if (primitives::find_interactive_handler(action->primitive))
 				{
-						[&](const dsl::ActionCall& call) noexcept -> std::optional<StatementResult>
-						{
-							return execute_action(call, context);
-						},
-						[&](const dsl::Guard& guard) noexcept -> std::optional<StatementResult>
-						{
-							const auto value = evaluate(guard.condition, context);
-							if (!value.has_value())
-							{
-								return std::nullopt;
-							}
-
-							const auto* condition = std::get_if<Boolean>(&*value);
-							if (condition == nullptr)
-							{
-								return std::nullopt;
-							}
-
-							return StatementResult{*condition ? StatementFlow::CONTINUE : StatementFlow::RETURN, {}};
-						},
-						[&](const dsl::If& selection) noexcept -> std::optional<StatementResult>
-						{
-							const auto value = evaluate(selection.condition, context);
-							if (!value.has_value())
-							{
-								return std::nullopt;
-							}
-
-							const auto* condition = std::get_if<Boolean>(&*value);
-							if (condition == nullptr)
-							{
-								return std::nullopt;
-							}
-
-							const auto& branch = *condition ? selection.then_body : selection.else_body;
-							return execute_statements(branch, context);
-						},
-						[&](const dsl::ForEach& for_each) noexcept -> std::optional<StatementResult>
-						{
-							const auto value = evaluate(for_each.group, context);
-							if (!value.has_value())
-							{
-								return std::nullopt;
-							}
-
-							const auto* group = std::get_if<Group>(&*value);
-							if (group == nullptr)
-							{
-								return std::nullopt;
-							}
-
-							StatementResult loop{StatementFlow::CONTINUE, {}};
-							for (const auto card: *group)
-							{
-								context.frame.bindings.insert_or_assign(for_each.binding, Card{card});
-								if (const auto iteration = execute_statements(for_each.body, context);
-									!iteration || !loop.append(*iteration))
-								{
-									return std::nullopt;
-								}
-
-								if (loop.flow == StatementFlow::RETURN)
-								{
-									return loop;
-								}
-							}
-
-							return loop;
-						},
-				},
-				statement
-			);
+					value = co_await invoke_interactive(*action, context);
+				}
+				else
+				{
+					value = invoke(action->primitive, action->args, context);
+				}
+				if (!value)
+				{
+					co_return std::nullopt;
+				}
+				next = complete_action(*action, context, before, *value);
+			}
+			else if (const auto* loop = std::get_if<dsl::ForEach>(&statement))
+			{
+				// 迭代中的组由本层持有,循环体等待答复时绑定和当前位置一同保留。
+				const auto value = evaluate(loop->group, context);
+				const auto* group = value ? std::get_if<Group>(&*value) : nullptr;
+				if (!group)
+				{
+					co_return std::nullopt;
+				}
+				for (const auto card: *group)
+				{
+					context.frame.bindings.insert_or_assign(loop->binding, Card{card});
+					const auto iteration = co_await execute_statements(loop->body, context);
+					if (!iteration || !result.append(*iteration))
+					{
+						co_return std::nullopt;
+					}
+					if (result.flow == StatementFlow::RETURN)
+					{
+						co_return result;
+					}
+				}
+				continue;
+			}
+			else
+			{
+				const auto* guard = std::get_if<dsl::Guard>(&statement);
+				const auto value = evaluate(guard ? guard->condition : std::get<dsl::If>(statement).condition, context);
+				const auto* condition = value ? std::get_if<Boolean>(&*value) : nullptr;
+				if (!condition)
+				{
+					co_return std::nullopt;
+				}
+				if (guard)
+				{
+					next.emplace(*condition ? StatementFlow::CONTINUE : StatementFlow::RETURN, Resolution{});
+				}
+				else
+				{
+					const auto& selection = std::get<dsl::If>(statement);
+					next = co_await execute_statements(*condition ? selection.then_body : selection.else_body, context);
+				}
+			}
 
 			if (!next || !result.append(*next))
 			{
-				return std::nullopt;
+				co_return std::nullopt;
 			}
-
 			if (result.flow == StatementFlow::RETURN)
 			{
-				return result;
+				co_return result;
 			}
 		}
 
-		return result;
+		co_return result;
 	}
 
 	Interpreter::Interpreter(
 		state::State& state,
 		std::mt19937_64& random,
-		Selector& selector,
+		const DecisionDriver decisions,
 		const content::CardSet& cards,
 		const CardStateResolver& resolver
 	) noexcept
 		: state_{state},
 		  random_{random},
-		  selector_{selector},
+		  decisions_{decisions},
 		  card_set_{cards},
 		  state_resolver_{resolver}
 	{
@@ -324,10 +339,19 @@ namespace cg::execution
 				continue;
 			}
 
-			LIBASSERT_DEBUG_ASSERT(primitives::find_handler(definition.primitive) != nullptr, "原语缺少处理器", definition.name);
+			LIBASSERT_DEBUG_ASSERT(primitives::find_handler(definition.primitive) != nullptr || primitives::find_interactive_handler(definition.primitive) != nullptr, "原语缺少处理器", definition.name);
 		}
 #endif
 	}
+
+	Interpreter::Interpreter(
+		state::State& state,
+		std::mt19937_64& random,
+		ImmediateDecisionProvider& provider,
+		const content::CardSet& cards,
+		const CardStateResolver& resolver
+	) noexcept
+		: Interpreter{state, random, DecisionDriver{provider}, cards, resolver} {}
 
 	auto Interpreter::evaluate_list(const dsl::ExpressionList& expressions, Context& context) const noexcept -> std::optional<std::vector<Value>>
 	{
@@ -578,13 +602,8 @@ namespace cg::execution
 
 	auto Interpreter::execute(const dsl::StatementList& statements, Context& context) const noexcept -> std::optional<Resolution>
 	{
-		const auto result = execute_statements(statements, context);
-		if (!result)
-		{
-			return std::nullopt;
-		}
-
-		return result->resolution;
+		const auto result = execute_statements(statements, context).run();
+		return result ? std::optional{result->resolution} : std::nullopt;
 	}
 
 	auto Interpreter::filter(const dsl::Expression& predicate, const Group& candidates, Context& context) const noexcept -> std::optional<Group>

@@ -35,7 +35,6 @@ namespace cg::execution
 {
 	class Context;
 	class Interpreter;
-	class Selector;
 
 	// 有效值:印刷值 + 场上持续效果修正
 	class CardStateResolver

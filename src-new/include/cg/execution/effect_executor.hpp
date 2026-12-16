@@ -6,10 +6,15 @@
 #include <cg/content/card_set.hpp>
 
 #include <cg/execution/chain.hpp>
-#include <cg/execution/decision.hpp>
+#include <cg/execution/decision_driver.hpp>
 #include <cg/execution/effect.hpp>
 #include <cg/execution/interpreter.hpp>
 #include <cg/execution/card_state_resolver.hpp>
+
+namespace cg::flow
+{
+	class Duel;
+}
 
 namespace cg::execution
 {
@@ -17,6 +22,8 @@ namespace cg::execution
 	// 响应窗口及逐环待办由Duel处理
 	class EffectExecutor
 	{
+		friend flow::Duel;
+
 	public:
 		//
 
@@ -31,10 +38,17 @@ namespace cg::execution
 		[[nodiscard]] auto matches(const dsl::TriggerSpec& spec, Context& context) const noexcept -> bool;
 
 		// 试判与实付使用同一套代价和取对象语句,由 context.mode 区分
-		[[nodiscard]] auto pay_and_target(const dsl::ActivatedEffect& effect, Context& context) const noexcept -> ActivationCheck;
+		[[nodiscard]] auto pay_and_target(const dsl::ActivatedEffect& effect, Context& context) const noexcept -> Task<ActivationCheck>;
+
+		[[nodiscard]] auto commit_link_task(Chain& chain, ChainLink link) const noexcept -> Task<ActivationCheck>;
+		[[nodiscard]] auto resolve_effect_task(const dsl::ActivatedEffect& effect, Context& context) const noexcept -> Task<std::optional<Resolution>>;
+		[[nodiscard]] auto resolve_link_task(ChainLink& link) const noexcept -> Task<std::optional<Resolution>>;
+		[[nodiscard]] auto build_chain_task(Chain& chain, const TriggeredEffectList& triggered) const noexcept -> Task<std::expected<void, domain::RejectReason>>;
+
+		explicit EffectExecutor(state::State& state, std::mt19937_64& random, DecisionDriver decisions, content::CardSet cards) noexcept;
 
 	public:
-		explicit EffectExecutor(state::State& state, std::mt19937_64& random, Selector& selector, content::CardSet cards) noexcept;
+		explicit EffectExecutor(state::State& state, std::mt19937_64& random, ImmediateDecisionProvider& provider, content::CardSet cards) noexcept;
 
 		// 静态修饰会回调解释器,两者必须始终引用本局的对象
 		EffectExecutor(const EffectExecutor&) noexcept = delete;
@@ -54,7 +68,7 @@ namespace cg::execution
 		[[nodiscard]] auto collect_triggered(const EventWindow& window, domain::Player turn_player) const noexcept -> TriggeredEffectList;
 
 		// 能否发动:条件成立 + 代价可支付 + 对象可选定
-		// - 在 Context 副本上干跑三段,不消耗 Selector、不留下绑定
+		// - 在 Context 副本上干跑三段,不询问玩家、不留下绑定
 		// - INFEASIBLE 时给出拒绝理由;UNKNOWN 表示需要本地未知信息(投影执行)
 		[[nodiscard]] auto can_activate(const dsl::ActivatedEffect& effect, const Context& context) const noexcept -> ActivationCheck;
 
@@ -63,7 +77,7 @@ namespace cg::execution
 		[[nodiscard]] auto activate(const dsl::ActivatedEffect& effect, Context& context) const noexcept -> bool;
 
 		// 通过发动判定后,按入链前的局面支付并取对象。成功才追加链环并登记次数。
-		[[nodiscard]] auto commit_link(Chain& chain, ChainLink&& link) const noexcept -> ActivationCheck;
+		[[nodiscard]] auto commit_link(Chain& chain, ChainLink link) const noexcept -> ActivationCheck;
 
 		// 效果体开始时确认对象关联,不重新检查发动条件
 		[[nodiscard]] auto resolve_effect(const dsl::ActivatedEffect& effect, Context& context) const noexcept -> std::optional<Resolution>;
