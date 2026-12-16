@@ -1,5 +1,8 @@
 #include <cg/execution/primitive/handler.hpp>
 
+#include <algorithm>
+#include <array>
+
 #include <cg/state/query.hpp>
 #include <cg/state/modify.hpp>
 #include <cg/content/card_set.hpp>
@@ -21,6 +24,23 @@ namespace cg::execution::primitives
 			constexpr auto restricted = extra_deck_subtypes.add(domain::CardSubtype::RITUAL).add(domain::CardSubtype::SPECIAL_SUMMON);
 			return card.properly_summoned() || !resolver.contains_card_subtypes(card, restricted);
 		}
+	}
+
+	// ReSharper disable once CppParameterMayBeConstPtrOrRef
+	auto has_free_main_monster_zone(const Call& call, Context& context) noexcept -> std::optional<Value>
+	{
+		const state::Query query{call.state};
+
+		// 与实际落点使用相同的主怪兽区,只需找到一个空位
+		return Boolean{
+				std::ranges::any_of(
+					domain::field_columns,
+					[&](const domain::FieldColumn column) noexcept -> bool
+					{
+						return query.is_location_empty(context.controller, domain::MonsterLocation{.column = column});
+					}
+				)
+		};
 	}
 
 	auto meets_revive_limit(const Call& call, Context&) noexcept -> std::optional<Value>
@@ -74,9 +94,9 @@ namespace cg::execution::primitives
 
 		const auto* card = call.argument<Card>(0);
 		const auto* method = call.argument<Integer>(1);
-		const auto* position = call.argument<Integer>(2);
+		const auto* positions = call.argument<EnumMask>(2);
 
-		if (card == nullptr || method == nullptr || position == nullptr)
+		if (card == nullptr || method == nullptr || positions == nullptr)
 		{
 			return std::nullopt;
 		}
@@ -86,8 +106,17 @@ namespace cg::execution::primitives
 			return std::nullopt;
 		}
 
-		const auto value = static_cast<domain::Position>(static_cast<std::underlying_type_t<domain::Position>>(*position));
-		if (value != domain::Position::FACE_UP_ATTACK && value != domain::Position::FACE_UP_DEFENSE)
+		auto allowed = to_enum_mask<domain::Position>(*positions);
+		if (!allowed.subtract(domain::face_up_positions).empty())
+		{
+			return std::nullopt;
+		}
+		// 链接怪兽不能守备表示,即使卡片效果允许任选表侧表示
+		if (allowed.contains(domain::Position::FACE_UP_DEFENSE) && call.card_state_resolver.get().contains_card_subtype(*card, domain::CardSubtype::LINK))
+		{
+			allowed.remove_with(domain::Position::FACE_UP_DEFENSE);
+		}
+		if (allowed.empty())
 		{
 			return std::nullopt;
 		}
@@ -100,16 +129,15 @@ namespace cg::execution::primitives
 			return std::nullopt;
 		}
 
-		auto candidates = query.collect_monster_empty_zone(context.controller);
+		const auto candidates = query.collect_monster_empty_zone(context.controller);
+		if (candidates.empty())
+		{
+			return std::nullopt;
+		}
 
-		// 干跑:有落点即可行,不消耗落点决策
+		// 干跑只检查落点和表示形式,两次选择都留到实际处理时
 		if (context.mode == InvokeMode::DRY_RUN)
 		{
-			if (candidates.empty())
-			{
-				return std::nullopt;
-			}
-
 			return Void{};
 		}
 
@@ -121,7 +149,22 @@ namespace cg::execution::primitives
 			return std::nullopt;
 		}
 
-		modify.move_to_monster(modify.acquire(*card), context.controller, {domain::Reason::EFFECT}, domain::MonsterPlacement{.column = location->column, .position = value});
+		auto position = *allowed.begin();
+		if (allowed.size() > 1)
+		{
+			std::array<domain::Position, domain::face_up_positions.size()> choices{};
+			std::ranges::copy(allowed, choices.begin());
+
+			const auto options = std::span{choices}.first(allowed.size());
+			const auto selected = call.selector.get().select_monster_position(context.controller, *card, options);
+			if (!selected || !std::ranges::contains(options, *selected))
+			{
+				return std::nullopt;
+			}
+			position = *selected;
+		}
+
+		modify.move_to_monster(modify.acquire(*card), context.controller, {domain::Reason::EFFECT}, domain::MonsterPlacement{.column = location->column, .position = position});
 		modify.set_summon_record(modify.acquire(*card), call.card_state_resolver.get().card_subtypes(*card), context.controller, method_value, from, {});
 
 		context.pending_events.emplace_back(domain::EventCode::SPECIAL_SUMMON_SUCCESS, *card);

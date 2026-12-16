@@ -124,6 +124,15 @@ namespace cg::test
 			return candidates.empty() ? std::nullopt : std::optional{candidates.front()};
 		}
 
+		[[nodiscard]] auto select_monster_position(
+			domain::Player,
+			state::reference_slot_type,
+			const std::span<const domain::Position> candidates
+		) noexcept -> std::optional<domain::Position> override
+		{
+			return candidates.empty() ? std::nullopt : std::optional{candidates.front()};
+		}
+
 		[[nodiscard]] auto select_spell_trap_location(
 			domain::Player,
 			state::reference_slot_type,

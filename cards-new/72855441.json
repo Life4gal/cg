@@ -19,34 +19,40 @@
 				"optional": true
 			},
 			"condition": {
-				"call": "exists_matching",
-				"args": {
-					"players": ["SELF"],
-					"zones": ["HAND"],
-					"min": 1,
-					"filter": {
-						"and": [
-							{
-								"call": "is_card_type",
-								"args": {"card": {"call": "$"}, "card_type": "MONSTER"}
-							},
-							{
-								"call": "is_attribute",
-								"args": {"card": {"call": "$"}, "attribute": "LIGHT"}
-							},
-							{
-								"call": "is_level",
-								"args": {"card": {"call": "$"}, "level": 1}
-							},
-							{
-								"call": "is_card_subtype",
-								"args": {"card": {"call": "$"}, "subtype": "TUNER"}
+				"and": [
+					{"call": "has_free_main_monster_zone"},
+					{
+						"call": "exists_matching",
+						"args": {
+							"players": ["SELF"],
+							"zones": ["HAND"],
+							"min": 1,
+							"filter": {
+								"and": [
+									{
+										"call": "is_card_type",
+										"args": {"card": {"call": "$"}, "card_type": "MONSTER"}
+									},
+									{
+										"call": "is_attribute",
+										"args": {"card": {"call": "$"}, "attribute": "LIGHT"}
+									},
+									{
+										"call": "is_level",
+										"args": {"card": {"call": "$"}, "level": 1}
+									},
+									{
+										"call": "is_card_subtype",
+										"args": {"card": {"call": "$"}, "subtype": "TUNER"}
+									}
+								]
 							}
-						]
+						}
 					}
-				}
+				]
 			},
 			"effect": [
+				{"guard": {"call": "has_free_main_monster_zone"}},
 				{
 					"call": "pick_resolution",
 					"args": {
@@ -86,7 +92,7 @@
 							"args": {"group": {"var": "selected"}}
 						},
 						"method": "EFFECT_SPECIAL",
-						"position": "FACE_UP_ATTACK"
+						"positions": ["FACE_UP_ATTACK", "FACE_UP_DEFENSE"]
 					}
 				}
 			]
@@ -185,6 +191,7 @@
 						}
 					}
 				},
+				{"guard": {"call": "has_free_main_monster_zone"}},
 				{
 					"call": "pick_resolution",
 					"args": {
@@ -211,7 +218,7 @@
 							"args": {"group": {"var": "selected"}}
 						},
 						"method": "EFFECT_SPECIAL",
-						"position": "FACE_UP_ATTACK"
+						"positions": ["FACE_UP_ATTACK", "FACE_UP_DEFENSE"]
 					}
 				}
 			]

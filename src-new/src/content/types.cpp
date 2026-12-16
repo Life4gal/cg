@@ -91,6 +91,7 @@ namespace cg::content
 		do_register("numeric_property", dsl::ValueClass::ENUM, make_resolver<domain::NumericProperty>());
 		// domain/field.hpp
 		do_register("position", dsl::ValueClass::ENUM, make_resolver<domain::Position>());
+		do_register("positions", dsl::ValueClass::ENUM_SET, make_resolver<domain::Position>());
 		do_register("zone", dsl::ValueClass::ENUM, make_resolver<domain::Zone>());
 		do_register("zones", dsl::ValueClass::ENUM_SET, make_resolver<domain::Zone>());
 		// domain/summon.hpp

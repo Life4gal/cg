@@ -878,6 +878,59 @@ TEST_CASE("execution::EffectExecutor D1 祭司只在自身召唤成功时回收�
 	CHECK(state::zone_of(tuner) == domain::Zone::HAND);
 }
 
+namespace
+{
+	class SummonSelector final : public TestSelector
+	{
+	public:
+		std::vector<execution::Group> offered{};
+		std::size_t locations{};
+		std::size_t positions{};
+		const state::CardInstance* monster{};
+		std::optional<domain::Position> position{domain::Position::FACE_UP_DEFENSE};
+
+		[[nodiscard]] auto select_cards(
+			domain::Player controller,
+			const execution::Group& candidates,
+			const std::size_t min,
+			const std::size_t max
+		) noexcept -> execution::Group override
+		{
+			offered.push_back(candidates);
+			return TestSelector::select_cards(controller, candidates, min, max);
+		}
+
+		[[nodiscard]] auto select_monster_location(
+			const domain::Player player,
+			const state::reference_slot_type card,
+			const std::span<const domain::MonsterLocation> candidates
+		) noexcept -> std::optional<domain::MonsterLocation> override
+		{
+			CHECK(player == domain::Player::FIRST);
+			CHECK_FALSE(candidates.empty());
+			monster = &card.get();
+			++locations;
+			return candidates.empty() ? std::nullopt : std::optional{candidates.back()};
+		}
+
+		[[nodiscard]] auto select_monster_position(
+			const domain::Player player,
+			const state::reference_slot_type card,
+			const std::span<const domain::Position> candidates
+		) noexcept -> std::optional<domain::Position> override
+		{
+			CHECK(player == domain::Player::FIRST);
+			CHECK(monster == &card.get());
+			CHECK(locations == 1);
+			CHECK(state::zone_of(card) != domain::Zone::MONSTER);
+			constexpr std::array expected{domain::Position::FACE_UP_ATTACK, domain::Position::FACE_UP_DEFENSE};
+			CHECK(std::ranges::equal(candidates, expected));
+			++positions;
+			return position;
+		}
+	};
+}
+
 TEST_CASE("execution::EffectExecutor D1 祭司以自身支付代价,送墓与特殊召唤同时处理")
 {
 	constexpr domain::CardCode priest{45644898};
@@ -894,26 +947,9 @@ TEST_CASE("execution::EffectExecutor D1 祭司以自身支付代价,送墓与特
 	REQUIRE(definition != nullptr);
 	const auto& effect = std::get<dsl::ActivatedEffect>(definition->body);
 
-	class PriestSelector final : public TestSelector
-	{
-	public:
-		std::vector<execution::Group> offered{};
-
-		[[nodiscard]] auto select_cards(
-			domain::Player controller,
-			const execution::Group& candidates,
-			const std::size_t min,
-			const std::size_t max
-		) noexcept -> execution::Group override
-		{
-			offered.push_back(candidates);
-			return TestSelector::select_cards(controller, candidates, min, max);
-		}
-	};
-
 	state::State world{};
 	state::Modify modify{world};
-	PriestSelector selector{};
+	SummonSelector selector{};
 	execution::EffectExecutor executor{world, g_random, selector, *cards};
 	auto& other = world.create_card(player, priest);
 	auto& source = world.create_card(player, priest);
@@ -1023,11 +1059,171 @@ TEST_CASE("execution::EffectExecutor D1 祭司以自身支付代价,送墓与特
 	REQUIRE(selector.offered.back().size() == 1);
 	CHECK(&selector.offered.back().begin()->get() == &candidate);
 	CHECK(state::zone_of(candidate) == domain::Zone::MONSTER);
+	CHECK(domain::is_face_up_defense(candidate.placement()));
+	CHECK(selector.positions == 1);
 	REQUIRE(context.pending_events.size() == 3);
 	CHECK(context.pending_events[1].code == domain::EventCode::SENT_TO_GRAVEYARD);
 	CHECK_FALSE(context.pending_events[1].same_batch);
 	CHECK(context.pending_events[2].code == domain::EventCode::SPECIAL_SUMMON_SUCCESS);
 	CHECK(context.pending_events[2].same_batch);
+}
+
+TEST_CASE("execution::EffectExecutor D2 死者苏生在自身链环处理时重查空位与对象关联")
+{
+	constexpr domain::CardCode reborn{83764718};
+	constexpr domain::CardCode cry{87025064};
+	constexpr domain::CardCode dragon{89631139};
+	constexpr auto player = domain::Player::FIRST;
+	const TestEnvironment environment{std::array{std::filesystem::path{CG_CARDS_NEW_DIR}}};
+	const auto cards = environment.library.build(std::array{reborn, cry, dragon});
+	REQUIRE(cards.has_value());
+	state::State world{};
+	state::Modify modify{world};
+	SummonSelector selector{};
+	execution::EffectExecutor executor{world, g_random, selector, *cards};
+	for (const auto column: domain::field_columns | std::views::drop(1))
+	{
+		modify.place(world.create_card(player, dragon), domain::MonsterPlacement{.column = column, .position = domain::Position::FACE_UP_ATTACK});
+	}
+	auto& spell = world.create_card(player, reborn);
+	modify.place(spell, domain::SpellTrapPlacement{.column = domain::FieldColumn::C1, .position = domain::Position::FACE_UP_ATTACK});
+	auto& target = world.create_card(domain::Player::SECOND, dragon);
+	modify.move_to_graveyard(target, {domain::Reason::RULE});
+	execution::Chain chain{};
+	REQUIRE(executor.commit_link(chain, {player, domain::EffectSpeed::NORMAL, spell, {.code = reborn, .index = 0}, {player, spell}}).feasible());
+	CHECK(selector.calls == 1);
+	SUBCASE("银龙的轰咆占用最后一格,只有第二环特殊召唤成功")
+	{
+		auto& response = world.create_card(player, cry);
+		modify.place(response, domain::SpellTrapPlacement{.column = domain::FieldColumn::C2, .position = domain::Position::FACE_UP_ATTACK});
+		auto& other = world.create_card(player, dragon);
+		modify.move_to_graveyard(other, {domain::Reason::RULE});
+		REQUIRE(executor.commit_link(chain, {player, domain::EffectSpeed::QUICK, response, {.code = cry, .index = 0}, {player, response}}).feasible());
+		REQUIRE(executor.resolve(chain).has_value());
+		CHECK(selector.calls == 2);
+		CHECK(state::zone_of(other) == domain::Zone::MONSTER);
+		CHECK(selector.locations == 1);
+		CHECK(selector.positions == 1);
+		const auto& events = chain.back().context().pending_events;
+		REQUIRE(events.size() == 1);
+		CHECK(events.front().code == domain::EventCode::SPECIAL_SUMMON_SUCCESS);
+		CHECK(events.front().payload.sole_card() == &other);
+	}
+	SUBCASE("对象离墓后回到墓地,不重新选卡")
+	{
+		modify.move_to_hand(target, {domain::Reason::EFFECT});
+		modify.move_to_graveyard(target, {domain::Reason::EFFECT});
+		REQUIRE(executor.resolve(chain).has_value());
+		CHECK(selector.calls == 1);
+		CHECK(selector.locations == 0);
+		CHECK(selector.positions == 0);
+	}
+	CHECK(state::zone_of(target) == domain::Zone::GRAVEYARD);
+	CHECK(chain.front().context().pending_events.empty());
+}
+
+TEST_CASE("execution::EffectExecutor D2 死者苏生先决定落点,再由发动方选择合法表示")
+{
+	constexpr domain::CardCode reborn{83764718};
+	constexpr domain::CardCode dragon{89631139};
+	constexpr domain::CardCode link{70200020};
+	constexpr auto player = domain::Player::FIRST;
+	const TempDirectory directory{"cg-interp-reborn"};
+	write_script(
+		directory.path(),
+		"70200020.json",
+		R"({"identity":{"monster":{"attribute":"EARTH","race":"CYBERSE","level":1,"attack":1000,"defense":0,"link_marker":["BOTTOM"]}},"effects":[]})"
+	);
+	const TestEnvironment environment{std::array{directory.path(), std::filesystem::path{CG_CARDS_NEW_DIR}}};
+	const auto cards = environment.library.build(std::array{reborn, dragon, link});
+	REQUIRE(cards.has_value());
+	const auto* definition = cards->find_effect({.code = reborn, .index = 0});
+	REQUIRE(definition != nullptr);
+	const auto& effect = std::get<dsl::ActivatedEffect>(definition->body);
+	state::State world{};
+	state::Modify modify{world};
+	SummonSelector selector{};
+	execution::EffectExecutor executor{world, g_random, selector, *cards};
+	auto& spell = world.create_card(player, reborn);
+	modify.place(spell, domain::SpellTrapPlacement{.column = domain::FieldColumn::C1, .position = domain::Position::FACE_UP_ATTACK});
+	auto code = dragon;
+	SUBCASE("表侧守备表示苏生对方怪兽") {}
+	SUBCASE("链接怪兽直接攻击表示")
+	{
+		code = link;
+	}
+	SUBCASE("拒绝非法表示")
+	{
+		selector.position = domain::Position::FACE_DOWN_DEFENSE;
+	}
+	SUBCASE("必须选择时不能放弃")
+	{
+		selector.position.reset();
+	}
+	auto& target = world.create_card(domain::Player::SECOND, code);
+	if (code == link)
+	{
+		modify.place(target, domain::MonsterPlacement{.column = domain::FieldColumn::C1, .position = domain::Position::FACE_UP_ATTACK});
+		modify.set_summon_record(target, {domain::CardSubtype::LINK}, domain::Player::SECOND, domain::SummonMethod::LINK, domain::ExtraDeckPlacement{}, {});
+	}
+	modify.move_to_graveyard(target, {domain::Reason::RULE});
+	execution::Context context{player, spell};
+	REQUIRE(executor.activate(effect, context));
+	const auto before = world.hash();
+	auto scratch = context;
+	scratch.mode = execution::InvokeMode::DRY_RUN;
+	REQUIRE(executor.resolve_effect(effect, scratch).has_value());
+	CHECK(world.hash() == before);
+	CHECK(selector.locations == 0);
+	CHECK(selector.positions == 0);
+	CHECK(scratch.pending_events.empty());
+
+	const auto resolved = executor.resolve_effect(effect, context);
+	CHECK(selector.calls == 1);
+	CHECK(selector.locations == 1);
+	CHECK(selector.positions == (code == link ? 0 : 1));
+	CHECK(selector.monster == &target);
+	if (selector.position != domain::Position::FACE_UP_DEFENSE)
+	{
+		CHECK_FALSE(resolved.has_value());
+		CHECK(world.hash() == before);
+		CHECK(context.pending_events.empty());
+		return;
+	}
+	REQUIRE(resolved.has_value());
+	CHECK(target.controller() == player);
+	REQUIRE(state::zone_of(target) == domain::Zone::MONSTER);
+	const auto& placement = std::get<domain::MonsterPlacement>(target.placement());
+	CHECK(placement.column == domain::field_columns.back());
+	CHECK(placement.position == (code == link ? domain::Position::FACE_UP_ATTACK : domain::Position::FACE_UP_DEFENSE));
+	REQUIRE(context.pending_events.size() == 1);
+	CHECK(context.pending_events.front().code == domain::EventCode::SPECIAL_SUMMON_SUCCESS);
+	CHECK(context.pending_events.front().payload.sole_card() == &target);
+}
+
+TEST_CASE("execution::EffectExecutor D2 巨大老鼠只以攻击表示特殊召唤,不选择表示形式")
+{
+	constexpr domain::CardCode rat{97017120};
+	constexpr auto player = domain::Player::FIRST;
+	const TestEnvironment environment{std::array{std::filesystem::path{CG_CARDS_NEW_DIR}}};
+	const auto cards = environment.library.build(std::array{rat});
+	REQUIRE(cards.has_value());
+	const auto* definition = cards->find_effect({.code = rat, .index = 0});
+	REQUIRE(definition != nullptr);
+	state::State world{};
+	state::Modify modify{world};
+	SummonSelector selector{};
+	execution::EffectExecutor executor{world, g_random, selector, *cards};
+	auto& source = world.create_card(player, rat);
+	modify.move_to_graveyard(source, {domain::Reason::RULE});
+	auto& other = world.create_card(player, rat);
+	modify.move_to_deck_top(other, {domain::Reason::RULE});
+	execution::Context context{player, source};
+	REQUIRE(executor.resolve_effect(std::get<dsl::ActivatedEffect>(definition->body), context).has_value());
+	CHECK(selector.calls == 1);
+	CHECK(selector.locations == 1);
+	CHECK(selector.positions == 0);
+	CHECK(domain::is_face_up_attack(other.placement()));
 }
 
 TEST_CASE("execution::EffectExecutor 龙之灵庙先检查第一组再决定是否继续选卡")

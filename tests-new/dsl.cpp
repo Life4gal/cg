@@ -316,6 +316,23 @@ TEST_CASE("content::CardReaderJson enforces statement phases")
 	}
 }
 
+TEST_CASE("content::CardReaderJson D2 效果特殊召唤必须提供非空的表侧表示集合")
+{
+	auto card = make_card(
+		R"({"call":"has_free_main_monster_zone"})",
+		R"([{"call":"special_summon","args":{"card":{"call":"this_card"},"method":"EFFECT_SPECIAL","positions":["FACE_UP_DEFENSE"]}}])"
+	);
+	auto& args = card["effects"][0]["effect"][0]["args"];
+	CHECK(read_card(card).script.has_value());
+	args["positions"] = nlohmann::json::array();
+	CHECK(contains_message(read_card(card).diagnostics, "face-up"));
+	args["positions"] = {"FACE_UP_ATTACK", "FACE_DOWN_DEFENSE"};
+	CHECK(contains_message(read_card(card).diagnostics, "face-up"));
+	args.erase("positions");
+	args["position"] = "FACE_UP_ATTACK";
+	CHECK_FALSE(read_card(card).script.has_value());
+}
+
 TEST_CASE("content::CardReaderJson reads player scopes")
 {
 	SUBCASE("both players' monster zones")

@@ -527,6 +527,12 @@ namespace cg::domain
 	};
 	constexpr auto total_pendulum_columns = pendulum_columns.size();
 
+	constexpr utility::EnumMask face_up_positions
+	{
+			Position::FACE_UP_ATTACK,
+			Position::FACE_UP_DEFENSE,
+	};
+
 	// ==================================================================================================================================================================================
 	// 函数
 	// ==================================================================================================================================================================================
@@ -922,7 +928,7 @@ namespace cg::domain
 		requires(std::is_same_v<P, Placement> || std::is_same_v<P, AnyBagPlacement> || std::is_same_v<P, AnyFieldPlacement> || std::is_same_v<P, AnyMonsterPlacement>)
 	[[nodiscard]] constexpr auto is_face_up(const P& placement) noexcept -> bool
 	{
-		return domain::is_any_position_of(placement, {Position::FACE_UP_ATTACK, Position::FACE_UP_DEFENSE});
+		return domain::is_any_position_of(placement, face_up_positions);
 	}
 
 	template<typename P>

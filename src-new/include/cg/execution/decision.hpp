@@ -127,6 +127,13 @@ namespace cg::execution
 			std::span<const domain::MonsterLocation> candidates
 		) noexcept -> std::optional<domain::MonsterLocation> = 0;
 
+		// 怪兽落点确定后仍有多种合法表示形式时询问
+		[[nodiscard]] virtual auto select_monster_position(
+			domain::Player player,
+			state::reference_slot_type card,
+			std::span<const domain::Position> candidates
+		) noexcept -> std::optional<domain::Position> = 0;
+
 		// 选择魔法/陷阱区域
 		[[nodiscard]] virtual auto select_spell_trap_location(
 			domain::Player player,

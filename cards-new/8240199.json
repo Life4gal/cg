@@ -216,6 +216,7 @@
 						}
 					}
 				},
+				{"guard": {"call": "has_free_main_monster_zone"}},
 				{
 					"call": "pick_resolution",
 					"args": {
@@ -242,7 +243,7 @@
 							"args": {"group": {"var": "selected"}}
 						},
 						"method": "EFFECT_SPECIAL",
-						"position": "FACE_UP_ATTACK"
+						"positions": ["FACE_UP_ATTACK", "FACE_UP_DEFENSE"]
 					}
 				}
 			]

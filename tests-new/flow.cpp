@@ -5280,9 +5280,9 @@ TEST_CASE("flow::Duel D2 死者苏生只能选择满足苏生限制的墓地怪�
 
 	RebornSelector selector{};
 	flow::DuelConfig config{};
-	config.hand_size = 2;
-	config.decks[0] = make_deck(3, dragon);
-	config.decks[1] = make_deck(3, dragon);
+	config.hand_size = domain::total_field_columns + 2;
+	config.decks[0] = make_deck(config.hand_size + 1, dragon);
+	config.decks[1] = make_deck(config.hand_size + 1, dragon);
 	flow::Duel duel{*cards, selector, config};
 	REQUIRE(duel.initialize().has_value());
 	advance_to(duel, domain::Phase::MAIN_1);
@@ -5294,15 +5294,24 @@ TEST_CASE("flow::Duel D2 死者苏生只能选择满足苏生限制的墓地怪�
 	snapshot.state.cards.at(spell).code = reborn;
 	snapshot.state.cards.at(improper).code = fusion;
 	snapshot.state.cards.at(improper).placement = domain::GraveyardPlacement{};
-	auto available = true;
+	std::optional<domain::RejectReason> rejection{};
 	SUBCASE("双方墓地均为空,发动不可用")
 	{
 		snapshot.state.cards.at(improper).placement = domain::ExtraDeckPlacement{};
-		available = false;
+		rejection = domain::RejectReason::INVALID_TARGET;
 	}
 	SUBCASE("仅有直接送墓的究极龙,发动不可用")
 	{
-		available = false;
+		rejection = domain::RejectReason::INVALID_TARGET;
+	}
+	SUBCASE("墓地有合法对象,发动方的主怪兽区已满")
+	{
+		for (const auto [index, column]: domain::field_columns | std::views::enumerate)
+		{
+			auto& record = snapshot.state.cards.at(*duel.handles().handle_of(hand[index + 1]));
+			record.placement = domain::MonsterPlacement{.column = column, .position = domain::Position::FACE_UP_ATTACK};
+		}
+		rejection = domain::RejectReason::CANNOT_ACTIVATE;
 	}
 	SUBCASE("混有对方墓地的青眼白龙,只选它并召唤到自己场上") {}
 	SUBCASE("对方另一张究极龙有正规召唤记录,可以苏生")
@@ -5311,7 +5320,8 @@ TEST_CASE("flow::Duel D2 死者苏生只能选择满足苏生限制的墓地怪�
 		record.code = fusion;
 		record.permanent_flags.add_with(state::PermanentFlag::PROPERLY_SUMMONED);
 	}
-	if (available)
+	const auto available = !rejection.has_value();
+	if (rejection != domain::RejectReason::INVALID_TARGET)
 	{
 		snapshot.state.cards.at(target).placement = domain::GraveyardPlacement{};
 	}
@@ -5330,7 +5340,7 @@ TEST_CASE("flow::Duel D2 死者苏生只能选择满足苏生限制的墓地怪�
 	REQUIRE(activated.has_value() == available);
 	if (!available)
 	{
-		CHECK(entries.front().reason == domain::RejectReason::INVALID_TARGET);
+		CHECK(entries.front().reason == rejection);
 		CHECK(check.error().reason == entries.front().reason);
 		CHECK(activated.error().reason == entries.front().reason);
 		CHECK(selector.calls == 0);

@@ -5,6 +5,7 @@
 #include <format>
 #include <ranges>
 
+#include <cg/domain/field.hpp>
 #include <cg/dsl/expression_names.hpp>
 #include <cg/content/types.hpp>
 #include <cg/content/vocabulary.hpp>
@@ -292,6 +293,15 @@ namespace cg::content
 						{
 							check_state(args[index], primitive, item);
 						}
+					}
+				}
+				if (!error_ && primitive == Primitive::SPECIAL_SUMMON)
+				{
+					// 常量在加载时检查,链接怪兽等限制仍按实际特殊召唤的卡判断
+					if (const auto* positions = std::get_if<dsl::EnumSetConstant>(&args[2]);
+						positions && (positions->mask == 0 || (positions->mask & domain::face_up_positions.value()) != positions->mask))
+					{
+						fail(std::format("{}.args.positions", path), "expected a non-empty set of face-up positions");
 					}
 				}
 				return definition->returns;

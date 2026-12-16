@@ -238,6 +238,14 @@ namespace cg::content
 			"卡是否表侧表示"
 		);
 		do_register(
+			"has_free_main_monster_zone",
+			dsl::PrimitiveKind::PREDICATE,
+			all_phases,
+			{},
+			type_id("bool"),
+			"效果控制者是否有空的主怪兽区"
+		);
+		do_register(
 			"meets_revive_limit",
 			dsl::PrimitiveKind::PREDICATE,
 			all_phases,
@@ -685,10 +693,10 @@ namespace cg::content
 			{
 					{.name = "card", .kind = dsl::ParamDefinition::Value{.type = type_id("card")}, .required = true},
 					{.name = "method", .kind = dsl::ParamDefinition::Value{.type = type_id("summon_method")}, .required = true},
-					{.name = "position", .kind = dsl::ParamDefinition::Value{.type = type_id("position")}, .required = true},
+					{.name = "positions", .kind = dsl::ParamDefinition::Value{.type = type_id("positions")}, .required = true},
 			},
 			type_id("void"),
-			"特殊召唤"
+			"特殊召唤,从效果允许的表侧表示中选择合法的表示形式"
 		);
 		do_register(
 			"ritual_summon",
