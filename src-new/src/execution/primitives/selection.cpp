@@ -75,7 +75,14 @@ namespace cg::execution::primitives
 		return result;
 	}
 
-	auto select(const DecisionDriver& decisions, const Context& context, const Group& candidates, const std::size_t min, const std::size_t max) noexcept -> Task<std::optional<Group>>
+	auto select(
+		const DecisionDriver& decisions,
+		const Context& context,
+		const Group& candidates,
+		const std::size_t min,
+		const std::size_t max,
+		const CardSelectionKind kind
+	) noexcept -> Task<std::optional<Group>>
 	{
 		if (min > max || candidates.size() < min)
 		{
@@ -94,7 +101,7 @@ namespace cg::execution::primitives
 		}
 
 		// 引擎不自动决策:必须由外部提供选择
-		auto selected = co_await decisions.ask<CardSelectionDecision>({.player = context.controller, .candidates = candidates, .min = min, .max = max});
+		auto selected = co_await decisions.ask<CardSelectionDecision>({.player = context.controller, .kind = kind, .min = min, .max = max, .candidates = candidates});
 		if (selected.size() < min || selected.size() > max)
 		{
 			co_return std::nullopt;
@@ -220,7 +227,13 @@ namespace cg::execution::primitives
 			co_return Group{};
 		}
 
-		auto selected = co_await select(call.decisions, context, *candidates, static_cast<std::size_t>(*min), static_cast<std::size_t>(*max));
+		// candidates_for已校验玩家和区域参数,只对明确从己方整个牌组筛选的选择开放检索视图
+		const auto players = to_enum_mask<domain::PlayerSelector>(*call.argument<EnumMask>(0));
+		const auto zones = to_enum_mask<domain::Zone>(*call.argument<EnumMask>(1));
+		const auto search = players == utility::EnumMask{domain::PlayerSelector::SELF} && zones == utility::EnumMask{domain::Zone::DECK};
+		const auto kind = search ? CardSelectionKind::OWN_DECK_SEARCH : CardSelectionKind::ORDINARY;
+
+		auto selected = co_await select(call.decisions, context, *candidates, static_cast<std::size_t>(*min), static_cast<std::size_t>(*max), kind);
 		if (!selected.has_value())
 		{
 			co_return std::nullopt;

@@ -186,5 +186,12 @@ namespace cg::execution::primitives
 
 	[[nodiscard]] auto players_of(const Context& context, EnumMask mask) noexcept -> std::vector<domain::Player>;
 	[[nodiscard]] auto collect(const state::State& state, std::span<const domain::Player> players, utility::EnumMask<domain::Zone> zones) noexcept -> Group;
-	[[nodiscard]] auto select(const DecisionDriver& decisions, const Context& context, const Group& candidates, std::size_t min, std::size_t max) noexcept -> Task<std::optional<Group>>;
+	[[nodiscard]] auto select(
+		const DecisionDriver& decisions,
+		const Context& context,
+		const Group& candidates,
+		std::size_t min,
+		std::size_t max,
+		CardSelectionKind kind = CardSelectionKind::ORDINARY
+	) noexcept -> Task<std::optional<Group>>;
 }

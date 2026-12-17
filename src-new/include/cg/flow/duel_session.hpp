@@ -129,7 +129,7 @@ namespace cg::flow
 		Payload payload;
 	};
 
-	// 仅供当前应答玩家使用,候选下标可直接交给reply
+	// 仅供当前应答玩家使用,候选下标交给reply_view
 	class PlayerDecisionView
 	{
 	public:
@@ -187,6 +187,15 @@ namespace cg::flow
 			std::vector<CardLocation> candidates;
 		};
 
+		// 己方牌组检索,卡密可重复,下标仅在当前请求内有效
+		class DeckSelectionDecision
+		{
+		public:
+			std::size_t min;
+			std::size_t max;
+			std::vector<domain::CardCode> candidates;
+		};
+
 		class MonsterLocationDecision
 		{
 		public:
@@ -205,6 +214,7 @@ namespace cg::flow
 					ChainResponseDecision,
 					AttackReplayDecision,
 					CardSelectionDecision,
+					DeckSelectionDecision,
 					MonsterLocationDecision,
 					MonsterPositionDecision
 				>
@@ -269,7 +279,9 @@ namespace cg::flow
 		// 初始化后每次推进返回时分别更新双方构建器,包括等待决策和对局结束时
 		// 仅读取会话,按构建器的视角过滤传入的展示并更新其身份记忆
 		[[nodiscard]] auto player_view(PlayerViewBuilder& builder, std::span<const execution::Disclosure> disclosures = {}) const noexcept -> result_type<PlayerView>;
-		// 有序候选下标,空列表可用于放过响应,卷回放弃必须明确选中放弃项
+		// pending()的权威候选下标,空列表可用于放过响应,卷回放弃必须明确选中放弃项
 		[[nodiscard]] auto reply(domain::Player player, DecisionId id, std::vector<std::size_t> indices) noexcept -> result_type<Status>;
+		// pending_view()的玩家候选下标,牌组检索按本次请求的展示顺序转换
+		[[nodiscard]] auto reply_view(domain::Player player, DecisionId id, std::vector<std::size_t> indices) noexcept -> result_type<Status>;
 	};
 }

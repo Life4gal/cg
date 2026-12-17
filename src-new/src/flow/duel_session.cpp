@@ -15,6 +15,62 @@ namespace cg::flow
 			return std::unexpected{Rejection{.reason = domain::RejectReason::ALREADY_PERFORMED, .detail = "an action is waiting for a decision"}};
 		}
 
+		[[nodiscard]] auto invalid_reply() -> std::unexpected<Rejection>
+		{
+			return std::unexpected{Rejection{.reason = domain::RejectReason::INVALID_TARGET, .detail = "invalid decision reply"}};
+		}
+
+		[[nodiscard]] auto unsupported_view() -> std::unexpected<Rejection>
+		{
+			return std::unexpected{Rejection{.reason = domain::RejectReason::UNSUPPORTED_DECISION_VIEW, .detail = "unsupported decision or candidate location"}};
+		}
+
+		[[nodiscard]] auto respondent(const execution::Decision& decision) noexcept -> domain::Player
+		{
+			return std::visit(
+				[](const auto& question) noexcept -> domain::Player
+				{
+					return question.player;
+				},
+				decision
+			);
+		}
+
+		class DeckCandidate
+		{
+		public:
+			domain::CardCode code;
+			Handle handle;
+			std::size_t index;
+		};
+
+		// 同一等待点的查询和答复使用相同排序,句柄只在权威端区分同名实例
+		[[nodiscard]] auto deck_candidates(const HandleTable& handles, const execution::CardSelectionDecision& question) -> std::optional<std::vector<DeckCandidate>>
+		{
+			std::vector<DeckCandidate> result;
+			result.reserve(question.candidates.size());
+			for (const auto card: question.candidates)
+			{
+				const auto& instance = card.get();
+				const auto code = instance.code();
+				const auto handle = handles.handle_of(card);
+				if (instance.controller() != question.player || state::zone_of(instance) != domain::Zone::DECK || !code || !handle)
+				{
+					return std::nullopt;
+				}
+				result.push_back({.code = *code, .handle = *handle, .index = result.size()});
+			}
+
+			std::ranges::sort(
+				result,
+				[](const DeckCandidate& lhs, const DeckCandidate& rhs) noexcept -> bool
+				{
+					return lhs.code == rhs.code ? lhs.handle < rhs.handle : lhs.code < rhs.code;
+				}
+			);
+			return result;
+		}
+
 		// 区域下标遵循PlayerViewBuilder的查询顺序,同名卡按实例区分
 		[[nodiscard]] auto locate(const state::Query& query, const domain::Player viewer, const state::reference_slot_type card) -> std::optional<PlayerDecisionView::CardLocation>
 		{
@@ -55,8 +111,10 @@ namespace cg::flow
 			};
 		}
 
-		[[nodiscard]] auto decision_payload(const state::Query& query, const execution::Decision& decision) -> std::optional<PlayerDecisionView::Payload>
+		[[nodiscard]] auto decision_payload(const Duel& duel, const execution::Decision& decision) -> std::optional<PlayerDecisionView::Payload>
 		{
+			const state::Query query{duel.state()};
+
 			return std::visit<std::optional<PlayerDecisionView::Payload>>(
 				utility::Overloaded
 				{
@@ -118,6 +176,22 @@ namespace cg::flow
 						},
 						[&](const execution::CardSelectionDecision& question) noexcept -> std::optional<PlayerDecisionView::Payload>
 						{
+							if (question.kind == execution::CardSelectionKind::OWN_DECK_SEARCH)
+							{
+								const auto ordered = deck_candidates(duel.handles(), question);
+								if (!ordered)
+								{
+									return std::nullopt;
+								}
+
+								return PlayerDecisionView::DeckSelectionDecision
+								{
+										.min = question.min,
+										.max = question.max,
+										.candidates = *ordered | std::views::transform(&DeckCandidate::code) | std::ranges::to<std::vector<domain::CardCode>>(),
+								};
+							}
+
 							PlayerDecisionView::CardSelectionDecision result{.min = question.min, .max = question.max, .candidates = {}};
 
 							for (const auto card: question.candidates)
@@ -409,13 +483,7 @@ namespace cg::flow
 			return cards | std::views::transform(to_handle) | std::ranges::to<std::vector<Handle>>();
 		};
 
-		const auto player = std::visit(
-			[](const auto& question) noexcept -> domain::Player
-			{
-				return question.player;
-			},
-			*wait_.question()
-		);
+		const auto player = respondent(*wait_.question());
 		auto payload = std::visit<DecisionRequest::Payload>(
 			utility::Overloaded
 			{
@@ -516,27 +584,15 @@ namespace cg::flow
 		}
 
 		const auto& question = wait_.question();
-		if (!question)
-		{
-			return std::nullopt;
-		}
-		if (const auto player = std::visit(
-				[](const auto& item)
-				{
-					return item.player;
-				},
-				*question
-			);
-			player != builder.viewer())
+		if (!question || respondent(*question) != builder.viewer())
 		{
 			return std::nullopt;
 		}
 
-		// 保留全部候选和原始顺序,避免过滤单项导致答复下标错位
-		auto payload = decision_payload(state::Query{duel_.state()}, *question);
+		auto payload = decision_payload(duel_, *question);
 		if (!payload)
 		{
-			return std::unexpected{Rejection{.reason = domain::RejectReason::UNSUPPORTED_DECISION_VIEW, .detail = "unsupported decision or candidate location"}};
+			return unsupported_view();
 		}
 
 		return PlayerDecisionView{.id = id_, .player = builder.viewer(), .payload = *std::move(payload)};
@@ -561,9 +617,44 @@ namespace cg::flow
 	{
 		if (id != id_ || !wait_.resume(player, std::move(indices)))
 		{
-			return std::unexpected{Rejection{.reason = domain::RejectReason::INVALID_TARGET, .detail = "invalid decision reply"}};
+			return invalid_reply();
 		}
 
 		return progress();
+	}
+
+	auto DuelSession::reply_view(const domain::Player player, const DecisionId id, std::vector<std::size_t> indices) noexcept -> result_type<Status>
+	{
+		const auto& question = wait_.question();
+		if (id != id_ || !question || respondent(*question) != player)
+		{
+			return invalid_reply();
+		}
+
+		if (const auto* selection = std::get_if<execution::CardSelectionDecision>(&*question);
+			selection && selection->kind == execution::CardSelectionKind::OWN_DECK_SEARCH)
+		{
+			const auto ordered = deck_candidates(duel_.handles(), *selection);
+			if (!ordered)
+			{
+				return unsupported_view();
+			}
+
+			for (auto& index: indices)
+			{
+				if (index >= ordered->size())
+				{
+					return invalid_reply();
+				}
+
+				index = (*ordered)[index].index;
+			}
+		}
+		else if (!decision_payload(duel_, *question))
+		{
+			return unsupported_view();
+		}
+
+		return reply(player, id, std::move(indices));
 	}
 }

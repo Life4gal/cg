@@ -115,13 +115,21 @@ namespace cg::execution
 	// 选卡
 	// ==========================================================================================================
 
+	// 由发起选择的规则指定,筛选后的候选所在区域不足以判断可见范围
+	enum class CardSelectionKind : std::uint8_t
+	{
+		ORDINARY,
+		OWN_DECK_SEARCH,
+	};
+
 	class CardSelectionDecision
 	{
 	public:
 		domain::Player player;
-		std::span<const state::reference_slot_type> candidates;
+		CardSelectionKind kind;
 		std::size_t min;
 		std::size_t max;
+		std::span<const state::reference_slot_type> candidates;
 	};
 
 	// ==========================================================================================================

@@ -276,7 +276,15 @@ namespace cg::flow
 			}
 
 			const auto excess = hand.size() - max_hand_count;
-			const auto chosen = co_await decisions_.ask<execution::CardSelectionDecision>({.player = player, .candidates = hand, .min = excess, .max = excess});
+			const auto chosen = co_await decisions_.ask<execution::CardSelectionDecision>(
+				{
+						.player = player,
+						.kind = execution::CardSelectionKind::ORDINARY,
+						.min = excess,
+						.max = excess,
+						.candidates = hand
+				}
+			);
 
 			// 选择结果必须是手牌里的不重复实例;不合格直接拒绝,不替玩家猜
 			const auto valid =
@@ -977,7 +985,15 @@ namespace cg::flow
 		}
 
 		// 可以召唤,也可以不召唤
-		const auto selected = co_await decisions_.ask<execution::CardSelectionDecision>({.player = request.player, .candidates = candidates, .min = 0, .max = 1});
+		const auto selected = co_await decisions_.ask<execution::CardSelectionDecision>(
+			{
+					.player = request.player,
+					.kind = execution::CardSelectionKind::ORDINARY,
+					.min = 0,
+					.max = 1,
+					.candidates = candidates
+			}
+		);
 		if (selected.size() != 1 || !std::ranges::contains(candidates, *selected.begin()))
 		{
 			co_return;
