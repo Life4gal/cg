@@ -55,6 +55,7 @@ add_library(
 	src/flow/turn.cpp
 	src/flow/duel.cpp
 	src/flow/duel_session.cpp
+	src/flow/player_view.cpp
 )
 
 target_sources(
@@ -172,6 +173,7 @@ target_sources(
 	include/cg/flow/duel_config.hpp
 	include/cg/flow/duel.hpp
 	include/cg/flow/duel_session.hpp
+	include/cg/flow/player_view.hpp
 )
 
 target_include_directories(

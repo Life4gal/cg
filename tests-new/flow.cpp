@@ -10,6 +10,7 @@
 #include <cg/content/card_library.hpp>
 #include <cg/flow/duel.hpp>
 #include <cg/flow/duel_session.hpp>
+#include <cg/flow/player_view.hpp>
 
 #include "support.hpp"
 
@@ -6967,4 +6968,120 @@ TEST_CASE("flow::DuelSession 银龙的轰咆在响应、选对象、落点和表
 	selector.replay_index = 0;
 	REQUIRE(baseline.declare_direct_attack(*baseline.handles().resolve(source)).has_value());
 	CHECK(session.hash() == baseline.hash());
+}
+
+TEST_CASE("flow::PlayerViewBuilder 按双方视角过滤身份并跟踪场上已知卡")
+{
+	const Fixture fixture{};
+	TestSelector selector{};
+	flow::DuelConfig config{};
+	config.decks[std::to_underlying(domain::Player::FIRST)] = make_deck(10, plain_monster);
+	config.decks[std::to_underlying(domain::Player::SECOND)] = make_deck(10, ignition_monster);
+	config.seed = 1234;
+	flow::Duel duel{fixture.cards(), execution::DecisionDriver{selector.wait}, config};
+	REQUIRE(duel.initialize().has_value());
+
+	flow::PlayerViewBuilder first_view{domain::Player::FIRST};
+	flow::PlayerViewBuilder second_view{domain::Player::SECOND};
+	const auto first = first_view.build(duel);
+	const auto find_zone = [](const flow::PlayerView& view, const domain::Player player, const domain::Zone zone) -> const flow::PlayerView::Zone&
+	{
+		return *std::ranges::find_if(view.zones, [&](const flow::PlayerView::Zone& item) noexcept { return item.player == player && item.zone == zone; });
+	};
+	const auto find_slot = [](const flow::PlayerView& view, const std::optional<domain::Player> player, const domain::Zone zone, const std::optional<domain::FieldColumn> column) -> const flow::PlayerView::FieldSlot&
+	{
+		return *std::ranges::find_if(view.field, [&](const flow::PlayerView::FieldSlot& item) noexcept { return item.player == player && item.zone == zone && item.column == column; });
+	};
+
+	CHECK(first.viewer == domain::Player::FIRST);
+	CHECK(first.initialized);
+	CHECK(first.life_points == std::array<std::int32_t, 2>{8000, 8000});
+	CHECK(first.field.size() == 24);
+	CHECK_FALSE(find_slot(first, domain::Player::FIRST, domain::Zone::MONSTER, domain::FieldColumn::C1).card.has_value());
+	CHECK_FALSE(find_slot(first, domain::Player::SECOND, domain::Zone::SPELL_TRAP, domain::FieldColumn::C5).card.has_value());
+	CHECK_FALSE(find_slot(first, std::nullopt, domain::Zone::EXTRA_MONSTER, domain::FieldColumn::EX1).card.has_value());
+	CHECK_FALSE(find_slot(first, domain::Player::FIRST, domain::Zone::FIELD_SPELL, std::nullopt).card.has_value());
+	CHECK(find_zone(first, domain::Player::FIRST, domain::Zone::HAND).cards.size() == 5);
+	CHECK(find_zone(first, domain::Player::SECOND, domain::Zone::HAND).cards.empty());
+	CHECK(find_zone(first, domain::Player::FIRST, domain::Zone::DECK).cards.empty());
+	CHECK(find_zone(first, domain::Player::FIRST, domain::Zone::DECK).count == 5);
+	CHECK(find_zone(first, domain::Player::SECOND, domain::Zone::DECK).count == 5);
+	CHECK(find_zone(first, domain::Player::SECOND, domain::Zone::HAND).count == 5);
+	CHECK(find_zone(first, domain::Player::FIRST, domain::Zone::HAND).cards.front().code == plain_monster);
+
+	const auto opponent_hand = hand_of(duel, domain::Player::SECOND);
+	const auto field_handle = duel.handles().handle_of(opponent_hand.front());
+	REQUIRE(field_handle.has_value());
+	auto snapshot = duel.snapshot();
+	snapshot.state.cards.at(*field_handle).placement = domain::MonsterPlacement{.column = domain::FieldColumn::C3, .position = domain::Position::FACE_UP_ATTACK};
+	REQUIRE(duel.restore(snapshot).has_value());
+
+	const auto first_after_reveal = first_view.build(duel);
+	const auto second_after_reveal = second_view.build(duel);
+	const auto& revealed_slot = find_slot(first_after_reveal, domain::Player::SECOND, domain::Zone::MONSTER, domain::FieldColumn::C3);
+	REQUIRE(revealed_slot.card.has_value());
+	CHECK(revealed_slot.card->code == ignition_monster);
+	CHECK(find_slot(second_after_reveal, domain::Player::SECOND, domain::Zone::MONSTER, domain::FieldColumn::C3).card->code == ignition_monster);
+
+	snapshot = duel.snapshot();
+	snapshot.state.cards.at(*field_handle).placement = domain::MonsterPlacement{.column = domain::FieldColumn::C3, .position = domain::Position::FACE_DOWN_DEFENSE};
+	REQUIRE(duel.restore(snapshot).has_value());
+	const auto still_known = first_view.build(duel);
+	const auto& still_known_slot = find_slot(still_known, domain::Player::SECOND, domain::Zone::MONSTER, domain::FieldColumn::C3);
+	REQUIRE(still_known_slot.card.has_value());
+	CHECK(still_known_slot.card->position == domain::Position::FACE_DOWN_DEFENSE);
+	CHECK(still_known_slot.card->code == ignition_monster);
+
+	snapshot = duel.snapshot();
+	snapshot.state.cards.at(*field_handle).move_provenance.placement = domain::MonsterPlacement{.column = domain::FieldColumn::C4, .position = domain::Position::FACE_DOWN_DEFENSE};
+	REQUIRE(duel.restore(snapshot).has_value());
+	const auto moved_away_and_back = first_view.build(duel);
+	const auto& returned_same_slot = find_slot(moved_away_and_back, domain::Player::SECOND, domain::Zone::MONSTER, domain::FieldColumn::C3);
+	REQUIRE(returned_same_slot.card.has_value());
+	CHECK_FALSE(returned_same_slot.card->code.has_value());
+
+	snapshot = duel.snapshot();
+	snapshot.state.cards.at(*field_handle).placement = domain::MonsterPlacement{.column = domain::FieldColumn::C4, .position = domain::Position::FACE_DOWN_DEFENSE};
+	REQUIRE(duel.restore(snapshot).has_value());
+	const auto changed_slot = first_view.build(duel);
+	const auto& changed_slot_card = find_slot(changed_slot, domain::Player::SECOND, domain::Zone::MONSTER, domain::FieldColumn::C4).card;
+	REQUIRE(changed_slot_card.has_value());
+	CHECK_FALSE(changed_slot_card->code.has_value());
+
+	snapshot = duel.snapshot();
+	snapshot.state.cards.at(*field_handle).placement = domain::MonsterPlacement{.column = domain::FieldColumn::C3, .position = domain::Position::FACE_DOWN_DEFENSE};
+	REQUIRE(duel.restore(snapshot).has_value());
+	const auto returned_slot = first_view.build(duel);
+	const auto& returned_slot_card = find_slot(returned_slot, domain::Player::SECOND, domain::Zone::MONSTER, domain::FieldColumn::C3).card;
+	REQUIRE(returned_slot_card.has_value());
+	CHECK_FALSE(returned_slot_card->code.has_value());
+
+	const auto first_hand = hand_of(duel, domain::Player::FIRST);
+	const auto grave_handle = duel.handles().handle_of(first_hand.front());
+	const auto banished_handle = duel.handles().handle_of(first_hand.back());
+	REQUIRE(grave_handle.has_value());
+	REQUIRE(banished_handle.has_value());
+	snapshot = duel.snapshot();
+	snapshot.state.cards.at(*grave_handle).placement = domain::GraveyardPlacement{.index = 0};
+	snapshot.state.cards.at(*banished_handle).placement = domain::BanishedPlacement{.index = 0, .position = domain::Position::FACE_DOWN_DEFENSE};
+	REQUIRE(duel.restore(snapshot).has_value());
+
+	const auto public_piles = first_view.build(duel);
+	const auto opposing_public_piles = second_view.build(duel);
+	CHECK(find_zone(public_piles, domain::Player::FIRST, domain::Zone::GRAVEYARD).cards.front().code == plain_monster);
+	CHECK(find_zone(opposing_public_piles, domain::Player::FIRST, domain::Zone::GRAVEYARD).cards.front().code == plain_monster);
+	CHECK(find_zone(public_piles, domain::Player::FIRST, domain::Zone::BANISHED).cards.front().code == plain_monster);
+	CHECK_FALSE(find_zone(opposing_public_piles, domain::Player::FIRST, domain::Zone::BANISHED).cards.front().code.has_value());
+
+	const execution::Disclosure disclosure{.viewers = {domain::Player::SECOND}, .cards = {plain_monster, ignition_monster}};
+	CHECK(first_view.build(duel, std::span{&disclosure, 1}).disclosures.empty());
+	const auto received = second_view.build(duel, std::span{&disclosure, 1});
+	REQUIRE(received.disclosures.size() == 1);
+	CHECK(received.disclosures.front().cards == std::vector<domain::CardCode>{plain_monster, ignition_monster});
+
+	first_view.reset();
+	const auto reset_view = first_view.build(duel);
+	const auto& reset_slot_card = find_slot(reset_view, domain::Player::SECOND, domain::Zone::MONSTER, domain::FieldColumn::C3).card;
+	REQUIRE(reset_slot_card.has_value());
+	CHECK_FALSE(reset_slot_card->code.has_value());
 }

@@ -75,6 +75,8 @@ namespace cg::state
 		domain::Placement placement;
 		// 导致移动的效果(卡密 + 脚本内下标);非效果导致的移动为空
 		std::optional<dsl::EffectRef> effect;
+
+		[[nodiscard]] constexpr auto operator==(const MoveProvenance& other) const noexcept -> bool = default;
 	};
 
 	class SummonRecord
