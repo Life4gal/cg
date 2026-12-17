@@ -11,6 +11,11 @@ namespace cg::flow
 	PlayerViewBuilder::PlayerViewBuilder(const domain::Player viewer) noexcept
 		: viewer_{viewer} {}
 
+	auto PlayerViewBuilder::viewer() const noexcept -> domain::Player
+	{
+		return viewer_;
+	}
+
 	auto PlayerViewBuilder::build(const Duel& duel, const std::span<const execution::Disclosure> disclosures) noexcept -> PlayerView
 	{
 		const auto& game_state = duel.state();

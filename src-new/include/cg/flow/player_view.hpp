@@ -124,6 +124,8 @@ namespace cg::flow
 		// 创建指定玩家的独立视图构建器
 		explicit PlayerViewBuilder(domain::Player viewer) noexcept;
 
+		[[nodiscard]] auto viewer() const noexcept -> domain::Player;
+
 		// 构建当前视图并更新场上身份记忆,仅将viewer可见的disclosures放入结果
 		[[nodiscard]] auto build(const Duel& duel, std::span<const execution::Disclosure> disclosures = {}) noexcept -> PlayerView;
 		// 清除历史身份记忆,切换对局或恢复到另一条状态线后调用

@@ -33,5 +33,7 @@ namespace cg::domain
 		TIMEOUT,
 		// 已经发动,但结算时脚本执行失败(如抽卡张数无法求值)
 		RESOLUTION_FAILED,
+		// 当前决策或其候选超出玩家待答视图的支持范围
+		UNSUPPORTED_DECISION_VIEW,
 	};
 }

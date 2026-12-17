@@ -3,6 +3,8 @@
 #include <algorithm>
 
 #include <cg/utility/functional.hpp>
+#include <cg/state/field.hpp>
+#include <cg/state/query.hpp>
 
 namespace cg::flow
 {
@@ -11,6 +13,149 @@ namespace cg::flow
 		[[nodiscard]] constexpr auto busy() noexcept -> std::unexpected<Rejection>
 		{
 			return std::unexpected{Rejection{.reason = domain::RejectReason::ALREADY_PERFORMED, .detail = "an action is waiting for a decision"}};
+		}
+
+		// 区域下标遵循PlayerViewBuilder的查询顺序,同名卡按实例区分
+		[[nodiscard]] auto locate(const state::Query& query, const domain::Player viewer, const state::reference_slot_type card) -> std::optional<PlayerDecisionView::CardLocation>
+		{
+			const auto& instance = card.get();
+			const auto player = instance.controller();
+			const auto zone = state::zone_of(instance);
+
+			if (state::is_field_zone(instance))
+			{
+				const auto shared = zone == domain::Zone::EXTRA_MONSTER;
+				return PlayerDecisionView::CardLocation{
+						.player = shared ? std::nullopt : std::optional{player},
+						.zone = zone,
+						.column = domain::column_of(instance.placement()),
+						.index = std::nullopt,
+				};
+			}
+
+			if (zone != domain::Zone::GRAVEYARD && !(zone == domain::Zone::HAND && player == viewer))
+			{
+				return std::nullopt;
+			}
+
+			const auto cards = query.collect_zone_card(player, zone);
+			const auto found = std::ranges::find(cards, card);
+
+			if (found == cards.end())
+			{
+				return std::nullopt;
+			}
+
+			return PlayerDecisionView::CardLocation
+			{
+					.player = player,
+					.zone = zone,
+					.column = std::nullopt,
+					.index = static_cast<std::size_t>(found - cards.begin()),
+			};
+		}
+
+		[[nodiscard]] auto decision_payload(const state::Query& query, const execution::Decision& decision) -> std::optional<PlayerDecisionView::Payload>
+		{
+			return std::visit<std::optional<PlayerDecisionView::Payload>>(
+				utility::Overloaded
+				{
+						[](const execution::TriggerOrderDecision&) noexcept -> std::optional<PlayerDecisionView::Payload>
+						{
+							// 事件载荷的可见范围需单独确定
+							return std::nullopt;
+						},
+						[&](const execution::ChainResponseDecision& question) noexcept -> std::optional<PlayerDecisionView::Payload>
+						{
+							PlayerDecisionView::ChainResponseDecision result{.length = question.length, .speed = question.speed, .candidates = {}};
+
+							for (const auto& choice: question.candidates)
+							{
+								const auto source = locate(query, question.player, choice.source);
+								if (!source || choice.source.get().controller() != question.player)
+								{
+									return std::nullopt;
+								}
+
+								result.candidates.push_back({.source = *source, .effect = choice.effect, .speed = choice.speed});
+							}
+
+							return result;
+						},
+						[&](const execution::AttackReplayDecision& question) noexcept -> std::optional<PlayerDecisionView::Payload>
+						{
+							const auto attacker = locate(query, question.player, question.attacker);
+							if (!attacker)
+							{
+								return std::nullopt;
+							}
+
+							PlayerDecisionView::AttackReplayDecision result{.attacker = *attacker, .candidates = {}};
+
+							for (const auto& choice: question.candidates)
+							{
+								if (const auto* monster = std::get_if<execution::AttackMonster>(&choice))
+								{
+									const auto target = locate(query, question.player, monster->target);
+									if (!target)
+									{
+										return std::nullopt;
+									}
+
+									result.candidates.emplace_back(*target);
+								}
+								else if (std::holds_alternative<execution::DirectAttack>(choice))
+								{
+									result.candidates.emplace_back(execution::DirectAttack{});
+								}
+								else
+								{
+									result.candidates.emplace_back(execution::CancelAttack{});
+								}
+							}
+
+							return result;
+						},
+						[&](const execution::CardSelectionDecision& question) noexcept -> std::optional<PlayerDecisionView::Payload>
+						{
+							PlayerDecisionView::CardSelectionDecision result{.min = question.min, .max = question.max, .candidates = {}};
+
+							for (const auto card: question.candidates)
+							{
+								const auto location = locate(query, question.player, card);
+								if (!location)
+								{
+									return std::nullopt;
+								}
+
+								result.candidates.push_back(*location);
+							}
+
+							return result;
+						},
+						[&](const execution::MonsterLocationDecision& question) noexcept -> std::optional<PlayerDecisionView::Payload>
+						{
+							const auto card = locate(query, question.player, question.card);
+							if (!card)
+							{
+								return std::nullopt;
+							}
+
+							return PlayerDecisionView::MonsterLocationDecision{.card = *card, .candidates = {question.candidates.begin(), question.candidates.end()}};
+						},
+						[&](const execution::MonsterPositionDecision& question) noexcept -> std::optional<PlayerDecisionView::Payload>
+						{
+							const auto card = locate(query, question.player, question.card);
+							if (!card)
+							{
+								return std::nullopt;
+							}
+
+							return PlayerDecisionView::MonsterPositionDecision{.card = *card, .candidates = {question.candidates.begin(), question.candidates.end()}};
+						},
+				},
+				decision
+			);
 		}
 	}
 
@@ -341,11 +486,11 @@ namespace cg::flow
 								) |
 								std::ranges::to<std::vector<DecisionRequest::AttackReplayDecision::Choice>>();
 
-						return {.candidates = std::move(candidates), .attacker = to_handle(question.attacker)};
+						return {.attacker = to_handle(question.attacker), .candidates = std::move(candidates)};
 					},
 					[&](const execution::CardSelectionDecision& question) noexcept -> DecisionRequest::CardSelectionDecision
 					{
-						return {.candidates = to_handles(question.candidates), .min = question.min, .max = question.max};
+						return {.min = question.min, .max = question.max, .candidates = to_handles(question.candidates)};
 					},
 
 					[&](const execution::MonsterLocationDecision& question) noexcept -> DecisionRequest::MonsterLocationDecision
@@ -361,6 +506,40 @@ namespace cg::flow
 		);
 
 		return DecisionRequest{.id = id_, .player = player, .payload = std::move(payload)};
+	}
+
+	auto DuelSession::pending_view(const PlayerViewBuilder& builder) const -> result_type<std::optional<PlayerDecisionView>>
+	{
+		if (!duel_.initialized())
+		{
+			return std::unexpected{Rejection{.reason = domain::RejectReason::NOT_INITIALIZED, .detail = "duel not initialized"}};
+		}
+
+		const auto& question = wait_.question();
+		if (!question)
+		{
+			return std::nullopt;
+		}
+		if (const auto player = std::visit(
+				[](const auto& item)
+				{
+					return item.player;
+				},
+				*question
+			);
+			player != builder.viewer())
+		{
+			return std::nullopt;
+		}
+
+		// 保留全部候选和原始顺序,避免过滤单项导致答复下标错位
+		auto payload = decision_payload(state::Query{duel_.state()}, *question);
+		if (!payload)
+		{
+			return std::unexpected{Rejection{.reason = domain::RejectReason::UNSUPPORTED_DECISION_VIEW, .detail = "unsupported decision or candidate location"}};
+		}
+
+		return PlayerDecisionView{.id = id_, .player = builder.viewer(), .payload = *std::move(payload)};
 	}
 
 	auto DuelSession::take_disclosures() noexcept -> execution::DisclosureList

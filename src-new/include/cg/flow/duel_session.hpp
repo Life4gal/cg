@@ -80,17 +80,17 @@ namespace cg::flow
 				using variant::variant;
 			};
 
-			std::vector<Choice> candidates;
 			Handle attacker;
+			std::vector<Choice> candidates;
 		};
 
 		// execution::CardSelectionDecision
 		class CardSelectionDecision
 		{
 		public:
-			std::vector<Handle> candidates;
 			std::size_t min;
 			std::size_t max;
+			std::vector<Handle> candidates;
 		};
 
 		// execution::MonsterLocationDecision
@@ -112,6 +112,96 @@ namespace cg::flow
 		// execution::Decision
 		class Payload : public std::variant<
 					TriggerOrderDecision,
+					ChainResponseDecision,
+					AttackReplayDecision,
+					CardSelectionDecision,
+					MonsterLocationDecision,
+					MonsterPositionDecision
+				>
+		{
+		public:
+			using variant::variant;
+		};
+
+		DecisionId id;
+
+		domain::Player player;
+		Payload payload;
+	};
+
+	// 仅供当前应答玩家使用,候选下标可直接交给reply
+	class PlayerDecisionView
+	{
+	public:
+		// 对应同一等待点的PlayerView,身份按该视图读取
+		class CardLocation
+		{
+		public:
+			// 共享额外怪兽区为空
+			std::optional<domain::Player> player;
+			// 区域
+			domain::Zone zone;
+			// 场上格位使用列,场地魔法区为空
+			std::optional<domain::FieldColumn> column;
+			// 己方手牌或墓地使用PlayerView::Zone::cards的下标
+			std::optional<std::size_t> index;
+
+			[[nodiscard]] auto operator==(const CardLocation&) const noexcept -> bool = default;
+		};
+
+		class ChainResponseDecision
+		{
+		public:
+			class Choice
+			{
+			public:
+				CardLocation source;
+				// 应答玩家可发动的效果,包括己方盖卡
+				dsl::EffectRef effect;
+				domain::EffectSpeed speed;
+			};
+
+			execution::ChainResponseDecision::size_type length;
+			domain::EffectSpeed speed;
+			std::vector<Choice> candidates;
+		};
+
+		class AttackReplayDecision
+		{
+		public:
+			class Choice : public std::variant<execution::CancelAttack, execution::DirectAttack, CardLocation>
+			{
+			public:
+				using variant::variant;
+			};
+
+			CardLocation attacker;
+			std::vector<Choice> candidates;
+		};
+
+		class CardSelectionDecision
+		{
+		public:
+			std::size_t min;
+			std::size_t max;
+			std::vector<CardLocation> candidates;
+		};
+
+		class MonsterLocationDecision
+		{
+		public:
+			CardLocation card;
+			std::vector<domain::MonsterLocation> candidates;
+		};
+
+		class MonsterPositionDecision
+		{
+		public:
+			CardLocation card;
+			std::vector<domain::Position> candidates;
+		};
+
+		class Payload : public std::variant<
 					ChainResponseDecision,
 					AttackReplayDecision,
 					CardSelectionDecision,
@@ -172,6 +262,8 @@ namespace cg::flow
 		[[nodiscard]] auto start(CatalogActionPayload action) noexcept -> result_type<Status>;
 		[[nodiscard]] auto start(DeclareAttackAction action) noexcept -> result_type<Status>;
 		[[nodiscard]] auto pending() const -> std::optional<DecisionRequest>;
+		// 空闲或他人应答时返回空,无法完整定位候选时返回UNSUPPORTED_DECISION_VIEW
+		[[nodiscard]] auto pending_view(const PlayerViewBuilder& builder) const -> result_type<std::optional<PlayerDecisionView>>;
 		// 取出自上次读取以来执行产生的展示信息,同一批记录供双方视图复用
 		[[nodiscard]] auto take_disclosures() noexcept -> execution::DisclosureList;
 		// 初始化后每次推进返回时分别更新双方构建器,包括等待决策和对局结束时
