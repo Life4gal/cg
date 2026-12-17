@@ -74,9 +74,68 @@ namespace cg::test
 	// - 落点:取第一个候选
 	// - 连锁:默认放过;可用 chain_accepts 指定"接受几次"
 	// - 触发组:全选
-	class TestSelector : public execution::ImmediateDecisionProvider
+	class TestSelector
 	{
+		static auto answer(void* context, const execution::Decision& question) noexcept -> execution::DecisionWait::indices_type
+		{
+			auto& selector = *static_cast<TestSelector*>(context);
+			return std::visit(
+				[&](const auto& decision) noexcept -> execution::DecisionWait::indices_type
+				{
+					using decision_type = std::decay_t<decltype(decision)>;
+					if constexpr (std::same_as<decision_type, execution::TriggerOrderDecision>)
+					{
+						return selector.choose_triggers(decision);
+					}
+					else if constexpr (std::same_as<decision_type, execution::ChainResponseDecision>)
+					{
+						const auto choice = selector.choose_chain(decision);
+						return choice ? execution::DecisionWait::indices_type{*choice} : execution::DecisionWait::indices_type{};
+					}
+					else if constexpr (std::same_as<decision_type, execution::AttackReplayDecision>)
+					{
+						return {selector.choose_replay(decision)};
+					}
+					else if constexpr (std::same_as<decision_type, execution::CardSelectionDecision>)
+					{
+						const auto selected = selector.select_cards(decision);
+						execution::DecisionWait::indices_type indices{};
+						for (const auto card: selected)
+						{
+							const auto found = std::ranges::find_if(decision.candidates, [&](const auto candidate) noexcept { return &candidate.get() == &card.get(); });
+							if (found != decision.candidates.end())
+							{
+								indices.push_back(static_cast<std::size_t>(found - decision.candidates.begin()));
+							}
+						}
+						return indices;
+					}
+					else if constexpr (std::same_as<decision_type, execution::MonsterLocationDecision>)
+					{
+						const auto choice = selector.select_monster_location(decision);
+						const auto found = choice ? std::ranges::find(decision.candidates, *choice) : decision.candidates.end();
+						return found == decision.candidates.end() ? execution::DecisionWait::indices_type{} : execution::DecisionWait::indices_type{static_cast<std::size_t>(found - decision.candidates.begin())};
+					}
+					else
+					{
+						const auto choice = selector.select_monster_position(decision);
+						const auto found = choice ? std::ranges::find(decision.candidates, *choice) : decision.candidates.end();
+						return found == decision.candidates.end() ? execution::DecisionWait::indices_type{} : execution::DecisionWait::indices_type{static_cast<std::size_t>(found - decision.candidates.begin())};
+					}
+				},
+				question
+			);
+		}
+
 	public:
+		execution::DecisionWait wait;
+		execution::DecisionDriver decisions;
+
+		TestSelector() noexcept
+			: wait{this, &answer}, decisions{wait} {}
+
+		virtual ~TestSelector() noexcept = default;
+
 		// select_cards 被调用次数(验证"判定不消耗玩家决策")
 		std::size_t calls{0};
 		// 模拟玩家返回空组,包括必须选卡时的非法答复
@@ -98,7 +157,7 @@ namespace cg::test
 		std::optional<state::reference_slot_type> replay_attacker{};
 		std::vector<execution::AttackReplayChoice> replay_choices{};
 
-		[[nodiscard]] auto select_cards(const execution::CardSelectionDecision& decision) noexcept -> execution::Group override
+		[[nodiscard]] virtual auto select_cards(const execution::CardSelectionDecision& decision) noexcept -> execution::Group
 		{
 			const auto candidates = decision.candidates;
 			calls += 1;
@@ -118,17 +177,17 @@ namespace cg::test
 			return {candidates.begin(), candidates.begin() + static_cast<std::ptrdiff_t>(count)};
 		}
 
-		[[nodiscard]] auto select_monster_location(const execution::MonsterLocationDecision& decision) noexcept -> std::optional<domain::MonsterLocation> override
+		[[nodiscard]] virtual auto select_monster_location(const execution::MonsterLocationDecision& decision) noexcept -> std::optional<domain::MonsterLocation>
 		{
 			return decision.candidates.empty() ? std::nullopt : std::optional{decision.candidates.front()};
 		}
 
-		[[nodiscard]] auto select_monster_position(const execution::MonsterPositionDecision& decision) noexcept -> std::optional<domain::Position> override
+		[[nodiscard]] virtual auto select_monster_position(const execution::MonsterPositionDecision& decision) noexcept -> std::optional<domain::Position>
 		{
 			return decision.candidates.empty() ? std::nullopt : std::optional{decision.candidates.front()};
 		}
 
-		[[nodiscard]] auto choose_chain(const execution::ChainResponseDecision& decision) noexcept -> std::optional<std::size_t> override
+		[[nodiscard]] virtual auto choose_chain(const execution::ChainResponseDecision& decision) noexcept -> std::optional<std::size_t>
 		{
 			chain_windows.emplace_back(decision.candidates.begin(), decision.candidates.end());
 			chain_lengths.push_back(decision.length);
@@ -145,10 +204,10 @@ namespace cg::test
 
 			chain_accepts -= 1;
 
-			return invalid_chain_index ? decision.candidates.size() : 0;
+			return invalid_chain_index ? std::optional<std::size_t>{decision.candidates.size()} : std::optional<std::size_t>{0};
 		}
 
-		[[nodiscard]] auto choose_replay(const execution::AttackReplayDecision& decision) noexcept -> std::size_t override
+		[[nodiscard]] virtual auto choose_replay(const execution::AttackReplayDecision& decision) noexcept -> std::size_t
 		{
 			replay_calls += 1;
 			replay_player = decision.player;
@@ -157,7 +216,7 @@ namespace cg::test
 			return replay_index.value_or(replay_choices.size());
 		}
 
-		[[nodiscard]] auto choose_triggers(const execution::TriggerOrderDecision& decision) noexcept -> std::vector<std::size_t> override
+		[[nodiscard]] virtual auto choose_triggers(const execution::TriggerOrderDecision& decision) noexcept -> std::vector<std::size_t>
 		{
 			return
 					decision.candidates |

@@ -195,14 +195,12 @@ namespace cg::execution
 		co_return {};
 	}
 
-	EffectExecutor::EffectExecutor(state::State& state, std::mt19937_64& random, const DecisionDriver decisions, content::CardSet cards) noexcept
+	EffectExecutor::EffectExecutor(state::State& state, std::mt19937_64& random, const DecisionDriver& decisions, content::CardSet cards) noexcept
 		: state_{state},
 		  card_set_{std::move(cards)},
-		  interpreter_{state, random, decisions, card_set_, state_resolver_},
+		  decisions_{decisions},
+		  interpreter_{state, random, decisions, card_set_, state_resolver_, disclosures_},
 		  state_resolver_{interpreter_, state, card_set_} {}
-
-	EffectExecutor::EffectExecutor(state::State& state, std::mt19937_64& random, ImmediateDecisionProvider& provider, content::CardSet cards) noexcept
-		: EffectExecutor{state, random, DecisionDriver{provider}, std::move(cards)} {}
 
 	auto EffectExecutor::card_set() const noexcept -> const content::CardSet&
 	{
@@ -217,6 +215,11 @@ namespace cg::execution
 	auto EffectExecutor::interpreter() const noexcept -> const Interpreter&
 	{
 		return interpreter_;
+	}
+
+	auto EffectExecutor::take_disclosures() noexcept -> DisclosureList
+	{
+		return std::exchange(disclosures_, {});
 	}
 
 	auto EffectExecutor::collect_triggered(const std::span<const EventWindow> windows, const domain::Player turn_player) const noexcept -> TriggeredEffectList
@@ -386,22 +389,22 @@ namespace cg::execution
 			return {.verdict = Feasibility::FEASIBLE, .reason = std::nullopt};
 		}
 
-		return pay_and_target(effect, scratch).run();
+		return decisions_.get().run(pay_and_target(effect, scratch));
 	}
 
 	auto EffectExecutor::activate(const dsl::ActivatedEffect& effect, Context& context) const noexcept -> bool
 	{
-		return can_activate(effect, context).feasible() && pay_and_target(effect, context).run().feasible();
+		return can_activate(effect, context).feasible() && decisions_.get().run(pay_and_target(effect, context)).feasible();
 	}
 
 	auto EffectExecutor::commit_link(Chain& chain, ChainLink link) const noexcept -> ActivationCheck
 	{
-		return commit_link_task(chain, std::move(link)).run();
+		return decisions_.get().run(commit_link_task(chain, std::move(link)));
 	}
 
 	auto EffectExecutor::resolve_effect(const dsl::ActivatedEffect& effect, Context& context) const noexcept -> std::optional<Resolution>
 	{
-		return resolve_effect_task(effect, context).run();
+		return decisions_.get().run(resolve_effect_task(effect, context));
 	}
 
 	auto EffectExecutor::resolve(Chain& chain) const noexcept -> std::optional<Resolution>
@@ -444,7 +447,7 @@ namespace cg::execution
 
 	auto EffectExecutor::resolve_link(ChainLink& link) const noexcept -> std::optional<Resolution>
 	{
-		return resolve_link_task(link).run();
+		return decisions_.get().run(resolve_link_task(link));
 	}
 
 	auto EffectExecutor::execute(const dsl::ActivatedEffect& effect, Context& context) const noexcept -> std::optional<Resolution>
@@ -459,6 +462,6 @@ namespace cg::execution
 
 	auto EffectExecutor::build_chain(Chain& chain, const TriggeredEffectList& triggered) const noexcept -> std::expected<void, domain::RejectReason>
 	{
-		return build_chain_task(chain, triggered).run();
+		return decisions_.get().run(build_chain_task(chain, triggered));
 	}
 }

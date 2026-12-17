@@ -149,7 +149,7 @@ namespace cg::execution
 			return handle_;
 		}
 
-		auto await_resume() const noexcept -> value_type
+		[[nodiscard]] auto await_resume() const noexcept -> value_type
 		{
 			if (!handle_.done())
 			{
@@ -168,7 +168,7 @@ namespace cg::execution
 			return handle_.done();
 		}
 
-		// 同步入口要求一次推进就完成任务
+		// 仅适用于不会等待外部输入的任务
 		auto run() && noexcept -> value_type
 		{
 			start();

@@ -75,7 +75,7 @@ namespace cg::execution::primitives
 		return result;
 	}
 
-	auto select(const DecisionDriver decisions, const Context& context, const Group& candidates, const std::size_t min, const std::size_t max) noexcept -> Task<std::optional<Group>>
+	auto select(const DecisionDriver& decisions, const Context& context, const Group& candidates, const std::size_t min, const std::size_t max) noexcept -> Task<std::optional<Group>>
 	{
 		if (min > max || candidates.size() < min)
 		{

@@ -358,6 +358,11 @@ namespace cg::flow
 		return DecisionRequest{.id = id_, .player = player, .payload = std::move(payload)};
 	}
 
+	auto DuelSession::take_disclosures() noexcept -> execution::DisclosureList
+	{
+		return duel_.executor_.take_disclosures();
+	}
+
 	auto DuelSession::reply(const domain::Player player, const DecisionId id, std::vector<std::size_t> indices) noexcept -> result_type<Status>
 	{
 		if (id != id_ || !wait_.resume(player, std::move(indices)))

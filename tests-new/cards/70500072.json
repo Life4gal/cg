@@ -1,0 +1,35 @@
+{
+	"identity": {"spell": {"tags": ["NORMAL"]}},
+	"effects": [
+		{
+			"type": "activated",
+			"activation": {"mode": "activation"},
+			"effect": [
+				{
+					"call": "reveal",
+					"args": {
+						"cards": {
+							"call": "find_cards",
+							"args": {"players": ["SELF"], "zones": ["HAND"]}
+						},
+						"viewers": ["SELF", "OPPONENT"]
+					}
+				},
+				{
+					"call": "reveal",
+					"args": {
+						"cards": {
+							"call": "find_cards",
+							"args": {"players": ["SELF"], "zones": ["HAND"]}
+						}
+					}
+				},
+				{
+					"call": "pick_resolution",
+					"args": {"players": ["SELF"], "zones": ["HAND"], "min": 1, "max": 1},
+					"bind": "selected"
+				}
+			]
+		}
+	]
+}

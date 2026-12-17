@@ -11,6 +11,7 @@
 #include <cg/execution/task.hpp>
 #include <cg/execution/decision_driver.hpp>
 #include <cg/execution/resolution.hpp>
+#include <cg/execution/disclosure.hpp>
 
 namespace cg::content
 {
@@ -56,7 +57,8 @@ namespace cg::execution
 		std::reference_wrapper<state::State> state_;
 		std::reference_wrapper<std::mt19937_64> random_;
 
-		DecisionDriver decisions_;
+		std::reference_wrapper<const DecisionDriver> decisions_;
+		std::reference_wrapper<DisclosureList> disclosures_;
 
 		std::reference_wrapper<const content::CardSet> card_set_;
 		std::reference_wrapper<const CardStateResolver> state_resolver_;
@@ -68,21 +70,14 @@ namespace cg::execution
 		// null-opt表示执行失败,RETURN逐层传到本段入口,不影响下一段或下一环
 		[[nodiscard]] auto execute_statements(const dsl::StatementList& statements, Context& context) const noexcept -> Task<std::optional<StatementResult>>;
 
-		Interpreter(
-			state::State& state,
-			std::mt19937_64& random,
-			DecisionDriver decisions,
-			const content::CardSet& cards,
-			const CardStateResolver& resolver
-		) noexcept;
-
 	public:
 		Interpreter(
 			state::State& state,
 			std::mt19937_64& random,
-			ImmediateDecisionProvider& provider,
+			const DecisionDriver& decisions,
 			const content::CardSet& cards,
-			const CardStateResolver& resolver
+			const CardStateResolver& resolver,
+			DisclosureList& disclosures
 		) noexcept;
 
 		[[nodiscard]] auto evaluate_list(const dsl::ExpressionList& expressions, Context& context) const noexcept -> std::optional<std::vector<Value>>;

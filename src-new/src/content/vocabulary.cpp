@@ -722,12 +722,13 @@ namespace cg::content
 		do_register(
 			"reveal",
 			dsl::PrimitiveKind::ACTION,
-			{dsl::Phase::COST},
+			{dsl::Phase::COST, dsl::Phase::RESOLVE},
 			{
 					{.name = "cards", .kind = dsl::ParamDefinition::Value{.type = type_id("group")}, .required = true},
+					{.name = "viewers", .kind = dsl::ParamDefinition::Value{.type = type_id("players")}, .required = false},
 			},
 			type_id("void"),
-			"展示手牌/卡牌(当前只校验所在区域,不移动卡牌)"
+			"向指定玩家展示卡牌(默认对方);只产生观察信息,不移动卡牌"
 		);
 		do_register(
 			"release",

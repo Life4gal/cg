@@ -169,6 +169,8 @@ namespace cg::flow
 		[[nodiscard]] auto start(CatalogActionPayload action) noexcept -> result_type<Status>;
 		[[nodiscard]] auto start(DeclareAttackAction action) noexcept -> result_type<Status>;
 		[[nodiscard]] auto pending() const -> std::optional<DecisionRequest>;
+		// 取出自上次读取以来执行产生的展示信息
+		[[nodiscard]] auto take_disclosures() noexcept -> execution::DisclosureList;
 		// 有序候选下标,空列表可用于放过响应,卷回放弃必须明确选中放弃项
 		[[nodiscard]] auto reply(domain::Player player, DecisionId id, std::vector<std::size_t> indices) noexcept -> result_type<Status>;
 	};

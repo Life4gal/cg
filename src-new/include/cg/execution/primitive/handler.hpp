@@ -11,6 +11,7 @@
 #include <cg/execution/task.hpp>
 #include <cg/execution/decision_driver.hpp>
 #include <cg/execution/resolution.hpp>
+#include <cg/execution/disclosure.hpp>
 
 namespace cg
 {
@@ -53,7 +54,9 @@ namespace cg::execution::primitives
 		// 借用本局的状态、随机源和选择器
 		std::reference_wrapper<state::State> state;
 		std::reference_wrapper<std::mt19937_64> random;
-		DecisionDriver decisions;
+		std::reference_wrapper<const DecisionDriver> decisions;
+
+		std::reference_wrapper<DisclosureList> disclosures;
 
 		// 同一局的脚本集合、属性解析器和解释器
 		std::reference_wrapper<const content::CardSet> card_set;
@@ -183,5 +186,5 @@ namespace cg::execution::primitives
 
 	[[nodiscard]] auto players_of(const Context& context, EnumMask mask) noexcept -> std::vector<domain::Player>;
 	[[nodiscard]] auto collect(const state::State& state, std::span<const domain::Player> players, utility::EnumMask<domain::Zone> zones) noexcept -> Group;
-	[[nodiscard]] auto select(DecisionDriver decisions, const Context& context, const Group& candidates, std::size_t min, std::size_t max) noexcept -> Task<std::optional<Group>>;
+	[[nodiscard]] auto select(const DecisionDriver& decisions, const Context& context, const Group& candidates, std::size_t min, std::size_t max) noexcept -> Task<std::optional<Group>>;
 }

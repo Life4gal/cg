@@ -6,42 +6,11 @@
 #include <vector>
 
 #include <cg/execution/decision.hpp>
+#include <cg/execution/task.hpp>
 #include <cg/execution/value.hpp>
 
 namespace cg::execution
 {
-	// 同步决策接口,每次调用必须立即答复
-	// 实现方只能在回调内访问候选
-	class ImmediateDecisionProvider
-	{
-	public:
-		ImmediateDecisionProvider() noexcept = default;
-
-		ImmediateDecisionProvider(const ImmediateDecisionProvider&) noexcept = delete;
-		auto operator=(const ImmediateDecisionProvider&) noexcept -> ImmediateDecisionProvider& = delete;
-		ImmediateDecisionProvider(ImmediateDecisionProvider&&) noexcept = default;
-		auto operator=(ImmediateDecisionProvider&&) noexcept -> ImmediateDecisionProvider& = default;
-
-		virtual ~ImmediateDecisionProvider() noexcept = default;
-
-		// 必发组必须返回全部索引;选发组可返回空
-		[[nodiscard]] virtual auto choose_triggers(const TriggerOrderDecision& decision) noexcept -> std::vector<std::size_t> = 0;
-
-		// 连锁窗口:返回要追加的候选下标;返回空 = 放过本次优先权
-		[[nodiscard]] virtual auto choose_chain(const ChainResponseDecision& decision) noexcept -> std::optional<std::size_t> = 0;
-
-		// 返回本次卷回的候选下标,包括选择放弃时
-		[[nodiscard]] virtual auto choose_replay(const AttackReplayDecision& decision) noexcept -> std::size_t = 0;
-
-		[[nodiscard]] virtual auto select_cards(const CardSelectionDecision& decision) noexcept -> Group = 0;
-
-		// 选择怪兽区域(主怪兽区/额外怪兽区的候选由调用方限定)
-		[[nodiscard]] virtual auto select_monster_location(const MonsterLocationDecision& decision) noexcept -> std::optional<domain::MonsterLocation> = 0;
-
-		// 怪兽落点确定后仍有多种合法表示形式时询问
-		[[nodiscard]] virtual auto select_monster_position(const MonsterPositionDecision& decision) noexcept -> std::optional<domain::Position> = 0;
-	};
-
 	// 同一局最多有一处等待
 	// 帧归任务所有,这里仅借用恢复位置和候选
 	// 驱动按地址访问本局等待点,挂起和恢复期间地址必须稳定
@@ -52,15 +21,29 @@ namespace cg::execution
 	public:
 		using indices_type = std::vector<std::size_t>;
 
+		using responder_context_type = void*;
+		using responder_type = auto(*)(responder_context_type context, const Decision& decision) noexcept -> indices_type;
+
 	private:
 		std::optional<Decision> question_;
 		std::coroutine_handle<> continuation_;
 		indices_type answer_;
 
+		responder_context_type responder_context_;
+		responder_type responder_;
+
 		[[nodiscard]] auto accepts(const indices_type& indices) const noexcept -> bool;
+		auto resume_answer(indices_type indices) noexcept -> void;
+		auto observe(const Decision& question) const noexcept -> void;
+		[[nodiscard]] auto answer_automatically() noexcept -> bool;
 
 	public:
-		DecisionWait() noexcept = default;
+		DecisionWait() noexcept
+			: DecisionWait{nullptr, nullptr} {}
+
+		DecisionWait(const responder_context_type responder_context, const responder_type responder) noexcept
+			: responder_context_{responder_context},
+			  responder_{responder} {}
 
 		DecisionWait(const DecisionWait&) noexcept = delete;
 		auto operator=(const DecisionWait&) noexcept -> DecisionWait& = delete;
@@ -73,16 +56,37 @@ namespace cg::execution
 		[[nodiscard]] auto resume(domain::Player player, indices_type indices) noexcept -> bool;
 	};
 
-	// 将规则询问交给同步决策接口或会话等待点
-	// 同步结果保持原值,由原调用方处理非法选择,会话答复在恢复前核对下标
+	// 所有规则询问都经等待点挂起
+	// 离线调度器可在任务挂起后立即答复
 	class DecisionDriver
 	{
 	public:
-		//
+		template<typename Question>
+		class Awaiter
+		{
+		public:
+			std::reference_wrapper<const DecisionDriver> driver;
+			Question question;
+
+			// ReSharper disable once CppMemberFunctionMayBeStatic
+			[[nodiscard]] auto await_ready() const noexcept -> bool
+			{
+				return false;
+			}
+
+			[[nodiscard]] auto await_suspend(const std::coroutine_handle<> continuation) const noexcept -> bool
+			{
+				return driver.get().suspend(question, continuation);
+			}
+
+			[[nodiscard]] auto await_resume() const noexcept
+			{
+				return driver.get().answer(question);
+			}
+		};
 
 	private:
-		ImmediateDecisionProvider* provider_;
-		DecisionWait* wait_;
+		std::reference_wrapper<DecisionWait> wait_;
 
 		[[nodiscard]] auto suspend(Decision question, std::coroutine_handle<> continuation) const noexcept -> bool;
 
@@ -99,37 +103,37 @@ namespace cg::execution
 		// 选表示形式
 		[[nodiscard]] auto answer(const MonsterPositionDecision& question) const noexcept -> std::optional<domain::Position>;
 
-		template<typename Question>
-		class Awaiter
-		{
-		public:
-			std::reference_wrapper<const DecisionDriver> driver;
-			Question question;
-
-			[[nodiscard]] auto await_ready() const noexcept -> bool
-			{
-				return driver.get().provider_ != nullptr;
-			}
-
-			[[nodiscard]] auto await_suspend(const std::coroutine_handle<> continuation) const noexcept -> bool
-			{
-				return driver.get().suspend(question, continuation);
-			}
-
-			[[nodiscard]] auto await_resume() const noexcept
-			{
-				return driver.get().answer(question);
-			}
-		};
-
 	public:
-		explicit DecisionDriver(ImmediateDecisionProvider& provider) noexcept;
 		explicit DecisionDriver(DecisionWait& wait) noexcept;
+
+		DecisionDriver(const DecisionDriver&) noexcept = delete;
+		auto operator=(const DecisionDriver&) noexcept -> DecisionDriver& = delete;
+		DecisionDriver(DecisionDriver&&) noexcept = default;
+		auto operator=(DecisionDriver&&) noexcept -> DecisionDriver& = delete;
+
+		~DecisionDriver() noexcept = default;
 
 		template<typename Question>
 		[[nodiscard]] auto ask(Question question) const & noexcept -> Awaiter<Question>
 		{
 			return {*this, question};
+		}
+
+		template<typename T>
+		[[nodiscard]] auto run(Task<T> task) const noexcept -> typename Task<T>::value_type
+		{
+			// 仅供离线即时应答器驱动
+			// 交互会话应保留根任务并通过resume恢复
+			task.start();
+			while (!task.done())
+			{
+				if (!wait_.get().answer_automatically())
+				{
+					std::terminate();
+				}
+			}
+
+			return task.await_resume();
 		}
 	};
 }

@@ -61,6 +61,7 @@ namespace
 	constexpr domain::CardCode disabled_effect_monster{70300063};
 	constexpr domain::CardCode negate_effects_spell{70300064};
 	constexpr domain::CardCode cannot_activate_spell{70300065};
+	constexpr domain::CardCode reveal_spell{70500072};
 
 	[[nodiscard]] auto make_deck(const std::size_t count, const domain::CardCode code) -> std::vector<domain::CardCode>
 	{
@@ -87,7 +88,7 @@ namespace
 				           weak_defense_monster, standby_draw_monster, damage_step_monster, summon_negate_trap, own_destroy_trap, direct_attacker, redirect_trap, damage_step_trap_plain,
 				           damage_step_trap_prop, negate_attack_trap, unevaluable_spell, limited_monster, limited_spell, zero_monster, destroy_attacker_trap, after_calc_trap, end_phase_trap,
 				           quick_spell, damage_watcher, damage_spell, banish_watcher, banish_spell, flip_summon_negate_trap, summon_trigger_trap, lingering_attack_monster, disabled_effect_monster,
-				           negate_effects_spell, cannot_activate_spell}
+				           negate_effects_spell, cannot_activate_spell, reveal_spell}
 			);
 			if (!built.has_value())
 			{
@@ -164,7 +165,7 @@ TEST_CASE("flow::Duel 初始化")
 	config.decks[1] = make_deck(40, plain_monster);
 	config.seed = 1234;
 
-	flow::Duel duel{fixture.cards(), selector, config};
+	flow::Duel duel{fixture.cards(), execution::DecisionDriver{selector.wait}, config};
 
 	REQUIRE(duel.initialize().has_value());
 	CHECK(duel.initialized());
@@ -205,7 +206,7 @@ TEST_CASE("flow::Duel C3 链后与请求退出阶段时的优先权")
 	flow::DuelConfig config{};
 	config.decks[0] = make_deck(12, plain_trap);
 	config.decks[1] = make_deck(12, quick_spell);
-	flow::Duel duel{fixture.cards(), selector, config};
+	flow::Duel duel{fixture.cards(), execution::DecisionDriver{selector.wait}, config};
 	selector.duel = &duel;
 	REQUIRE(duel.initialize().has_value());
 	advance_to(duel, domain::Phase::MAIN_1);
@@ -331,7 +332,7 @@ TEST_CASE("flow::Duel C3 请求退出主要阶段时对方发动陷阱决胜,不
 	config.life_points = 1000;
 	config.decks[0] = make_deck(8, damage);
 	config.decks[1] = make_deck(8, plain_monster);
-	flow::Duel duel{*cards, selector, config};
+	flow::Duel duel{*cards, execution::DecisionDriver{selector.wait}, config};
 	REQUIRE(duel.initialize().has_value());
 	advance_to(duel, domain::Phase::MAIN_1);
 	constexpr domain::Placement placement{domain::SpellTrapPlacement{.column = domain::FieldColumn::C1, .position = domain::Position::FACE_DOWN_DEFENSE}};
@@ -364,7 +365,7 @@ TEST_CASE("flow::Duel C3 结束阶段效果处理后才按最终手牌数调整"
 	}
 	// 从手牌中取一张预置为已盖放的魔陷
 	config.hand_size = draw ? 7 : 8;
-	flow::Duel duel{*cards, selector, config};
+	flow::Duel duel{*cards, execution::DecisionDriver{selector.wait}, config};
 	REQUIRE(duel.initialize().has_value());
 	advance_to(duel, domain::Phase::MAIN_1);
 	auto snapshot = duel.snapshot();
@@ -421,7 +422,7 @@ TEST_CASE("flow::Duel C3 调整手牌时弃掉白石")
 	config.decks[0] = make_deck(10, dragon);
 	config.decks[1] = make_deck(10, dragon);
 	config.hand_size = 7;
-	flow::Duel duel{*cards, selector, config};
+	flow::Duel duel{*cards, execution::DecisionDriver{selector.wait}, config};
 	REQUIRE(duel.initialize().has_value());
 	auto snapshot = duel.snapshot();
 	const auto hand = hand_of(duel, config.first);
@@ -535,7 +536,7 @@ TEST_CASE("flow::Duel D2 太古的白石在结束阶段逐张另开连锁")
 	config.hand_size = 4;
 	config.decks[0] = make_deck(10, dragon);
 	config.decks[1] = make_deck(10, dragon);
-	flow::Duel duel{*cards, selector, config};
+	flow::Duel duel{*cards, execution::DecisionDriver{selector.wait}, config};
 	selector.duel = &duel;
 	REQUIRE(duel.initialize().has_value());
 	advance_to(duel, domain::Phase::MAIN_1);
@@ -667,7 +668,7 @@ TEST_CASE("flow::Duel D2 太古的白石只需留墓至发动时,再次送墓可
 	config.hand_size = 7;
 	config.decks[0] = make_deck(12, dragon);
 	config.decks[1] = make_deck(12, dragon);
-	flow::Duel duel{*cards, selector, config};
+	flow::Duel duel{*cards, execution::DecisionDriver{selector.wait}, config};
 	REQUIRE(duel.initialize().has_value());
 	advance_to(duel, domain::Phase::MAIN_1);
 	auto snapshot = duel.snapshot();
@@ -731,7 +732,7 @@ TEST_CASE("flow::Duel C3 结束阶段手牌调整")
 	config.hand_size = 7;
 	config.seed = 1234;
 
-	flow::Duel duel{fixture.cards(), selector, config};
+	flow::Duel duel{fixture.cards(), execution::DecisionDriver{selector.wait}, config};
 
 	REQUIRE(duel.initialize().has_value());
 	REQUIRE(hand_of(duel, domain::Player::FIRST).size() == 7);
@@ -771,7 +772,7 @@ TEST_CASE("flow::HandleTable 边界转换")
 	config.decks[1] = make_deck(10, plain_monster);
 	config.seed = 42;
 
-	flow::Duel duel{fixture.cards(), selector, config};
+	flow::Duel duel{fixture.cards(), execution::DecisionDriver{selector.wait}, config};
 	REQUIRE(duel.initialize().has_value());
 
 	const auto hand = hand_of(duel, domain::Player::FIRST);
@@ -799,7 +800,7 @@ TEST_CASE("flow::Duel 通常召唤")
 	config.decks[1] = make_deck(40, plain_monster);
 	config.seed = 7;
 
-	flow::Duel duel{fixture.cards(), selector, config};
+	flow::Duel duel{fixture.cards(), execution::DecisionDriver{selector.wait}, config};
 	REQUIRE(duel.initialize().has_value());
 
 	const auto first_hand = hand_of(duel, domain::Player::FIRST);
@@ -846,7 +847,7 @@ TEST_CASE("flow::Duel 非法召唤不留副作用")
 	config.hand_size = 1;
 	config.seed = 3;
 
-	flow::Duel duel{fixture.cards(), selector, config};
+	flow::Duel duel{fixture.cards(), execution::DecisionDriver{selector.wait}, config};
 	REQUIRE(duel.initialize().has_value());
 	advance_to(duel, domain::Phase::MAIN_1);
 
@@ -902,11 +903,11 @@ TEST_CASE("flow::Duel 双方起手从洗切后的卡组顶部抽取")
 	config.hand_size = 0;
 	config.seed = 5;
 
-	flow::Duel shuffled{fixture.cards(), selector, config};
+	flow::Duel shuffled{fixture.cards(), execution::DecisionDriver{selector.wait}, config};
 	REQUIRE(shuffled.initialize().has_value());
 
 	config.hand_size = 2;
-	flow::Duel duel{fixture.cards(), selector, config};
+	flow::Duel duel{fixture.cards(), execution::DecisionDriver{selector.wait}, config};
 	REQUIRE(duel.initialize().has_value());
 
 	const auto code_of = [](const state::reference_slot_type card) noexcept -> std::optional<domain::CardCode>
@@ -934,7 +935,7 @@ TEST_CASE("flow::Duel 抽卡阶段与卡组耗尽")
 	config.decks[1] = make_deck(40, plain_monster);
 	config.seed = 5;
 
-	flow::Duel duel{fixture.cards(), selector, config};
+	flow::Duel duel{fixture.cards(), execution::DecisionDriver{selector.wait}, config};
 	REQUIRE(duel.initialize().has_value());
 
 	// 先手第一回合不抽卡
@@ -958,7 +959,7 @@ TEST_CASE("flow::Duel 抽卡阶段与卡组耗尽")
 	exhausted.hand_size = 1;
 	exhausted.seed = 11;
 
-	flow::Duel short_duel{fixture.cards(), selector, exhausted};
+	flow::Duel short_duel{fixture.cards(), execution::DecisionDriver{selector.wait}, exhausted};
 	REQUIRE(short_duel.initialize().has_value());
 	CHECK(zone_count(short_duel, domain::Player::FIRST, domain::Zone::DECK) == 0);
 
@@ -981,7 +982,7 @@ TEST_CASE("flow::Duel 直接攻击造成伤害")
 	config.decks[1] = make_deck(40, plain_monster);
 	config.seed = 9;
 
-	flow::Duel duel{fixture.cards(), selector, config};
+	flow::Duel duel{fixture.cards(), execution::DecisionDriver{selector.wait}, config};
 	REQUIRE(duel.initialize().has_value());
 
 	// 先手:召唤 → 结束回合
@@ -1018,7 +1019,7 @@ TEST_CASE("flow::Duel 怪兽互攻同归于尽")
 	config.decks[1] = make_deck(40, plain_monster);
 	config.seed = 13;
 
-	flow::Duel duel{fixture.cards(), selector, config};
+	flow::Duel duel{fixture.cards(), execution::DecisionDriver{selector.wait}, config};
 	REQUIRE(duel.initialize().has_value());
 
 	// 先手召唤
@@ -1055,7 +1056,7 @@ TEST_CASE("flow::Duel 发动怪兽效果")
 	config.decks[1] = make_deck(40, plain_monster);
 	config.seed = 17;
 
-	flow::Duel duel{fixture.cards(), selector, config};
+	flow::Duel duel{fixture.cards(), execution::DecisionDriver{selector.wait}, config};
 	REQUIRE(duel.initialize().has_value());
 
 	advance_to(duel, domain::Phase::MAIN_1);
@@ -1085,7 +1086,7 @@ TEST_CASE("flow::Duel 手牌魔法可以发动")
 	config.hand_size = 1;
 	config.seed = 19;
 
-	flow::Duel duel{fixture.cards(), selector, config};
+	flow::Duel duel{fixture.cards(), execution::DecisionDriver{selector.wait}, config};
 	REQUIRE(duel.initialize().has_value());
 	advance_to(duel, domain::Phase::MAIN_1);
 
@@ -1125,7 +1126,7 @@ TEST_CASE("flow::Duel 手牌陷阱不能直接发动")
 	config.hand_size = 1;
 	config.seed = 23;
 
-	flow::Duel duel{fixture.cards(), selector, config};
+	flow::Duel duel{fixture.cards(), execution::DecisionDriver{selector.wait}, config};
 	REQUIRE(duel.initialize().has_value());
 	advance_to(duel, domain::Phase::MAIN_1);
 
@@ -1149,7 +1150,7 @@ TEST_CASE("flow::Duel B3 盖放陷阱:当回合不能发动,下回合可以")
 	config.hand_size = 1;
 	config.seed = 31;
 
-	flow::Duel duel{fixture.cards(), selector, config};
+	flow::Duel duel{fixture.cards(), execution::DecisionDriver{selector.wait}, config};
 	REQUIRE(duel.initialize().has_value());
 	advance_to(duel, domain::Phase::MAIN_1);
 
@@ -1198,7 +1199,7 @@ TEST_CASE("flow::Duel 盖放落点受卡种限制")
 	config.hand_size = 1;
 	config.seed = 37;
 
-	flow::Duel duel{fixture.cards(), selector, config};
+	flow::Duel duel{fixture.cards(), execution::DecisionDriver{selector.wait}, config};
 	REQUIRE(duel.initialize().has_value());
 	advance_to(duel, domain::Phase::MAIN_1);
 
@@ -1228,7 +1229,7 @@ TEST_CASE("flow::Duel 手牌场地魔法发动后留场")
 	config.hand_size = 1;
 	config.seed = 29;
 
-	flow::Duel duel{fixture.cards(), selector, config};
+	flow::Duel duel{fixture.cards(), execution::DecisionDriver{selector.wait}, config};
 	REQUIRE(duel.initialize().has_value());
 	advance_to(duel, domain::Phase::MAIN_1);
 
@@ -1253,7 +1254,7 @@ TEST_CASE("flow::Duel 召唤成功时点触发")
 	config.decks[1] = make_deck(40, trigger_monster);
 	config.seed = 23;
 
-	flow::Duel duel{fixture.cards(), selector, config};
+	flow::Duel duel{fixture.cards(), execution::DecisionDriver{selector.wait}, config};
 	REQUIRE(duel.initialize().has_value());
 
 	advance_to(duel, domain::Phase::MAIN_1);
@@ -1276,7 +1277,7 @@ TEST_CASE("flow::Duel 结算产生的事件开启下一轮时点")
 	config.decks[1] = make_deck(40, plain_monster);
 	config.seed = 31;
 
-	flow::Duel duel{fixture.cards(), selector, config};
+	flow::Duel duel{fixture.cards(), execution::DecisionDriver{selector.wait}, config};
 	REQUIRE(duel.initialize().has_value());
 
 	advance_to(duel, domain::Phase::MAIN_1);
@@ -1307,7 +1308,7 @@ TEST_CASE("flow::Duel C1 上级召唤:祭品数量与解放")
 	config.decks[1] = make_deck(40, plain_monster);
 	config.seed = 41;
 
-	flow::Duel duel{fixture.cards(), selector, config};
+	flow::Duel duel{fixture.cards(), execution::DecisionDriver{selector.wait}, config};
 	REQUIRE(duel.initialize().has_value());
 
 	const auto split_hand = [&]() -> std::pair<std::vector<state::reference_slot_type>, std::vector<state::reference_slot_type>>
@@ -1479,7 +1480,7 @@ TEST_CASE("flow::Duel 召唤形式:原本等级与脚本例外")
 	config.decks[1] = make_deck(40, plain_monster);
 	config.seed = 47;
 
-	flow::Duel duel{fixture.cards(), selector, config};
+	flow::Duel duel{fixture.cards(), execution::DecisionDriver{selector.wait}, config};
 	REQUIRE(duel.initialize().has_value());
 	advance_to(duel, domain::Phase::MAIN_1);
 
@@ -1529,7 +1530,7 @@ TEST_CASE("flow::Duel 召唤形式:对方场上的祭品")
 	config.decks[1] = make_deck(40, plain_monster);
 	config.seed = 53;
 
-	flow::Duel duel{fixture.cards(), selector, config};
+	flow::Duel duel{fixture.cards(), execution::DecisionDriver{selector.wait}, config};
 	REQUIRE(duel.initialize().has_value());
 
 	const auto split_hand = [&](const domain::Player player, const domain::CardCode wanted) -> std::vector<state::reference_slot_type>
@@ -1622,7 +1623,7 @@ TEST_CASE("flow::Duel 发动区域受脚本限制")
 	config.decks[1] = make_deck(40, plain_monster);
 	config.seed = 43;
 
-	flow::Duel duel{fixture.cards(), selector, config};
+	flow::Duel duel{fixture.cards(), execution::DecisionDriver{selector.wait}, config};
 	REQUIRE(duel.initialize().has_value());
 
 	advance_to(duel, domain::Phase::MAIN_1);
@@ -1650,7 +1651,7 @@ TEST_CASE("flow::Duel 合法动作目录与判定一致")
 	config.decks[1] = make_deck(40, plain_monster);
 	config.seed = 37;
 
-	flow::Duel duel{fixture.cards(), selector, config};
+	flow::Duel duel{fixture.cards(), execution::DecisionDriver{selector.wait}, config};
 	REQUIRE(duel.initialize().has_value());
 
 	// 抽卡阶段:只能推进
@@ -1775,7 +1776,7 @@ TEST_CASE("flow::Duel 连锁:对手用反击陷阱无效发动")
 	config.hand_size = 1;
 	config.seed = 41;
 
-	flow::Duel duel{fixture.cards(), selector, config};
+	flow::Duel duel{fixture.cards(), execution::DecisionDriver{selector.wait}, config};
 	REQUIRE(duel.initialize().has_value());
 
 	// 先手:盖一张反击陷阱,结束回合
@@ -1846,7 +1847,7 @@ TEST_CASE("flow::Duel B1 激流葬只在本次召唤成功的响应窗口出现"
 		code = plain_monster;
 	}
 	config.decks[1] = make_deck(4, code);
-	flow::Duel duel{*cards, selector, config};
+	flow::Duel duel{*cards, execution::DecisionDriver{selector.wait}, config};
 	REQUIRE(duel.initialize().has_value());
 	advance_to(duel, domain::Phase::MAIN_1);
 	const auto trap = hand_of(duel, domain::Player::FIRST).front();
@@ -1905,7 +1906,7 @@ TEST_CASE("flow::Duel B1 C1 上级召唤结果确定后处理祭品自身的送�
 	config.hand_size = 3;
 	config.decks[0] = {self_loop_monster, self_loop_monster, external_tribute_monster, external_tribute_monster};
 	config.decks[1] = {plain_monster, plain_monster, response, response};
-	flow::Duel duel{*cards, selector, config};
+	flow::Duel duel{*cards, execution::DecisionDriver{selector.wait}, config};
 	REQUIRE(duel.initialize().has_value());
 	advance_to(duel, domain::Phase::MAIN_1);
 	const auto code = [](const state::reference_slot_type card) noexcept -> std::optional<domain::CardCode>
@@ -1982,7 +1983,7 @@ TEST_CASE("flow::Duel B1 以同一次伤害的玩家和数值检查对象、支�
 	config.decks[std::to_underlying(defender)] = {damage_watcher, damage_watcher, response, response};
 	config.decks[std::to_underlying(caster)] = make_deck(5, damages);
 	config.hand_size = 3;
-	flow::Duel duel{*cards, selector, config};
+	flow::Duel duel{*cards, execution::DecisionDriver{selector.wait}, config};
 	REQUIRE(duel.initialize().has_value());
 	advance_to(duel, domain::Phase::MAIN_1);
 
@@ -2035,7 +2036,7 @@ TEST_CASE("flow::Duel B1 召唤诱发抽卡后,下一轮响应看到抽卡事件
 	config.decks[0] = {watcher, response};
 	config.decks[1] = make_deck(5, trigger_monster);
 	config.hand_size = 2;
-	flow::Duel duel{*cards, selector, config};
+	flow::Duel duel{*cards, execution::DecisionDriver{selector.wait}, config};
 	REQUIRE(duel.initialize().has_value());
 	advance_to(duel, domain::Phase::MAIN_1);
 	const auto hand = hand_of(duel, domain::Player::FIRST);
@@ -2088,7 +2089,7 @@ TEST_CASE("flow::Duel B1 没有抽卡诱发效果时也可直接响应本次抽�
 		code = trigger_monster;
 	}
 	config.decks[1] = make_deck(4, code);
-	flow::Duel duel{*cards, selector, config};
+	flow::Duel duel{*cards, execution::DecisionDriver{selector.wait}, config};
 	REQUIRE(duel.initialize().has_value());
 	advance_to(duel, domain::Phase::MAIN_1);
 	const auto trap = hand_of(duel, domain::Player::FIRST).front();
@@ -2153,7 +2154,7 @@ TEST_CASE("flow::Duel B1 无效效果并破坏只处理仍关联的来源卡")
 		code = protected_spell;
 	}
 	config.decks[1] = make_deck(4, code);
-	flow::Duel duel{*cards, selector, config};
+	flow::Duel duel{*cards, execution::DecisionDriver{selector.wait}, config};
 	REQUIRE(duel.initialize().has_value());
 	advance_to(duel, domain::Phase::MAIN_1);
 	const auto trap = hand_of(duel, domain::Player::FIRST).front();
@@ -2212,7 +2213,7 @@ TEST_CASE("flow::Duel B1 神之宣告:只直接响应魔陷卡片发动,保护�
 		code = ignition_monster;
 	}
 	config.decks[1] = make_deck(4, code);
-	flow::Duel duel{*cards, selector, config};
+	flow::Duel duel{*cards, execution::DecisionDriver{selector.wait}, config};
 	REQUIRE(duel.initialize().has_value());
 	advance_to(duel, domain::Phase::MAIN_1);
 	const auto trap = hand_of(duel, domain::Player::FIRST).front();
@@ -2275,7 +2276,7 @@ TEST_CASE("flow::Duel B4 神之宣告连锁雷破,保留弃牌代价并按剩余
 	{
 		config.life_points = 1;
 	}
-	flow::Duel duel{*cards, selector, config};
+	flow::Duel duel{*cards, execution::DecisionDriver{selector.wait}, config};
 	REQUIRE(duel.initialize().has_value());
 	advance_to(duel, domain::Phase::MAIN_1);
 	constexpr domain::Placement placement{domain::SpellTrapPlacement{.column = domain::FieldColumn::C1, .position = domain::Position::FACE_DOWN_DEFENSE}};
@@ -2326,7 +2327,7 @@ TEST_CASE("flow::Duel B4 神之宣告不能越过怪兽效果响应先前的魔�
 	config.decks[0] = {negator, judgment};
 	config.decks[1] = make_deck(3, damage_spell);
 	TestSelector selector{};
-	flow::Duel duel{*cards, selector, config};
+	flow::Duel duel{*cards, execution::DecisionDriver{selector.wait}, config};
 	REQUIRE(duel.initialize().has_value());
 	advance_to(duel, domain::Phase::MAIN_1);
 	const auto hand = hand_of(duel, config.first);
@@ -2373,7 +2374,7 @@ TEST_CASE("flow::Duel B4 龙之灵庙只在发动被无效时撤回同名次数"
 	config.decks[0] = make_deck(3, response);
 	config.decks[1] = {shrine, shrine, shrine, dragon, dragon, dragon};
 	TestSelector selector{};
-	flow::Duel duel{*cards, selector, config};
+	flow::Duel duel{*cards, execution::DecisionDriver{selector.wait}, config};
 	REQUIRE(duel.initialize().has_value());
 	advance_to(duel, domain::Phase::MAIN_1);
 	constexpr domain::Placement placement{domain::SpellTrapPlacement{.column = domain::FieldColumn::C1, .position = domain::Position::FACE_DOWN_DEFENSE}};
@@ -2417,7 +2418,7 @@ TEST_CASE("flow::Duel 连锁:1速效果不能响应")
 	config.decks[1] = make_deck(20, ignition_monster);
 	config.seed = 43;
 
-	flow::Duel duel{fixture.cards(), selector, config};
+	flow::Duel duel{fixture.cards(), execution::DecisionDriver{selector.wait}, config};
 	REQUIRE(duel.initialize().has_value());
 
 	// 先手第1回合直接结束
@@ -2467,7 +2468,7 @@ TEST_CASE("flow::Duel 效果授予一次通常召唤")
 	config.hand_size = 3;
 	config.seed = 47;
 
-	flow::Duel duel{fixture.cards(), selector, config};
+	flow::Duel duel{fixture.cards(), execution::DecisionDriver{selector.wait}, config};
 	REQUIRE(duel.initialize().has_value());
 	advance_to(duel, domain::Phase::MAIN_1);
 
@@ -2507,7 +2508,7 @@ TEST_CASE("flow::Duel 快照与恢复")
 	config.decks[1] = make_deck(40, plain_monster);
 	config.seed = 29;
 
-	flow::Duel duel{fixture.cards(), selector, config};
+	flow::Duel duel{fixture.cards(), execution::DecisionDriver{selector.wait}, config};
 	REQUIRE(duel.initialize().has_value());
 	advance_to(duel, domain::Phase::MAIN_1);
 
@@ -2563,7 +2564,7 @@ TEST_CASE("flow::Duel 公共投影不包含手牌和里侧卡身份")
 	flow::DuelConfig config{};
 	config.decks[0] = make_deck(12, plain_monster);
 	config.decks[1] = make_deck(12, plain_monster);
-	flow::Duel duel{fixture.cards(), selector, config};
+	flow::Duel duel{fixture.cards(), execution::DecisionDriver{selector.wait}, config};
 	REQUIRE(duel.initialize().has_value());
 
 	auto setup = duel.snapshot();
@@ -2597,7 +2598,7 @@ TEST_CASE("flow::Duel 快照恢复后仍保留盖放当回合的限制")
 	config.hand_size = 1;
 	config.seed = 31;
 
-	flow::Duel duel{fixture.cards(), selector, config};
+	flow::Duel duel{fixture.cards(), execution::DecisionDriver{selector.wait}, config};
 	REQUIRE(duel.initialize().has_value());
 	advance_to(duel, domain::Phase::MAIN_1);
 
@@ -2653,7 +2654,7 @@ TEST_CASE("flow::Duel 同一次效果伤害区分平局、单方胜出与未结�
 	{
 		TestSelector selector{};
 		config.first = first;
-		flow::Duel duel{*cards, selector, config};
+		flow::Duel duel{*cards, execution::DecisionDriver{selector.wait}, config};
 		REQUIRE(duel.initialize().has_value());
 		advance_to(duel, domain::Phase::MAIN_1);
 		const auto before = duel.snapshot();
@@ -2708,7 +2709,7 @@ TEST_CASE("flow::Duel 仅改变快照的胜负结果也会改变指纹")
 	flow::DuelConfig config{};
 	config.decks[0] = make_deck(10, plain_monster);
 	config.decks[1] = make_deck(10, plain_monster);
-	flow::Duel duel{fixture.cards(), selector, config};
+	flow::Duel duel{fixture.cards(), execution::DecisionDriver{selector.wait}, config};
 	REQUIRE(duel.initialize().has_value());
 	auto snapshot = duel.snapshot();
 	const auto ongoing = duel.hash();
@@ -2746,7 +2747,7 @@ TEST_CASE("flow::Duel 响应伤害已决胜时停止后续处理")
 		config.decks[1] = make_deck(10, plain_monster);
 	}
 	config.life_points = 1000;
-	flow::Duel duel{*cards, selector, config};
+	flow::Duel duel{*cards, execution::DecisionDriver{selector.wait}, config};
 	REQUIRE(duel.initialize().has_value());
 	advance_to(duel, domain::Phase::MAIN_1);
 	constexpr domain::Placement placement{domain::SpellTrapPlacement{.column = domain::FieldColumn::C1, .position = domain::Position::FACE_DOWN_DEFENSE}};
@@ -2789,7 +2790,7 @@ TEST_CASE("flow::Duel 快照恢复清除已产生的胜负")
 	config.life_points = 500;
 	config.seed = 5;
 
-	flow::Duel duel{fixture.cards(), selector, config};
+	flow::Duel duel{fixture.cards(), execution::DecisionDriver{selector.wait}, config};
 	REQUIRE(duel.initialize().has_value());
 	advance_to(duel, domain::Phase::MAIN_1);
 
@@ -2841,7 +2842,7 @@ TEST_CASE("flow::Duel B1 战破抗性在伤害计算时同时判定,不抵消伤
 	config.decks[0] = {protected_defender ? code : protector};
 	config.decks[1] = make_deck(2, protected_defender ? protector : code);
 	config.hand_size = 1;
-	flow::Duel duel{*cards, selector, config};
+	flow::Duel duel{*cards, execution::DecisionDriver{selector.wait}, config};
 	REQUIRE(duel.initialize().has_value());
 	advance_to(duel, domain::Phase::MAIN_1);
 	const auto defender = hand_of(duel, domain::Player::FIRST).front();
@@ -2957,7 +2958,7 @@ TEST_CASE("flow::Duel D3 巨大老鼠在伤害步骤结束时由原持有者选�
 	config.hand_size = 5;
 	config.decks[0] = make_deck(11, dragon);
 	config.decks[1] = make_deck(11, dragon);
-	flow::Duel duel{*cards, selector, config};
+	flow::Duel duel{*cards, execution::DecisionDriver{selector.wait}, config};
 	REQUIRE(duel.initialize().has_value());
 	advance_to(duel, domain::Phase::END);
 	REQUIRE(duel.advance_phase().has_value());
@@ -3068,7 +3069,7 @@ TEST_CASE("flow::Duel 战斗:守备被战破不产生战斗伤害")
 	config.hand_size = 1;
 	config.seed = 11;
 
-	flow::Duel duel{fixture.cards(), selector, config};
+	flow::Duel duel{fixture.cards(), execution::DecisionDriver{selector.wait}, config};
 	REQUIRE(duel.initialize().has_value());
 
 	// 先手:召唤 1000 攻;后手:里侧守备盖一只 500/200
@@ -3110,7 +3111,7 @@ TEST_CASE("flow::Duel 战斗:攻击力低于守备力时攻击方受差值伤害
 	config.hand_size = 1;
 	config.seed = 13;
 
-	flow::Duel duel{fixture.cards(), selector, config};
+	flow::Duel duel{fixture.cards(), execution::DecisionDriver{selector.wait}, config};
 	REQUIRE(duel.initialize().has_value());
 
 	advance_to(duel, domain::Phase::MAIN_1);
@@ -3147,7 +3148,7 @@ TEST_CASE("flow::Duel 战斗:召唤当回合可以攻击")
 	config.decks[1] = make_deck(40, plain_monster);
 	config.seed = 17;
 
-	flow::Duel duel{fixture.cards(), selector, config};
+	flow::Duel duel{fixture.cards(), execution::DecisionDriver{selector.wait}, config};
 	REQUIRE(duel.initialize().has_value());
 
 	advance_to(duel, domain::Phase::MAIN_1);
@@ -3181,7 +3182,7 @@ TEST_CASE("flow::Duel 准备阶段开启时点")
 	config.decks[1] = make_deck(40, plain_monster);
 	config.seed = 19;
 
-	flow::Duel duel{fixture.cards(), selector, config};
+	flow::Duel duel{fixture.cards(), execution::DecisionDriver{selector.wait}, config};
 	REQUIRE(duel.initialize().has_value());
 
 	advance_to(duel, domain::Phase::MAIN_1);
@@ -3213,7 +3214,7 @@ TEST_CASE("flow::Duel C1 盖放怪兽不触发召唤成功时")
 	config.decks[1] = make_deck(40, plain_monster);
 	config.seed = 23;
 
-	flow::Duel duel{fixture.cards(), selector, config};
+	flow::Duel duel{fixture.cards(), execution::DecisionDriver{selector.wait}, config};
 	REQUIRE(duel.initialize().has_value());
 	advance_to(duel, domain::Phase::MAIN_1);
 
@@ -3242,7 +3243,7 @@ TEST_CASE("flow::Duel 伤害计算时开启时点")
 	config.decks[1] = make_deck(40, plain_monster);
 	config.seed = 29;
 
-	flow::Duel duel{fixture.cards(), selector, config};
+	flow::Duel duel{fixture.cards(), execution::DecisionDriver{selector.wait}, config};
 	REQUIRE(duel.initialize().has_value());
 
 	advance_to(duel, domain::Phase::MAIN_1);
@@ -3276,7 +3277,7 @@ TEST_CASE("flow::Duel 变更表示形式")
 	config.decks[1] = make_deck(40, plain_monster);
 	config.seed = 37;
 
-	flow::Duel duel{fixture.cards(), selector, config};
+	flow::Duel duel{fixture.cards(), execution::DecisionDriver{selector.wait}, config};
 	REQUIRE(duel.initialize().has_value());
 
 	advance_to(duel, domain::Phase::MAIN_1);
@@ -3314,7 +3315,7 @@ TEST_CASE("flow::Duel 反转召唤")
 	config.decks[1] = make_deck(40, plain_monster);
 	config.seed = 41;
 
-	flow::Duel duel{fixture.cards(), selector, config};
+	flow::Duel duel{fixture.cards(), execution::DecisionDriver{selector.wait}, config};
 	REQUIRE(duel.initialize().has_value());
 
 	advance_to(duel, domain::Phase::MAIN_1);
@@ -3426,7 +3427,7 @@ TEST_CASE("flow::Duel 响应窗口:攻击宣言时对方发动盖放的陷阱")
 	config.hand_size = 5;
 	config.seed = 71;
 
-	flow::Duel duel{fixture.cards(), selector, config};
+	flow::Duel duel{fixture.cards(), execution::DecisionDriver{selector.wait}, config};
 	REQUIRE(duel.initialize().has_value());
 
 	const auto first_hand = hand_of(duel, domain::Player::FIRST);
@@ -3494,7 +3495,7 @@ TEST_CASE("flow::Duel C1 盖放与召唤之际的候选分离,神之宣告破坏
 		config.decks[0] = make_deck(10, jar);
 		config.decks[1] = {judgment, plain_trap, judgment};
 	}
-	flow::Duel duel{*cards, selector, config};
+	flow::Duel duel{*cards, execution::DecisionDriver{selector.wait}, config};
 	REQUIRE(duel.initialize().has_value());
 	advance_to(duel, domain::Phase::MAIN_1);
 	if (flip)
@@ -3566,7 +3567,7 @@ TEST_CASE("flow::Duel C1 双方神之宣告:回合玩家先响应,第二环只�
 	config.hand_size = 2;
 	config.decks[0] = {judgment, judgment, plain_monster};
 	config.decks[1] = make_deck(3, judgment);
-	flow::Duel duel{*cards, selector, config};
+	flow::Duel duel{*cards, execution::DecisionDriver{selector.wait}, config};
 	REQUIRE(duel.initialize().has_value());
 	advance_to(duel, domain::Phase::MAIN_1);
 	const auto hand = hand_of(duel, config.first);
@@ -3609,7 +3610,7 @@ TEST_CASE("flow::Duel C1 只无效通常召唤时按规则送墓")
 	config.hand_size = 5;
 	config.seed = 91;
 
-	flow::Duel duel{fixture.cards(), selector, config};
+	flow::Duel duel{fixture.cards(), execution::DecisionDriver{selector.wait}, config};
 	REQUIRE(duel.initialize().has_value());
 
 	// 先手什么都不做,把回合交给后手
@@ -3674,7 +3675,7 @@ TEST_CASE("flow::Duel D5 攻击宣言后变更表示形式,先确认攻击是否
 	config.hand_size = 3;
 	config.decks[0] = make_deck(10, dragon);
 	config.decks[1] = make_deck(10, dragon);
-	flow::Duel duel{*cards, selector, config};
+	flow::Duel duel{*cards, execution::DecisionDriver{selector.wait}, config};
 	REQUIRE(duel.initialize().has_value());
 	advance_to(duel, domain::Phase::END);
 	REQUIRE(duel.advance_phase().has_value());
@@ -3790,7 +3791,7 @@ TEST_CASE("flow::Duel D6 攻击卷回:宣言后对象消失,攻方选择直击�
 	config.hand_size = 5;
 	config.seed = 93;
 
-	flow::Duel duel{fixture.cards(), selector, config};
+	flow::Duel duel{fixture.cards(), execution::DecisionDriver{selector.wait}, config};
 	REQUIRE(duel.initialize().has_value());
 
 	// 先手:召唤 1 只怪兽,结束回合
@@ -3882,7 +3883,7 @@ TEST_CASE("flow::Duel D6 卷回只重新选择攻击对象,保留宣言与连锁
 	config.hand_size = 4;
 	config.decks[0] = make_deck(10, plain_monster);
 	config.decks[1] = make_deck(10, plain_monster);
-	flow::Duel duel{*cards, selector, config};
+	flow::Duel duel{*cards, execution::DecisionDriver{selector.wait}, config};
 	REQUIRE(duel.initialize().has_value());
 	advance_to(duel, domain::Phase::END);
 	REQUIRE(duel.advance_phase().has_value());
@@ -4055,7 +4056,7 @@ TEST_CASE("flow::Duel 攻击:效果允许直击,但不能直接攻击自己的�
 	config.hand_size = 5;
 	config.seed = 101;
 
-	flow::Duel duel{fixture.cards(), selector, config};
+	flow::Duel duel{fixture.cards(), execution::DecisionDriver{selector.wait}, config};
 	REQUIRE(duel.initialize().has_value());
 
 	// 先手:召唤"可以直接攻击"的怪兽
@@ -4109,7 +4110,7 @@ TEST_CASE("flow::Duel 攻击对象变更:直接攻击被改成攻击怪兽")
 	config.hand_size = 5;
 	config.seed = 113;
 
-	flow::Duel duel{fixture.cards(), selector, config};
+	flow::Duel duel{fixture.cards(), execution::DecisionDriver{selector.wait}, config};
 	REQUIRE(duel.initialize().has_value());
 
 	// 先手:召唤"可以直接攻击"的怪兽
@@ -4182,7 +4183,7 @@ TEST_CASE("flow::Duel 攻击无效:攻击宣言窗口里无效攻击")
 	config.hand_size = 5;
 	config.seed = 127;
 
-	flow::Duel duel{fixture.cards(), selector, config};
+	flow::Duel duel{fixture.cards(), execution::DecisionDriver{selector.wait}, config};
 	REQUIRE(duel.initialize().has_value());
 
 	// 先手:召唤攻击者
@@ -4250,7 +4251,7 @@ TEST_CASE("flow::Duel B3 手牌突进在伤害步骤开始至伤害计算前发�
 	config.hand_size = 2;
 	config.decks[0] = make_deck(3, judgment);
 	config.decks[1] = {plain_monster, rush, moon};
-	flow::Duel duel{*cards, selector, config};
+	flow::Duel duel{*cards, execution::DecisionDriver{selector.wait}, config};
 	REQUIRE(duel.initialize().has_value());
 	advance_to(duel, domain::Phase::MAIN_1);
 	const auto trap = hand_of(duel, config.first).front();
@@ -4315,7 +4316,7 @@ TEST_CASE("flow::Duel 伤害步骤限制:只允许声明 DAMAGE_STEP 的效果")
 	config.hand_size = 5;
 	config.seed = 17;
 
-	flow::Duel duel{fixture.cards(), selector, config};
+	flow::Duel duel{fixture.cards(), execution::DecisionDriver{selector.wait}, config};
 	REQUIRE(duel.initialize().has_value());
 
 	// 先手:召唤攻击者
@@ -4374,7 +4375,7 @@ TEST_CASE("flow::DSL 快照恢复后按原状态继续发动并在回合结束�
 	config.hand_size = 1;
 	config.decks[0] = make_deck(4, code);
 	config.decks[1] = make_deck(4, code);
-	flow::Duel duel{*cards, selector, config};
+	flow::Duel duel{*cards, execution::DecisionDriver{selector.wait}, config};
 	REQUIRE(duel.initialize().has_value());
 	advance_to(duel, domain::Phase::MAIN_1);
 	const auto source = hand_of(duel, config.first).front();
@@ -4406,7 +4407,7 @@ TEST_CASE("flow::Duel 条件判不出来时不把效果当成可用")
 	config.hand_size = 1;
 	config.seed = 29;
 
-	flow::Duel duel{fixture.cards(), selector, config};
+	flow::Duel duel{fixture.cards(), execution::DecisionDriver{selector.wait}, config};
 	REQUIRE(duel.initialize().has_value());
 	advance_to(duel, domain::Phase::MAIN_1);
 
@@ -4439,7 +4440,7 @@ TEST_CASE("flow::Duel 一回合一次的效果只能用一次")
 	config.decks[1] = make_deck(40, plain_monster);
 	config.seed = 23;
 
-	flow::Duel duel{fixture.cards(), selector, config};
+	flow::Duel duel{fixture.cards(), execution::DecisionDriver{selector.wait}, config};
 	REQUIRE(duel.initialize().has_value());
 	advance_to(duel, domain::Phase::MAIN_1);
 
@@ -4490,7 +4491,7 @@ TEST_CASE("flow::Duel 卡名一回合一次跨同名卡生效")
 	config.hand_size = 2;
 	config.seed = 31;
 
-	flow::Duel duel{fixture.cards(), selector, config};
+	flow::Duel duel{fixture.cards(), execution::DecisionDriver{selector.wait}, config};
 	REQUIRE(duel.initialize().has_value());
 	advance_to(duel, domain::Phase::MAIN_1);
 
@@ -4539,7 +4540,7 @@ TEST_CASE("flow::Duel 快照往返保持全量指纹")
 	config.decks[1] = make_deck(20, plain_monster);
 	config.seed = 41;
 
-	flow::Duel duel{fixture.cards(), selector, config};
+	flow::Duel duel{fixture.cards(), execution::DecisionDriver{selector.wait}, config};
 	REQUIRE(duel.initialize().has_value());
 	advance_to(duel, domain::Phase::MAIN_1);
 
@@ -4567,7 +4568,7 @@ TEST_CASE("flow::Duel 战斗后的快照保留战斗步骤")
 	config.decks[1] = make_deck(20, plain_monster);
 	config.seed = 43;
 
-	flow::Duel duel{fixture.cards(), selector, config};
+	flow::Duel duel{fixture.cards(), execution::DecisionDriver{selector.wait}, config};
 	REQUIRE(duel.initialize().has_value());
 	advance_to(duel, domain::Phase::MAIN_1);
 
@@ -4602,7 +4603,7 @@ TEST_CASE("flow::Duel 快照自相矛盾时拒绝恢复")
 	config.decks[1] = make_deck(20, plain_monster);
 	config.seed = 47;
 
-	flow::Duel duel{fixture.cards(), selector, config};
+	flow::Duel duel{fixture.cards(), execution::DecisionDriver{selector.wait}, config};
 	REQUIRE(duel.initialize().has_value());
 
 	auto snapshot = duel.snapshot();
@@ -4641,7 +4642,7 @@ TEST_CASE("flow::Duel 战斗:攻击表示时攻击力低的一方被破坏并受
 	config.hand_size = 1;
 	config.seed = 53;
 
-	flow::Duel duel{fixture.cards(), selector, config};
+	flow::Duel duel{fixture.cards(), execution::DecisionDriver{selector.wait}, config};
 	REQUIRE(duel.initialize().has_value());
 
 	advance_to(duel, domain::Phase::MAIN_1);
@@ -4679,7 +4680,7 @@ TEST_CASE("flow::Duel 战斗:攻击力 0 的直接攻击不产生战斗伤害")
 	config.decks[1] = make_deck(20, plain_monster);
 	config.seed = 59;
 
-	flow::Duel duel{fixture.cards(), selector, config};
+	flow::Duel duel{fixture.cards(), execution::DecisionDriver{selector.wait}, config};
 	REQUIRE(duel.initialize().has_value());
 
 	advance_to(duel, domain::Phase::MAIN_1);
@@ -4711,7 +4712,7 @@ TEST_CASE("flow::Duel 攻击者在宣言窗口离场时战斗不成立")
 	config.hand_size = 5;
 	config.seed = 61;
 
-	flow::Duel duel{fixture.cards(), selector, config};
+	flow::Duel duel{fixture.cards(), execution::DecisionDriver{selector.wait}, config};
 	REQUIRE(duel.initialize().has_value());
 
 	advance_to(duel, domain::Phase::MAIN_1);
@@ -4762,7 +4763,7 @@ TEST_CASE("flow::Duel 对手在我方结束阶段获得优先权")
 	config.hand_size = 5;
 	config.seed = 71;
 
-	flow::Duel duel{fixture.cards(), selector, config};
+	flow::Duel duel{fixture.cards(), execution::DecisionDriver{selector.wait}, config};
 	REQUIRE(duel.initialize().has_value());
 
 	// 先手:直接结束
@@ -4809,7 +4810,7 @@ TEST_CASE("flow::Duel B3 手牌速攻魔法在自己回合的阶段窗口发动"
 	config.hand_size = 3;
 	config.seed = 73;
 
-	flow::Duel duel{fixture.cards(), selector, config};
+	flow::Duel duel{fixture.cards(), execution::DecisionDriver{selector.wait}, config};
 	selector.chain_accepts = 1;
 	REQUIRE(duel.initialize().has_value());
 	// 先手不通常抽卡,仍有抽卡阶段的快速效果窗口
@@ -4868,7 +4869,7 @@ TEST_CASE("flow::Duel B3 盖放当回合区分通常魔法和速攻魔法")
 	config.hand_size = 1;
 	config.decks[0] = make_deck(3, code);
 	config.decks[1] = make_deck(3, plain_monster);
-	flow::Duel duel{fixture.cards(), selector, config};
+	flow::Duel duel{fixture.cards(), execution::DecisionDriver{selector.wait}, config};
 	REQUIRE(duel.initialize().has_value());
 	advance_to(duel, domain::Phase::MAIN_1);
 	const auto spell = hand_of(duel, config.first).front();
@@ -4917,7 +4918,7 @@ TEST_CASE("flow::Duel B2 旋风和双龙卷不能选正在发动的自身")
 	config.hand_size = spell == cyclone ? 2 : 3;
 	config.decks[0] = make_deck(config.hand_size, spell);
 	config.decks[1] = config.decks[0];
-	flow::Duel duel{*cards, selector, config};
+	flow::Duel duel{*cards, execution::DecisionDriver{selector.wait}, config};
 	REQUIRE(duel.initialize().has_value());
 	advance_to(duel, domain::Phase::MAIN_1);
 	const auto hand = hand_of(duel, player);
@@ -4949,7 +4950,7 @@ TEST_CASE("flow::Duel B2 拒绝非法响应后仍结算已成立的前环")
 	config.decks[0] = {damage_spell, response, weak_defense_monster, weak_defense_monster};
 	config.decks[1] = make_deck(config.hand_size, weak_defense_monster);
 	TestSelector selector{};
-	flow::Duel duel{*cards, selector, config};
+	flow::Duel duel{*cards, execution::DecisionDriver{selector.wait}, config};
 	REQUIRE(duel.initialize().has_value());
 	advance_to(duel, domain::Phase::MAIN_1);
 	auto hand = hand_of(duel, config.first);
@@ -4982,7 +4983,7 @@ TEST_CASE("flow::Duel B2 诱发结算后确认次数并保留在快照中")
 	config.hand_size = 1;
 	config.decks[0] = {trigger, trigger};
 	config.decks[1] = make_deck(2, plain_monster);
-	flow::Duel duel{*cards, selector, config};
+	flow::Duel duel{*cards, execution::DecisionDriver{selector.wait}, config};
 	REQUIRE(duel.initialize().has_value());
 	advance_to(duel, domain::Phase::MAIN_1);
 	const auto hand = hand_of(duel, config.first);
@@ -5019,7 +5020,7 @@ TEST_CASE("flow::Duel 强欲之壶发动时必须能抽两张")
 		flow::DuelConfig config{};
 		config.decks[0] = make_deck(config.hand_size + remaining, draw_two);
 		config.decks[1] = make_deck(10, draw_two);
-		flow::Duel duel{*cards, selector, config};
+		flow::Duel duel{*cards, execution::DecisionDriver{selector.wait}, config};
 		REQUIRE(duel.initialize().has_value());
 		advance_to(duel, domain::Phase::MAIN_1);
 		const auto source = hand_of(duel, domain::Player::FIRST).front();
@@ -5078,7 +5079,7 @@ TEST_CASE("flow::Duel 合法发动后连锁响应使抽卡不足")
 		// 两张陷阱发动时都还剩三张,连锁三先抽二,连锁二只能抽到一张
 		config.decks[1] = make_deck(9, damage_spell);
 	}
-	flow::Duel duel{*cards, selector, config};
+	flow::Duel duel{*cards, execution::DecisionDriver{selector.wait}, config};
 	REQUIRE(duel.initialize().has_value());
 	advance_to(duel, domain::Phase::MAIN_1);
 	const auto spell = config.decks[1].front();
@@ -5144,7 +5145,7 @@ TEST_CASE("flow::Duel 抽卡不足时保留本环按实抽数进行的选择,停
 		flow::DuelConfig config{};
 		config.decks[0] = make_deck(5 + remaining, monster);
 		config.decks[1] = make_deck(10, plain_monster);
-		flow::Duel duel{*cards, selector, config};
+		flow::Duel duel{*cards, execution::DecisionDriver{selector.wait}, config};
 		REQUIRE(duel.initialize().has_value());
 		advance_to(duel, domain::Phase::MAIN_1);
 		const auto source = hand_of(duel, domain::Player::FIRST).front();
@@ -5183,7 +5184,7 @@ TEST_CASE("flow::Duel 效果伤害令生命值归零后不再执行之后的抽�
 		config.life_points = life;
 		config.decks[0] = make_deck(10, spell);
 		config.decks[1] = make_deck(10, spell);
-		flow::Duel duel{*cards, selector, config};
+		flow::Duel duel{*cards, execution::DecisionDriver{selector.wait}, config};
 		REQUIRE(duel.initialize().has_value());
 		advance_to(duel, domain::Phase::MAIN_1);
 		const auto source = hand_of(duel, domain::Player::FIRST).front();
@@ -5214,7 +5215,7 @@ TEST_CASE("flow::Duel 抽卡张数求值失败时报告结算错误")
 	flow::DuelConfig config{};
 	config.decks[0] = make_deck(5, spell);
 	config.decks[1] = make_deck(10, spell);
-	flow::Duel duel{*cards, selector, config};
+	flow::Duel duel{*cards, execution::DecisionDriver{selector.wait}, config};
 	REQUIRE(duel.initialize().has_value());
 	advance_to(duel, domain::Phase::MAIN_1);
 	const auto source = hand_of(duel, domain::Player::FIRST).front();
@@ -5314,7 +5315,7 @@ TEST_CASE("flow::Duel D4 变形壶在伤害计算前翻面,计算后发动")
 		observe = true;
 	}
 
-	flow::Duel duel{*cards, selector, config};
+	flow::Duel duel{*cards, execution::DecisionDriver{selector.wait}, config};
 	selector.duel = &duel;
 	REQUIRE(duel.initialize().has_value());
 	advance_to(duel, domain::Phase::END);
@@ -5391,7 +5392,7 @@ TEST_CASE("flow::Duel D4 效果翻面和反转召唤都只发动本次反转的�
 	config.hand_size = 3;
 	config.decks[0] = make_deck(8, jar);
 	config.decks[1] = make_deck(8, jar);
-	flow::Duel duel{*cards, selector, config};
+	flow::Duel duel{*cards, execution::DecisionDriver{selector.wait}, config};
 	REQUIRE(duel.initialize().has_value());
 	advance_to(duel, domain::Phase::MAIN_1);
 	auto snapshot = duel.snapshot();
@@ -5456,7 +5457,7 @@ TEST_CASE("flow::Duel 变形壶必发并同时检查双方抽卡不足")
 		config.decks[0] = make_deck(11, jar);
 		config.decks[1] = make_deck(11, watcher);
 	}
-	flow::Duel duel{*cards, selector, config};
+	flow::Duel duel{*cards, execution::DecisionDriver{selector.wait}, config};
 	REQUIRE(duel.initialize().has_value());
 	advance_to(duel, domain::Phase::MAIN_1);
 	const auto monster = hand_of(duel, domain::Player::FIRST).front();
@@ -5539,7 +5540,7 @@ TEST_CASE("flow::Duel SEGOC 逐组询问双方,只将选中的效果入链")
 	flow::DuelConfig config{};
 	config.decks[0] = make_deck(10, plain_monster);
 	config.decks[1] = make_deck(10, plain_monster);
-	flow::Duel duel{*cards, selector, config};
+	flow::Duel duel{*cards, execution::DecisionDriver{selector.wait}, config};
 	REQUIRE(duel.initialize().has_value());
 	advance_to(duel, domain::Phase::MAIN_1);
 	auto snapshot = duel.snapshot();
@@ -5662,7 +5663,7 @@ TEST_CASE("flow::Duel C4 抽卡批次、选发时点与链后响应")
 	flow::DuelConfig config{};
 	config.decks[0] = make_deck(10, plain_monster);
 	config.decks[1] = make_deck(10, plain_monster);
-	flow::Duel duel{*cards, selector, config};
+	flow::Duel duel{*cards, execution::DecisionDriver{selector.wait}, config};
 	REQUIRE(duel.initialize().has_value());
 	advance_to(duel, domain::Phase::MAIN_1);
 	// 直接预置局面,避免通常抽卡提前消耗观察怪兽的次数
@@ -5739,7 +5740,7 @@ TEST_CASE("flow::Duel 通常抽卡和效果抽卡按次触发并保留抽卡玩�
 		config.decks[1] = make_deck(10, plain_spell);
 	}
 
-	flow::Duel duel{*cards, selector, config};
+	flow::Duel duel{*cards, execution::DecisionDriver{selector.wait}, config};
 	REQUIRE(duel.initialize().has_value());
 	advance_to(duel, domain::Phase::MAIN_1);
 	REQUIRE(duel.normal_summon(hand_of(duel, domain::Player::FIRST).front(), main_phase_column(), false).has_value());
@@ -5772,7 +5773,7 @@ TEST_CASE("flow::Duel 受到效果伤害时触发")
 	config.decks[1] = make_deck(20, damage_watcher);
 	config.seed = 79;
 
-	flow::Duel duel{fixture.cards(), selector, config};
+	flow::Duel duel{fixture.cards(), execution::DecisionDriver{selector.wait}, config};
 	REQUIRE(duel.initialize().has_value());
 
 	// 后手先把"受到效果伤害时"的怪兽摆上场
@@ -5819,7 +5820,7 @@ TEST_CASE("flow::Duel 有卡被除外时触发")
 	config.hand_size = 5;
 	config.seed = 83;
 
-	flow::Duel duel{fixture.cards(), selector, config};
+	flow::Duel duel{fixture.cards(), execution::DecisionDriver{selector.wait}, config};
 	REQUIRE(duel.initialize().has_value());
 
 	advance_to(duel, domain::Phase::MAIN_1);
@@ -5878,7 +5879,7 @@ TEST_CASE("flow::Duel C1 反转召唤之际:对方可以无效反转召唤")
 	config.hand_size = 5;
 	config.seed = 89;
 
-	flow::Duel duel{fixture.cards(), selector, config};
+	flow::Duel duel{fixture.cards(), execution::DecisionDriver{selector.wait}, config};
 	REQUIRE(duel.initialize().has_value());
 
 	// 先手:盖放一只怪兽(里侧守备)
@@ -5928,7 +5929,7 @@ TEST_CASE("flow::Duel 里侧表示的怪兽不能发动效果")
 	config.decks[1] = make_deck(20, plain_monster);
 	config.seed = 101;
 
-	flow::Duel duel{fixture.cards(), selector, config};
+	flow::Duel duel{fixture.cards(), execution::DecisionDriver{selector.wait}, config};
 	REQUIRE(duel.initialize().has_value());
 
 	// 第一回合:盖放
@@ -5964,7 +5965,7 @@ TEST_CASE("flow::Duel B3 场地魔法盖放当回合即可发动并留场")
 	config.decks[1] = make_deck(20, plain_monster);
 	config.seed = 103;
 
-	flow::Duel duel{fixture.cards(), selector, config};
+	flow::Duel duel{fixture.cards(), execution::DecisionDriver{selector.wait}, config};
 	REQUIRE(duel.initialize().has_value());
 
 	// 第一回合:盖放场地魔法
@@ -6003,7 +6004,7 @@ TEST_CASE("flow::Duel B3 里侧陷阱不能以诱发效果入链")
 	config.hand_size = 2;
 	config.seed = 107;
 
-	flow::Duel duel{fixture.cards(), selector, config};
+	flow::Duel duel{fixture.cards(), execution::DecisionDriver{selector.wait}, config};
 	REQUIRE(duel.initialize().has_value());
 	advance_to(duel, domain::Phase::MAIN_1);
 
@@ -6114,7 +6115,7 @@ TEST_CASE("flow::Duel C2 追加召唤按产生请求的链环决定响应,成功
 	config.hand_size = 3;
 	config.decks[0] = make_deck(8, trigger_monster);
 	config.decks[1] = make_deck(5, judgment);
-	flow::Duel duel{*cards, selector, config};
+	flow::Duel duel{*cards, execution::DecisionDriver{selector.wait}, config};
 	REQUIRE(duel.initialize().has_value());
 	advance_to(duel, domain::Phase::MAIN_1);
 	// 预置两张盖卡,保证各分支的手牌、卡组和盖放回合一致
@@ -6193,7 +6194,7 @@ TEST_CASE("flow::Duel D1 墓地起动只列出明确声明的效果,由所选实
 	config.hand_size = 6;
 	config.decks[0] = make_deck(8, dragon);
 	config.decks[1] = make_deck(8, dragon);
-	flow::Duel duel{*cards, selector, config};
+	flow::Duel duel{*cards, execution::DecisionDriver{selector.wait}, config};
 	REQUIRE(duel.initialize().has_value());
 	advance_to(duel, domain::Phase::MAIN_1);
 
@@ -6295,7 +6296,7 @@ TEST_CASE("flow::Duel D2 死者苏生只能选择满足苏生限制的墓地怪�
 	config.hand_size = domain::total_field_columns + 2;
 	config.decks[0] = make_deck(config.hand_size + 1, dragon);
 	config.decks[1] = make_deck(config.hand_size + 1, dragon);
-	flow::Duel duel{*cards, selector, config};
+	flow::Duel duel{*cards, execution::DecisionDriver{selector.wait}, config};
 	REQUIRE(duel.initialize().has_value());
 	advance_to(duel, domain::Phase::MAIN_1);
 	const auto hand = hand_of(duel, config.first);
@@ -6379,7 +6380,7 @@ TEST_CASE("flow::Duel C2 神之宣告只能响应死者苏生的发动,不能响
 	config.hand_size = 1;
 	config.decks[0] = make_deck(3, judgment);
 	config.decks[1] = {reborn, dragon};
-	flow::Duel duel{*cards, selector, config};
+	flow::Duel duel{*cards, execution::DecisionDriver{selector.wait}, config};
 	REQUIRE(duel.initialize().has_value());
 	advance_to(duel, domain::Phase::MAIN_1);
 	constexpr domain::Placement placement{domain::SpellTrapPlacement{.column = domain::FieldColumn::C1, .position = domain::Position::FACE_DOWN_DEFENSE}};
@@ -6421,7 +6422,7 @@ TEST_CASE("flow::Duel C2 效果授予的通召可以被无效")
 	config.hand_size = 5;
 	config.seed = 109;
 
-	flow::Duel duel{fixture.cards(), selector, config};
+	flow::Duel duel{fixture.cards(), execution::DecisionDriver{selector.wait}, config};
 	REQUIRE(duel.initialize().has_value());
 
 	advance_to(duel, domain::Phase::END);
@@ -6477,7 +6478,7 @@ TEST_CASE("flow::Duel 快照保留持续修饰")
 	config.decks[1] = make_deck(20, plain_monster);
 	config.seed = 43;
 
-	flow::Duel duel{fixture.cards(), selector, config};
+	flow::Duel duel{fixture.cards(), execution::DecisionDriver{selector.wait}, config};
 	REQUIRE(duel.initialize().has_value());
 	advance_to(duel, domain::Phase::MAIN_1);
 
@@ -6511,7 +6512,7 @@ TEST_CASE("flow::Duel 效果被无效后仍可发动,但结算什么都不做")
 	config.hand_size = 5;
 	config.seed = 47;
 
-	flow::Duel duel{fixture.cards(), selector, config};
+	flow::Duel duel{fixture.cards(), execution::DecisionDriver{selector.wait}, config};
 	REQUIRE(duel.initialize().has_value());
 	advance_to(duel, domain::Phase::MAIN_1);
 
@@ -6564,7 +6565,7 @@ TEST_CASE("flow::Duel 不能发动效果时被拒")
 	config.hand_size = 5;
 	config.seed = 53;
 
-	flow::Duel duel{fixture.cards(), selector, config};
+	flow::Duel duel{fixture.cards(), execution::DecisionDriver{selector.wait}, config};
 	REQUIRE(duel.initialize().has_value());
 	advance_to(duel, domain::Phase::MAIN_1);
 
@@ -6621,7 +6622,7 @@ TEST_CASE("flow::DuelSession D6 连锁、付费选对象、卷回可分别等待
 	}
 
 	TestSelector selector{};
-	flow::Duel baseline{*cards, selector, config};
+	flow::Duel baseline{*cards, execution::DecisionDriver{selector.wait}, config};
 	REQUIRE(baseline.initialize().has_value());
 	advance_to(baseline, domain::Phase::BATTLE);
 	auto setup = baseline.snapshot();
@@ -6857,6 +6858,46 @@ TEST_CASE("flow::DuelSession 初始化、查询目录并提交通用动作")
 	CHECK(session.catalog().has_value());
 }
 
+TEST_CASE("flow::DuelSession 在选择等待期间提供有序展示记录")
+{
+	using Status = flow::DuelSession::Status;
+	constexpr auto first = domain::Player::FIRST;
+	constexpr auto second = domain::Player::SECOND;
+	Fixture fixture{};
+	TestSelector selector{};
+	flow::DuelConfig config{};
+	config.seed = 23;
+	config.decks[0] = make_deck(12, plain_monster);
+	config.decks[1] = make_deck(12, plain_monster);
+	flow::Duel baseline{fixture.cards(), execution::DecisionDriver{selector.wait}, config};
+	REQUIRE(baseline.initialize().has_value());
+	advance_to(baseline, domain::Phase::MAIN_1);
+
+	auto snapshot = baseline.snapshot();
+	const auto hand = hand_of(baseline, first);
+	REQUIRE(hand.size() >= 3);
+	const auto spell = baseline.handles().handle_of(hand.front()).value();
+	snapshot.state.cards.at(spell).code = reveal_spell;
+
+	flow::DuelSession session{71, fixture.cards(), config};
+	REQUIRE(session.restore(snapshot).has_value());
+	REQUIRE(session.start(flow::CatalogActionPayload{flow::ActivateAction{spell, {.code = reveal_spell, .index = 0}}}).value() == Status::WAITING);
+
+	const auto selection = session.pending().value();
+	REQUIRE(selection.player == first);
+	REQUIRE(std::holds_alternative<flow::DecisionRequest::CardSelectionDecision>(selection.payload));
+
+	const auto disclosures = session.take_disclosures();
+	REQUIRE(disclosures.size() == 2);
+	CHECK(disclosures.front().viewers.contains(first));
+	CHECK(disclosures.front().viewers.contains(second));
+	CHECK(disclosures.front().cards == std::vector<domain::CardCode>(hand.size() - 1, plain_monster));
+	CHECK_FALSE(disclosures.back().viewers.contains(first));
+	CHECK(disclosures.back().viewers.contains(second));
+	CHECK(session.take_disclosures().empty());
+	CHECK(session.reply(first, selection.id, {0}).value() == Status::IDLE);
+}
+
 TEST_CASE("flow::DuelSession 银龙的轰咆在响应、选对象、落点和表示形式之间恢复")
 {
 	using Status = flow::DuelSession::Status;
@@ -6871,7 +6912,7 @@ TEST_CASE("flow::DuelSession 银龙的轰咆在响应、选对象、落点和表
 	config.decks[0] = make_deck(10, dragon);
 	config.decks[1] = make_deck(10, dragon);
 	TestSelector selector{};
-	flow::Duel baseline{*cards, selector, config};
+	flow::Duel baseline{*cards, execution::DecisionDriver{selector.wait}, config};
 	REQUIRE(baseline.initialize().has_value());
 	advance_to(baseline, domain::Phase::MAIN_1);
 	auto setup = baseline.snapshot();

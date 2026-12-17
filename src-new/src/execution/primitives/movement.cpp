@@ -42,7 +42,8 @@ namespace cg::execution::primitives
 		return Void{};
 	}
 
-	auto reveal(const Call& call, Context&) noexcept -> std::optional<Value>
+	// ReSharper disable once CppParameterMayBeConstPtrOrRef
+	auto reveal(const Call& call, Context& context) noexcept -> std::optional<Value>
 	{
 		const auto* cards = call.argument<Group>(0);
 		if (cards == nullptr)
@@ -50,8 +51,39 @@ namespace cg::execution::primitives
 			return std::nullopt;
 		}
 
-		// Group内是引用,无需验证实例
+		if (context.mode == InvokeMode::DRY_RUN)
+		{
+			return Void{};
+		}
 
+		utility::EnumMask viewers{domain::opponent_of(context.controller)};
+		if (const auto* selected_viewers = call.argument<EnumMask>(1);
+			selected_viewers != nullptr)
+		{
+			viewers = {};
+			for (const auto player: players_of(context, *selected_viewers))
+			{
+				viewers.add_with(player);
+			}
+		}
+
+		if (!cards->empty() && !viewers.empty())
+		{
+			Disclosure disclosure{.viewers = viewers, .cards = {}};
+			disclosure.cards.reserve(cards->size());
+
+			for (const auto card: *cards)
+			{
+				const auto code = card.get().code();
+				if (!code.has_value())
+				{
+					return std::nullopt;
+				}
+				disclosure.cards.push_back(*code);
+			}
+
+			call.disclosures.get().push_back(std::move(disclosure));
+		}
 		return Void{};
 	}
 

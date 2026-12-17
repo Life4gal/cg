@@ -128,7 +128,7 @@ TEST_CASE("execution::EffectExecutor resolves Raigeki on the new state")
 	modify.place(own_monster, domain::MonsterPlacement{.column = domain::FieldColumn::C1, .position = domain::Position::FACE_UP_ATTACK});
 	modify.place(opponent_monster, domain::MonsterPlacement{.column = domain::FieldColumn::C1, .position = domain::Position::FACE_UP_ATTACK});
 
-	execution::EffectExecutor executor{world, g_random, selector, content::CardSet{inline_environment.vocabulary}};
+	execution::EffectExecutor executor{world, g_random, selector.decisions, content::CardSet{inline_environment.vocabulary}};
 	execution::Context context{domain::Player::FIRST, raigeki};
 
 	CHECK(executor.execute(*activated, context));
@@ -179,7 +179,7 @@ TEST_CASE("execution::EffectExecutor 先付代价再结算")
 	modify.move_to_deck_top(filler_a, {domain::Reason::RULE});
 	modify.move_to_deck_top(filler_b, {domain::Reason::RULE});
 
-	execution::EffectExecutor executor{world, random, selector, content::CardSet{inline_environment.vocabulary}};
+	execution::EffectExecutor executor{world, random, selector.decisions, content::CardSet{inline_environment.vocabulary}};
 	execution::Context context{domain::Player::FIRST, source};
 
 	CHECK(executor.execute(*activated, context));
@@ -218,7 +218,7 @@ TEST_CASE("execution::EffectExecutor 抽两张取卡组顶部的两个实例")
 	modify.move_to_deck_top(middle, {domain::Reason::RULE});
 	modify.move_to_deck_top(top, {domain::Reason::RULE});
 
-	execution::EffectExecutor executor{world, g_random, selector, *cards};
+	execution::EffectExecutor executor{world, g_random, selector.decisions, *cards};
 	execution::Context probe{domain::Player::FIRST, source};
 	probe.mode = execution::InvokeMode::DRY_RUN;
 	const auto before = world.hash();
@@ -316,7 +316,7 @@ TEST_CASE("execution::EffectExecutor 变形壶返回同时抽卡不足的双方"
 	state::State world{};
 	state::Modify modify{world};
 	TestSelector selector{};
-	execution::EffectExecutor executor{world, g_random, selector, *cards};
+	execution::EffectExecutor executor{world, g_random, selector.decisions, *cards};
 	auto& source = world.create_card(domain::Player::FIRST, jar);
 	auto& top = world.create_card(domain::Player::SECOND, jar);
 	// 先手零张、后手一张:只有后手产生抽卡事件,但败方集合必须包含双方
@@ -353,7 +353,7 @@ TEST_CASE("execution::EffectExecutor 抽卡不足后不再结算可以补牌的�
 		state::Modify modify{world};
 		const state::Query query{world};
 		TestSelector selector{};
-		execution::EffectExecutor executor{world, g_random, selector, *cards};
+		execution::EffectExecutor executor{world, g_random, selector.decisions, *cards};
 		auto& spell = world.create_card(first, refill);
 		auto& trap = world.create_card(second, draw_two);
 		for (auto index = 0uz; index < 5; ++index)
@@ -407,7 +407,7 @@ TEST_CASE("execution::EffectExecutor 结算选择空组只跳过依赖选卡的�
 	state::Modify modify{world};
 	const state::Query query{world};
 	TestSelector selector{};
-	execution::EffectExecutor executor{world, g_random, selector, content::CardSet{inline_environment.vocabulary}};
+	execution::EffectExecutor executor{world, g_random, selector.decisions, content::CardSet{inline_environment.vocabulary}};
 	execution::Context context{player, world.create_card(player, code)};
 	modify.set_life_points(player, 8000);
 	SUBCASE("无候选时不询问")
@@ -456,7 +456,7 @@ TEST_CASE("execution::EffectExecutor 空组与单张及多张的数量查询")
 	state::Modify modify{world};
 	const state::Query query{world};
 	TestSelector selector{};
-	execution::EffectExecutor executor{world, g_random, selector, content::CardSet{inline_environment.vocabulary}};
+	execution::EffectExecutor executor{world, g_random, selector.decisions, content::CardSet{inline_environment.vocabulary}};
 	auto& source = world.create_card(player, code);
 	for (auto count = 0; count <= 2; ++count)
 	{
@@ -577,7 +577,7 @@ TEST_CASE("execution::DSL 直接构造与 JSON 读取的程序按相同规则校
 	{
 		state::State world{};
 		TestSelector selector{};
-		execution::EffectExecutor executor{world, g_random, selector, content::CardSet{inline_environment.vocabulary}};
+		execution::EffectExecutor executor{world, g_random, selector.decisions, content::CardSet{inline_environment.vocabulary}};
 		constexpr auto player = domain::Player::FIRST;
 		state::Modify{world}.set_life_points(player, 8000);
 		execution::Context context{player, world.create_card(player, code)};
@@ -598,7 +598,7 @@ TEST_CASE("execution::DSL 缺少当前事件时保留未知判定")
 	REQUIRE(activated != nullptr);
 	state::State world{};
 	TestSelector selector{};
-	execution::EffectExecutor executor{world, g_random, selector, *cards};
+	execution::EffectExecutor executor{world, g_random, selector.decisions, *cards};
 	constexpr auto player = domain::Player::FIRST;
 	state::Modify{world}.set_life_points(player, 8000);
 	execution::Context context{player, world.create_card(player, code)};
@@ -655,7 +655,7 @@ TEST_CASE("execution::Interpreter 嵌套筛选在短路和失败后恢复外围�
 	state::State world{};
 	state::Modify modify{world};
 	TestSelector selector{};
-	execution::EffectExecutor executor{world, g_random, selector, content::CardSet{inline_environment.vocabulary}};
+	execution::EffectExecutor executor{world, g_random, selector.decisions, content::CardSet{inline_environment.vocabulary}};
 	auto& source = world.create_card(player, code);
 	auto& other = world.create_card(player, code);
 	execution::Context context{player, source};
@@ -695,7 +695,7 @@ TEST_CASE("execution::Interpreter 作用域参数之后的普通实参仍在选�
 	state::State world{};
 	state::Modify modify{world};
 	TestSelector selector{};
-	execution::EffectExecutor executor{world, g_random, selector, content::CardSet{inline_environment.vocabulary}};
+	execution::EffectExecutor executor{world, g_random, selector.decisions, content::CardSet{inline_environment.vocabulary}};
 	auto& source = world.create_card(player, code);
 	auto& other = world.create_card(player, code);
 	modify.move_to_hand(source, {domain::Reason::RULE});
@@ -731,7 +731,7 @@ TEST_CASE("execution::DSL 嵌套条件缺少事件卡时求值失败向上传播
 	REQUIRE(activated != nullptr);
 	state::State world{};
 	TestSelector selector{};
-	execution::EffectExecutor executor{world, g_random, selector, content::CardSet{inline_environment.vocabulary}};
+	execution::EffectExecutor executor{world, g_random, selector.decisions, content::CardSet{inline_environment.vocabulary}};
 	execution::Context context{domain::Player::FIRST, world.create_card(domain::Player::FIRST, code)};
 	CHECK_FALSE(executor.resolve_effect(*activated, context));
 }
@@ -762,7 +762,7 @@ TEST_CASE("execution::Interpreter 循环内提前返回保留此前抽卡不足�
 	state::Modify modify{world};
 	const state::Query query{world};
 	TestSelector selector{};
-	execution::EffectExecutor executor{world, g_random, selector, content::CardSet{inline_environment.vocabulary}};
+	execution::EffectExecutor executor{world, g_random, selector.decisions, content::CardSet{inline_environment.vocabulary}};
 	auto& source = world.create_card(player, code);
 	modify.set_life_points(player, 8000);
 	modify.move_to_hand(world.create_card(player, code), {domain::Reason::RULE});
@@ -808,7 +808,7 @@ TEST_CASE("execution::Interpreter 下一轮迭代正常返回保留上一轮的�
 	state::Modify modify{world};
 	const state::Query query{world};
 	TestSelector selector{};
-	execution::EffectExecutor executor{world, g_random, selector, content::CardSet{inline_environment.vocabulary}};
+	execution::EffectExecutor executor{world, g_random, selector.decisions, content::CardSet{inline_environment.vocabulary}};
 	execution::Context context{player, world.create_card(player, code)};
 	modify.set_life_points(player, 8000);
 	modify.move_to_hand(world.create_card(player, code), {domain::Reason::RULE});
@@ -836,7 +836,7 @@ TEST_CASE("execution::Interpreter 无法表示的混合败因不按最后一条�
 	state::State world{};
 	state::Modify modify{world};
 	TestSelector selector{};
-	execution::EffectExecutor executor{world, g_random, selector, content::CardSet{inline_environment.vocabulary}};
+	execution::EffectExecutor executor{world, g_random, selector.decisions, content::CardSet{inline_environment.vocabulary}};
 	execution::Context context{domain::Player::FIRST, world.create_card(domain::Player::FIRST, code)};
 	modify.set_life_points(domain::Player::FIRST, 8000);
 	modify.set_life_points(domain::Player::SECOND, 1000);
@@ -855,7 +855,7 @@ TEST_CASE("execution::EffectExecutor D1 祭司只在自身召唤成功时回收�
 	state::State world{};
 	state::Modify modify{world};
 	TestSelector selector{};
-	execution::EffectExecutor executor{world, g_random, selector, *cards};
+	execution::EffectExecutor executor{world, g_random, selector.decisions, *cards};
 	auto& previous = world.create_card(player, priest);
 	auto& summoned = world.create_card(player, priest);
 	auto& tuner = world.create_card(player, stone);
@@ -938,7 +938,7 @@ TEST_CASE("execution::EffectExecutor D1 祭司以自身支付代价,送墓与特
 	state::State world{};
 	state::Modify modify{world};
 	SummonSelector selector{};
-	execution::EffectExecutor executor{world, g_random, selector, *cards};
+	execution::EffectExecutor executor{world, g_random, selector.decisions, *cards};
 	auto& other = world.create_card(player, priest);
 	auto& source = world.create_card(player, priest);
 	modify.move_to_graveyard(other, {domain::Reason::RULE});
@@ -1068,7 +1068,7 @@ TEST_CASE("execution::EffectExecutor D2 死者苏生在自身链环处理时重�
 	state::State world{};
 	state::Modify modify{world};
 	SummonSelector selector{};
-	execution::EffectExecutor executor{world, g_random, selector, *cards};
+	execution::EffectExecutor executor{world, g_random, selector.decisions, *cards};
 	for (const auto column: domain::field_columns | std::views::drop(1))
 	{
 		modify.place(world.create_card(player, dragon), domain::MonsterPlacement{.column = column, .position = domain::Position::FACE_UP_ATTACK});
@@ -1131,7 +1131,7 @@ TEST_CASE("execution::EffectExecutor D2 死者苏生先决定落点,再由发动
 	state::State world{};
 	state::Modify modify{world};
 	SummonSelector selector{};
-	execution::EffectExecutor executor{world, g_random, selector, *cards};
+	execution::EffectExecutor executor{world, g_random, selector.decisions, *cards};
 	auto& spell = world.create_card(player, reborn);
 	modify.place(spell, domain::SpellTrapPlacement{.column = domain::FieldColumn::C1, .position = domain::Position::FACE_UP_ATTACK});
 	auto code = dragon;
@@ -1201,7 +1201,7 @@ TEST_CASE("execution::EffectExecutor D2 巨大老鼠只以攻击表示特殊召�
 	state::State world{};
 	state::Modify modify{world};
 	SummonSelector selector{};
-	execution::EffectExecutor executor{world, g_random, selector, *cards};
+	execution::EffectExecutor executor{world, g_random, selector.decisions, *cards};
 	auto& source = world.create_card(player, rat);
 	modify.move_to_graveyard(source, {domain::Reason::RULE});
 	auto& other = world.create_card(player, rat);
@@ -1235,7 +1235,7 @@ TEST_CASE("execution::EffectExecutor 龙之灵庙先检查第一组再决定是�
 		state::Modify modify{world};
 		const state::Query query{world};
 		TestSelector selector{};
-		execution::EffectExecutor executor{world, g_random, selector, *cards};
+		execution::EffectExecutor executor{world, g_random, selector.decisions, *cards};
 		execution::Context context{player, world.create_card(player, shrine)};
 		auto& first = world.create_card(player, dragon);
 		auto& second = world.create_card(player, dragon);
@@ -1284,7 +1284,7 @@ TEST_CASE("execution::EffectExecutor 连锁抽完卡组后愚蠢的埋葬没有�
 		state::Modify modify{world};
 		const state::Query query{world};
 		TestSelector selector{};
-		execution::EffectExecutor executor{world, g_random, selector, *cards};
+		execution::EffectExecutor executor{world, g_random, selector.decisions, *cards};
 		auto& spell = world.create_card(first, burial);
 		auto& trap = world.create_card(second, draw_two);
 		for (auto index = 0uz; index < count; ++index)
@@ -1326,7 +1326,7 @@ TEST_CASE("execution::EffectExecutor 抽二魔法在支付弃牌代价前检查�
 		state::State world{};
 		state::Modify modify{world};
 		TestSelector selector{};
-		execution::EffectExecutor executor{world, g_random, selector, *cards};
+		execution::EffectExecutor executor{world, g_random, selector.decisions, *cards};
 		constexpr auto player = domain::Player::FIRST;
 		auto& source = world.create_card(player, spell);
 		auto& cost = world.create_card(player, spell == trade_in ? level_eight : tuner);
@@ -1398,7 +1398,7 @@ TEST_CASE("execution::EffectExecutor 造成伤害/回复生命/抽卡")
 	modify.set_life_points(domain::Player::FIRST, 8000);
 	modify.set_life_points(domain::Player::SECOND, 8000);
 
-	execution::EffectExecutor executor{world, random, selector, content::CardSet{inline_environment.vocabulary}};
+	execution::EffectExecutor executor{world, random, selector.decisions, content::CardSet{inline_environment.vocabulary}};
 	execution::Context context{domain::Player::FIRST, source};
 
 	CHECK(executor.execute(*activated, context));
@@ -1448,7 +1448,7 @@ TEST_CASE("execution::EffectExecutor 从卡组检索并加入手牌")
 	modify.move_to_deck_top(other, {domain::Reason::RULE});
 	modify.move_to_deck_top(target, {domain::Reason::RULE});
 
-	execution::EffectExecutor executor{world, random, selector, *cards};
+	execution::EffectExecutor executor{world, random, selector.decisions, *cards};
 	execution::Context context{domain::Player::FIRST, source};
 
 	CHECK(executor.execute(*activated, context));
@@ -1503,7 +1503,7 @@ TEST_CASE("execution::EffectExecutor 按布尔条件决定能否发动")
 			modify.place(own_monster, domain::MonsterPlacement{.column = domain::FieldColumn::C1, .position = domain::Position::FACE_UP_ATTACK});
 		}
 
-		execution::EffectExecutor executor{world, random, selector, content::CardSet{inline_environment.vocabulary}};
+		execution::EffectExecutor executor{world, random, selector.decisions, content::CardSet{inline_environment.vocabulary}};
 		execution::Context context{domain::Player::FIRST, source};
 
 		return executor.execute(*activated, context).has_value();
@@ -1554,7 +1554,7 @@ TEST_CASE("execution::EffectExecutor 按 SEGOC 顺序收集触发并结算连锁
 	modify.place(b, domain::MonsterPlacement{.column = domain::FieldColumn::C1, .position = domain::Position::FACE_UP_ATTACK});
 	modify.place(c, domain::MonsterPlacement{.column = domain::FieldColumn::C2, .position = domain::Position::FACE_UP_ATTACK});
 
-	execution::EffectExecutor executor{world, random, selector, std::move(*built)};
+	execution::EffectExecutor executor{world, random, selector.decisions, std::move(*built)};
 
 	const execution::EventWindow window{domain::EventCode::SPECIAL_SUMMON_SUCCESS};
 	SUBCASE("第一位玩家回合,按收集顺序建链")
@@ -1629,7 +1629,7 @@ TEST_CASE("execution::CardStateResolver 叠加静态修饰并保留印刷值")
 	modify.place(source, domain::MonsterPlacement{.column = domain::FieldColumn::C1, .position = domain::Position::FACE_UP_ATTACK});
 	modify.place(target, domain::MonsterPlacement{.column = domain::FieldColumn::C2, .position = domain::Position::FACE_UP_ATTACK});
 
-	execution::EffectExecutor executor{world, random, selector, std::move(*built)};
+	execution::EffectExecutor executor{world, random, selector.decisions, std::move(*built)};
 
 	const auto& resolver = executor.state_resolver();
 
@@ -1657,7 +1657,7 @@ TEST_CASE("execution::CardStateResolver 叠加静态修饰并保留印刷值")
 	state::Modify other_modify{other_world};
 	TestSelector other_selector{};
 	std::mt19937_64 other_random{1234};
-	execution::EffectExecutor other{other_world, other_random, other_selector, *built};
+	execution::EffectExecutor other{other_world, other_random, other_selector.decisions, *built};
 	REQUIRE(other.card_set().find_script(source_code) == executor.card_set().find_script(source_code));
 	auto& other_source = other_world.create_card(domain::Player::FIRST, source_code);
 	auto& other_target = other_world.create_card(domain::Player::FIRST, target_code);
@@ -1720,7 +1720,7 @@ TEST_CASE("execution::EffectExecutor 解放怪兽作为代价")
 			modify.place(material, domain::MonsterPlacement{.column = domain::FieldColumn::C1, .position = domain::Position::FACE_UP_ATTACK});
 		}
 
-		execution::EffectExecutor executor{world, random, selector, *built};
+		execution::EffectExecutor executor{world, random, selector.decisions, *built};
 
 		const auto* activated = first_activated(*executor.card_set().find_script(source_code));
 		REQUIRE(activated != nullptr);
@@ -1779,7 +1779,7 @@ TEST_CASE("execution::EffectExecutor 收集翻转触发")
 	modify.place(flip, domain::MonsterPlacement{.column = domain::FieldColumn::C1, .position = domain::Position::FACE_UP_DEFENSE});
 	modify.move_to_deck_top(deck_card, {domain::Reason::RULE});
 
-	execution::EffectExecutor executor{world, random, selector, *std::move(built)};
+	execution::EffectExecutor executor{world, random, selector.decisions, *std::move(built)};
 
 	const execution::EventWindow window{dsl::TriggerSource{domain::EventCode::FLIP}, flip};
 	const auto triggered = executor.collect_triggered(std::span{&window, 1}, domain::Player::FIRST);
@@ -1805,7 +1805,7 @@ TEST_CASE("execution::EffectExecutor B1 发动与结算按本环位置判断直�
 	REQUIRE(cards.has_value());
 	state::State world{};
 	TestSelector selector{};
-	execution::EffectExecutor executor{world, g_random, selector, *cards};
+	execution::EffectExecutor executor{world, g_random, selector.decisions, *cards};
 	auto& monster = world.create_card(second, negator);
 
 	// 诱发效果在顺序确定后按实际入链顺序读取上一环
@@ -1928,7 +1928,7 @@ TEST_CASE("execution::EffectExecutor B1 本次无效成功后才尝试破坏仍�
 	state::State world{};
 	state::Modify modify{world};
 	TestSelector selector{};
-	execution::EffectExecutor executor{world, g_random, selector, *cards};
+	execution::EffectExecutor executor{world, g_random, selector.decisions, *cards};
 	execution::Chain chain{};
 	constexpr domain::MonsterPlacement placement{.column = domain::FieldColumn::C1, .position = domain::Position::FACE_UP_ATTACK};
 	constexpr domain::FieldSpellPlacement field{.position = domain::Position::FACE_UP_ATTACK};
@@ -2160,7 +2160,7 @@ TEST_CASE("execution::EffectExecutor 无效化上一环")
 		modify.place(first, domain::MonsterPlacement{.column = domain::FieldColumn::C1, .position = domain::Position::FACE_UP_ATTACK});
 		modify.move_to_deck_top(deck_card, {domain::Reason::RULE});
 
-		execution::EffectExecutor executor{world, random, selector, *built};
+		execution::EffectExecutor executor{world, random, selector.decisions, *built};
 
 		execution::Chain chain{};
 		chain.emplace_back(
@@ -2232,7 +2232,7 @@ TEST_CASE("execution::EffectExecutor 按事件玩家/触发玩家选取对象")
 	modify.set_life_points(domain::Player::FIRST, 8000);
 	modify.set_life_points(domain::Player::SECOND, 8000);
 
-	execution::EffectExecutor executor{world, random, selector, std::move(*built)};
+	execution::EffectExecutor executor{world, random, selector.decisions, std::move(*built)};
 
 	const auto* activated = first_activated(*executor.card_set().find_script(source_code));
 	REQUIRE(activated != nullptr);
@@ -2278,7 +2278,7 @@ TEST_CASE("execution::EffectExecutor 比较两个组")
 		modify.move_to_hand(source, {domain::Reason::RULE});
 		modify.move_to_deck_top(deck_card, {domain::Reason::RULE});
 
-		execution::EffectExecutor executor{world, random, selector, content::CardSet{inline_environment.vocabulary}};
+		execution::EffectExecutor executor{world, random, selector.decisions, content::CardSet{inline_environment.vocabulary}};
 		execution::Context context{domain::Player::FIRST, source};
 
 		return executor.execute(*activated, context).has_value();
@@ -2322,7 +2322,7 @@ TEST_CASE("execution::EffectExecutor 条件不成立时判定为不可行且不�
 	modify.move_to_hand(source, {domain::Reason::RULE});
 	modify.move_to_deck_top(deck_card, {domain::Reason::RULE});
 
-	execution::EffectExecutor executor{world, random, selector, content::CardSet{inline_environment.vocabulary}};
+	execution::EffectExecutor executor{world, random, selector.decisions, content::CardSet{inline_environment.vocabulary}};
 	execution::Context context{domain::Player::FIRST, source};
 
 	const auto check = executor.can_activate(*activated, context);
@@ -2376,7 +2376,7 @@ TEST_CASE("execution::EffectExecutor 后续代价付不出时前面的代价不�
 	modify.move_to_hand(fodder, {domain::Reason::RULE});
 	modify.move_to_deck_top(deck_card, {domain::Reason::RULE});
 
-	execution::EffectExecutor executor{world, random, selector, content::CardSet{inline_environment.vocabulary}};
+	execution::EffectExecutor executor{world, random, selector.decisions, content::CardSet{inline_environment.vocabulary}};
 	execution::Context context{domain::Player::FIRST, source};
 
 	// 场上没有可解放的怪兽 -> 整段代价不可支付
@@ -2427,7 +2427,7 @@ TEST_CASE("execution::EffectExecutor 判定能识别付不出的代价")
 	modify.move_to_hand(source, {domain::Reason::RULE});
 	modify.move_to_deck_top(deck_card, {domain::Reason::RULE});
 
-	execution::EffectExecutor executor{world, random, selector, content::CardSet{inline_environment.vocabulary}};
+	execution::EffectExecutor executor{world, random, selector.decisions, content::CardSet{inline_environment.vocabulary}};
 	execution::Context context{domain::Player::FIRST, source};
 
 	// 付不出:否决,且不动生命值
@@ -2496,7 +2496,7 @@ TEST_CASE("execution::EffectExecutor 对象选不出来时不支付代价")
 			modify.place(opponent_monster, domain::MonsterPlacement{.column = domain::FieldColumn::C1, .position = domain::Position::FACE_UP_ATTACK});
 		}
 
-		execution::EffectExecutor executor{world, random, selector, content::CardSet{inline_environment.vocabulary}};
+		execution::EffectExecutor executor{world, random, selector.decisions, content::CardSet{inline_environment.vocabulary}};
 		execution::Context context{domain::Player::FIRST, source};
 
 		const auto check = executor.can_activate(*activated, context);
@@ -2564,7 +2564,7 @@ TEST_CASE("execution::EffectExecutor 判定不消耗玩家决策")
 	modify.move_to_hand(fodder, {domain::Reason::RULE});
 	modify.move_to_deck_top(deck_card, {domain::Reason::RULE});
 
-	execution::EffectExecutor executor{world, random, selector, content::CardSet{inline_environment.vocabulary}};
+	execution::EffectExecutor executor{world, random, selector.decisions, content::CardSet{inline_environment.vocabulary}};
 	execution::Context context{domain::Player::FIRST, source};
 
 	// 干跑:不碰选择器
@@ -2591,7 +2591,7 @@ TEST_CASE("execution::EffectExecutor B2 死者转生须先有墓地怪兽,支付
 	modify.place(source, domain::SpellTrapPlacement{.column = domain::FieldColumn::C1, .position = domain::Position::FACE_UP_ATTACK});
 	modify.move_to_hand(discarded, {domain::Reason::RULE});
 	TestSelector selector{};
-	execution::EffectExecutor executor{world, g_random, selector, *cards};
+	execution::EffectExecutor executor{world, g_random, selector.decisions, *cards};
 	const auto* script = executor.card_set().find_script(spell);
 	REQUIRE(script != nullptr);
 	const auto* activated = first_activated(*script);
@@ -2635,7 +2635,7 @@ TEST_CASE("execution::EffectExecutor B2 死者への手向け可舍弃同名手�
 	state::State world{};
 	state::Modify modify{world};
 	TestSelector selector{};
-	execution::EffectExecutor executor{world, g_random, selector, *cards};
+	execution::EffectExecutor executor{world, g_random, selector.decisions, *cards};
 	auto& source = world.create_card(player, spell);
 	auto& target = world.create_card(player, monster);
 	modify.move_to_hand(source, {domain::Reason::RULE});
@@ -2669,7 +2669,7 @@ TEST_CASE("execution::EffectExecutor B2 雷破不能以正在发动的自身为�
 	modify.place(source, domain::SpellTrapPlacement{.column = domain::FieldColumn::C1, .position = domain::Position::FACE_DOWN_DEFENSE});
 	modify.move_to_hand(world.create_card(player, code), {domain::Reason::RULE});
 	TestSelector selector{};
-	execution::EffectExecutor executor{world, g_random, selector, content::CardSet{inline_environment.vocabulary}};
+	execution::EffectExecutor executor{world, g_random, selector.decisions, content::CardSet{inline_environment.vocabulary}};
 	execution::Context context{player, source};
 	const auto before = world.hash();
 	CHECK(executor.can_activate(*activated, context).rejected());
@@ -2699,7 +2699,7 @@ TEST_CASE("execution::EffectExecutor B2 月之书的唯一对象离场又返回�
 	state::State world{};
 	state::Modify modify{world};
 	TestSelector selector{};
-	execution::EffectExecutor executor{world, g_random, selector, *cards};
+	execution::EffectExecutor executor{world, g_random, selector.decisions, *cards};
 	auto& source = world.create_card(player, book);
 	auto& target = world.create_card(player, dragon);
 	modify.place(source, domain::SpellTrapPlacement{.column = domain::FieldColumn::C1, .position = domain::Position::FACE_UP_ATTACK});
@@ -2746,7 +2746,7 @@ TEST_CASE("execution::EffectExecutor B2 双龙卷逐张检查对象关联")
 	state::State world{};
 	state::Modify modify{world};
 	TestSelector selector{};
-	execution::EffectExecutor executor{world, g_random, selector, *cards};
+	execution::EffectExecutor executor{world, g_random, selector.decisions, *cards};
 	auto& source = world.create_card(player, code);
 	auto& cost = world.create_card(player, code);
 	auto& first = world.create_card(player, code);
@@ -2794,7 +2794,7 @@ TEST_CASE("execution::EffectExecutor C1 神之宣告的召唤无效、破坏与�
 	state::State world{};
 	state::Modify modify{world};
 	TestSelector selector{};
-	execution::EffectExecutor executor{world, g_random, selector, *cards};
+	execution::EffectExecutor executor{world, g_random, selector.decisions, *cards};
 	auto& monster = world.create_card(domain::Player::FIRST, dragon);
 	auto& trap = world.create_card(domain::Player::SECOND, judgment);
 	modify.place(monster, domain::MonsterPlacement{.column = domain::FieldColumn::C1, .position = domain::Position::FACE_UP_ATTACK});
@@ -2835,7 +2835,7 @@ TEST_CASE("execution::EffectExecutor C4 白色灵龙按建链顺序解放,按结
 	state::State world{};
 	state::Modify modify{world};
 	TestSelector selector{};
-	execution::EffectExecutor executor{world, g_random, selector, *cards};
+	execution::EffectExecutor executor{world, g_random, selector.decisions, *cards};
 	execution::Chain chain{};
 	state::reference_slots_type sources{};
 	state::reference_slots_type summoned{};
@@ -2924,7 +2924,7 @@ TEST_CASE("execution::EffectExecutor C4 同环的同时处理、后续处理与�
 	state::State world{};
 	state::Modify modify{world};
 	TestSelector selector{};
-	execution::EffectExecutor executor{world, g_random, selector, *cards};
+	execution::EffectExecutor executor{world, g_random, selector.decisions, *cards};
 	auto& source = world.create_card(player, watcher);
 	modify.place(source, domain::MonsterPlacement{.column = domain::FieldColumn::C1, .position = domain::Position::FACE_UP_ATTACK});
 	modify.move_to_deck_top(world.create_card(player, watcher), {domain::Reason::RULE});
@@ -3011,7 +3011,7 @@ TEST_CASE("execution::EffectExecutor B4 白色灵龙解放自身后仍能被无�
 	state::State world{};
 	state::Modify modify{world};
 	TestSelector selector{};
-	execution::EffectExecutor executor{world, g_random, selector, *cards};
+	execution::EffectExecutor executor{world, g_random, selector.decisions, *cards};
 	constexpr domain::MonsterPlacement slot{.column = domain::FieldColumn::C1, .position = domain::Position::FACE_UP_ATTACK};
 	auto& source = world.create_card(first, spirit);
 	auto& summon = world.create_card(first, blue_eyes);
@@ -3065,7 +3065,7 @@ TEST_CASE("execution::EffectExecutor B2 同名诱发在前一环成立后即消�
 	state::State world{};
 	state::Modify modify{world};
 	TestSelector selector{};
-	execution::EffectExecutor executor{world, g_random, selector, *cards};
+	execution::EffectExecutor executor{world, g_random, selector.decisions, *cards};
 	auto& first = world.create_card(player, code);
 	auto& second = world.create_card(player, code);
 	modify.place(first, domain::MonsterPlacement{.column = domain::FieldColumn::C1, .position = domain::Position::FACE_UP_ATTACK});
@@ -3098,7 +3098,7 @@ TEST_CASE("execution::EffectExecutor B2 确认或撤回已入链的表侧次数"
 	state::State world{};
 	state::Modify modify{world};
 	TestSelector selector{};
-	execution::EffectExecutor executor{world, g_random, selector, *cards};
+	execution::EffectExecutor executor{world, g_random, selector.decisions, *cards};
 	auto& source = world.create_card(player, code);
 	modify.place(source, domain::MonsterPlacement{.column = domain::FieldColumn::C1, .position = domain::Position::FACE_UP_ATTACK});
 	const execution::EventWindow window{domain::EventCode::NORMAL_SUMMON_SUCCESS, source};
@@ -3138,7 +3138,7 @@ TEST_CASE("execution::EffectExecutor B2 错误效果引用不能作为合法空�
 	state::State world{};
 	auto& source = world.create_card(player, code);
 	TestSelector selector{};
-	execution::EffectExecutor executor{world, g_random, selector, content::CardSet{inline_environment.vocabulary}};
+	execution::EffectExecutor executor{world, g_random, selector.decisions, content::CardSet{inline_environment.vocabulary}};
 	execution::ChainLink link{player, domain::EffectSpeed::NORMAL, source, {.code = code, .index = 99}, {player, source}};
 	CHECK_FALSE(executor.resolve_link(link).has_value());
 }
@@ -3159,7 +3159,7 @@ TEST_CASE("execution::EffectExecutor 次数用尽的诱发效果不再触发")
 	auto& source = world.create_card(domain::Player::FIRST, source_code);
 	modify.move_to_graveyard(source, {domain::Reason::RULE});
 
-	execution::EffectExecutor executor{world, random, selector, *std::move(built)};
+	execution::EffectExecutor executor{world, random, selector.decisions, *std::move(built)};
 
 	const auto* script = executor.card_set().find_script(source_code);
 	REQUIRE(script != nullptr);
@@ -3206,7 +3206,7 @@ TEST_CASE("execution::ENV 两份脚本声明同一玩家状态,只在当前对�
 		state::State world{};
 		TestSelector selector{};
 		std::mt19937_64 random{1234};
-		execution::EffectExecutor executor{world, random, selector, *cards};
+		execution::EffectExecutor executor{world, random, selector.decisions, *cards};
 		if (write)
 		{
 			execution::Context context{player, world.create_card(player, writer)};
@@ -3244,7 +3244,7 @@ TEST_CASE("execution::ENV 卡片库释放后卡集仍借用原词汇表并能读
 	state::State world{};
 	TestSelector selector{};
 	std::mt19937_64 random{1234};
-	execution::EffectExecutor executor{world, random, selector, *cards};
+	execution::EffectExecutor executor{world, random, selector.decisions, *cards};
 	execution::Context context{player, world.create_card(player, code)};
 	REQUIRE(executor.execute(*setter, context).has_value());
 	CHECK(state::Query{world}.player_state(player, dsl::StateKey::of("player_guard")) == 1);
@@ -3273,7 +3273,7 @@ TEST_CASE("execution::ENV 另一线程复用缓存脚本并按本局声明写入
 		state::State world{};
 		TestSelector selector{};
 		std::mt19937_64 random{1234};
-		execution::EffectExecutor executor{world, random, selector, *cards};
+		execution::EffectExecutor executor{world, random, selector.decisions, *cards};
 		constexpr auto player = domain::Player::FIRST;
 		execution::Context context{player, world.create_card(player, owner)};
 		const state::Query query{world};
@@ -3302,7 +3302,7 @@ TEST_CASE("execution::EffectExecutor 脚本私有状态:写入可读,按寿命�
 	modify.place(source, domain::MonsterPlacement{.column = domain::FieldColumn::C1, .position = domain::Position::FACE_UP_ATTACK});
 	modify.move_to_deck_top(other, {domain::Reason::RULE});
 
-	execution::EffectExecutor executor{world, random, selector, *std::move(built)};
+	execution::EffectExecutor executor{world, random, selector.decisions, *std::move(built)};
 
 	const auto* script = executor.card_set().find_script(source_code);
 	REQUIRE(script != nullptr);
@@ -3406,7 +3406,7 @@ TEST_CASE("execution::EffectExecutor 玩家级脚本状态:写入可读,回合�
 	auto& source = world.create_card(domain::Player::FIRST, source_code);
 	modify.place(source, domain::MonsterPlacement{.column = domain::FieldColumn::C1, .position = domain::Position::FACE_UP_ATTACK});
 
-	execution::EffectExecutor executor{world, random, selector, *std::move(built)};
+	execution::EffectExecutor executor{world, random, selector.decisions, *std::move(built)};
 
 	const auto* script = executor.card_set().find_script(source_code);
 	REQUIRE(script != nullptr);
@@ -3467,7 +3467,7 @@ TEST_CASE("execution::EffectExecutor 持续修饰:到期/离场后失效")
 	auto& source = world.create_card(domain::Player::FIRST, source_code);
 	modify.place(source, domain::MonsterPlacement{.column = domain::FieldColumn::C1, .position = domain::Position::FACE_UP_ATTACK});
 
-	execution::EffectExecutor executor{world, random, selector, *std::move(built)};
+	execution::EffectExecutor executor{world, random, selector.decisions, *std::move(built)};
 
 	const auto* script = executor.card_set().find_script(source_code);
 	REQUIRE(script != nullptr);

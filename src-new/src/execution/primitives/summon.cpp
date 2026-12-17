@@ -143,7 +143,7 @@ namespace cg::execution::primitives
 
 		// 效果特招在结算到这一环时立刻落地(不另开连锁,也没有可被"无效召唤"的宣言窗口)
 		// - 落地成功的事件进pending_events,由流程层在本条连锁结算完之后开新时点
-		const auto location = co_await call.decisions.ask<MonsterLocationDecision>({.player = context.controller, .card = *card, .candidates = candidates});
+		const auto location = co_await call.decisions.get().ask<MonsterLocationDecision>({.player = context.controller, .card = *card, .candidates = candidates});
 		if (!location.has_value() || !std::ranges::contains(candidates, *location))
 		{
 			co_return std::nullopt;
@@ -156,7 +156,7 @@ namespace cg::execution::primitives
 			std::ranges::copy(allowed, choices.begin());
 
 			const auto options = std::span{choices}.first(allowed.size());
-			const auto selected = co_await call.decisions.ask<MonsterPositionDecision>({.player = context.controller, .card = *card, .candidates = options});
+			const auto selected = co_await call.decisions.get().ask<MonsterPositionDecision>({.player = context.controller, .card = *card, .candidates = options});
 			if (!selected || !std::ranges::contains(options, *selected))
 			{
 				co_return std::nullopt;
@@ -361,7 +361,7 @@ namespace cg::execution::primitives
 			co_return Void{};
 		}
 
-		const auto location = co_await call.decisions.ask<MonsterLocationDecision>({.player = context.controller, .card = monster, .candidates = candidates});
+		const auto location = co_await call.decisions.get().ask<MonsterLocationDecision>({.player = context.controller, .card = monster, .candidates = candidates});
 		if (!location.has_value() || !std::ranges::contains(candidates, *location))
 		{
 			co_return std::nullopt;

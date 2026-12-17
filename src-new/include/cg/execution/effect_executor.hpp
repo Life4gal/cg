@@ -8,6 +8,7 @@
 #include <cg/execution/chain.hpp>
 #include <cg/execution/decision_driver.hpp>
 #include <cg/execution/effect.hpp>
+#include <cg/execution/disclosure.hpp>
 #include <cg/execution/interpreter.hpp>
 #include <cg/execution/card_state_resolver.hpp>
 
@@ -31,6 +32,8 @@ namespace cg::execution
 		std::reference_wrapper<state::State> state_;
 
 		content::CardSet card_set_;
+		DisclosureList disclosures_;
+		std::reference_wrapper<const DecisionDriver> decisions_;
 		Interpreter interpreter_;
 		CardStateResolver state_resolver_;
 
@@ -45,10 +48,8 @@ namespace cg::execution
 		[[nodiscard]] auto resolve_link_task(ChainLink& link) const noexcept -> Task<std::optional<Resolution>>;
 		[[nodiscard]] auto build_chain_task(Chain& chain, const TriggeredEffectList& triggered) const noexcept -> Task<std::expected<void, domain::RejectReason>>;
 
-		explicit EffectExecutor(state::State& state, std::mt19937_64& random, DecisionDriver decisions, content::CardSet cards) noexcept;
-
 	public:
-		explicit EffectExecutor(state::State& state, std::mt19937_64& random, ImmediateDecisionProvider& provider, content::CardSet cards) noexcept;
+		explicit EffectExecutor(state::State& state, std::mt19937_64& random, const DecisionDriver& decisions, content::CardSet cards) noexcept;
 
 		// 静态修饰会回调解释器,两者必须始终引用本局的对象
 		EffectExecutor(const EffectExecutor&) noexcept = delete;
@@ -61,6 +62,7 @@ namespace cg::execution
 		[[nodiscard]] auto card_set() const noexcept -> const content::CardSet&;
 		[[nodiscard]] auto state_resolver() const noexcept -> const CardStateResolver&;
 		[[nodiscard]] auto interpreter() const noexcept -> const Interpreter&;
+		[[nodiscard]] auto take_disclosures() noexcept -> DisclosureList;
 
 		// 收集同一时点多个事件触发的全部效果
 		// - 同一效果每批取首个匹配事件,不同批次分别保留到选择和入链

@@ -1,6 +1,7 @@
 #include <cg/execution/decision_driver.hpp>
 
 #include <algorithm>
+#include <limits>
 #include <ranges>
 
 namespace cg::execution
@@ -48,6 +49,34 @@ namespace cg::execution
 		return true;
 	}
 
+	auto DecisionWait::resume_answer(indices_type indices) noexcept -> void
+	{
+		question_.reset();
+		answer_ = std::move(indices);
+		std::exchange(continuation_, {}).resume();
+	}
+
+	auto DecisionWait::observe(const Decision& question) const noexcept -> void
+	{
+		if (responder_ != nullptr)
+		{
+			std::ignore = responder_(responder_context_, question);
+		}
+	}
+
+	auto DecisionWait::answer_automatically() noexcept -> bool
+	{
+		if (!question_ || responder_ == nullptr)
+		{
+			return false;
+		}
+
+		// 仅离线测试适配器使用
+		// 它在同一挂起点恢复任务,允许覆盖非法选择分支
+		resume_answer(responder_(responder_context_, *question_));
+		return true;
+	}
+
 	auto DecisionWait::question() const noexcept -> const std::optional<Decision>&
 	{
 		return question_;
@@ -79,80 +108,69 @@ namespace cg::execution
 
 		// 先摘除借用
 		// 恢复后可能立即安装下一份请求,也可能释放整个子帧
-		question_.reset();
-		answer_ = std::move(indices);
-
-		std::exchange(continuation_, {}).resume();
+		resume_answer(std::move(indices));
 
 		return true;
 	}
 
 	auto DecisionDriver::suspend(Decision question, const std::coroutine_handle<> continuation) const noexcept -> bool
 	{
-		// 会话跳过空响应和唯一必发的排序,同步回调仍能观察这些窗口
+		auto& wait = wait_.get();
+
+		// 无候选响应与单项必发排序无需等待答复
 		if (const auto* chain = std::get_if<ChainResponseDecision>(&question);
 			chain && chain->candidates.empty())
 		{
-			wait_->answer_.clear();
+			wait.observe(question);
+			wait.answer_.clear();
 			return false;
 		}
 
 		if (const auto* triggers = std::get_if<TriggerOrderDecision>(&question);
 			triggers && !triggers->optional && triggers->candidates.size() == 1)
 		{
-			wait_->answer_ = {0};
+			wait.observe(question);
+			wait.answer_ = {0};
 			return false;
 		}
 
-		wait_->question_.emplace(std::move(question));
-		wait_->continuation_ = continuation;
+		wait.question_.emplace(std::move(question));
+		wait.continuation_ = continuation;
 		return true;
 	}
 
-	auto DecisionDriver::answer(const TriggerOrderDecision& question) const noexcept -> DecisionWait::indices_type
+	auto DecisionDriver::answer(const TriggerOrderDecision&) const noexcept -> DecisionWait::indices_type
 	{
-		if (provider_)
-		{
-			return provider_->choose_triggers(question);
-		}
+		auto& wait = wait_.get();
 
-		return std::move(wait_->answer_);
+		return std::exchange(wait.answer_, {});
 	}
 
-	auto DecisionDriver::answer(const ChainResponseDecision& question) const noexcept -> std::optional<std::size_t>
+	auto DecisionDriver::answer(const ChainResponseDecision&) const noexcept -> std::optional<std::size_t>
 	{
-		if (provider_)
-		{
-			return provider_->choose_chain(question);
-		}
+		const auto& wait = wait_.get();
 
-		if (wait_->answer_.empty())
+		if (wait.answer_.empty())
 		{
 			return std::nullopt;
 		}
 
-		return wait_->answer_.front();
+		return wait.answer_.front();
 	}
 
-	auto DecisionDriver::answer(const AttackReplayDecision& question) const noexcept -> std::size_t
+	auto DecisionDriver::answer(const AttackReplayDecision&) const noexcept -> std::size_t
 	{
-		if (provider_)
-		{
-			return provider_->choose_replay(question);
-		}
+		const auto& wait = wait_.get();
 
-		return wait_->answer_.front();
+		return wait.answer_.empty() ? std::numeric_limits<std::size_t>::max() : wait.answer_.front();
 	}
 
 	auto DecisionDriver::answer(const CardSelectionDecision& question) const noexcept -> Group
 	{
-		if (provider_)
-		{
-			return provider_->select_cards(question);
-		}
+		const auto& wait = wait_.get();
 
 		auto selected =
-				wait_->answer_ |
+				wait.answer_ |
 				std::views::transform(
 					[&](const std::size_t index) noexcept -> state::reference_slot_type
 					{
@@ -166,29 +184,26 @@ namespace cg::execution
 
 	auto DecisionDriver::answer(const MonsterLocationDecision& question) const noexcept -> std::optional<domain::MonsterLocation>
 	{
-		if (provider_)
-		{
-			return provider_->select_monster_location(question);
-		}
+		const auto& wait = wait_.get();
 
-		return question.candidates[wait_->answer_.front()];
+		if (wait.answer_.empty())
+		{
+			return std::nullopt;
+		}
+		return question.candidates[wait.answer_.front()];
 	}
 
 	auto DecisionDriver::answer(const MonsterPositionDecision& question) const noexcept -> std::optional<domain::Position>
 	{
-		if (provider_)
-		{
-			return provider_->select_monster_position(question);
-		}
+		const auto& wait = wait_.get();
 
-		return question.candidates[wait_->answer_.front()];
+		if (wait.answer_.empty())
+		{
+			return std::nullopt;
+		}
+		return question.candidates[wait.answer_.front()];
 	}
 
-	DecisionDriver::DecisionDriver(ImmediateDecisionProvider& provider) noexcept
-		: provider_{&provider},
-		  wait_{nullptr} {}
-
 	DecisionDriver::DecisionDriver(DecisionWait& wait) noexcept
-		: provider_{nullptr},
-		  wait_{&wait} {}
+		: wait_{wait} {}
 }

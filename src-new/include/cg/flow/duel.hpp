@@ -141,7 +141,7 @@ namespace cg::flow
 		// 外部驱动
 		// ================================================================
 
-		// 同步入口立即作答,会话入口保留当前等待点
+		// 唯一规则决策入口;会话等待外部答复,离线入口在挂起后自动答复
 		execution::DecisionDriver decisions_;
 
 		// ================================================================
@@ -358,10 +358,8 @@ namespace cg::flow
 		// ---- 构造与生命周期 ----
 		// ================================================================
 
-		Duel(content::CardSet cards, execution::DecisionDriver decisions, DuelConfig config);
-
 	public:
-		explicit Duel(content::CardSet cards, execution::ImmediateDecisionProvider& provider, DuelConfig config);
+		Duel(content::CardSet cards, execution::DecisionDriver decisions, DuelConfig config);
 
 		Duel(const Duel&) = delete;
 		auto operator=(const Duel&) -> Duel& = delete;

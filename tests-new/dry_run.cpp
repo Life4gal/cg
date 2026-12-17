@@ -152,7 +152,7 @@ TEST_CASE("判定不改变状态:遍历 cards-new 的全部激活效果")
 				World world{definition->code};
 				auto& source = world.place_source(definition->code, zone);
 
-				execution::EffectExecutor executor{world.state, g_random, world.selector, card_set};
+				execution::EffectExecutor executor{world.state, g_random, world.selector.decisions, card_set};
 
 				execution::Context context{domain::Player::FIRST, source};
 				context.mode = execution::InvokeMode::DRY_RUN;

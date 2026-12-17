@@ -2108,25 +2108,22 @@ namespace cg::flow
 		co_return co_await open_timing({&window, 1}, FreeChain::TURN_PLAYER);
 	}
 
-	Duel::Duel(content::CardSet cards, const execution::DecisionDriver decisions, DuelConfig config)
+	Duel::Duel(content::CardSet cards, execution::DecisionDriver decisions, DuelConfig config)
 		: config_{std::move(config)},
 		  initialized_{false},
 		  turn_{config_.first},
 		  state_{},
 		  random_{config_.seed},
-		  decisions_{decisions},
+		  decisions_{std::move(decisions)},
 		  executor_{state_, random_, decisions_, std::move(cards)},
 		  handles_{},
 		  pending_attack_{nullptr},
 		  turn_state_{},
 		  outcome_{std::nullopt} {}
 
-	Duel::Duel(content::CardSet cards, execution::ImmediateDecisionProvider& provider, DuelConfig config)
-		: Duel{std::move(cards), execution::DecisionDriver{provider}, std::move(config)} {}
-
 	auto Duel::initialize() noexcept -> result_type<>
 	{
-		return initialize_task().run();
+		return decisions_.run(initialize_task());
 	}
 
 	auto Duel::initialized() const noexcept -> bool
@@ -3019,12 +3016,12 @@ namespace cg::flow
 
 	auto Duel::advance_phase() noexcept -> result_type<>
 	{
-		return advance_phase_task().run();
+		return decisions_.run(advance_phase_task());
 	}
 
 	auto Duel::normal_summon(const state::reference_slot_type card, const domain::FieldColumn column, const bool setting) noexcept -> result_type<>
 	{
-		return place_normal_summon(card, column, setting, domain::SummonMethod::NORMAL).run();
+		return decisions_.run(place_normal_summon(card, column, setting, domain::SummonMethod::NORMAL));
 	}
 
 	auto Duel::tribute_summon(
@@ -3034,37 +3031,37 @@ namespace cg::flow
 		const std::span<const state::reference_slot_type> tributes
 	) noexcept -> result_type<>
 	{
-		return place_normal_summon(card, column, setting, domain::SummonMethod::TRIBUTE, tributes).run();
+		return decisions_.run(place_normal_summon(card, column, setting, domain::SummonMethod::TRIBUTE, tributes));
 	}
 
 	auto Duel::change_position(const state::reference_slot_type card, const domain::Position position) noexcept -> result_type<>
 	{
-		return change_position_task(card, position).run();
+		return decisions_.run(change_position_task(card, position));
 	}
 
 	auto Duel::flip_summon(const state::reference_slot_type card) noexcept -> result_type<>
 	{
-		return flip_summon_task(card).run();
+		return decisions_.run(flip_summon_task(card));
 	}
 
 	auto Duel::declare_direct_attack(const state::reference_slot_type attacker) noexcept -> result_type<>
 	{
-		return resolve_attack(attacker, std::nullopt).run();
+		return decisions_.run(resolve_attack(attacker, std::nullopt));
 	}
 
 	auto Duel::declare_attack(const state::reference_slot_type attacker, const state::reference_slot_type target) noexcept -> result_type<>
 	{
-		return resolve_attack(attacker, target).run();
+		return decisions_.run(resolve_attack(attacker, target));
 	}
 
 	auto Duel::activate(const state::reference_slot_type source, const dsl::EffectRef effect) noexcept -> result_type<>
 	{
-		return activate_task(source, effect).run();
+		return decisions_.run(activate_task(source, effect));
 	}
 
 	auto Duel::set_spell_trap(const state::reference_slot_type card, const domain::Placement placement) noexcept -> result_type<>
 	{
-		return set_spell_trap_task(card, placement).run();
+		return decisions_.run(set_spell_trap_task(card, placement));
 	}
 
 	auto Duel::catalog() const noexcept -> std::vector<CatalogAction>

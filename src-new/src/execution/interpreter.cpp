@@ -123,6 +123,7 @@ namespace cg::execution
 				.state = state_,
 				.random = random_,
 				.decisions = decisions_,
+				.disclosures = disclosures_,
 				.card_set = card_set_,
 				.card_state_resolver = state_resolver_,
 				.interpreter = *this,
@@ -321,13 +322,15 @@ namespace cg::execution
 	Interpreter::Interpreter(
 		state::State& state,
 		std::mt19937_64& random,
-		const DecisionDriver decisions,
+		const DecisionDriver& decisions,
 		const content::CardSet& cards,
-		const CardStateResolver& resolver
+		const CardStateResolver& resolver,
+		DisclosureList& disclosures
 	) noexcept
 		: state_{state},
 		  random_{random},
 		  decisions_{decisions},
+		  disclosures_{disclosures},
 		  card_set_{cards},
 		  state_resolver_{resolver}
 	{
@@ -343,15 +346,6 @@ namespace cg::execution
 		}
 #endif
 	}
-
-	Interpreter::Interpreter(
-		state::State& state,
-		std::mt19937_64& random,
-		ImmediateDecisionProvider& provider,
-		const content::CardSet& cards,
-		const CardStateResolver& resolver
-	) noexcept
-		: Interpreter{state, random, DecisionDriver{provider}, cards, resolver} {}
 
 	auto Interpreter::evaluate_list(const dsl::ExpressionList& expressions, Context& context) const noexcept -> std::optional<std::vector<Value>>
 	{
@@ -602,7 +596,7 @@ namespace cg::execution
 
 	auto Interpreter::execute(const dsl::StatementList& statements, Context& context) const noexcept -> std::optional<Resolution>
 	{
-		const auto result = execute_statements(statements, context).run();
+		const auto result = decisions_.get().run(execute_statements(statements, context));
 		return result ? std::optional{result->resolution} : std::nullopt;
 	}
 
