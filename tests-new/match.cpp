@@ -4,6 +4,7 @@
 #include <variant>
 
 #include <cg/flow/match_driver.hpp>
+#include <cg/flow/match_record.hpp>
 
 #include "support.hpp"
 
@@ -15,6 +16,32 @@ namespace
 	using Status = flow::DuelSession::Status;
 	using Action = flow::CatalogAction;
 	using View = flow::PlayerActionView;
+}
+
+TEST_CASE("flow::Match 中途快照恢复后手牌候选下标仍指向相同实例")
+{
+	constexpr domain::CardCode card{70500072};
+	const test::TestEnvironment environment{std::array{std::filesystem::path{CG_TEST_CARDS_DIR}}};
+	const auto cards = environment.library.build(std::array{card}).value();
+	flow::DuelConfig config{};
+	config.seed = 42;
+	config.decks[0].assign(10, card);
+	config.decks[1].assign(10, card);
+	flow::DuelSession live{11, cards, config};
+	flow::DuelSession restored{12, cards, config};
+	REQUIRE(live.initialize().value() == Status::IDLE);
+	for (int i = 0; i < 2; ++i)
+	{
+		REQUIRE(live.start(flow::CatalogActionPayload{flow::AdvancePhaseAction{}}).value() == Status::IDLE);
+	}
+	REQUIRE(restored.restore(live.snapshot().value()).has_value());
+	const auto action = live.expand(Action::ACTIVATE).value().front().action;
+	REQUIRE(live.start(action).value() == Status::WAITING);
+	REQUIRE(restored.start(action).value() == Status::WAITING);
+	using Selection = flow::DecisionRequest::CardSelectionDecision;
+	const auto original = live.pending().value();
+	const auto replay = restored.pending().value();
+	CHECK(std::get<Selection>(original.payload).candidates == std::get<Selection>(replay.payload).candidates);
 }
 
 TEST_CASE("flow::Match 从初始化经目录和玩家答复推进到终局,按权威输入逐步重放")
@@ -156,6 +183,159 @@ TEST_CASE("flow::Match 从初始化经目录和玩家答复推进到终局,按�
 	CHECK(live.restore(initial).value().first.status == Status::IDLE);
 	CHECK(live.restore(finished).value().second.status == Status::FINISHED);
 	CHECK(live.reconnect(first).value().view.outcome.value().winner == second);
+}
+
+TEST_CASE("flow::MatchReplay 关闭原会话后从开局及空闲检查点重放到终局")
+{
+	using Replay = flow::MatchReplay;
+	using Record = flow::MatchRecord;
+	constexpr domain::CardCode reveal{70500072}, monster{70500001};
+	constexpr auto first = domain::Player::FIRST;
+	constexpr auto second = domain::Player::SECOND;
+	const test::TestEnvironment environment{std::array{std::filesystem::path{CG_TEST_CARDS_DIR}}};
+	const auto cards = environment.library.build(std::array{reveal, monster}).value();
+	flow::DuelConfig config{};
+	config.seed = 42;
+	config.life_points = 1000;
+	config.decks[0].assign(10, reveal);
+	config.decks[1].assign(10, monster);
+	Record record;
+	Replay::Checkpoint checkpoint{};
+	flow::Snapshot final{};
+	{
+		flow::MatchDriver match{20, cards, config, record};
+		REQUIRE(match.initialize().value().first.status == Status::IDLE);
+		const auto play = [&](const domain::Player player, const Action kind, const std::size_t index = 0)
+		{
+			const auto view = match.expand(player, kind).value().value();
+			return match.start(player, view.id, index).value();
+		};
+		play(first, Action::ADVANCE_PHASE);
+		play(first, Action::ADVANCE_PHASE);
+		checkpoint = {record.steps.size() - 1, match.snapshot().value()};
+		const auto prompt = play(first, Action::ACTIVATE, 1).first.pending.value().value();
+		const auto count = record.steps.size();
+		CHECK_FALSE(match.restore(checkpoint.snapshot).has_value());
+		CHECK_FALSE(match.reply(second, prompt.id, {0}).has_value());
+		CHECK_FALSE(match.reply(first, prompt.id, {}).has_value());
+		CHECK(match.reconnect(first).value().pending.value().value().id == prompt.id);
+		CHECK(record.steps.size() == count);
+		REQUIRE(match.reply(first, prompt.id, {2}).value().first.status == Status::IDLE);
+		play(first, Action::ADVANCE_PHASE);
+		play(first, Action::ADVANCE_PHASE);
+		play(second, Action::ADVANCE_PHASE);
+		play(second, Action::ADVANCE_PHASE);
+		play(second, Action::NORMAL_SUMMON, 2);
+		play(second, Action::ADVANCE_PHASE);
+		REQUIRE(play(second, Action::DECLARE_ATTACK).second.status == Status::FINISHED);
+		final = match.snapshot().value();
+	}
+	REQUIRE(record.steps.size() == 12);
+	CHECK(record.fingerprint == cards.fingerprint());
+	CHECK(record.config.seed == config.seed);
+	const auto& reply = std::get<Record::Reply>(record.steps.at(4).input);
+	CHECK(reply.player == first);
+	CHECK(reply.indices == std::vector<std::size_t>{2});
+	for (const auto* start: std::array<const Replay::Checkpoint*, 2>{nullptr, &checkpoint})
+	{
+		const auto result = Replay::run(21, cards, record, start);
+		REQUIRE(result.has_value());
+		const auto actual = (*result)->snapshot().value();
+		CHECK(actual.outcome.value().winner == second);
+		CHECK(actual.outcome.value().reason == domain::WinReason::LIFE_POINTS);
+		CHECK(actual.random_sequence == final.random_sequence);
+		CHECK((*result)->hash() == record.steps.back().check.hash);
+		CHECK((*result)->take_disclosures().empty());
+	}
+
+	SUBCASE("回放到等待点后使用本局编号继续")
+	{
+		record.steps.resize(4);
+		auto replay = Replay::run(22, cards, record).value();
+		const auto pending = replay->pending().value();
+		CHECK(pending.id.session == 22);
+		CHECK(replay->reply(first, pending.id, {2}).value() == Status::IDLE);
+	}
+	SUBCASE("从中间恢复时跳过前缀,完整重放定位首次偏差")
+	{
+		record.steps[1].check.hash ^= 1;
+		std::get<Record::Reply>(record.steps[4].input).indices = {99};
+		const auto full = Replay::run(23, cards, record);
+		REQUIRE_FALSE(full.has_value());
+		CHECK(full.error().step == 1);
+		CHECK(full.error().reason == Replay::Mismatch::STATE);
+		const auto suffix = Replay::run(24, cards, record, &checkpoint);
+		REQUIRE_FALSE(suffix.has_value());
+		CHECK(suffix.error().step == 4);
+		CHECK(suffix.error().reason == Replay::Mismatch::INPUT);
+	}
+	SUBCASE("拒绝版本不兼容和卡集不匹配")
+	{
+		const auto other = environment.library.build(std::array{monster}).value();
+		CHECK(Replay::run(25, other, record).error().reason == Replay::Mismatch::CARD_SET);
+		record.version += 1;
+		CHECK(Replay::run(26, cards, record).error().reason == Replay::Mismatch::VERSION);
+	}
+	SUBCASE("损坏的检查点在恢复前被拒绝")
+	{
+		auto broken = checkpoint;
+		broken.snapshot.random_sequence.clear();
+		CHECK(Replay::run(36, cards, record, &broken).error().reason == Replay::Mismatch::CHECKPOINT);
+		auto& order = checkpoint.snapshot.state.player_boards[0].selection_order;
+		order.at(1) = order.at(0);
+		CHECK(Replay::run(37, cards, record, &checkpoint).error().reason == Replay::Mismatch::CHECKPOINT);
+	}
+	SUBCASE("检查点校验随机序列、同名实例次序和等待状态")
+	{
+		std::swap(checkpoint.snapshot.state.player_boards[0].selection_order.at(0), checkpoint.snapshot.state.player_boards[0].selection_order.at(1));
+		CHECK(Replay::run(27, cards, record, &checkpoint).error().reason == Replay::Mismatch::ORDER);
+		record.steps[checkpoint.step].check.random_hash ^= 1;
+		CHECK(Replay::run(28, cards, record, &checkpoint).error().reason == Replay::Mismatch::RANDOM);
+		checkpoint.step = 3;
+		CHECK(Replay::run(29, cards, record, &checkpoint).error().reason == Replay::Mismatch::CHECKPOINT);
+	}
+}
+
+TEST_CASE("flow::MatchReplay 龙之灵庙记录权威下标,重放后送墓同一实例")
+{
+	constexpr domain::CardCode shrine{41620959}, dragon{89631139}, alternative{38517737};
+	constexpr auto player = domain::Player::FIRST;
+	const test::TestEnvironment environment{std::array{std::filesystem::path{CG_CARDS_NEW_DIR}}};
+	const auto cards = environment.library.build(std::array{shrine, dragon, alternative}).value();
+	flow::DuelConfig config{};
+	for (auto& deck: config.decks)
+	{
+		deck.assign(10, dragon);
+	}
+	flow::DuelSession baseline{30, cards, config};
+	REQUIRE(baseline.initialize().has_value());
+	auto setup = baseline.snapshot().value();
+	setup.phase = domain::Phase::MAIN_1;
+	auto& board = setup.state.player_boards[0];
+	setup.state.cards.at(board.selection_order.front()).code = shrine;
+	const auto selected = board.deck_zones.at(2);
+	setup.state.cards.at(selected).code = alternative;
+	flow::MatchRecord record;
+	{
+		flow::MatchDriver match{31, cards, config, record};
+		REQUIRE(match.restore(setup).has_value());
+		const auto activate = match.expand(player, Action::ACTIVATE).value().value();
+		const auto waiting = match.start(player, activate.id, 0).value();
+		const auto& prompt = waiting.first.pending.value().value();
+		const auto& selection = std::get<flow::PlayerDecisionView::DeckSelectionDecision>(prompt.payload);
+		REQUIRE(selection.candidates.front() == alternative);
+		REQUIRE(match.reply(player, prompt.id, {0}).value().first.status == Status::IDLE);
+	}
+	REQUIRE(record.steps.size() == 3);
+	const auto& answer = std::get<flow::MatchRecord::Reply>(record.steps.back().input);
+	CHECK(answer.indices == std::vector<std::size_t>{2});
+	const auto replay = flow::MatchReplay::run(32, cards, record).value();
+	CHECK(domain::zone_of(replay->snapshot().value().state.cards.at(selected).placement) == domain::Zone::GRAVEYARD);
+	std::get<flow::MatchRecord::Reply>(record.steps.back().input).indices = {0};
+	const auto changed = flow::MatchReplay::run(33, cards, record);
+	REQUIRE_FALSE(changed.has_value());
+	CHECK(changed.error().step == 2);
+	CHECK(changed.error().reason == flow::MatchReplay::Mismatch::STATUS);
 }
 
 TEST_CASE("flow::MatchDriver 连续等待逐次转交应答权,重连保持同一问题")
@@ -321,7 +501,8 @@ TEST_CASE("flow::MatchDriver 区分入口拒绝、规则执行失败和待答视
 	{
 		deck.assign(10, broken);
 	}
-	flow::MatchDriver match{8, cards, config};
+	flow::MatchRecord record;
+	flow::MatchDriver match{8, cards, config, record};
 	REQUIRE(match.initialize().has_value());
 	auto setup = match.snapshot().value();
 	setup.phase = domain::Phase::MAIN_1;
@@ -336,6 +517,11 @@ TEST_CASE("flow::MatchDriver 区分入口拒绝、规则执行失败和待答视
 		CHECK(failed.second.status == Status::IDLE);
 		CHECK_FALSE(match.start(player, activate.id, 0).has_value());
 		CHECK(match.snapshot().has_value());
+		REQUIRE(record.steps.size() == 3);
+		CHECK(record.steps.back().check.error == domain::RejectReason::RESOLUTION_FAILED);
+		CHECK(flow::MatchReplay::run(34, cards, record).value()->hash() == match.hash());
+		record.steps.back().check.error.reset();
+		CHECK(flow::MatchReplay::run(35, cards, record).error().reason == flow::MatchReplay::Mismatch::EXECUTION_ERROR);
 	}
 	SUBCASE("诱发排序仅向应答方报告待答视图缺失,权威会话保持等待")
 	{

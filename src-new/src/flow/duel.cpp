@@ -6,6 +6,7 @@
 #include <ranges>
 #include <set>
 #include <sstream>
+#include <stdexcept>
 #include <tuple>
 
 #include <cg/utility/enum.hpp>
@@ -53,11 +54,20 @@ namespace cg::flow
 			{
 				return state.cards.contains(handle);
 			};
+
+			std::set<Handle> ordered;
 			for (const auto& board: state.player_boards)
 			{
 				if (!std::ranges::all_of(board.deck_zones, known))
 				{
 					return fail(domain::RejectReason::INVALID_TARGET, "snapshot deck references unknown handle");
+				}
+				for (const auto handle: board.selection_order)
+				{
+					if (!known(handle) || !ordered.insert(handle).second)
+					{
+						return fail(domain::RejectReason::INVALID_TARGET, "invalid snapshot selection order");
+					}
 				}
 			}
 
@@ -2795,7 +2805,7 @@ namespace cg::flow
 						{
 							std::array<Snapshot::State::PlayerBoard, 2> player_boards{};
 
-							// 双方面板:生命值 + 卡组顺序
+							// 双方面板:生命值、卡组顺序和列表区域的候选顺序
 							for (const auto player: {domain::Player::FIRST, domain::Player::SECOND})
 							{
 								auto& board = player_boards[std::to_underlying(player)];
@@ -2804,6 +2814,12 @@ namespace cg::flow
 								for (const auto card: query.collect_zone_card(player, domain::Zone::DECK))
 								{
 									board.deck_zones.push_back(to_handle(card));
+								}
+
+								constexpr utility::EnumMask zones{domain::Zone::HAND, domain::Zone::GRAVEYARD, domain::Zone::EXTRA_DECK, domain::Zone::BANISHED};
+								for (const auto card: query.collect_zones_card(player, zones))
+								{
+									board.selection_order.push_back(to_handle(card));
 								}
 							}
 
@@ -2842,18 +2858,25 @@ namespace cg::flow
 			return valid;
 		}
 
-		initialized_ = false;
-
-		state::Modify modify{state_};
-
-		// ========================
-		// Snapshot::random_sequence ==> random
-		// ========================
-
+		// 随机源解析失败时保留原状态线
+		std::mt19937_64 random; // NOLINT(cert-msc51-cpp)
+		try
 		{
 			std::istringstream stream{snapshot.random_sequence};
-			stream >> random_;
+			if (!(stream >> random) || !(stream >> std::ws).eof())
+			{
+				return fail(domain::RejectReason::INVALID_TARGET, "invalid snapshot random sequence");
+			}
 		}
+		catch (const std::invalid_argument&)
+		{
+			// MSVC的随机引擎在输入截断时抛出此异常
+			return fail(domain::RejectReason::INVALID_TARGET, "invalid snapshot random sequence");
+		}
+
+		initialized_ = false;
+		random_ = random;
+		state::Modify modify{state_};
 
 		// ========================
 		// Snapshot::turn_id + Snapshot::turn_player + Snapshot::phase ==> Turn
@@ -2892,14 +2915,32 @@ namespace cg::flow
 			auto& instance = state_.create_card(record.owner, record.code);
 			handles_.rebind(handle, instance);
 		}
-		// 把卡放回各自位置(容器成员关系)
-		for (const auto& [handle, record]: snapshot.state.cards)
+		// 按快照中的候选顺序放回各区,实际位置始终以卡片记录为准
+		const auto place = [&](const Handle handle, const Snapshot::CardState& record) noexcept -> void
 		{
 			const auto resolved = handles_.resolve(handle);
 			LIBASSERT_DEBUG_ASSERT(resolved.has_value());
 			[[maybe_unused]] const auto* displaced = modify.place(modify.acquire(*resolved), record.controller, record.placement);
 			LIBASSERT_DEBUG_ASSERT(displaced == nullptr);
+		};
+		std::set<Handle> placed;
+		for (const auto& board: snapshot.state.player_boards)
+		{
+			for (const auto handle: board.selection_order)
+			{
+				place(handle, snapshot.state.cards.at(handle));
+				placed.insert(handle);
+			}
 		}
+		// 场上、牌组以及未记录顺序的旧快照沿用句柄顺序
+		for (const auto& [handle, record]: snapshot.state.cards)
+		{
+			if (!placed.contains(handle))
+			{
+				place(handle, record);
+			}
+		}
+
 		// ========================
 		// Snapshot::state.player_boards ==> State
 		// 必须在`写回每张卡的运行时状态`之前,否则其正确的移动状态会因`modify.move_to_deck_top`被覆盖

@@ -9,6 +9,8 @@
 
 namespace cg::flow
 {
+	class MatchRecord;
+
 	// 单个接收者的自有数据
 	// 待答视图无法表达时保留挂起状态与错误原因
 	class PlayerUpdate
@@ -36,6 +38,7 @@ namespace cg::flow
 		DuelSession session_;
 		PlayerViewBuilder first_;
 		PlayerViewBuilder second_;
+		MatchRecord* record_;
 
 		[[nodiscard]] auto player_update(
 			PlayerViewBuilder& builder,
@@ -46,6 +49,8 @@ namespace cg::flow
 
 	public:
 		MatchDriver(std::uint64_t session, content::CardSet cards, DuelConfig config) noexcept;
+		// 建立一份新记录,调用方按局独占并保证记录的生命周期覆盖驱动
+		MatchDriver(std::uint64_t session, const content::CardSet& cards, const DuelConfig& config, MatchRecord& record) noexcept;
 
 		[[nodiscard]] auto initialize() noexcept -> result_type<MatchUpdate>;
 		[[nodiscard]] auto expand(domain::Player player, CatalogAction action) const noexcept -> result_type<std::optional<PlayerActionView>>;

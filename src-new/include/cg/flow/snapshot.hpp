@@ -106,7 +106,8 @@ namespace cg::flow
 
 				// 卡组需要保证顺序一致
 				reference_slots_type deck_zones;
-				// 其他区域无需特别保存,因为这些区域的卡牌顺序无所谓,直接按位置恢复即可
+				// 其他列表区域的遍历顺序决定待答候选下标
+				reference_slots_type selection_order;
 			};
 
 			class LingeringModifier

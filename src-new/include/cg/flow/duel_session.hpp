@@ -332,6 +332,8 @@ namespace cg::flow
 	class DuelSession
 	{
 		friend class MatchDriver;
+		friend class MatchReplay;
+		friend class MatchRecord;
 
 	public:
 		enum class Status : std::uint8_t
@@ -350,6 +352,10 @@ namespace cg::flow
 		std::optional<execution::Task<result_type<>>> action_;
 
 		[[nodiscard]] auto current_status() const noexcept -> std::optional<Status>;
+		[[nodiscard]] auto random_hash() const noexcept -> std::uint64_t;
+		[[nodiscard]] auto order_hash() const noexcept -> std::uint64_t;
+		[[nodiscard]] auto resolve_action(domain::Player player, const CatalogId& id, std::size_t index) const -> result_type<CatalogActionPayload>;
+		[[nodiscard]] auto resolve_reply(domain::Player player, DecisionId id, std::vector<std::size_t>& indices) const noexcept -> result_type<>;
 		[[nodiscard]] auto progress() noexcept -> result_type<Status>;
 		[[nodiscard]] auto execute(CatalogActionPayload action) noexcept -> execution::Task<result_type<>>;
 

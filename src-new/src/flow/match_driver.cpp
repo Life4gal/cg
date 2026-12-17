@@ -1,5 +1,7 @@
 #include <cg/flow/match_driver.hpp>
 
+#include <cg/flow/match_record.hpp>
+
 namespace cg::flow
 {
 	namespace
@@ -43,7 +45,15 @@ namespace cg::flow
 	MatchDriver::MatchDriver(const std::uint64_t session, content::CardSet cards, DuelConfig config) noexcept
 		: session_{session, std::move(cards), std::move(config)},
 		  first_{domain::Player::FIRST},
-		  second_{domain::Player::SECOND} {}
+		  second_{domain::Player::SECOND},
+		  record_{nullptr} {}
+
+	MatchDriver::MatchDriver(const std::uint64_t session, const content::CardSet& cards, const DuelConfig& config, MatchRecord& record) noexcept
+		: MatchDriver{session, cards, config}
+	{
+		record = MatchRecord{.fingerprint = cards.fingerprint(), .config = config, .steps = {}};
+		record_ = &record;
+	}
 
 	auto MatchDriver::initialize() noexcept -> result_type<MatchUpdate>
 	{
@@ -55,6 +65,10 @@ namespace cg::flow
 			return std::unexpected{std::move(result.error())};
 		}
 
+		if (record_)
+		{
+			record_->steps.push_back({.input = MatchRecord::Initialize{}, .check = MatchRecord::capture(session_, result)});
+		}
 		return update(std::move(result));
 	}
 
@@ -70,28 +84,44 @@ namespace cg::flow
 
 	auto MatchDriver::start(const domain::Player player, const CatalogId& id, const std::size_t index) noexcept -> result_type<MatchUpdate>
 	{
-		const auto revision = session_.catalog_revision_;
-		auto result = session_.start_view(player, id, index);
-
-		// 进入执行后目录轮次必然变化,即使结算中途失败
-		if (!result && revision == session_.catalog_revision_)
+		auto action = session_.resolve_action(player, id, index);
+		if (!action)
 		{
-			return std::unexpected{std::move(result.error())};
+			return std::unexpected{std::move(action.error())};
 		}
+
+		if (!record_)
+		{
+			return update(session_.start(*std::move(action)));
+		}
+
+		auto result = session_.start(*action);
+		record_->steps.push_back({.input = *std::move(action), .check = MatchRecord::capture(session_, result)});
 
 		return update(std::move(result));
 	}
 
 	auto MatchDriver::reply(const domain::Player player, const DecisionId& id, std::vector<std::size_t> indices) noexcept -> result_type<MatchUpdate>
 	{
-		const auto waiting = session_.current_status() == DuelSession::Status::WAITING;
-		auto result = session_.reply_view(player, id, std::move(indices));
+		if (auto mapped = session_.resolve_reply(player, id, indices); !mapped)
+		{
+			return std::unexpected{std::move(mapped.error())};
+		}
+
+		// 恢复会释放当前问题,先保存其类型及映射后的权威下标
+		const auto decision = session_.wait_.question()->index();
+		auto result = record_ ? session_.reply(player, id, indices) : session_.reply(player, id, std::move(indices));
 
 		// 答复校验失败时原问题仍在等待
 		// 恢复后执行出错时根任务已结束
-		if (!result && (!waiting || session_.current_status() == DuelSession::Status::WAITING))
+		if (!result && session_.current_status() == DuelSession::Status::WAITING)
 		{
 			return std::unexpected{std::move(result.error())};
+		}
+
+		if (record_)
+		{
+			record_->steps.push_back({.input = MatchRecord::Reply{.player = player, .decision = decision, .indices = std::move(indices)}, .check = MatchRecord::capture(session_, result)});
 		}
 
 		return update(std::move(result));
@@ -132,6 +162,12 @@ namespace cg::flow
 
 		first_.reset();
 		second_.reset();
-		return update(session_.current_status().value());
+		const auto status = session_.current_status().value();
+		if (record_)
+		{
+			record_->steps.push_back({.input = std::make_shared<const Snapshot>(snapshot), .check = MatchRecord::capture(session_, status)});
+		}
+
+		return update(status);
 	}
 }

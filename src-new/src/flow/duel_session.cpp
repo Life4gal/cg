@@ -1,9 +1,10 @@
 #include <cg/flow/duel_session.hpp>
 
 #include <algorithm>
-#include <type_traits>
+#include <sstream>
 
 #include <cg/utility/functional.hpp>
+#include <cg/utility/hash.hpp>
 #include <cg/state/field.hpp>
 #include <cg/state/query.hpp>
 
@@ -350,6 +351,105 @@ namespace cg::flow
 		return duel_.outcome() ? Status::FINISHED : Status::IDLE;
 	}
 
+	auto DuelSession::random_hash() const noexcept -> std::uint64_t
+	{
+		std::ostringstream stream{};
+		stream << duel_.random_;
+		return utility::fnv1a_64(stream.view());
+	}
+
+	// 规则指纹按卡密汇总列表区域,重放还需区分同名实例和候选顺序
+	auto DuelSession::order_hash() const noexcept -> std::uint64_t
+	{
+		const state::Query query{duel_.state()};
+
+		std::uint64_t result = 14695981039346656037ull;
+		const auto mix = [&](const std::uint64_t value) noexcept -> void
+		{
+			result = (result ^ value) * 1099511628211ull;
+		};
+
+		for (const auto player: {domain::Player::FIRST, domain::Player::SECOND})
+		{
+			for (const auto zone: domain::zones)
+			{
+				const auto cards = query.collect_zone_card(player, zone);
+				mix(cards.size());
+				for (const auto card: cards)
+				{
+					mix(duel_.handles().handle_of(card).value().raw());
+				}
+			}
+		}
+
+		return result;
+	}
+
+	auto DuelSession::resolve_action(const domain::Player player, const CatalogId& id, const std::size_t index) const -> result_type<CatalogActionPayload>
+	{
+		if (action_)
+		{
+			return busy();
+		}
+		if (!duel_.initialized())
+		{
+			return std::unexpected{Rejection{.reason = domain::RejectReason::NOT_INITIALIZED, .detail = "duel not initialized"}};
+		}
+		if (id.session != id_.session || id.revision != catalog_revision_)
+		{
+			return std::unexpected{Rejection{.reason = domain::RejectReason::INVALID_TARGET, .detail = "invalid catalog id"}};
+		}
+
+		auto entries = available_actions(duel_, player, id.action);
+		if (index >= entries.size())
+		{
+			return std::unexpected{Rejection{.reason = domain::RejectReason::INVALID_TARGET, .detail = "invalid catalog choice"}};
+		}
+
+		auto& action = entries[index].action;
+		if (!action_candidate(duel_, state::Query{duel_.state()}, player, action))
+		{
+			return unsupported_view();
+		}
+
+		return std::move(action);
+	}
+
+	auto DuelSession::resolve_reply(const domain::Player player, const DecisionId id, std::vector<std::size_t>& indices) const noexcept -> result_type<>
+	{
+		const auto& question = wait_.question();
+		if (id != id_ || !question || respondent(*question) != player)
+		{
+			return invalid_reply();
+		}
+
+		if (const auto* selection = std::get_if<execution::CardSelectionDecision>(&*question);
+			selection && selection->kind == execution::CardSelectionKind::OWN_DECK_SEARCH)
+		{
+			const auto ordered = deck_candidates(duel_.handles(), *selection);
+			if (!ordered)
+			{
+				return unsupported_view();
+			}
+
+			for (auto& index: indices)
+			{
+				if (index >= ordered->size())
+				{
+					return invalid_reply();
+				}
+
+				index = (*ordered)[index].index;
+			}
+		}
+		else if (!decision_payload(duel_, *question))
+		{
+			return unsupported_view();
+		}
+
+		return {};
+	}
+
 	auto DuelSession::progress() noexcept -> result_type<Status>
 	{
 		if (!action_->done())
@@ -626,32 +726,13 @@ namespace cg::flow
 
 	auto DuelSession::start_view(const domain::Player player, const CatalogId id, const std::size_t index) -> result_type<Status>
 	{
-		if (action_)
+		auto action = resolve_action(player, id, index);
+		if (!action)
 		{
-			return busy();
-		}
-		if (!duel_.initialized())
-		{
-			return std::unexpected{Rejection{.reason = domain::RejectReason::NOT_INITIALIZED, .detail = "duel not initialized"}};
-		}
-		if (id.session != id_.session || id.revision != catalog_revision_)
-		{
-			return std::unexpected{Rejection{.reason = domain::RejectReason::INVALID_TARGET, .detail = "invalid catalog id"}};
+			return std::unexpected{std::move(action.error())};
 		}
 
-		auto entries = available_actions(duel_, player, id.action);
-		if (index >= entries.size())
-		{
-			return std::unexpected{Rejection{.reason = domain::RejectReason::INVALID_TARGET, .detail = "invalid catalog choice"}};
-		}
-
-		auto& action = entries[index].action;
-		if (!action_candidate(duel_, state::Query{duel_.state()}, player, action))
-		{
-			return unsupported_view();
-		}
-
-		return start(std::move(action));
+		return start(*std::move(action));
 	}
 
 	auto DuelSession::pending() const -> std::optional<DecisionRequest>
@@ -812,36 +893,11 @@ namespace cg::flow
 
 	auto DuelSession::reply_view(const domain::Player player, const DecisionId id, std::vector<std::size_t> indices) noexcept -> result_type<Status>
 	{
-		const auto& question = wait_.question();
-		if (id != id_ || !question || respondent(*question) != player)
+		if (auto mapped = resolve_reply(player, id, indices);
+			!mapped)
 		{
-			return invalid_reply();
+			return std::unexpected{std::move(mapped.error())};
 		}
-
-		if (const auto* selection = std::get_if<execution::CardSelectionDecision>(&*question);
-			selection && selection->kind == execution::CardSelectionKind::OWN_DECK_SEARCH)
-		{
-			const auto ordered = deck_candidates(duel_.handles(), *selection);
-			if (!ordered)
-			{
-				return unsupported_view();
-			}
-
-			for (auto& index: indices)
-			{
-				if (index >= ordered->size())
-				{
-					return invalid_reply();
-				}
-
-				index = (*ordered)[index].index;
-			}
-		}
-		else if (!decision_payload(duel_, *question))
-		{
-			return unsupported_view();
-		}
-
 		return reply(player, id, std::move(indices));
 	}
 }
