@@ -7013,10 +7013,11 @@ TEST_CASE("flow::DuelSession 在选择等待期间提供有序展示记录")
 TEST_CASE("flow::DuelSession 牌组检索和诱发排序仅向应答方报告视图超出支持范围")
 {
 	using Status = flow::DuelSession::Status;
-	constexpr domain::CardCode shrine{41620959}, dragon{89631139}, optional{70500060};
+	using Selection = flow::DecisionRequest::CardSelectionDecision;
+	constexpr domain::CardCode shrine{41620959}, dragon{89631139}, alternative{38517737}, optional{70500060};
 	constexpr auto first = domain::Player::FIRST;
 	const TestEnvironment environment{std::array{std::filesystem::path{CG_TEST_CARDS_DIR}, std::filesystem::path{CG_CARDS_NEW_DIR}}};
-	const auto cards = environment.library.build(std::array{shrine, dragon, optional, quick_spell});
+	const auto cards = environment.library.build(std::array{shrine, dragon, alternative, optional, quick_spell});
 	REQUIRE(cards.has_value());
 	flow::DuelConfig config{};
 	config.decks[0] = make_deck(10, dragon);
@@ -7028,8 +7029,33 @@ TEST_CASE("flow::DuelSession 牌组检索和诱发排序仅向应答方报告视
 	auto setup = baseline.snapshot();
 	const auto hand = hand_of(baseline, first);
 	const auto spell = baseline.handles().handle_of(hand.front()).value();
+	auto& deck = setup.state.player_boards[0].deck_zones;
+	REQUIRE(deck.size() >= 4);
+	const auto selected_dragon = deck[0];
+	const auto other_dragon = deck[1];
+	const auto alternative_dragon = deck[2];
+	const auto excluded_spell = deck[3];
 	auto code = shrine;
-	SUBCASE("龙之灵庙从牌组选择龙族") {}
+	bool send_effect_first = false;
+	bool send_second = false;
+	SUBCASE("龙之灵庙从牌组选择龙族")
+	{
+		setup.state.cards.at(alternative_dragon).code = alternative;
+		setup.state.cards.at(excluded_spell).code = shrine;
+		SUBCASE("选择指定白龙后放弃追加送墓") {}
+		SUBCASE("反转牌序后仍选择同一张白龙")
+		{
+			std::ranges::reverse(deck);
+		}
+		SUBCASE("先送墓青眼亚白龙,没有第二次选择")
+		{
+			send_effect_first = true;
+		}
+		SUBCASE("继续送墓青眼亚白龙")
+		{
+			send_second = true;
+		}
+	}
 	SUBCASE("抽卡后选择诱发效果")
 	{
 		code = quick_spell;
@@ -7060,12 +7086,70 @@ TEST_CASE("flow::DuelSession 牌组检索和诱发排序仅向应答方报告视
 		return;
 	}
 
-	const auto& selection = std::get<flow::DecisionRequest::CardSelectionDecision>(request.payload);
-	REQUIRE(selection.candidates.size() > 1);
-	REQUIRE(session.reply(first, request.id, {0}).value() == Status::WAITING);
+	// 权威请求中的实例下标仅在本次选择内有效
+	const auto index_of = [](const Selection& selection, const flow::Handle handle) -> std::size_t
+	{
+		const auto found = std::ranges::find(selection.candidates, handle);
+		REQUIRE(found != selection.candidates.end());
+		return static_cast<std::size_t>(found - selection.candidates.begin());
+	};
+	const auto& selection = std::get<Selection>(request.payload);
+	CHECK(selection.min == 1);
+	CHECK(selection.max == 1);
+	REQUIRE(selection.candidates.size() == deck.size() - 1);
+	CHECK_FALSE(std::ranges::contains(selection.candidates, excluded_spell));
+	CHECK(std::ranges::contains(selection.candidates, other_dragon));
+	if (send_effect_first)
+	{
+		const auto index = index_of(selection, alternative_dragon);
+		REQUIRE(session.reply(first, request.id, {index}).value() == Status::IDLE);
+		CHECK_FALSE(session.pending().has_value());
+		const auto final = session.snapshot().value();
+		CHECK(domain::zone_of(final.state.cards.at(alternative_dragon).placement) == domain::Zone::GRAVEYARD);
+		CHECK(final.state.player_boards[0].deck_zones.size() == deck.size() - 1);
+		return;
+	}
+
+	const auto index = index_of(selection, selected_dragon);
+	CAPTURE(index);
+	REQUIRE(session.reply(first, request.id, {index}).value() == Status::WAITING);
 	const auto second = session.pending().value();
-	CHECK_FALSE(session.pending_view(builder).has_value());
-	REQUIRE(session.reply(first, second.id, {}).value() == Status::IDLE);
+	REQUIRE(second.id != request.id);
+	const auto& next = std::get<Selection>(second.payload);
+	CHECK(next.min == 0);
+	CHECK(next.max == 1);
+	CHECK(next.candidates.size() == selection.candidates.size() - 1);
+	CHECK_FALSE(std::ranges::contains(next.candidates, selected_dragon));
+	CHECK(std::ranges::contains(next.candidates, other_dragon));
+	CHECK_FALSE(std::ranges::contains(next.candidates, excluded_spell));
+	CHECK_FALSE(session.reply(first, request.id, {0}).has_value());
+	CHECK(session.pending().value().id == second.id);
+	CHECK_FALSE(session.pending_view(opponent).value().has_value());
+	const auto second_view = session.pending_view(builder);
+	REQUIRE_FALSE(second_view.has_value());
+	CHECK(second_view.error().reason == domain::RejectReason::UNSUPPORTED_DECISION_VIEW);
+	CHECK(session.take_disclosures().empty());
+	for (auto* viewer: {&builder, &opponent})
+	{
+		const auto view = session.player_view(*viewer).value();
+		const auto& pile = find_zone(view, first, domain::Zone::DECK);
+		CHECK(pile.count == deck.size() - 1);
+		CHECK(pile.cards.empty());
+		const auto& grave = find_zone(view, first, domain::Zone::GRAVEYARD).cards;
+		REQUIRE(grave.size() == 1);
+		CHECK(grave.front().code == dragon);
+	}
+	std::vector<std::size_t> answer;
+	if (send_second)
+	{
+		answer.push_back(index_of(next, alternative_dragon));
+	}
+	REQUIRE(session.reply(first, second.id, std::move(answer)).value() == Status::IDLE);
+	const auto final = session.snapshot().value();
+	CHECK(domain::zone_of(final.state.cards.at(selected_dragon).placement) == domain::Zone::GRAVEYARD);
+	CHECK(domain::zone_of(final.state.cards.at(other_dragon).placement) == domain::Zone::DECK);
+	CHECK(domain::zone_of(final.state.cards.at(alternative_dragon).placement) == (send_second ? domain::Zone::GRAVEYARD : domain::Zone::DECK));
+	CHECK(final.state.player_boards[0].deck_zones.size() == deck.size() - (send_second ? 2 : 1));
 }
 
 TEST_CASE("flow::DuelSession 旋风选择对方两张盖卡,只公开结算破坏的那一张")
