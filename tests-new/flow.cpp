@@ -2556,6 +2556,36 @@ TEST_CASE("flow::Duel 快照与恢复")
 	CHECK(restored->get().code() == plain_monster);
 }
 
+TEST_CASE("flow::Duel 公共投影不包含手牌和里侧卡身份")
+{
+	Fixture fixture{};
+	TestSelector selector{};
+	flow::DuelConfig config{};
+	config.decks[0] = make_deck(12, plain_monster);
+	config.decks[1] = make_deck(12, plain_monster);
+	flow::Duel duel{fixture.cards(), selector, config};
+	REQUIRE(duel.initialize().has_value());
+
+	auto setup = duel.snapshot();
+	const auto opponent_hand = hand_of(duel, domain::Player::SECOND);
+	REQUIRE(opponent_hand.size() >= 2);
+	const auto private_hand = duel.handles().handle_of(opponent_hand[0]).value();
+	const auto set_card = duel.handles().handle_of(opponent_hand[1]).value();
+	setup.state.cards.at(set_card).placement = domain::MonsterPlacement{domain::FieldColumn::C1, domain::Position::FACE_DOWN_DEFENSE};
+	REQUIRE(duel.restore(setup).has_value());
+
+	const auto first_view = duel.projection(domain::Player::FIRST);
+	const auto second_view = duel.projection(domain::Player::SECOND);
+	CHECK(first_view.hash == second_view.hash);
+
+	auto altered = duel.snapshot();
+	altered.state.cards.at(private_hand).code = weak_defense_monster;
+	altered.state.cards.at(set_card).code = weak_defense_monster;
+	REQUIRE(duel.restore(altered).has_value());
+	CHECK(duel.projection(domain::Player::FIRST).hash == first_view.hash);
+	CHECK(duel.projection(domain::Player::SECOND).hash == second_view.hash);
+}
+
 TEST_CASE("flow::Duel 快照恢复后仍保留盖放当回合的限制")
 {
 	const Fixture fixture{};
