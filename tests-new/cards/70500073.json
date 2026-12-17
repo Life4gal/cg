@@ -1,0 +1,105 @@
+{
+	"identity": {
+		"spell": {"tags": ["NORMAL"]}
+	},
+	"effects": [
+		{
+			"type": "activated",
+			"activation": {"mode": "activation"},
+			"condition": {
+				"call": "exists_matching",
+				"args": {
+					"players": ["SELF"],
+					"zones": ["DECK"],
+					"min": 1,
+					"filter": {
+						"and": [
+							{
+								"call": "is_card_type",
+								"args": {"card": {"call": "$"}, "card_type": "MONSTER"}
+							},
+							{
+								"call": "is_race",
+								"args": {"card": {"call": "$"}, "race": "DRAGON"}
+							},
+							{
+								"ge": [
+									{"call": "origin_attack", "args": {"card": {"call": "$"}}},
+									3000
+								]
+							},
+							{
+								"le": [
+									{"call": "origin_defense", "args": {"card": {"call": "$"}}},
+									2500
+								]
+							}
+						]
+					}
+				}
+			},
+			"cost": [
+				{
+					"call": "pick_cost",
+					"args": {
+						"players": ["SELF"],
+						"zones": ["HAND"],
+						"min": 1,
+						"max": 1,
+						"filter": true,
+						"exclude_source": true
+					},
+					"bind": "cost_cards"
+				},
+				{
+					"call": "discard",
+					"args": {"cards": {"var": "cost_cards"}}
+				}
+			],
+			"effect": [
+				{
+					"call": "pick_resolution",
+					"args": {
+						"players": ["SELF"],
+						"zones": ["DECK"],
+						"min": 1,
+						"max": 2,
+						"filter": {
+							"and": [
+								{
+									"call": "is_card_type",
+									"args": {"card": {"call": "$"}, "card_type": "MONSTER"}
+								},
+								{
+									"call": "is_race",
+									"args": {"card": {"call": "$"}, "race": "DRAGON"}
+								},
+								{
+									"ge": [
+										{"call": "origin_attack", "args": {"card": {"call": "$"}}},
+										3000
+									]
+								},
+								{
+									"le": [
+										{"call": "origin_defense", "args": {"card": {"call": "$"}}},
+										2500
+									]
+								}
+							]
+						}
+					},
+					"bind": "selected"
+				},
+				{
+					"call": "add_to_hand",
+					"args": {"cards": {"var": "selected"}}
+				},
+				{
+					"call": "reveal",
+					"args": {"cards": {"var": "selected"}}
+				}
+			]
+		}
+	]
+}

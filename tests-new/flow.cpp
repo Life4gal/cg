@@ -7225,6 +7225,102 @@ TEST_CASE("flow::DuelSession 龙觉醒旋律允许选择两张同名卡,拒绝�
 	CHECK(domain::zone_of(final.state.cards.at(deck[deck.size() - 3]).placement) == domain::Zone::HAND);
 }
 
+TEST_CASE("flow::DuelSession 限定检索在弃牌前检查候选,仅向对手展示实际入手的卡")
+{
+	using Status = flow::DuelSession::Status;
+	constexpr domain::CardCode search_spell{70500073}, dragon{89631139}, alternative{38517737};
+	constexpr auto first = domain::Player::FIRST;
+	const TestEnvironment environment{std::array{std::filesystem::path{CG_TEST_CARDS_DIR}, std::filesystem::path{CG_CARDS_NEW_DIR}}};
+	const auto cards = environment.library.build(std::array{search_spell, plain_monster, dragon, alternative});
+	REQUIRE(cards.has_value());
+	flow::DuelConfig config{};
+	config.decks[0] = make_deck(10, plain_monster);
+	config.decks[1] = make_deck(10, dragon);
+	TestSelector selector{};
+	flow::Duel baseline{*cards, execution::DecisionDriver{selector.wait}, config};
+	REQUIRE(baseline.initialize().has_value());
+	advance_to(baseline, domain::Phase::MAIN_1);
+	auto setup = baseline.snapshot();
+	const auto hand = hand_of(baseline, first);
+	const auto spell = baseline.handles().handle_of(hand.front()).value();
+	setup.state.cards.at(spell).code = search_spell;
+	const auto& deck = setup.state.player_boards[0].deck_zones;
+	REQUIRE(deck.size() >= 2);
+	flow::DuelSession session{78, *cards, config};
+	const flow::ActivateAction action{spell, {.code = search_spell, .index = 0}};
+
+	SUBCASE("只有对方牌组有候选,己方无法发动")
+	{
+		REQUIRE(session.restore(setup).has_value());
+		const auto before = session.hash();
+		const auto entries = session.expand(flow::CatalogAction::ACTIVATE).value();
+		CHECK(std::ranges::none_of(entries, &flow::CatalogEntry::available));
+		CHECK_FALSE(session.start(flow::CatalogActionPayload{action}).has_value());
+		CHECK_FALSE(session.pending().has_value());
+		CHECK(session.hash() == before);
+		CHECK(session.take_disclosures().empty());
+	}
+
+	SUBCASE("有候选时必须检索一至两张")
+	{
+		setup.state.cards.at(deck.front()).code = dragon;
+		std::vector<domain::CardCode> candidates{dragon};
+		std::vector<std::size_t> answer{0};
+		std::vector<domain::CardCode> expected{dragon};
+		SUBCASE("仅有一张候选") {}
+		SUBCASE("两张候选")
+		{
+			setup.state.cards.at(deck.back()).code = alternative;
+			candidates = {alternative, dragon};
+			SUBCASE("只选一张") { answer = {1}; }
+			SUBCASE("逆序选择两张")
+			{
+				answer = {1, 0};
+				expected.push_back(alternative);
+			}
+		}
+		REQUIRE(session.restore(setup).has_value());
+		flow::PlayerViewBuilder owner{first};
+		flow::PlayerViewBuilder opponent{domain::Player::SECOND};
+		REQUIRE(session.start(flow::CatalogActionPayload{action}).value() == Status::WAITING);
+		const auto cost = session.pending_view(owner).value().value();
+		REQUIRE(std::holds_alternative<flow::PlayerDecisionView::CardSelectionDecision>(cost.payload));
+		CHECK(session.take_disclosures().empty());
+		REQUIRE(session.reply_view(first, cost.id, {0}).value() == Status::WAITING);
+		const auto prompt = session.pending_view(owner).value().value();
+		const auto& search = std::get<flow::PlayerDecisionView::DeckSelectionDecision>(prompt.payload);
+		CHECK(search.min == 1);
+		CHECK(search.max == 2);
+		CHECK(search.candidates == candidates);
+		CHECK_FALSE(session.pending_view(opponent).value().has_value());
+		const auto before = session.hash();
+		CHECK_FALSE(session.reply_view(first, prompt.id, {}).has_value());
+		CHECK(session.hash() == before);
+		CHECK(session.pending().value().id == prompt.id);
+		CHECK(session.take_disclosures().empty());
+		REQUIRE(session.reply_view(first, prompt.id, std::move(answer)).value() == Status::IDLE);
+
+		const auto disclosures = session.take_disclosures();
+		REQUIRE(disclosures.size() == 1);
+		CHECK(session.take_disclosures().empty());
+		const auto own = session.player_view(owner, disclosures).value();
+		const auto other = session.player_view(opponent, disclosures).value();
+		CHECK(own.disclosures.empty());
+		REQUIRE(other.disclosures.size() == 1);
+		CHECK(other.disclosures.front().cards == expected);
+		const auto& visible = find_zone(own, first, domain::Zone::HAND).cards;
+		CHECK(visible.size() == hand.size() - 2 + expected.size());
+		for (const auto code: expected)
+		{
+			CHECK(std::ranges::contains(visible, code, &flow::PlayerView::Card::code));
+		}
+		const auto& hidden = find_zone(other, first, domain::Zone::HAND);
+		CHECK(hidden.count == visible.size());
+		CHECK(hidden.cards.empty());
+		CHECK(session.player_view(opponent).value().disclosures.empty());
+	}
+}
+
 TEST_CASE("flow::DuelSession 诱发排序和一对一的混合区域选择仅允许权威答复")
 {
 	using Status = flow::DuelSession::Status;
