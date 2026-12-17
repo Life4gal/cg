@@ -20,4 +20,9 @@ namespace cg::flow
 	// 动作结果:成功(T)/被拒绝
 	template<typename T = void>
 	using result_type = std::expected<T, Rejection>;
+
+	[[nodiscard]] constexpr auto fail(const domain::RejectReason reason, std::string detail) -> result_type<>::unexpected_type
+	{
+		return std::unexpected{Rejection{.reason = reason, .detail = std::move(detail)}};
+	}
 }

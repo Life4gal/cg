@@ -2,12 +2,13 @@ project(cg-core-new)
 
 add_library(
 	${PROJECT_NAME} STATIC
-	
+
 	# ===================================
 	# STATE
 	# ===================================
 
 	src/state/card.cpp
+	src/state/zones.cpp
 	src/state/field.cpp
 	src/state/state.cpp
 	src/state/query.cpp
@@ -16,10 +17,16 @@ add_library(
 	# ===================================
 	# CONTENT
 	# ===================================
-	
+
 	src/content/types.cpp
 	src/content/vocabulary.cpp
 	src/content/card_reader_json.cpp
+	src/content/json/statement.cpp
+	src/content/json/expression.cpp
+	src/content/json/identity.cpp
+	src/content/json/summon.cpp
+	src/content/json/effect.cpp
+	src/content/json/activation.cpp
 	src/content/state_registry.cpp
 	src/content/script_validation.cpp
 	src/content/script_registry.cpp
@@ -44,7 +51,7 @@ add_library(
 	src/execution/primitives/chain.cpp
 	src/execution/primitives/life.cpp
 	src/execution/primitives/state.cpp
-	
+
 	# ===================================
 	# FLOW
 	# ===================================
@@ -54,8 +61,15 @@ add_library(
 	src/flow/priority.cpp
 	src/flow/turn.cpp
 	src/flow/duel.cpp
+	src/flow/duel_summon.cpp
+	src/flow/duel_activation.cpp
+	src/flow/duel_chain.cpp
+	src/flow/duel_battle.cpp
+	src/flow/duel_observation.cpp
+	src/flow/duel_snapshot.cpp
 	src/flow/duel_catalog.cpp
 	src/flow/duel_session.cpp
+	src/flow/duel_session_view.cpp
 	src/flow/player_view.cpp
 	src/flow/match_driver.cpp
 	src/flow/match_record.cpp
@@ -66,7 +80,7 @@ target_sources(
 	FILE_SET HEADERS
 	BASE_DIRS include
 	FILES
-	
+
 	# ===================================
 	# UTILITY
 	# ===================================
@@ -104,17 +118,19 @@ target_sources(
 
 	include/cg/state/slot.hpp
 	include/cg/state/card.hpp
+	include/cg/state/zones.hpp
 	include/cg/state/field.hpp
 	include/cg/state/state.hpp
 	include/cg/state/query.hpp
 	include/cg/state/modify.hpp
-	
+
 	# ===================================
 	# DSL
 	# ===================================
 
 	include/cg/dsl/archetype.hpp
 	include/cg/dsl/identity.hpp
+	include/cg/dsl/state.hpp
 	include/cg/dsl/types.hpp
 	include/cg/dsl/expression.hpp
 	include/cg/dsl/expression_names.hpp
@@ -133,6 +149,7 @@ target_sources(
 	include/cg/content/types.hpp
 	include/cg/content/vocabulary.hpp
 	include/cg/content/card_reader_json.hpp
+	include/cg/content/json/keys.hpp
 	include/cg/content/state_registry.hpp
 	include/cg/content/script_validation.hpp
 	include/cg/content/script_registry.hpp
@@ -145,6 +162,8 @@ target_sources(
 	# ===================================
 
 	include/cg/execution/value.hpp
+	include/cg/execution/effect_source.hpp
+	include/cg/execution/disclosure.hpp
 	include/cg/execution/effect.hpp
 	include/cg/execution/event.hpp
 	include/cg/execution/action.hpp
@@ -156,13 +175,15 @@ target_sources(
 	include/cg/execution/chain.hpp
 	include/cg/execution/card_state_resolver.hpp
 	include/cg/execution/resolution.hpp
+	include/cg/execution/handler.hpp
 	include/cg/execution/interpreter.hpp
 	include/cg/execution/effect_executor.hpp
-	include/cg/execution/primitive/handler.hpp
 
 	# ===================================
 	# FLOW
 	# ===================================
+
+	include/cg/flow/detail/session.hpp
 
 	include/cg/flow/outcome.hpp
 	include/cg/flow/rejection.hpp
@@ -175,6 +196,9 @@ target_sources(
 	include/cg/flow/observation.hpp
 	include/cg/flow/duel_config.hpp
 	include/cg/flow/duel.hpp
+	include/cg/flow/input_id.hpp
+	include/cg/flow/decision_request.hpp
+	include/cg/flow/player_options.hpp
 	include/cg/flow/duel_session.hpp
 	include/cg/flow/player_view.hpp
 	include/cg/flow/match_driver.hpp
@@ -188,15 +212,15 @@ target_include_directories(
 )
 
 target_compile_options(
-	${PROJECT_NAME} 
-	
+	${PROJECT_NAME}
+
 	PRIVATE
 	${CG_COMPILE_FLAGS}
 )
 
 target_compile_features(
-	${PROJECT_NAME} 
-	
+	${PROJECT_NAME}
+
 	PUBLIC
 	cxx_std_23
 )

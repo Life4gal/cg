@@ -1,0 +1,485 @@
+#include <cg/flow/duel_session.hpp>
+
+#include "fixture.hpp"
+
+using namespace cg;
+using namespace cg::test;
+using namespace cg::test::flow_tests;
+
+TEST_CASE("flow::DuelSession D6 连锁、付费选对象、卷回可分别等待并只恢复一次")
+{
+	using Status = flow::DuelSession::Status;
+	using Request = flow::DecisionRequest;
+	constexpr auto defender = domain::Player::FIRST;
+	constexpr auto attacker = domain::Player::SECOND;
+	constexpr domain::CardCode watcher{70500070}, trap{70500071};
+	const TestEnvironment environment{std::array{std::filesystem::path{CG_TEST_CARDS_DIR}}};
+	const auto cards = environment.library.build(std::array{plain_monster, weak_defense_monster, direct_attacker, watcher, trap});
+	REQUIRE(cards.has_value());
+	flow::DuelConfig config{};
+	config.seed = 42;
+	for (auto& deck: config.decks)
+	{
+		deck.assign(12, plain_monster);
+	}
+
+	TestSelector selector{};
+	flow::Duel baseline{*cards, execution::DecisionDriver{selector.wait}, config};
+	REQUIRE(baseline.initialize().has_value());
+	advance_to(baseline, domain::Phase::BATTLE);
+	auto setup = baseline.snapshot();
+	const auto put = [&](const state::reference_slot_type card, const domain::CardCode code, const domain::Placement placement)
+	{
+		const auto handle = *baseline.handles().handle_of(card);
+		auto& record = setup.state.cards.at(handle);
+		record.code = code;
+		record.placement = placement;
+		return handle;
+	};
+	const auto own = hand_of(baseline, attacker);
+	const auto other = hand_of(baseline, defender);
+	constexpr domain::MonsterPlacement first{domain::FieldColumn::C1, domain::Position::FACE_UP_ATTACK};
+	constexpr domain::MonsterPlacement second{domain::FieldColumn::C2, domain::Position::FACE_UP_ATTACK};
+	const auto source = put(own.at(0), direct_attacker, first);
+	const auto observer = put(own.at(1), watcher, second);
+	const auto removed = put(other.at(0), plain_monster, first);
+	const auto remaining = put(other.at(1), weak_defense_monster, second);
+	const auto response = put(other.at(2), trap, domain::SpellTrapPlacement{domain::FieldColumn::C1, domain::Position::FACE_DOWN_DEFENSE});
+	const flow::DeclareAttackAction attack{source, removed};
+	flow::DuelSession session{1, *cards, config};
+	flow::PlayerViewBuilder defender_view{defender};
+	flow::PlayerViewBuilder attacker_view{attacker};
+	CHECK_FALSE(session.start(attack).has_value());
+	REQUIRE(session.restore(setup).has_value());
+	const auto initial = session.hash();
+	CHECK_FALSE(session.start({source, flow::Handle{}}).has_value());
+	CHECK_FALSE(session.start({source, observer}).has_value());
+	CHECK(session.hash() == initial);
+
+	SUBCASE("宣言直击后放过连锁,动作结束后继续下一次攻击")
+	{
+		REQUIRE(session.start({source, std::nullopt}).value() == Status::WAITING);
+		const auto request = session.pending().value();
+		REQUIRE(session.reply(defender, request.id, {}).value() == Status::IDLE);
+		CHECK_FALSE(session.pending().has_value());
+		REQUIRE(session.start({observer, removed}).value() == Status::WAITING);
+		CHECK(session.pending()->id.sequence > request.id.sequence);
+		CHECK_FALSE(session.reply(defender, request.id, {0}).has_value());
+	}
+
+	SUBCASE("攻击直接决胜")
+	{
+		setup.state.player_boards[0].life_points = 500;
+		REQUIRE(session.restore(setup).has_value());
+		REQUIRE(session.start({source, std::nullopt}).value() == Status::WAITING);
+		REQUIRE(session.reply(defender, session.pending()->id, {}).value() == Status::FINISHED);
+		CHECK(session.snapshot()->outcome.has_value());
+		for (auto* builder: {&defender_view, &attacker_view})
+		{
+			CHECK_FALSE(session.pending_view(*builder).value().has_value());
+			const auto view = session.player_view(*builder).value();
+			REQUIRE(view.outcome.has_value());
+			CHECK(view.outcome->winner == attacker);
+		}
+		CHECK_FALSE(session.start(attack).has_value());
+	}
+
+	SUBCASE("两局分别等待,关闭其中一局不影响另一局")
+	{
+		REQUIRE(session.start(attack).value() == Status::WAITING);
+		const auto chain = session.pending().value();
+		{
+			flow::DuelSession other_session{2, *cards, config};
+			REQUIRE(other_session.restore(setup).has_value());
+			REQUIRE(other_session.start(attack).value() == Status::WAITING);
+			CHECK_FALSE(other_session.reply(defender, chain.id, {0}).has_value());
+			REQUIRE(other_session.reply(defender, other_session.pending()->id, {0}).value() == Status::WAITING);
+			CHECK(std::holds_alternative<Request::CardSelectionDecision>(other_session.pending()->payload));
+		}
+		CHECK(session.pending()->id == chain.id);
+		REQUIRE(session.reply(defender, chain.id, {}).value() == Status::IDLE);
+	}
+
+	SUBCASE("两项必发需要完整且无重复的顺序")
+	{
+		const auto another = put(own.at(2), watcher, domain::MonsterPlacement{domain::FieldColumn::C3, domain::Position::FACE_UP_ATTACK});
+		REQUIRE(session.restore(setup).has_value());
+		REQUIRE(session.start(attack).value() == Status::WAITING);
+		const auto request = session.pending().value();
+		CHECK(request.player == attacker);
+		const auto& triggers = std::get<Request::TriggerOrderDecision>(request.payload);
+		CHECK_FALSE(triggers.optional);
+		REQUIRE(triggers.candidates.size() == 2);
+		CHECK(triggers.candidates[0].source == observer);
+		CHECK(triggers.candidates[1].source == another);
+		const auto before = session.hash();
+		CHECK_FALSE(session.reply(attacker, request.id, {0}).has_value());
+		CHECK_FALSE(session.reply(attacker, request.id, {1, 1}).has_value());
+		CHECK_FALSE(session.reply(attacker, request.id, {0, 2}).has_value());
+		CHECK(session.pending()->id == request.id);
+		CHECK(session.hash() == before);
+
+		REQUIRE(session.reply(attacker, request.id, {1, 0}).value() == Status::WAITING);
+		const auto chain = session.pending().value();
+		CHECK(std::get<Request::ChainResponseDecision>(chain.payload).length == 2);
+		REQUIRE(session.reply(defender, chain.id, {}).value() == Status::WAITING);
+		const auto damage = session.pending().value();
+		CHECK(std::get<Request::TriggerOrderDecision>(damage.payload).candidates.size() == 2);
+		REQUIRE(session.reply(attacker, damage.id, {0, 1}).value() == Status::IDLE);
+		CHECK(session.snapshot()->state.player_boards[1].life_points == 8200);
+	}
+
+	SUBCASE("等待点与同步结果对照")
+	{
+		const auto verify_pending = [&](const domain::Player player, const std::uint64_t sequence, const std::size_t invalid)
+		{
+			const auto before = session.hash();
+			const auto request = session.pending().value();
+			CHECK(request.player == player);
+			CHECK(request.id.sequence == sequence);
+			const auto defending = session.player_view(defender_view).value();
+			const auto attacking = session.player_view(attacker_view).value();
+			CHECK(defending.life_points[0] == (sequence == 1 ? 8000 : 7500));
+			CHECK(attacking.life_points == defending.life_points);
+			CHECK_FALSE(session.catalog().has_value());
+			CHECK_FALSE(session.expand(flow::CatalogAction::DECLARE_ATTACK).has_value());
+			CHECK_FALSE(session.snapshot().has_value());
+			CHECK_FALSE(session.restore(setup).has_value());
+			CHECK_FALSE(session.start(attack).has_value());
+			CHECK_FALSE(session.reply(domain::opponent_of(player), request.id, {0}).has_value());
+			CHECK_FALSE(session.reply(player, {2, sequence}, {0}).has_value());
+			CHECK_FALSE(session.reply(player, {1, sequence - 1}, {0}).has_value());
+			CHECK_FALSE(session.reply(player, request.id, {invalid}).has_value());
+			CHECK_FALSE(session.reply(player, request.id, {0, 0}).has_value());
+			CHECK(session.pending()->id == request.id);
+			CHECK(session.hash() == before);
+			return request;
+		};
+
+		REQUIRE(session.start(attack).value() == Status::WAITING);
+		const auto chain = verify_pending(defender, 1, 1);
+		const auto& window = std::get<Request::ChainResponseDecision>(chain.payload);
+		CHECK(window.length == 1);
+		REQUIRE(window.candidates.size() == 1);
+		CHECK(window.candidates.front().source == response);
+		CHECK(window.candidates.front().effect.code == trap);
+		SUBCASE("在连锁询问时关闭")
+		{
+			CHECK(session.pending()->id == chain.id);
+		}
+		SUBCASE("发动响应")
+		{
+			REQUIRE(session.reply(defender, chain.id, {0}).value() == Status::WAITING);
+			CHECK_FALSE(session.reply(defender, chain.id, {0}).has_value());
+			const auto target = verify_pending(defender, 2, 2);
+			CHECK_FALSE(session.reply(defender, target.id, {}).has_value());
+			const auto& selection = std::get<Request::CardSelectionDecision>(target.payload);
+			CHECK(selection.min == 1);
+			CHECK(selection.max == 1);
+			CHECK(selection.candidates == std::vector{removed, remaining});
+			CHECK(std::get<Request::CardSelectionDecision>(session.pending()->payload).candidates == selection.candidates);
+
+			REQUIRE(session.reply(defender, target.id, {0}).value() == Status::WAITING);
+			const auto replay = verify_pending(attacker, 3, 3);
+			CHECK_FALSE(session.reply(attacker, replay.id, {}).has_value());
+			const auto& choices = std::get<Request::AttackReplayDecision>(replay.payload);
+			CHECK(choices.attacker == source);
+			REQUIRE(choices.candidates.size() == 3);
+			CHECK(std::holds_alternative<execution::CancelAttack>(choices.candidates[0]));
+			CHECK(std::holds_alternative<execution::DirectAttack>(choices.candidates[1]));
+			CHECK(std::get<flow::Handle>(choices.candidates[2]) == remaining);
+			const auto visible = session.pending_view(attacker_view).value().value();
+			const auto& options = std::get<flow::PlayerDecisionView::AttackReplayDecision>(visible.payload);
+			CHECK(visible.id == replay.id);
+			REQUIRE(options.candidates.size() == 3);
+			CHECK(std::holds_alternative<execution::CancelAttack>(options.candidates[0]));
+			CHECK(std::holds_alternative<execution::DirectAttack>(options.candidates[1]));
+			CHECK(std::get<flow::CardLocation>(options.candidates[2]).column == second.column);
+			SUBCASE("在卷回询问时关闭")
+			{
+				CHECK(session.pending()->id == replay.id);
+			}
+			SUBCASE("完成卷回")
+			{
+				std::size_t answer = 0;
+				SUBCASE("放弃")
+				{
+					answer = 0;
+				}
+				SUBCASE("直击")
+				{
+					answer = 1;
+				}
+				SUBCASE("重选怪兽")
+				{
+					answer = 2;
+				}
+				REQUIRE(session.reply(attacker, replay.id, {answer}).value() == Status::IDLE);
+				CHECK_FALSE(session.reply(attacker, replay.id, {answer}).has_value());
+				CHECK_FALSE(session.pending().has_value());
+				CHECK_FALSE(session.start(attack).has_value());
+				// 先前复制的请求在所有底层执行帧释放后仍可独立读取。
+				CHECK(selection.candidates.front() == removed);
+				CHECK(window.candidates.front().source == response);
+
+				REQUIRE(baseline.restore(setup).has_value());
+				selector.chain_accepts = 1;
+				selector.replay_index = answer;
+				REQUIRE(baseline.declare_attack(*baseline.handles().resolve(source), *baseline.handles().resolve(removed)).has_value());
+				CHECK(session.hash() == baseline.hash());
+				const auto actual = session.snapshot().value();
+				const auto expected = baseline.snapshot();
+				constexpr std::array life{7500, 6500, 7000};
+				CHECK(actual.state.player_boards[0].life_points == life[answer]);
+				CHECK(actual.state.player_boards[1].life_points == (answer == 0 ? 8000 : 8100));
+				CHECK(actual.random_sequence != setup.random_sequence);
+				CHECK(actual.random_sequence == expected.random_sequence);
+				CHECK(actual.state.player_boards[0].deck_zones == expected.state.player_boards[0].deck_zones);
+			}
+		}
+	}
+}
+
+TEST_CASE("flow::DuelSession 初始化、查询目录并提交通用动作")
+{
+	using Status = flow::DuelSession::Status;
+	Fixture fixture{};
+	flow::DuelConfig config{};
+	config.seed = 42;
+	for (auto& deck: config.decks)
+	{
+		deck.assign(12, plain_monster);
+	}
+	flow::DuelSession session{90, fixture.cards(), config};
+	flow::PlayerViewBuilder builder{domain::Player::FIRST};
+
+	const auto uninitialized = session.player_view(builder);
+	REQUIRE_FALSE(uninitialized.has_value());
+	CHECK(uninitialized.error().reason == domain::RejectReason::NOT_INITIALIZED);
+	const auto uninitialized_question = session.pending_view(builder);
+	REQUIRE_FALSE(uninitialized_question.has_value());
+	CHECK(uninitialized_question.error().reason == domain::RejectReason::NOT_INITIALIZED);
+	CHECK_FALSE(session.catalog().has_value());
+	CHECK_FALSE(session.expand(flow::CatalogAction::ADVANCE_PHASE).has_value());
+	CHECK_FALSE(session.start(flow::CatalogActionPayload{flow::AdvancePhaseAction{}}).has_value());
+	REQUIRE(session.initialize().has_value());
+	CHECK_FALSE(session.pending_view(builder).value().has_value());
+	CHECK(session.initialize().error().reason == domain::RejectReason::ALREADY_PERFORMED);
+	const auto catalog = session.catalog();
+	REQUIRE(catalog.has_value());
+	CHECK(std::ranges::find(*catalog, flow::CatalogAction::ADVANCE_PHASE) != catalog->end());
+	const auto actions = session.expand(flow::CatalogAction::NORMAL_SUMMON);
+	REQUIRE(actions.has_value());
+	CHECK_FALSE(actions->empty());
+
+	const auto snapshot = session.snapshot();
+	REQUIRE(snapshot.has_value());
+	const auto advance = session.start(flow::CatalogActionPayload{flow::AdvancePhaseAction{}});
+	REQUIRE(advance.has_value());
+	if (*advance == Status::WAITING)
+	{
+		const auto pending = session.pending();
+		REQUIRE(pending.has_value());
+		CHECK_FALSE(session.catalog().has_value());
+		CHECK_FALSE(session.expand(flow::CatalogAction::NORMAL_SUMMON).has_value());
+		CHECK_FALSE(session.start(flow::CatalogActionPayload{flow::AdvancePhaseAction{}}).has_value());
+		CHECK_FALSE(session.restore(*snapshot).has_value());
+		const auto result = session.reply(pending->player, pending->id, {});
+		REQUIRE(result.has_value());
+	}
+	CHECK(session.catalog().has_value());
+}
+
+TEST_CASE("flow::DuelSession 诱发排序和一对一的混合区域选择仅允许权威答复")
+{
+	using Status = flow::DuelSession::Status;
+	constexpr domain::CardCode optional{70500060}, one_for_one{2295440}, stone{71039903};
+	constexpr auto first = domain::Player::FIRST;
+	const TestEnvironment environment{std::array{std::filesystem::path{CG_TEST_CARDS_DIR}, std::filesystem::path{CG_CARDS_NEW_DIR}}};
+	const auto cards = environment.library.build(std::array{plain_monster, optional, quick_spell, one_for_one, stone});
+	REQUIRE(cards.has_value());
+	flow::DuelConfig config{};
+	config.decks[0] = make_deck(10, plain_monster);
+	config.decks[1] = make_deck(10, plain_monster);
+	TestSelector selector{};
+	flow::Duel baseline{*cards, execution::DecisionDriver{selector.wait}, config};
+	REQUIRE(baseline.initialize().has_value());
+	advance_to(baseline, domain::Phase::MAIN_1);
+	auto setup = baseline.snapshot();
+	const auto hand = hand_of(baseline, first);
+	const auto spell = baseline.handles().handle_of(hand.front()).value();
+	const auto in_deck = setup.state.player_boards[0].deck_zones.front();
+	auto code = quick_spell;
+	SUBCASE("抽卡后选择诱发效果")
+	{
+		auto& watcher = setup.state.cards.at(baseline.handles().handle_of(hand.at(1)).value());
+		watcher.code = optional;
+		watcher.placement = domain::MonsterPlacement{domain::FieldColumn::C1, domain::Position::FACE_UP_ATTACK};
+	}
+	SUBCASE("手牌和牌组混选,筛选后只剩牌组中的太古的白石")
+	{
+		code = one_for_one;
+		setup.state.cards.at(in_deck).code = stone;
+	}
+	setup.state.cards.at(spell).code = code;
+	flow::DuelSession session{76, *cards, config};
+	flow::PlayerViewBuilder builder{first};
+	flow::PlayerViewBuilder opponent{domain::Player::SECOND};
+	REQUIRE(session.restore(setup).has_value());
+	REQUIRE(session.start(flow::CatalogActionPayload{flow::ActivateAction{spell, {.code = code, .index = 0}}}).value() == Status::WAITING);
+	if (code == one_for_one)
+	{
+		const auto cost = session.pending_view(builder).value().value();
+		REQUIRE(std::holds_alternative<flow::PlayerDecisionView::CardSelectionDecision>(cost.payload));
+		REQUIRE(session.reply_view(first, cost.id, {0}).value() == Status::WAITING);
+	}
+	const auto request = session.pending().value();
+	const auto before = session.hash();
+	CHECK_FALSE(session.pending_view(opponent).value().has_value());
+	const auto result = session.pending_view(builder);
+	REQUIRE_FALSE(result.has_value());
+	CHECK(result.error().reason == domain::RejectReason::UNSUPPORTED_DECISION_VIEW);
+	const auto rejected = session.reply_view(first, request.id, {0});
+	REQUIRE_FALSE(rejected.has_value());
+	CHECK(rejected.error().reason == domain::RejectReason::UNSUPPORTED_DECISION_VIEW);
+	CHECK(session.hash() == before);
+	CHECK(session.pending().value().id == request.id);
+	if (code == quick_spell)
+	{
+		const auto& triggers = std::get<flow::DecisionRequest::TriggerOrderDecision>(request.payload);
+		REQUIRE(triggers.optional);
+		CHECK(triggers.candidates.size() == 2);
+		REQUIRE(session.reply(first, request.id, {}).value() == Status::IDLE);
+		return;
+	}
+	const auto& selection = std::get<flow::DecisionRequest::CardSelectionDecision>(request.payload);
+	REQUIRE(selection.candidates == std::vector{in_deck});
+	REQUIRE(session.reply(first, request.id, {0}).value() == Status::WAITING);
+	CHECK(std::holds_alternative<flow::DecisionRequest::MonsterLocationDecision>(session.pending()->payload));
+}
+
+TEST_CASE("flow::DuelSession 银龙的轰咆在响应、选对象、落点和表示形式之间恢复")
+{
+	using Status = flow::DuelSession::Status;
+	using Request = flow::PlayerDecisionView;
+	constexpr domain::CardCode cry{87025064}, dragon{89631139};
+	constexpr auto defender = domain::Player::FIRST;
+	constexpr auto attacker = domain::Player::SECOND;
+	const TestEnvironment environment{std::array{std::filesystem::path{CG_CARDS_NEW_DIR}}};
+	const auto cards = environment.library.build(std::array{cry, dragon});
+	REQUIRE(cards.has_value());
+	flow::DuelConfig config{};
+	config.decks[0] = make_deck(10, dragon);
+	config.decks[1] = make_deck(10, dragon);
+	TestSelector selector{};
+	flow::Duel baseline{*cards, execution::DecisionDriver{selector.wait}, config};
+	REQUIRE(baseline.initialize().has_value());
+	advance_to(baseline, domain::Phase::MAIN_1);
+	auto setup = baseline.snapshot();
+	const auto hand = hand_of(baseline, defender);
+	const auto spell = baseline.handles().handle_of(hand.at(0)).value();
+	const auto target = baseline.handles().handle_of(hand.at(1)).value();
+	setup.state.cards.at(spell).code = cry;
+	setup.state.cards.at(target).placement = domain::GraveyardPlacement{};
+	REQUIRE(baseline.restore(setup).has_value());
+	const domain::SpellTrapPlacement placement{domain::FieldColumn::C1, domain::Position::FACE_DOWN_DEFENSE};
+	REQUIRE(baseline.set_spell_trap(*baseline.handles().resolve(spell), placement).has_value());
+	advance_to(baseline, domain::Phase::BATTLE);
+	setup = baseline.snapshot();
+	const auto source = baseline.handles().handle_of(hand_of(baseline, attacker).front()).value();
+	setup.state.cards.at(source).placement = domain::MonsterPlacement{domain::FieldColumn::C1, domain::Position::FACE_UP_ATTACK};
+
+	flow::DuelSession session{1, *cards, config};
+	REQUIRE(session.restore(setup).has_value());
+	flow::PlayerViewBuilder defending{defender};
+	flow::PlayerViewBuilder attacking{attacker};
+	const auto observe = [&](const domain::Player player, const std::optional<domain::FieldColumn> summoned = std::nullopt)
+	{
+		const auto request = session.pending_view(player == defender ? defending : attacking).value().value();
+		CHECK_FALSE(session.pending_view(player == defender ? attacking : defending).value().has_value());
+		CHECK(request.player == player);
+		const auto disclosures = session.take_disclosures();
+		CHECK(disclosures.empty());
+		for (auto* builder: {&defending, &attacking})
+		{
+			const auto view = session.player_view(*builder, disclosures).value();
+			const auto& graveyard = find_zone(view, defender, domain::Zone::GRAVEYARD).cards;
+			REQUIRE(graveyard.size() == 1);
+			if (summoned)
+			{
+				CHECK(graveyard.front().code == cry);
+				const auto& monster = find_slot(view, defender, domain::Zone::MONSTER, summoned).card;
+				REQUIRE(monster.has_value());
+				CHECK(monster->code == dragon);
+				continue;
+			}
+
+			CHECK(graveyard.front().code == dragon);
+			const auto& slot = find_slot(view, defender, domain::Zone::SPELL_TRAP, placement.column);
+			REQUIRE(slot.card.has_value());
+			if (std::holds_alternative<Request::ChainResponseDecision>(request.payload))
+			{
+				CHECK(slot.card->position == domain::Position::FACE_DOWN_DEFENSE);
+				if (view.viewer == attacker)
+				{
+					CHECK_FALSE(slot.card->code.has_value());
+				}
+			}
+			else
+			{
+				CHECK(slot.card->code == cry);
+			}
+		}
+		return request;
+	};
+	REQUIRE(session.start({source, std::nullopt}).value() == Status::WAITING);
+	const auto response = observe(defender);
+	CHECK(std::get<flow::DecisionRequest::ChainResponseDecision>(session.pending()->payload).candidates.at(0).source == spell);
+	const auto& response_choice = std::get<Request::ChainResponseDecision>(response.payload).candidates.at(0);
+	const flow::CardLocation back_row{defender, domain::Zone::SPELL_TRAP, placement.column, std::nullopt};
+	CHECK(response_choice.source == back_row);
+	CHECK(response_choice.effect.code == cry);
+	REQUIRE(session.reply_view(defender, response.id, {0}).value() == Status::WAITING);
+	const auto selection = observe(defender);
+	CHECK(std::get<flow::DecisionRequest::CardSelectionDecision>(session.pending()->payload).candidates == std::vector{target});
+	const flow::CardLocation grave{defender, domain::Zone::GRAVEYARD, std::nullopt, 0};
+	CHECK(std::get<Request::CardSelectionDecision>(selection.payload).candidates == std::vector{grave});
+	REQUIRE(session.reply_view(defender, selection.id, {0}).value() == Status::WAITING);
+	const auto location = observe(defender);
+	CHECK(std::get<flow::DecisionRequest::MonsterLocationDecision>(session.pending()->payload).card == target);
+	const auto& zones = std::get<Request::MonsterLocationDecision>(location.payload);
+	CHECK(zones.card == grave);
+	REQUIRE(zones.candidates.size() == domain::total_field_columns);
+	CHECK_FALSE(session.reply_view(defender, location.id, {zones.candidates.size()}).has_value());
+	REQUIRE(session.reply_view(defender, location.id, {0}).value() == Status::WAITING);
+	const auto position = observe(defender);
+	CHECK(std::get<flow::DecisionRequest::MonsterPositionDecision>(session.pending()->payload).card == target);
+	const auto& positions = std::get<Request::MonsterPositionDecision>(position.payload);
+	CHECK(positions.card == grave);
+	REQUIRE(positions.candidates.size() == 2);
+	CHECK_FALSE(session.reply_view(defender, location.id, {0}).has_value());
+	CHECK_FALSE(session.reply_view(defender, position.id, {}).has_value());
+	REQUIRE(session.reply_view(defender, position.id, {0}).value() == Status::WAITING);
+	const auto replay = observe(attacker, zones.candidates.front().column);
+	CHECK(std::get<flow::Handle>(std::get<flow::DecisionRequest::AttackReplayDecision>(session.pending()->payload).candidates.at(1)) == target);
+	const auto& attack = std::get<Request::AttackReplayDecision>(replay.payload);
+	const flow::CardLocation attacking_slot{attacker, domain::Zone::MONSTER, domain::FieldColumn::C1, std::nullopt};
+	const flow::CardLocation summoned_slot{defender, domain::Zone::MONSTER, zones.candidates.front().column, std::nullopt};
+	CHECK(attack.attacker == attacking_slot);
+	const auto& choices = attack.candidates;
+	REQUIRE(std::holds_alternative<execution::CancelAttack>(choices.at(0)));
+	CHECK(std::get<flow::CardLocation>(choices.at(1)) == summoned_slot);
+	REQUIRE(session.reply_view(attacker, replay.id, {0}).value() == Status::IDLE);
+	CHECK_FALSE(session.pending_view(attacking).value().has_value());
+
+	// 落点和表示形式来自不同的等待点,恢复后应同时作用于同一实例。
+	const auto actual = session.snapshot().value();
+	const auto& monster = std::get<domain::MonsterPlacement>(actual.state.cards.at(target).placement);
+	CHECK(monster.column == zones.candidates.front().column);
+	CHECK(monster.position == positions.candidates.front());
+	REQUIRE(baseline.restore(setup).has_value());
+	selector.chain_accepts = 1;
+	selector.replay_index = 0;
+	REQUIRE(baseline.declare_direct_attack(*baseline.handles().resolve(source)).has_value());
+	CHECK(session.hash() == baseline.hash());
+}

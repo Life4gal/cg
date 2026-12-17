@@ -1,6 +1,10 @@
 #include <cg/flow/match_record.hpp>
 
 #include <algorithm>
+#include <sstream>
+
+#include <cg/utility/hash.hpp>
+#include <cg/state/query.hpp>
 
 namespace cg::flow
 {
@@ -31,6 +35,40 @@ namespace cg::flow
 			}
 			return std::nullopt;
 		}
+	}
+
+	auto DuelSession::random_hash() const noexcept -> std::uint64_t
+	{
+		std::ostringstream stream{};
+		stream << duel_.random_;
+		return utility::fnv1a_64(stream.view());
+	}
+
+
+	auto DuelSession::order_hash() const noexcept -> std::uint64_t
+	{
+		const state::Query query{duel_.state()};
+
+		std::uint64_t result = 14695981039346656037ull;
+		const auto mix = [&](const std::uint64_t value) noexcept -> void
+		{
+			result = (result ^ value) * 1099511628211ull;
+		};
+
+		for (const auto player: {domain::Player::FIRST, domain::Player::SECOND})
+		{
+			for (const auto zone: domain::zones)
+			{
+				const auto cards = query.collect_zone_card(player, zone);
+				mix(cards.size());
+				for (const auto card: cards)
+				{
+					mix(duel_.handles().handle_of(card).value().raw());
+				}
+			}
+		}
+
+		return result;
 	}
 
 	auto MatchRecord::capture(const DuelSession& session, const result_type<DuelSession::Status>& result) noexcept -> Check

@@ -10,7 +10,7 @@
 #include <cg/state/state.hpp>
 #include <cg/execution/card_state_resolver.hpp>
 #include <cg/execution/context.hpp>
-#include <cg/execution/primitive/handler.hpp>
+#include <cg/execution/handler.hpp>
 #include <cg/content/card_set.hpp>
 #include <cg/content/vocabulary.hpp>
 

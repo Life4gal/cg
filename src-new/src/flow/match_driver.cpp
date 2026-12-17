@@ -103,14 +103,21 @@ namespace cg::flow
 
 	auto MatchDriver::reply(const domain::Player player, const DecisionId& id, std::vector<std::size_t> indices) noexcept -> result_type<MatchUpdate>
 	{
-		if (auto mapped = session_.resolve_reply(player, id, indices); !mapped)
+		auto mapped = session_.resolve_reply(player, id, indices);
+		if (!mapped)
 		{
 			return std::unexpected{std::move(mapped.error())};
 		}
 
-		// 恢复会释放当前问题,先保存其类型及映射后的权威下标
-		const auto decision = session_.wait_.question()->index();
-		auto result = record_ ? session_.reply(player, id, indices) : session_.reply(player, id, std::move(indices));
+		result_type<DuelSession::Status> result;
+		if (record_)
+		{
+			result = session_.reply(player, id, indices);
+		}
+		else
+		{
+			result = session_.reply(player, id, std::move(indices));
+		}
 
 		// 答复校验失败时原问题仍在等待
 		// 恢复后执行出错时根任务已结束
@@ -121,7 +128,12 @@ namespace cg::flow
 
 		if (record_)
 		{
-			record_->steps.push_back({.input = MatchRecord::Reply{.player = player, .decision = decision, .indices = std::move(indices)}, .check = MatchRecord::capture(session_, result)});
+			record_->steps.push_back(
+				{
+						.input = MatchRecord::Reply{.player = player, .decision = *mapped, .indices = std::move(indices)},  // NOLINT(bugprone-use-after-move)
+						.check = MatchRecord::capture(session_, result)
+				}
+			);
 		}
 
 		return update(std::move(result));

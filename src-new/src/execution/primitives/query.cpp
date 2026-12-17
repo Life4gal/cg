@@ -1,4 +1,4 @@
-#include <cg/execution/primitive/handler.hpp>
+#include <cg/execution/handler.hpp>
 
 #include <cg/state/query.hpp>
 #include <cg/execution/context.hpp>
