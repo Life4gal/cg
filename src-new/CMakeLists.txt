@@ -54,6 +54,7 @@ add_library(
 	src/flow/priority.cpp
 	src/flow/turn.cpp
 	src/flow/duel.cpp
+	src/flow/duel_catalog.cpp
 	src/flow/duel_session.cpp
 	src/flow/player_view.cpp
 )

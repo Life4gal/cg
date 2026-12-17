@@ -149,6 +149,12 @@ namespace cg::dsl
 		StatementList effect;
 
 		[[nodiscard]] auto operator==(const ActivatedEffect&) const -> bool = default;
+
+		// 未声明发动区域的起动效果默认只在场上发动,墓地必须显式声明
+		[[nodiscard]] constexpr auto is_graveyard_ignition() const noexcept -> bool
+		{
+			return std::holds_alternative<Ignition>(activation) && activation_zones.contains(domain::Zone::GRAVEYARD);
+		}
 	};
 
 	// ===========================================
