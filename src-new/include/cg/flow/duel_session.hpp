@@ -1,11 +1,13 @@
 #pragma once
 
 #include <optional>
+#include <span>
 #include <variant>
 #include <vector>
 
 #include <cg/flow/duel.hpp>
 #include <cg/flow/catalog.hpp>
+#include <cg/flow/player_view.hpp>
 
 namespace cg::flow
 {
@@ -128,7 +130,7 @@ namespace cg::flow
 	};
 
 	// 由调用方串行驱动
-	// 首批从空闲快照接手攻击宣言,析构即永久关闭
+	// 从初始化或空闲快照开始,析构即永久关闭
 	class DuelSession
 	{
 	public:
@@ -161,6 +163,7 @@ namespace cg::flow
 
 		[[nodiscard]] auto hash() const noexcept -> std::uint64_t;
 		[[nodiscard]] auto snapshot() const noexcept -> std::optional<Snapshot>;
+		// 恢复成功后丢弃未取出的展示,调用方同时重置双方构建器并清理旧状态线的待发数据
 		[[nodiscard]] auto restore(const Snapshot& snapshot) noexcept -> result_type<>;
 		[[nodiscard]] auto catalog() const -> result_type<std::vector<CatalogAction>>;
 		[[nodiscard]] auto expand(CatalogAction action) const -> result_type<std::vector<CatalogEntry>>;
@@ -169,8 +172,11 @@ namespace cg::flow
 		[[nodiscard]] auto start(CatalogActionPayload action) noexcept -> result_type<Status>;
 		[[nodiscard]] auto start(DeclareAttackAction action) noexcept -> result_type<Status>;
 		[[nodiscard]] auto pending() const -> std::optional<DecisionRequest>;
-		// 取出自上次读取以来执行产生的展示信息
+		// 取出自上次读取以来执行产生的展示信息,同一批记录供双方视图复用
 		[[nodiscard]] auto take_disclosures() noexcept -> execution::DisclosureList;
+		// 初始化后每次推进返回时分别更新双方构建器,包括等待决策和对局结束时
+		// 仅读取会话,按构建器的视角过滤传入的展示并更新其身份记忆
+		[[nodiscard]] auto player_view(PlayerViewBuilder& builder, std::span<const execution::Disclosure> disclosures = {}) const noexcept -> result_type<PlayerView>;
 		// 有序候选下标,空列表可用于放过响应,卷回放弃必须明确选中放弃项
 		[[nodiscard]] auto reply(domain::Player player, DecisionId id, std::vector<std::size_t> indices) noexcept -> result_type<Status>;
 	};

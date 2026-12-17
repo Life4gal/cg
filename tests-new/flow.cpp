@@ -104,6 +104,37 @@ namespace
 		}
 	};
 
+	[[nodiscard]] auto find_zone(const flow::PlayerView& view, const domain::Player player, const domain::Zone zone) -> const flow::PlayerView::Zone&
+	{
+		const auto found = std::ranges::find_if(
+			view.zones,
+			[&](const flow::PlayerView::Zone& item) noexcept
+			{
+				return item.player == player && item.zone == zone;
+			}
+		);
+		REQUIRE(found != view.zones.end());
+		return *found;
+	}
+
+	[[nodiscard]] auto find_slot(
+		const flow::PlayerView& view,
+		const std::optional<domain::Player> player,
+		const domain::Zone zone,
+		const std::optional<domain::FieldColumn> column
+	) -> const flow::PlayerView::FieldSlot&
+	{
+		const auto found = std::ranges::find_if(
+			view.field,
+			[&](const flow::PlayerView::FieldSlot& item) noexcept
+			{
+				return item.player == player && item.zone == zone && item.column == column;
+			}
+		);
+		REQUIRE(found != view.field.end());
+		return *found;
+	}
+
 	[[nodiscard]] auto hand_of(const flow::Duel& duel, const domain::Player player) -> state::reference_slots_type
 	{
 		const state::Query query{duel.state()};
@@ -6646,6 +6677,8 @@ TEST_CASE("flow::DuelSession D6 连锁、付费选对象、卷回可分别等待
 	const auto response = put(other.at(2), trap, domain::SpellTrapPlacement{domain::FieldColumn::C1, domain::Position::FACE_DOWN_DEFENSE});
 	const flow::DeclareAttackAction attack{source, removed};
 	flow::DuelSession session{1, *cards, config};
+	flow::PlayerViewBuilder defender_view{defender};
+	flow::PlayerViewBuilder attacker_view{attacker};
 	CHECK_FALSE(session.start(attack).has_value());
 	REQUIRE(session.restore(setup).has_value());
 	const auto initial = session.hash();
@@ -6671,6 +6704,12 @@ TEST_CASE("flow::DuelSession D6 连锁、付费选对象、卷回可分别等待
 		REQUIRE(session.start({source, std::nullopt}).value() == Status::WAITING);
 		REQUIRE(session.reply(defender, session.pending()->id, {}).value() == Status::FINISHED);
 		CHECK(session.snapshot()->outcome.has_value());
+		for (auto* builder: {&defender_view, &attacker_view})
+		{
+			const auto view = session.player_view(*builder).value();
+			REQUIRE(view.outcome.has_value());
+			CHECK(view.outcome->winner == attacker);
+		}
 		CHECK_FALSE(session.start(attack).has_value());
 	}
 
@@ -6727,6 +6766,12 @@ TEST_CASE("flow::DuelSession D6 连锁、付费选对象、卷回可分别等待
 			const auto request = session.pending().value();
 			CHECK(request.player == player);
 			CHECK(request.id.sequence == sequence);
+			const auto defending = session.player_view(defender_view).value();
+			const auto attacking = session.player_view(attacker_view).value();
+			CHECK(defending.life_points[0] == (sequence == 1 ? 8000 : 7500));
+			CHECK(attacking.life_points == defending.life_points);
+			CHECK_FALSE(session.catalog().has_value());
+			CHECK_FALSE(session.expand(flow::CatalogAction::DECLARE_ATTACK).has_value());
 			CHECK_FALSE(session.snapshot().has_value());
 			CHECK_FALSE(session.restore(setup).has_value());
 			CHECK_FALSE(session.start(attack).has_value());
@@ -6828,7 +6873,11 @@ TEST_CASE("flow::DuelSession 初始化、查询目录并提交通用动作")
 		deck.assign(12, plain_monster);
 	}
 	flow::DuelSession session{90, fixture.cards(), config};
+	flow::PlayerViewBuilder builder{domain::Player::FIRST};
 
+	const auto uninitialized = session.player_view(builder);
+	REQUIRE_FALSE(uninitialized.has_value());
+	CHECK(uninitialized.error().reason == domain::RejectReason::NOT_INITIALIZED);
 	CHECK_FALSE(session.catalog().has_value());
 	CHECK_FALSE(session.expand(flow::CatalogAction::ADVANCE_PHASE).has_value());
 	CHECK_FALSE(session.start(flow::CatalogActionPayload{flow::AdvancePhaseAction{}}).has_value());
@@ -6882,21 +6931,58 @@ TEST_CASE("flow::DuelSession 在选择等待期间提供有序展示记录")
 
 	flow::DuelSession session{71, fixture.cards(), config};
 	REQUIRE(session.restore(snapshot).has_value());
+	flow::PlayerViewBuilder first_builder{first};
+	flow::PlayerViewBuilder second_builder{second};
+	const auto initial = session.player_view(first_builder).value();
+	const auto opposing = session.player_view(second_builder).value();
+	const auto& visible_hand = find_zone(initial, first, domain::Zone::HAND).cards;
+	CHECK(std::ranges::find(visible_hand, reveal_spell, &flow::PlayerView::Card::code) != visible_hand.end());
+	CHECK(find_zone(opposing, first, domain::Zone::HAND).count == hand.size());
+	CHECK(find_zone(opposing, first, domain::Zone::HAND).cards.empty());
 	REQUIRE(session.start(flow::CatalogActionPayload{flow::ActivateAction{spell, {.code = reveal_spell, .index = 0}}}).value() == Status::WAITING);
 
 	const auto selection = session.pending().value();
 	REQUIRE(selection.player == first);
 	REQUIRE(std::holds_alternative<flow::DecisionRequest::CardSelectionDecision>(selection.payload));
 
-	const auto disclosures = session.take_disclosures();
-	REQUIRE(disclosures.size() == 2);
-	CHECK(disclosures.front().viewers.contains(first));
-	CHECK(disclosures.front().viewers.contains(second));
-	CHECK(disclosures.front().cards == std::vector<domain::CardCode>(hand.size() - 1, plain_monster));
-	CHECK_FALSE(disclosures.back().viewers.contains(first));
-	CHECK(disclosures.back().viewers.contains(second));
-	CHECK(session.take_disclosures().empty());
-	CHECK(session.reply(first, selection.id, {0}).value() == Status::IDLE);
+	SUBCASE("成功恢复快照后丢弃旧状态线尚未取出的展示")
+	{
+		REQUIRE(session.reply(first, selection.id, {0}).value() == Status::IDLE);
+		REQUIRE(session.restore(snapshot).has_value());
+		CHECK(session.take_disclosures().empty());
+	}
+
+	SUBCASE("等待时双方复用同一批展示,重复查询保留待答问题")
+	{
+		const auto before = session.hash();
+		CHECK_FALSE(session.restore(snapshot).has_value());
+		CHECK(session.player_view(first_builder).value().disclosures.empty());
+		const auto disclosures = session.take_disclosures();
+		REQUIRE(disclosures.size() == 2);
+		CHECK(disclosures.front().viewers.contains(first));
+		CHECK(disclosures.front().viewers.contains(second));
+		CHECK(disclosures.front().cards == std::vector<domain::CardCode>(hand.size() - 1, plain_monster));
+		CHECK_FALSE(disclosures.back().viewers.contains(first));
+		CHECK(disclosures.back().viewers.contains(second));
+		CHECK(session.take_disclosures().empty());
+
+		const auto own = session.player_view(first_builder, disclosures).value();
+		const auto other = session.player_view(second_builder, disclosures).value();
+		REQUIRE(own.disclosures.size() == 1);
+		CHECK(own.disclosures.front().cards == disclosures.front().cards);
+		REQUIRE(other.disclosures.size() == 2);
+		CHECK(other.disclosures.front().viewers.contains(first));
+		CHECK_FALSE(other.disclosures.back().viewers.contains(first));
+		CHECK(other.disclosures.back().cards == disclosures.back().cards);
+		CHECK(find_zone(own, first, domain::Zone::HAND).cards.size() == hand.size() - 1);
+		CHECK(find_zone(own, second, domain::Zone::HAND).cards.empty());
+		CHECK(find_zone(other, first, domain::Zone::HAND).cards.empty());
+		CHECK_FALSE(find_zone(other, second, domain::Zone::HAND).cards.empty());
+		CHECK(session.player_view(second_builder).value().disclosures.empty());
+		CHECK(session.hash() == before);
+		CHECK(session.pending().value().id == selection.id);
+		CHECK(session.reply(first, selection.id, {0}).value() == Status::IDLE);
+	}
 }
 
 TEST_CASE("flow::DuelSession 银龙的轰咆在响应、选对象、落点和表示形式之间恢复")
@@ -6970,6 +7056,58 @@ TEST_CASE("flow::DuelSession 银龙的轰咆在响应、选对象、落点和表
 	CHECK(session.hash() == baseline.hash());
 }
 
+TEST_CASE("flow::DuelSession 月之书盖回后重连沿用视角记忆,恢复快照后显式重置")
+{
+	using Status = flow::DuelSession::Status;
+	constexpr domain::CardCode moon{14087893};
+	constexpr auto first = domain::Player::FIRST;
+	constexpr auto second = domain::Player::SECOND;
+	constexpr auto column = domain::FieldColumn::C3;
+	const TestEnvironment environment{std::array{std::filesystem::path{CG_TEST_CARDS_DIR}, std::filesystem::path{CG_CARDS_NEW_DIR}}};
+	const auto cards = environment.library.build(std::array{plain_monster, moon});
+	REQUIRE(cards.has_value());
+	TestSelector selector{};
+	flow::DuelConfig config{};
+	config.seed = 42;
+	config.decks[0] = make_deck(12, plain_monster);
+	config.decks[1] = make_deck(12, plain_monster);
+	flow::Duel baseline{*cards, execution::DecisionDriver{selector.wait}, config};
+	REQUIRE(baseline.initialize().has_value());
+	advance_to(baseline, domain::Phase::MAIN_1);
+	auto setup = baseline.snapshot();
+	const auto spell = baseline.handles().handle_of(hand_of(baseline, first).front()).value();
+	const auto target = baseline.handles().handle_of(hand_of(baseline, second).front()).value();
+	setup.state.cards.at(spell).code = moon;
+	setup.state.cards.at(target).placement = domain::MonsterPlacement{column, domain::Position::FACE_UP_ATTACK};
+
+	flow::DuelSession session{72, *cards, config};
+	REQUIRE(session.restore(setup).has_value());
+	flow::PlayerViewBuilder builder{first};
+	const auto monster = [&]() -> flow::PlayerView::Card
+	{
+		const auto view = session.player_view(builder).value();
+		return find_slot(view, second, domain::Zone::MONSTER, column).card.value();
+	};
+	CHECK(monster().code == plain_monster);
+	REQUIRE(session.start(flow::CatalogActionPayload{flow::ActivateAction{spell, {.code = moon, .index = 0}}}).value() == Status::WAITING);
+	const auto selection = session.pending().value();
+	REQUIRE(std::get<flow::DecisionRequest::CardSelectionDecision>(selection.payload).candidates == std::vector{target});
+	CHECK(monster().position == domain::Position::FACE_UP_ATTACK);
+	REQUIRE(session.reply(first, selection.id, {0}).value() == Status::IDLE);
+	const auto covered = monster();
+	CHECK(covered.position == domain::Position::FACE_DOWN_DEFENSE);
+	CHECK(covered.code == plain_monster);
+	// 同局重连时,用原构建器重新生成视图。
+	CHECK(monster().code == plain_monster);
+
+	const auto snapshot = session.snapshot().value();
+	REQUIRE(session.restore(snapshot).has_value());
+	builder.reset();
+	const auto restored = monster();
+	CHECK(restored.position == domain::Position::FACE_DOWN_DEFENSE);
+	CHECK_FALSE(restored.code.has_value());
+}
+
 TEST_CASE("flow::PlayerViewBuilder 按双方视角过滤身份并跟踪场上已知卡")
 {
 	const Fixture fixture{};
@@ -6984,14 +7122,6 @@ TEST_CASE("flow::PlayerViewBuilder 按双方视角过滤身份并跟踪场上已
 	flow::PlayerViewBuilder first_view{domain::Player::FIRST};
 	flow::PlayerViewBuilder second_view{domain::Player::SECOND};
 	const auto first = first_view.build(duel);
-	const auto find_zone = [](const flow::PlayerView& view, const domain::Player player, const domain::Zone zone) -> const flow::PlayerView::Zone&
-	{
-		return *std::ranges::find_if(view.zones, [&](const flow::PlayerView::Zone& item) noexcept { return item.player == player && item.zone == zone; });
-	};
-	const auto find_slot = [](const flow::PlayerView& view, const std::optional<domain::Player> player, const domain::Zone zone, const std::optional<domain::FieldColumn> column) -> const flow::PlayerView::FieldSlot&
-	{
-		return *std::ranges::find_if(view.field, [&](const flow::PlayerView::FieldSlot& item) noexcept { return item.player == player && item.zone == zone && item.column == column; });
-	};
 
 	CHECK(first.viewer == domain::Player::FIRST);
 	CHECK(first.initialized);

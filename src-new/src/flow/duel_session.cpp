@@ -172,7 +172,12 @@ namespace cg::flow
 			return busy();
 		}
 
-		return duel_.restore(snapshot);
+		auto result = duel_.restore(snapshot);
+		if (result)
+		{
+			std::ignore = take_disclosures();
+		}
+		return result;
 	}
 
 	auto DuelSession::catalog() const -> result_type<std::vector<CatalogAction>>
@@ -361,6 +366,16 @@ namespace cg::flow
 	auto DuelSession::take_disclosures() noexcept -> execution::DisclosureList
 	{
 		return duel_.executor_.take_disclosures();
+	}
+
+	auto DuelSession::player_view(PlayerViewBuilder& builder, const std::span<const execution::Disclosure> disclosures) const noexcept -> result_type<PlayerView>
+	{
+		if (!duel_.initialized())
+		{
+			return std::unexpected{Rejection{.reason = domain::RejectReason::NOT_INITIALIZED, .detail = "duel not initialized"}};
+		}
+
+		return builder.build(duel_, disclosures);
 	}
 
 	auto DuelSession::reply(const domain::Player player, const DecisionId id, std::vector<std::size_t> indices) noexcept -> result_type<Status>
