@@ -129,26 +129,26 @@ namespace cg::flow
 		Payload payload;
 	};
 
+	// 对应同一等待点的PlayerView,身份按该视图读取
+	class CardLocation
+	{
+	public:
+		// 共享额外怪兽区为空
+		std::optional<domain::Player> player;
+		// 区域
+		domain::Zone zone;
+		// 场上格位使用列,场地魔法区为空
+		std::optional<domain::FieldColumn> column;
+		// 己方手牌或墓地使用PlayerView::Zone::cards的下标
+		std::optional<std::size_t> index;
+
+		[[nodiscard]] constexpr auto operator==(const CardLocation&) const noexcept -> bool = default;
+	};
+
 	// 仅供当前应答玩家使用,候选下标交给reply_view
 	class PlayerDecisionView
 	{
 	public:
-		// 对应同一等待点的PlayerView,身份按该视图读取
-		class CardLocation
-		{
-		public:
-			// 共享额外怪兽区为空
-			std::optional<domain::Player> player;
-			// 区域
-			domain::Zone zone;
-			// 场上格位使用列,场地魔法区为空
-			std::optional<domain::FieldColumn> column;
-			// 己方手牌或墓地使用PlayerView::Zone::cards的下标
-			std::optional<std::size_t> index;
-
-			[[nodiscard]] auto operator==(const CardLocation&) const noexcept -> bool = default;
-		};
-
 		class ChainResponseDecision
 		{
 		public:
@@ -229,6 +229,104 @@ namespace cg::flow
 		Payload payload;
 	};
 
+	// 主动操作按局和空闲轮次定位,下标仅在该类别的可用候选中有效
+	class CatalogId
+	{
+	public:
+		std::uint64_t session;
+		std::uint64_t revision;
+		CatalogAction action;
+
+		[[nodiscard]] constexpr auto operator==(const CatalogId&) const noexcept -> bool = default;
+	};
+
+	class PlayerActionView
+	{
+	public:
+		class AdvancePhase
+		{
+		public:
+			[[nodiscard]] constexpr auto operator==(const AdvancePhase&) const noexcept -> bool = default;
+		};
+
+		// 通常召唤与盖放共用参数,由id.action区分
+		class Summon
+		{
+		public:
+			CardLocation card;
+			domain::FieldColumn column;
+			std::vector<CardLocation> tributes;
+
+			[[nodiscard]] constexpr auto operator==(const Summon&) const noexcept -> bool = default;
+		};
+
+		class FlipSummon
+		{
+		public:
+			CardLocation card;
+
+			[[nodiscard]] constexpr auto operator==(const FlipSummon&) const noexcept -> bool = default;
+		};
+
+		class ChangePosition
+		{
+		public:
+			CardLocation card;
+			domain::Position position;
+
+			[[nodiscard]] constexpr auto operator==(const ChangePosition&) const noexcept -> bool = default;
+		};
+
+		class DeclareAttack
+		{
+		public:
+			CardLocation attacker;
+			// 空表示直接攻击
+			std::optional<CardLocation> target;
+
+			[[nodiscard]] constexpr auto operator==(const DeclareAttack&) const noexcept -> bool = default;
+		};
+
+		class Activate
+		{
+		public:
+			CardLocation card;
+			dsl::EffectRef effect;
+
+			[[nodiscard]] constexpr auto operator==(const Activate&) const noexcept -> bool = default;
+		};
+
+		class SetSpellTrap
+		{
+		public:
+			CardLocation card;
+			domain::Placement placement;
+
+			[[nodiscard]] constexpr auto operator==(const SetSpellTrap&) const noexcept -> bool = default;
+		};
+
+		class Candidate : public std::variant<
+					AdvancePhase,
+					Summon,
+					FlipSummon,
+					ChangePosition,
+					DeclareAttack,
+					Activate,
+					SetSpellTrap
+				>
+		{
+		public:
+			using variant::variant;
+		};
+
+		CatalogId id;
+
+		domain::Player player;
+		std::vector<Candidate> candidates;
+
+		[[nodiscard]] constexpr auto operator==(const PlayerActionView&) const noexcept -> bool = default;
+	};
+
 	// 由调用方串行驱动
 	// 从初始化或空闲快照开始,析构即永久关闭
 	class DuelSession
@@ -243,9 +341,10 @@ namespace cg::flow
 
 	private:
 		DecisionId id_;
+		std::uint64_t catalog_revision_;
 		execution::DecisionWait wait_;
 		Duel duel_;
-		// 最后构造,关闭时先释放所有借用对局和等待点的帧。
+		// 最后构造,关闭时先释放所有借用对局和等待点的帧
 		std::optional<execution::Task<result_type<>>> action_;
 
 		[[nodiscard]] auto progress() noexcept -> result_type<Status>;
@@ -267,10 +366,14 @@ namespace cg::flow
 		[[nodiscard]] auto restore(const Snapshot& snapshot) noexcept -> result_type<>;
 		[[nodiscard]] auto catalog() const -> result_type<std::vector<CatalogAction>>;
 		[[nodiscard]] auto expand(CatalogAction action) const -> result_type<std::vector<CatalogEntry>>;
+		// 仅向当前行动者提供可用候选,无候选时返回空,等待期间拒绝查询
+		[[nodiscard]] auto expand_view(const PlayerViewBuilder& builder, CatalogAction action) const -> result_type<std::optional<PlayerActionView>>;
 
 		[[nodiscard]] auto initialize() noexcept -> result_type<Status>;
 		[[nodiscard]] auto start(CatalogActionPayload action) noexcept -> result_type<Status>;
 		[[nodiscard]] auto start(DeclareAttackAction action) noexcept -> result_type<Status>;
+		// 由服务端传入已绑定的玩家,按当前轮次重新展开并提交所选动作
+		[[nodiscard]] auto start_view(domain::Player player, CatalogId id, std::size_t index) -> result_type<Status>;
 		[[nodiscard]] auto pending() const -> std::optional<DecisionRequest>;
 		// 空闲或他人应答时返回空,无法完整定位候选时返回UNSUPPORTED_DECISION_VIEW
 		[[nodiscard]] auto pending_view(const PlayerViewBuilder& builder) const -> result_type<std::optional<PlayerDecisionView>>;

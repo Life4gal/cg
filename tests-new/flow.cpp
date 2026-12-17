@@ -6824,7 +6824,7 @@ TEST_CASE("flow::DuelSession D6 连锁、付费选对象、卷回可分别等待
 			REQUIRE(options.candidates.size() == 3);
 			CHECK(std::holds_alternative<execution::CancelAttack>(options.candidates[0]));
 			CHECK(std::holds_alternative<execution::DirectAttack>(options.candidates[1]));
-			CHECK(std::get<flow::PlayerDecisionView::CardLocation>(options.candidates[2]).column == second.column);
+			CHECK(std::get<flow::CardLocation>(options.candidates[2]).column == second.column);
 			SUBCASE("在卷回询问时关闭")
 			{
 				CHECK(session.pending()->id == replay.id);
@@ -7440,8 +7440,8 @@ TEST_CASE("flow::DuelSession 旋风选择对方两张盖卡,只公开结算破�
 	CHECK(selection.min == 1);
 	CHECK(selection.max == 1);
 	REQUIRE(selection.candidates.size() == 2);
-	const flow::PlayerDecisionView::CardLocation left_slot{second, domain::Zone::SPELL_TRAP, left, std::nullopt};
-	const flow::PlayerDecisionView::CardLocation right_slot{second, domain::Zone::SPELL_TRAP, right, std::nullopt};
+	const flow::CardLocation left_slot{second, domain::Zone::SPELL_TRAP, left, std::nullopt};
+	const flow::CardLocation right_slot{second, domain::Zone::SPELL_TRAP, right, std::nullopt};
 	CHECK(std::ranges::contains(selection.candidates, left_slot));
 	const auto chosen = std::ranges::find(selection.candidates, right_slot);
 	REQUIRE(chosen != selection.candidates.end());
@@ -7553,13 +7553,13 @@ TEST_CASE("flow::DuelSession 银龙的轰咆在响应、选对象、落点和表
 	const auto response = observe(defender);
 	CHECK(std::get<flow::DecisionRequest::ChainResponseDecision>(session.pending()->payload).candidates.at(0).source == spell);
 	const auto& response_choice = std::get<Request::ChainResponseDecision>(response.payload).candidates.at(0);
-	const Request::CardLocation back_row{defender, domain::Zone::SPELL_TRAP, placement.column, std::nullopt};
+	const flow::CardLocation back_row{defender, domain::Zone::SPELL_TRAP, placement.column, std::nullopt};
 	CHECK(response_choice.source == back_row);
 	CHECK(response_choice.effect.code == cry);
 	REQUIRE(session.reply_view(defender, response.id, {0}).value() == Status::WAITING);
 	const auto selection = observe(defender);
 	CHECK(std::get<flow::DecisionRequest::CardSelectionDecision>(session.pending()->payload).candidates == std::vector{target});
-	const Request::CardLocation grave{defender, domain::Zone::GRAVEYARD, std::nullopt, 0};
+	const flow::CardLocation grave{defender, domain::Zone::GRAVEYARD, std::nullopt, 0};
 	CHECK(std::get<Request::CardSelectionDecision>(selection.payload).candidates == std::vector{grave});
 	REQUIRE(session.reply_view(defender, selection.id, {0}).value() == Status::WAITING);
 	const auto location = observe(defender);
@@ -7580,12 +7580,12 @@ TEST_CASE("flow::DuelSession 银龙的轰咆在响应、选对象、落点和表
 	const auto replay = observe(attacker, zones.candidates.front().column);
 	CHECK(std::get<flow::Handle>(std::get<flow::DecisionRequest::AttackReplayDecision>(session.pending()->payload).candidates.at(1)) == target);
 	const auto& attack = std::get<Request::AttackReplayDecision>(replay.payload);
-	const Request::CardLocation attacking_slot{attacker, domain::Zone::MONSTER, domain::FieldColumn::C1, std::nullopt};
-	const Request::CardLocation summoned_slot{defender, domain::Zone::MONSTER, zones.candidates.front().column, std::nullopt};
+	const flow::CardLocation attacking_slot{attacker, domain::Zone::MONSTER, domain::FieldColumn::C1, std::nullopt};
+	const flow::CardLocation summoned_slot{defender, domain::Zone::MONSTER, zones.candidates.front().column, std::nullopt};
 	CHECK(attack.attacker == attacking_slot);
 	const auto& choices = attack.candidates;
 	REQUIRE(std::holds_alternative<execution::CancelAttack>(choices.at(0)));
-	CHECK(std::get<Request::CardLocation>(choices.at(1)) == summoned_slot);
+	CHECK(std::get<flow::CardLocation>(choices.at(1)) == summoned_slot);
 	REQUIRE(session.reply_view(attacker, replay.id, {0}).value() == Status::IDLE);
 	CHECK_FALSE(session.pending_view(attacking).value().has_value());
 

@@ -1,6 +1,7 @@
 #include <cg/flow/duel_session.hpp>
 
 #include <algorithm>
+#include <type_traits>
 
 #include <cg/utility/functional.hpp>
 #include <cg/state/field.hpp>
@@ -72,7 +73,7 @@ namespace cg::flow
 		}
 
 		// 区域下标遵循PlayerViewBuilder的查询顺序,同名卡按实例区分
-		[[nodiscard]] auto locate(const state::Query& query, const domain::Player viewer, const state::reference_slot_type card) -> std::optional<PlayerDecisionView::CardLocation>
+		[[nodiscard]] auto locate(const state::Query& query, const domain::Player viewer, const state::reference_slot_type card) -> std::optional<CardLocation>
 		{
 			const auto& instance = card.get();
 			const auto player = instance.controller();
@@ -81,7 +82,8 @@ namespace cg::flow
 			if (state::is_field_zone(instance))
 			{
 				const auto shared = zone == domain::Zone::EXTRA_MONSTER;
-				return PlayerDecisionView::CardLocation{
+				return CardLocation
+				{
 						.player = shared ? std::nullopt : std::optional{player},
 						.zone = zone,
 						.column = domain::column_of(instance.placement()),
@@ -102,13 +104,113 @@ namespace cg::flow
 				return std::nullopt;
 			}
 
-			return PlayerDecisionView::CardLocation
+			return CardLocation
 			{
 					.player = player,
 					.zone = zone,
 					.column = std::nullopt,
 					.index = static_cast<std::size_t>(found - cards.begin()),
 			};
+		}
+
+		[[nodiscard]] auto action_candidate(const Duel& duel, const state::Query& query, const domain::Player player, const CatalogActionPayload& action) -> std::optional<PlayerActionView::Candidate>
+		{
+			const auto location = [&](const Handle handle) -> std::optional<CardLocation>
+			{
+				const auto card = duel.handles().resolve(handle);
+				return card ? locate(query, player, *card) : std::nullopt;
+			};
+
+			return std::visit(
+				utility::Overloaded
+				{
+						[](const AdvancePhaseAction& advance) -> std::optional<PlayerActionView::Candidate>
+						{
+							return PlayerActionView::AdvancePhase{};
+						},
+						[&](const DeclareAttackAction& attack) -> std::optional<PlayerActionView::Candidate>
+						{
+							const auto attacker = location(attack.attacker);
+							const auto target = attack.target ? location(*attack.target) : std::nullopt;
+							if (!attacker || (attack.target && !target))
+							{
+								return std::nullopt;
+							}
+							return PlayerActionView::DeclareAttack{.attacker = *attacker, .target = target};
+						},
+						[&]<typename Action>(const Action& choice) -> std::optional<PlayerActionView::Candidate>
+						{
+							const auto source = duel.handles().resolve(choice.card);
+							if (!source || source->get().controller() != player)
+							{
+								return std::nullopt;
+							}
+
+							const auto card = locate(query, player, *source);
+							if (!card)
+							{
+								return std::nullopt;
+							}
+
+							if constexpr (std::is_same_v<Action, NormalSummonAction> || std::is_same_v<Action, SetSummonAction>)
+							{
+								PlayerActionView::Summon summon{.card = *card, .column = choice.column, .tributes = {}};
+								for (const auto handle: choice.tributes)
+								{
+									const auto tribute = location(handle);
+									if (!tribute)
+									{
+										return std::nullopt;
+									}
+									summon.tributes.push_back(*tribute);
+								}
+
+								return summon;
+							}
+							else if constexpr (std::is_same_v<Action, FlipSummonAction>)
+							{
+								return PlayerActionView::FlipSummon{.card = *card};
+							}
+							else if constexpr (std::is_same_v<Action, ChangePositionAction>)
+							{
+								return PlayerActionView::ChangePosition{.card = *card, .position = choice.position};
+							}
+							else if constexpr (std::is_same_v<Action, ActivateAction>)
+							{
+								return PlayerActionView::Activate{.card = *card, .effect = choice.effect};
+							}
+							else if constexpr (std::is_same_v<Action, SetSpellTrapAction>)
+							{
+								return PlayerActionView::SetSpellTrap{.card = *card, .placement = choice.placement};
+							}
+							else
+							{
+								std::unreachable();
+							}
+						},
+				},
+				action
+			);
+		}
+
+		// 空闲时由回合玩家操作
+		// 查询与提交共用同一顺序,过滤后再按玩家下标选择
+		[[nodiscard]] auto available_actions(const Duel& duel, const domain::Player player, const CatalogAction action) -> std::vector<CatalogEntry>
+		{
+			if (player != duel.turn().turn_player() || !std::ranges::contains(duel.catalog(), action))
+			{
+				return {};
+			}
+
+			auto entries = duel.expand(action);
+			std::erase_if(
+				entries,
+				[](const CatalogEntry& entry) noexcept -> bool
+				{
+					return !entry.available;
+				}
+			);
+			return entries;
 		}
 
 		[[nodiscard]] auto decision_payload(const Duel& duel, const execution::Decision& decision) -> std::optional<PlayerDecisionView::Payload>
@@ -367,6 +469,7 @@ namespace cg::flow
 
 	DuelSession::DuelSession(const std::uint64_t session, content::CardSet cards, DuelConfig config)
 		: id_{.session = session, .sequence = 0},
+		  catalog_revision_{0},
 		  duel_{std::move(cards), execution::DecisionDriver{wait_}, std::move(config)} {}
 
 	auto DuelSession::hash() const noexcept -> std::uint64_t
@@ -394,6 +497,7 @@ namespace cg::flow
 		auto result = duel_.restore(snapshot);
 		if (result)
 		{
+			catalog_revision_ += 1;
 			std::ignore = take_disclosures();
 		}
 		return result;
@@ -429,6 +533,42 @@ namespace cg::flow
 		return duel_.expand(action);
 	}
 
+	auto DuelSession::expand_view(const PlayerViewBuilder& builder, const CatalogAction action) const -> result_type<std::optional<PlayerActionView>>
+	{
+		if (action_)
+		{
+			return busy();
+		}
+		if (!duel_.initialized())
+		{
+			return std::unexpected{Rejection{.reason = domain::RejectReason::NOT_INITIALIZED, .detail = "duel not initialized"}};
+		}
+
+		const state::Query query{duel_.state()};
+
+		const auto player = builder.viewer();
+		const auto entries = available_actions(duel_, player, action);
+		if (entries.empty())
+		{
+			return std::nullopt;
+		}
+
+		PlayerActionView view{.id = {.session = id_.session, .revision = catalog_revision_, .action = action}, .player = player, .candidates = {}};
+		view.candidates.reserve(entries.size());
+
+		for (const auto& entry: entries)
+		{
+			auto candidate = action_candidate(duel_, query, player, entry.action);
+			if (!candidate)
+			{
+				return unsupported_view();
+			}
+			view.candidates.push_back(*std::move(candidate));
+		}
+
+		return view;
+	}
+
 	auto DuelSession::initialize() noexcept -> result_type<Status>
 	{
 		if (action_)
@@ -457,6 +597,8 @@ namespace cg::flow
 			return std::unexpected{Rejection{.reason = domain::RejectReason::NOT_INITIALIZED, .detail = "duel not initialized"}};
 		}
 
+		// 进入规则执行即结束这一轮空闲期,包括挂起或结算中途失败的动作
+		catalog_revision_ += 1;
 		action_.emplace(execute(std::move(action)));
 		action_->start();
 		return progress();
@@ -465,6 +607,36 @@ namespace cg::flow
 	auto DuelSession::start(const DeclareAttackAction action) noexcept -> result_type<Status>
 	{
 		return start(CatalogActionPayload{action});
+	}
+
+	auto DuelSession::start_view(const domain::Player player, const CatalogId id, const std::size_t index) -> result_type<Status>
+	{
+		if (action_)
+		{
+			return busy();
+		}
+		if (!duel_.initialized())
+		{
+			return std::unexpected{Rejection{.reason = domain::RejectReason::NOT_INITIALIZED, .detail = "duel not initialized"}};
+		}
+		if (id.session != id_.session || id.revision != catalog_revision_)
+		{
+			return std::unexpected{Rejection{.reason = domain::RejectReason::INVALID_TARGET, .detail = "invalid catalog id"}};
+		}
+
+		auto entries = available_actions(duel_, player, id.action);
+		if (index >= entries.size())
+		{
+			return std::unexpected{Rejection{.reason = domain::RejectReason::INVALID_TARGET, .detail = "invalid catalog choice"}};
+		}
+
+		auto& action = entries[index].action;
+		if (!action_candidate(duel_, state::Query{duel_.state()}, player, action))
+		{
+			return unsupported_view();
+		}
+
+		return start(std::move(action));
 	}
 
 	auto DuelSession::pending() const -> std::optional<DecisionRequest>
