@@ -57,6 +57,7 @@ add_library(
 	src/flow/duel_catalog.cpp
 	src/flow/duel_session.cpp
 	src/flow/player_view.cpp
+	src/flow/match_driver.cpp
 )
 
 target_sources(
@@ -175,6 +176,7 @@ target_sources(
 	include/cg/flow/duel.hpp
 	include/cg/flow/duel_session.hpp
 	include/cg/flow/player_view.hpp
+	include/cg/flow/match_driver.hpp
 )
 
 target_include_directories(

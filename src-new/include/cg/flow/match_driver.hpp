@@ -1,0 +1,62 @@
+#pragma once
+
+#include <expected>
+#include <optional>
+#include <span>
+#include <vector>
+
+#include <cg/flow/duel_session.hpp>
+
+namespace cg::flow
+{
+	// 单个接收者的自有数据
+	// 待答视图无法表达时保留挂起状态与错误原因
+	class PlayerUpdate
+	{
+	public:
+		DuelSession::Status status;
+		PlayerView view;
+		std::expected<std::optional<PlayerDecisionView>, domain::RejectReason> pending;
+	};
+
+	// 仅供权威端分发
+	// 规则执行中途失败时,双方仍需同步已经发生的变化
+	class MatchUpdate
+	{
+	public:
+		PlayerUpdate first;
+		PlayerUpdate second;
+		std::optional<Rejection> execution_error;
+	};
+
+	// 每局由调用方串行驱动
+	// 每次推进交付双方输出,入口拒绝通过unexpected返回
+	class MatchDriver
+	{
+		DuelSession session_;
+		PlayerViewBuilder first_;
+		PlayerViewBuilder second_;
+
+		[[nodiscard]] auto player_update(
+			PlayerViewBuilder& builder,
+			DuelSession::Status status,
+			std::span<const execution::Disclosure> disclosures
+		) const noexcept -> PlayerUpdate;
+		[[nodiscard]] auto update(result_type<DuelSession::Status> result) noexcept -> result_type<MatchUpdate>;
+
+	public:
+		MatchDriver(std::uint64_t session, content::CardSet cards, DuelConfig config) noexcept;
+
+		[[nodiscard]] auto initialize() noexcept -> result_type<MatchUpdate>;
+		[[nodiscard]] auto expand(domain::Player player, CatalogAction action) const noexcept -> result_type<std::optional<PlayerActionView>>;
+		[[nodiscard]] auto start(domain::Player player, const CatalogId& id, std::size_t index) noexcept -> result_type<MatchUpdate>;
+		[[nodiscard]] auto reply(domain::Player player, const DecisionId& id, std::vector<std::size_t> indices) noexcept -> result_type<MatchUpdate>;
+		// 同局重连沿用该玩家的身份记忆,临时展示仅随推进交付
+		[[nodiscard]] auto reconnect(domain::Player player) noexcept -> result_type<PlayerUpdate>;
+
+		// 权威端检查与恢复入口
+		[[nodiscard]] auto hash() const noexcept -> std::uint64_t;
+		[[nodiscard]] auto snapshot() const noexcept -> std::optional<Snapshot>;
+		[[nodiscard]] auto restore(const Snapshot& snapshot) noexcept -> result_type<MatchUpdate>;
+	};
+}

@@ -1,8 +1,9 @@
 #include <algorithm>
 #include <array>
+#include <ranges>
 #include <variant>
 
-#include <cg/flow/duel_session.hpp>
+#include <cg/flow/match_driver.hpp>
 
 #include "support.hpp"
 
@@ -27,20 +28,25 @@ TEST_CASE("flow::Match 从初始化经目录和玩家答复推进到终局,按�
 	config.life_points = 1000;
 	config.decks[0].assign(10, reveal);
 	config.decks[1].assign(10, monster);
-	flow::DuelSession live{1, *cards, config};
+	flow::MatchDriver live{1, *cards, config};
 	flow::DuelSession replay{2, *cards, config};
-	flow::PlayerViewBuilder first{domain::Player::FIRST};
-	flow::PlayerViewBuilder second{domain::Player::SECOND};
+	constexpr auto first = domain::Player::FIRST;
+	constexpr auto second = domain::Player::SECOND;
+	CHECK(live.reconnect(first).error().reason == domain::RejectReason::NOT_INITIALIZED);
 
-	// 在同一推进边界刷新双方视图,同时检查独立会话的重放进度。
-	const auto observe = [&](const Status status, const Status replay_status)
+	// 独立的权威会话按相同动作推进,同时核对两名接收者的输出
+	const auto observe = [&](const flow::MatchUpdate& update, const Status replay_status)
 	{
+		REQUIRE_FALSE(update.execution_error.has_value());
+		const auto status = update.first.status;
 		REQUIRE(status == replay_status);
+		REQUIRE(update.second.status == replay_status);
 		CHECK(live.hash() == replay.hash());
-		const auto batch = live.take_disclosures();
-		CHECK(replay.take_disclosures().size() == batch.size());
-		const auto left = live.player_view(first, batch).value();
-		const auto right = live.player_view(second, batch).value();
+		const auto batch = replay.take_disclosures();
+		const auto& left = update.first.view;
+		const auto& right = update.second.view;
+		CHECK(left.viewer == first);
+		CHECK(right.viewer == second);
 		CHECK(left.turn_player == right.turn_player);
 		CHECK(left.phase == right.phase);
 		CHECK(left.life_points == right.life_points);
@@ -48,15 +54,23 @@ TEST_CASE("flow::Match 从初始化经目录和玩家答复推进到终局,按�
 		CHECK(right.outcome.has_value() == (status == Status::FINISHED));
 		if (status == Status::WAITING)
 		{
-			CHECK(left.disclosures.size() == 1);
-			CHECK(right.disclosures.size() == 2);
-			CHECK_FALSE(live.catalog().has_value());
+			REQUIRE(batch.size() == 2);
+			REQUIRE(left.disclosures.size() == 1);
+			REQUIRE(right.disclosures.size() == 2);
+			CHECK(left.disclosures.front().cards == batch.front().cards);
+			CHECK(right.disclosures.back().cards == batch.back().cards);
+			CHECK(update.first.pending.value().has_value());
+			CHECK_FALSE(update.second.pending.value().has_value());
+			CHECK_FALSE(live.expand(first, Action::ADVANCE_PHASE).has_value());
 			CHECK_FALSE(live.snapshot().has_value());
 		}
 		else
 		{
 			CHECK(batch.empty());
-			CHECK_FALSE(live.pending().has_value());
+			CHECK(left.disclosures.empty());
+			CHECK(right.disclosures.empty());
+			CHECK_FALSE(update.first.pending.value().has_value());
+			CHECK_FALSE(update.second.pending.value().has_value());
 		}
 		if (status == Status::FINISHED)
 		{
@@ -69,15 +83,19 @@ TEST_CASE("flow::Match 从初始化经目录和玩家答复推进到终局,按�
 			}
 		}
 	};
+	auto current = live.initialize().value();
+	REQUIRE(current.first.status == Status::IDLE);
+	observe(current, replay.initialize().value());
+	CHECK_FALSE(live.initialize().has_value());
+	const auto initial = live.snapshot().value();
 	const auto start = [&](const Action kind, const Status expected = Status::IDLE)
 	{
 		CAPTURE(kind);
-		const auto& actor = live.player_view(first).value().turn_player == first.viewer() ? first : second;
-		const auto& opponent = actor.viewer() == first.viewer() ? second : first;
-		const auto view = live.expand_view(actor, kind).value().value();
-		CHECK(view.player == actor.viewer());
+		const auto actor = current.first.view.turn_player;
+		const auto view = live.expand(actor, kind).value().value();
+		CHECK(view.player == actor);
 		CHECK(view.id.action == kind);
-		CHECK_FALSE(live.expand_view(opponent, kind).value().has_value());
+		CHECK_FALSE(live.expand(domain::opponent_of(actor), kind).value().has_value());
 		REQUIRE_FALSE(view.candidates.empty());
 		if (kind == Action::ACTIVATE)
 		{
@@ -89,46 +107,262 @@ TEST_CASE("flow::Match 从初始化经目录和玩家答复推进到终局,按�
 		if (kind == Action::DECLARE_ATTACK)
 		{
 			const auto& attack = std::get<View::DeclareAttack>(view.candidates.front());
-			CHECK(attack.attacker.player == second.viewer());
+			CHECK(attack.attacker.player == second);
 			CHECK_FALSE(attack.target.has_value());
 		}
-		const auto status = live.start_view(actor.viewer(), view.id, 0).value();
-		REQUIRE(status == expected);
+		current = live.start(actor, view.id, 0).value();
+		REQUIRE(current.first.status == expected);
 		const auto entries = replay.expand(kind).value();
 		const auto entry = std::ranges::find(entries, true, &flow::CatalogEntry::available);
 		REQUIRE(entry != entries.end());
 		REQUIRE(flow::catalog_action_of(entry->action) == kind);
-		observe(status, replay.start(entry->action).value());
+		observe(current, replay.start(entry->action).value());
 	};
 
-	const auto initial = live.initialize().value();
-	REQUIRE(initial == Status::IDLE);
-	observe(initial, replay.initialize().value());
 	start(Action::ADVANCE_PHASE);
 	start(Action::ADVANCE_PHASE);
 	start(Action::ACTIVATE, Status::WAITING);
-	const auto prompt = live.pending_view(first).value().value();
-	CHECK_FALSE(live.pending_view(second).value().has_value());
+	const auto prompt = current.first.pending.value().value();
+	CHECK_FALSE(live.restore(initial).has_value());
+	CHECK_FALSE(live.reply(second, prompt.id, {0}).has_value());
+	CHECK_FALSE(live.reply(first, prompt.id, {}).has_value());
+	const auto rejoined = live.reconnect(first).value();
+	CHECK(rejoined.view.disclosures.empty());
+	CHECK(rejoined.pending.value().value().id == prompt.id);
+	const auto opponent = live.reconnect(second).value();
+	CHECK(opponent.view.disclosures.empty());
+	CHECK_FALSE(opponent.pending.value().has_value());
 	const auto& selection = std::get<flow::PlayerDecisionView::CardSelectionDecision>(prompt.payload);
 	REQUIRE_FALSE(selection.candidates.empty());
 	const auto request = replay.pending().value();
 	REQUIRE(request.player == prompt.player);
 	CHECK(request.id != prompt.id);
 	// 普通手牌选择的玩家下标与权威下标一致,重放使用本局请求编号。
-	const auto resolved = live.reply_view(first.viewer(), prompt.id, {0}).value();
-	REQUIRE(resolved == Status::IDLE);
-	observe(resolved, replay.reply(request.player, request.id, {0}).value());
+	current = live.reply(first, rejoined.pending.value().value().id, {0}).value();
+	REQUIRE(current.first.status == Status::IDLE);
+	observe(current, replay.reply(request.player, request.id, {0}).value());
 	start(Action::ADVANCE_PHASE);
 	start(Action::ADVANCE_PHASE);
-	REQUIRE(live.player_view(second).value().turn_player == domain::Player::SECOND);
+	REQUIRE(current.second.view.turn_player == second);
 	start(Action::ADVANCE_PHASE);
 	start(Action::ADVANCE_PHASE);
 	start(Action::NORMAL_SUMMON);
 	start(Action::ADVANCE_PHASE);
 	start(Action::DECLARE_ATTACK, Status::FINISHED);
-	CHECK_FALSE(live.expand_view(second, Action::ADVANCE_PHASE).value().has_value());
+	CHECK_FALSE(live.expand(second, Action::ADVANCE_PHASE).value().has_value());
 	CHECK(replay.catalog().value().empty());
 	CHECK(live.snapshot().value().random_sequence == replay.snapshot().value().random_sequence);
+	const auto finished = live.snapshot().value();
+	CHECK(live.restore(initial).value().first.status == Status::IDLE);
+	CHECK(live.restore(finished).value().second.status == Status::FINISHED);
+	CHECK(live.reconnect(first).value().view.outcome.value().winner == second);
+}
+
+TEST_CASE("flow::MatchDriver 连续等待逐次转交应答权,重连保持同一问题")
+{
+	using Request = flow::PlayerDecisionView;
+	constexpr auto defender = domain::Player::FIRST;
+	constexpr auto attacker = domain::Player::SECOND;
+	constexpr domain::CardCode cry{87025064}, dragon{89631139};
+	const test::TestEnvironment environment{std::array{std::filesystem::path{CG_CARDS_NEW_DIR}}};
+	const auto cards = environment.library.build(std::array{cry, dragon}).value();
+	flow::DuelConfig config{};
+	for (auto& deck: config.decks)
+	{
+		deck.assign(10, dragon);
+	}
+	flow::MatchDriver match{5, cards, config};
+	REQUIRE(match.initialize().has_value());
+	auto setup = match.snapshot().value();
+	setup.turn_id = domain::TurnId{2};
+	setup.turn_player = attacker;
+	setup.phase = domain::Phase::BATTLE;
+	std::vector<flow::Handle> hand;
+	std::vector<flow::Handle> other;
+	for (const auto& [handle, card]: setup.state.cards)
+	{
+		if (domain::zone_of(card.placement) == domain::Zone::HAND)
+		{
+			(card.owner == defender ? hand : other).push_back(handle);
+		}
+	}
+	auto& spell = setup.state.cards.at(hand.at(0));
+	spell.code = cry;
+	spell.placement = domain::SpellTrapPlacement{domain::FieldColumn::C1, domain::Position::FACE_DOWN_DEFENSE};
+	setup.state.cards.at(hand.at(1)).placement = domain::GraveyardPlacement{};
+	setup.state.cards.at(other.at(0)).placement = domain::MonsterPlacement{domain::FieldColumn::C1, domain::Position::FACE_UP_ATTACK};
+	REQUIRE(match.restore(setup).has_value());
+	const auto attack = match.expand(attacker, Action::DECLARE_ATTACK).value().value();
+	auto current = match.start(attacker, attack.id, 0).value();
+	std::optional<flow::DecisionId> previous;
+	const auto answer = [&]<typename Question>(const domain::Player player)
+	{
+		const auto& acting = player == defender ? current.first : current.second;
+		const auto& observing = player == defender ? current.second : current.first;
+		REQUIRE_FALSE(current.execution_error.has_value());
+		REQUIRE(acting.status == Status::WAITING);
+		REQUIRE(observing.status == Status::WAITING);
+		CHECK_FALSE(observing.pending.value().has_value());
+		const auto& prompt = acting.pending.value().value();
+		REQUIRE(std::holds_alternative<Question>(prompt.payload));
+		CHECK(prompt.player == player);
+		if (previous)
+		{
+			CHECK_FALSE(match.reply(player, *previous, {0}).has_value());
+		}
+		const auto rejoined = match.reconnect(player).value();
+		CHECK(rejoined.pending.value().value().id == prompt.id);
+		CHECK_FALSE(match.reconnect(domain::opponent_of(player)).value().pending.value().has_value());
+		previous = prompt.id;
+		current = match.reply(player, prompt.id, {0}).value();
+	};
+	answer.operator()<Request::ChainResponseDecision>(defender);
+	answer.operator()<Request::CardSelectionDecision>(defender);
+	answer.operator()<Request::MonsterLocationDecision>(defender);
+	answer.operator()<Request::MonsterPositionDecision>(defender);
+	answer.operator()<Request::AttackReplayDecision>(attacker);
+	CHECK(current.first.status == Status::IDLE);
+	CHECK(current.second.status == Status::IDLE);
+	CHECK_FALSE(current.first.pending.value().has_value());
+	CHECK_FALSE(current.second.pending.value().has_value());
+	CHECK(match.expand(attacker, Action::ADVANCE_PHASE).value().has_value());
+}
+
+TEST_CASE("flow::MatchDriver 重连保留双方已知身份,恢复成功才清空记忆")
+{
+	constexpr auto first = domain::Player::FIRST;
+	constexpr auto second = domain::Player::SECOND;
+	constexpr domain::CardCode moon{14087893}, monster{70500001};
+	const test::TestEnvironment environment{std::array{std::filesystem::path{CG_TEST_CARDS_DIR}, std::filesystem::path{CG_CARDS_NEW_DIR}}};
+	const auto cards = environment.library.build(std::array{monster, moon}).value();
+	flow::DuelConfig config{};
+	for (auto& deck: config.decks)
+	{
+		deck.assign(10, monster);
+	}
+	flow::DuelSession baseline{6, cards, config};
+	REQUIRE(baseline.initialize().has_value());
+	auto setup = baseline.snapshot().value();
+	setup.phase = domain::Phase::MAIN_1;
+	const auto hand_card = [&](const domain::Player player) -> flow::Snapshot::CardState&
+	{
+		const auto it = std::ranges::find_if(setup.state.cards,
+		                                     [player](const auto& entry) noexcept -> bool
+		                                     {
+			                                     return entry.second.owner == player && domain::zone_of(entry.second.placement) == domain::Zone::HAND;
+		                                     });
+		REQUIRE(it != setup.state.cards.end());
+		return it->second;
+	};
+	hand_card(first).code = moon;
+	hand_card(second).placement = domain::MonsterPlacement{domain::FieldColumn::C3, domain::Position::FACE_UP_ATTACK};
+	flow::MatchDriver match{7, cards, config};
+	const auto visible = [](const flow::PlayerUpdate& update) -> std::optional<domain::CardCode>
+	{
+		const auto slot = std::ranges::find_if(update.view.field,
+		                                       [](const flow::PlayerView::FieldSlot& entry) noexcept -> bool
+		                                       {
+			                                       return entry.player == second && entry.zone == domain::Zone::MONSTER && entry.column == domain::FieldColumn::C3;
+		                                       });
+		REQUIRE(slot != update.view.field.end());
+		return slot->card.value().code;
+	};
+	const auto initial = match.restore(setup).value();
+	CHECK(visible(initial.first) == monster);
+	CHECK(visible(initial.second) == monster);
+	const auto activate = match.expand(first, Action::ACTIVATE).value().value();
+	const auto waiting = match.start(first, activate.id, 0).value();
+	const auto covered = match.reply(first, waiting.first.pending.value().value().id, {0}).value();
+	REQUIRE(covered.first.status == Status::IDLE);
+	CHECK(visible(covered.first) == monster);
+	CHECK(visible(covered.second) == monster);
+	const auto snapshot = match.snapshot().value();
+	const auto advance = match.expand(first, Action::ADVANCE_PHASE).value().value();
+	const auto before = match.hash();
+	auto invalid = snapshot;
+	SUBCASE("牌组引用缺失")
+	{
+		invalid.state.cards.erase(invalid.state.player_boards[0].deck_zones.front());
+	}
+	SUBCASE("同一格位重复占用")
+	{
+		for (auto& card: invalid.state.cards | std::views::values)
+		{
+			if (card.controller == second && domain::zone_of(card.placement) == domain::Zone::HAND)
+			{
+				card.placement = domain::MonsterPlacement{domain::FieldColumn::C3, domain::Position::FACE_UP_ATTACK};
+				break;
+			}
+		}
+	}
+	SUBCASE("召唤素材引用缺失")
+	{
+		invalid.state.cards.begin()->second.summon_record.materials.emplace_back();
+	}
+	CHECK_FALSE(match.restore(invalid).has_value());
+	REQUIRE(match.hash() == before);
+	CHECK(match.expand(first, Action::ADVANCE_PHASE).value().value() == advance);
+	CHECK(visible(match.reconnect(first).value()) == monster);
+	CHECK(visible(match.reconnect(second).value()) == monster);
+	REQUIRE(match.start(first, advance.id, 0).has_value());
+	const auto restored = match.restore(snapshot).value();
+	CHECK_FALSE(visible(restored.first).has_value());
+	CHECK_FALSE(visible(restored.second).has_value());
+}
+
+TEST_CASE("flow::MatchDriver 区分入口拒绝、规则执行失败和待答视图缺失")
+{
+	constexpr domain::CardCode broken{70500049}, draw{70500004}, watcher{70500060};
+	constexpr auto player = domain::Player::FIRST;
+	const test::TestEnvironment environment{std::array{std::filesystem::path{CG_TEST_CARDS_DIR}}};
+	const auto cards = environment.library.build(std::array{broken, draw, watcher}).value();
+	flow::DuelConfig config{};
+	for (auto& deck: config.decks)
+	{
+		deck.assign(10, broken);
+	}
+	flow::MatchDriver match{8, cards, config};
+	REQUIRE(match.initialize().has_value());
+	auto setup = match.snapshot().value();
+	setup.phase = domain::Phase::MAIN_1;
+	SUBCASE("已发动后失败,权威端取得诊断及双方实际局面")
+	{
+		REQUIRE(match.restore(setup).has_value());
+		const auto activate = match.expand(player, Action::ACTIVATE).value().value();
+		CHECK_FALSE(match.start(player, activate.id, activate.candidates.size()).has_value());
+		const auto failed = match.start(player, activate.id, 0).value();
+		CHECK(failed.execution_error.value().reason == domain::RejectReason::RESOLUTION_FAILED);
+		CHECK(failed.first.status == Status::IDLE);
+		CHECK(failed.second.status == Status::IDLE);
+		CHECK_FALSE(match.start(player, activate.id, 0).has_value());
+		CHECK(match.snapshot().has_value());
+	}
+	SUBCASE("诱发排序仅向应答方报告待答视图缺失,权威会话保持等待")
+	{
+		bool placed = false;
+		for (auto& card: setup.state.cards | std::views::values)
+		{
+			if (card.owner == player && domain::zone_of(card.placement) == domain::Zone::HAND)
+			{
+				card.code = placed ? draw : watcher;
+				if (!placed)
+				{
+					card.placement = domain::MonsterPlacement{domain::FieldColumn::C1, domain::Position::FACE_UP_ATTACK};
+					placed = true;
+				}
+			}
+		}
+		REQUIRE(match.restore(setup).has_value());
+		const auto activate = match.expand(player, Action::ACTIVATE).value().value();
+		const auto update = match.start(player, activate.id, 0).value();
+		CHECK_FALSE(update.execution_error.has_value());
+		REQUIRE(update.first.status == Status::WAITING);
+		REQUIRE_FALSE(update.first.pending.has_value());
+		CHECK(update.first.pending.error() == domain::RejectReason::UNSUPPORTED_DECISION_VIEW);
+		CHECK_FALSE(update.second.pending.value().has_value());
+		CHECK_FALSE(match.reconnect(player).value().pending.has_value());
+		CHECK_FALSE(match.snapshot().has_value());
+	}
 }
 
 TEST_CASE("flow::Match 主动操作按局与空闲轮次校验,拒绝非法输入并保留当前决策")
@@ -215,10 +449,11 @@ TEST_CASE("flow::Match 玩家主动候选按手牌与场上位置提交,隐藏�
 	setup.state.cards.at(other.front()).placement = domain::MonsterPlacement{Column::C4, Position::FACE_DOWN_DEFENSE};
 	REQUIRE(session.restore(setup).has_value());
 	const auto initial = session.player_view(builder).value();
-	const auto zone = std::ranges::find_if(initial.zones, [](const flow::PlayerView::Zone& pile) noexcept -> bool
-	{
-		return pile.player == first && pile.zone == domain::Zone::HAND;
-	});
+	const auto zone = std::ranges::find_if(initial.zones,
+	                                       [](const flow::PlayerView::Zone& pile) noexcept -> bool
+	                                       {
+		                                       return pile.player == first && pile.zone == domain::Zone::HAND;
+	                                       });
 	REQUIRE(zone != initial.zones.end());
 	const auto submit = [&](const View& view, const std::size_t index)
 	{
@@ -240,11 +475,12 @@ TEST_CASE("flow::Match 玩家主动候选按手牌与场上位置提交,隐藏�
 	SUBCASE("上级盖放,两只祭品包含里侧怪兽")
 	{
 		const auto view = session.expand_view(builder, Action::SET_SUMMON).value().value();
-		const auto found = std::ranges::find_if(view.candidates, [](const View::Candidate& candidate) noexcept -> bool
-		{
-			const auto& summon = std::get<View::Summon>(candidate);
-			return summon.tributes.size() == 2 && summon.column == Column::C5;
-		});
+		const auto found = std::ranges::find_if(view.candidates,
+		                                        [](const View::Candidate& candidate) noexcept -> bool
+		                                        {
+			                                        const auto& summon = std::get<View::Summon>(candidate);
+			                                        return summon.tributes.size() == 2 && summon.column == Column::C5;
+		                                        });
 		REQUIRE(found != view.candidates.end());
 		const auto& summon = std::get<View::Summon>(*found);
 		CHECK(zone->cards.at(summon.card.index.value()).code == tribute);

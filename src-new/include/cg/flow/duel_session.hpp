@@ -331,6 +331,8 @@ namespace cg::flow
 	// 从初始化或空闲快照开始,析构即永久关闭
 	class DuelSession
 	{
+		friend class MatchDriver;
+
 	public:
 		enum class Status : std::uint8_t
 		{
@@ -347,6 +349,7 @@ namespace cg::flow
 		// 最后构造,关闭时先释放所有借用对局和等待点的帧
 		std::optional<execution::Task<result_type<>>> action_;
 
+		[[nodiscard]] auto current_status() const noexcept -> std::optional<Status>;
 		[[nodiscard]] auto progress() noexcept -> result_type<Status>;
 		[[nodiscard]] auto execute(CatalogActionPayload action) noexcept -> execution::Task<result_type<>>;
 

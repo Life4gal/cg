@@ -6,6 +6,7 @@
 #include <ranges>
 #include <set>
 #include <sstream>
+#include <tuple>
 
 #include <cg/utility/enum.hpp>
 #include <cg/utility/functional.hpp>
@@ -43,6 +44,72 @@ namespace cg::flow
 		[[nodiscard]] constexpr auto fail(const domain::RejectReason reason, std::string detail) -> std::unexpected<Rejection>
 		{
 			return std::unexpected{Rejection{.reason = reason, .detail = std::move(detail)}};
+		}
+
+		// 恢复前一次核对所有跨实例引用和独占格位,避免重建到一半才发现冲突
+		[[nodiscard]] auto validate_snapshot(const Snapshot::State& state) noexcept -> result_type<>
+		{
+			const auto known = [&](const Handle handle) noexcept -> bool
+			{
+				return state.cards.contains(handle);
+			};
+			for (const auto& board: state.player_boards)
+			{
+				if (!std::ranges::all_of(board.deck_zones, known))
+				{
+					return fail(domain::RejectReason::INVALID_TARGET, "snapshot deck references unknown handle");
+				}
+			}
+
+			std::set<std::tuple<domain::Zone, std::optional<domain::Player>, std::optional<domain::FieldColumn>>> occupied;
+			for (const auto& card: state.cards | std::views::values)
+			{
+				if (domain::is_field_zone(card.placement))
+				{
+					const auto zone = domain::zone_of(card.placement);
+					const auto column = domain::column_of(card.placement);
+					const auto shared = zone == domain::Zone::EXTRA_MONSTER;
+
+					if (column && !(shared ? std::ranges::contains(domain::extra_columns, *column) : std::ranges::contains(domain::field_columns, *column)))
+					{
+						return fail(domain::RejectReason::INVALID_TARGET, "invalid snapshot field column");
+					}
+
+					const auto player = shared ? std::nullopt : std::optional{card.controller};
+					if (!occupied.emplace(zone, player, column).second)
+					{
+						return fail(domain::RejectReason::INVALID_TARGET, "snapshot places two cards in one slot");
+					}
+				}
+
+				if (!std::ranges::all_of(card.overlays, known))
+				{
+					return fail(domain::RejectReason::INVALID_TARGET, "snapshot overlay unresolved");
+				}
+
+				if (!std::ranges::all_of(card.summon_record.materials, known))
+				{
+					return fail(domain::RejectReason::INVALID_TARGET, "snapshot summon material unresolved");
+				}
+
+				for (const auto& entry: card.script_states)
+				{
+					if (const auto* handle = std::get_if<Handle>(&entry.payload);
+						handle && !known(*handle))
+					{
+						return fail(domain::RejectReason::INVALID_TARGET, "snapshot script state unresolved");
+					}
+				}
+			}
+
+			for (const auto& modifier: state.lingering_modifiers)
+			{
+				if (!known(modifier.source) || !known(modifier.target))
+				{
+					return fail(domain::RejectReason::INVALID_TARGET, "snapshot lingering modifier unresolved");
+				}
+			}
+			return {};
 		}
 
 		// 决策是否合法:索引在范围内、不重复;必发组必须全选
@@ -2769,16 +2836,10 @@ namespace cg::flow
 
 	auto Duel::restore(const Snapshot& snapshot) noexcept -> result_type<>
 	{
-		// 先做快照自检:失败必须发生在改动状态之前
-		for (const auto& deck_zones: snapshot.state.player_boards | std::views::transform(&Snapshot::State::PlayerBoard::deck_zones))
+		if (auto valid = validate_snapshot(snapshot.state);
+			!valid)
 		{
-			for (const auto handle: deck_zones)
-			{
-				if (!snapshot.state.cards.contains(handle))
-				{
-					return fail(domain::RejectReason::INVALID_TARGET, "snapshot deck references unknown handle");
-				}
-			}
+			return valid;
 		}
 
 		initialized_ = false;
@@ -2835,19 +2896,9 @@ namespace cg::flow
 		for (const auto& [handle, record]: snapshot.state.cards)
 		{
 			const auto resolved = handles_.resolve(handle);
-			if (!resolved.has_value())
-			{
-				// FIXME: 理论上不会出现这种情况,但是如果真的出现了,如何恢复现场?
-				return fail(domain::RejectReason::INVALID_TARGET, "snapshot handle unresolved");
-			}
-
-			if (const auto* displaced = modify.place(modify.acquire(*resolved), record.controller, record.placement);
-				displaced != nullptr)
-			{
-				// 两份记录抢同一个槽位:快照自相矛盾
-				// FIXME: 理论上不会出现这种情况,但是如果真的出现了,如何恢复现场?
-				return fail(domain::RejectReason::INVALID_TARGET, "snapshot places two cards in one slot");
-			}
+			LIBASSERT_DEBUG_ASSERT(resolved.has_value());
+			[[maybe_unused]] const auto* displaced = modify.place(modify.acquire(*resolved), record.controller, record.placement);
+			LIBASSERT_DEBUG_ASSERT(displaced == nullptr);
 		}
 		// ========================
 		// Snapshot::state.player_boards ==> State
@@ -2865,11 +2916,7 @@ namespace cg::flow
 			for (const auto handle: player_board.deck_zones)
 			{
 				const auto resolved = handles_.resolve(handle);
-				if (!resolved.has_value())
-				{
-					// FIXME: 理论上不会出现这种情况,但是如果真的出现了,如何恢复现场?
-					return fail(domain::RejectReason::INVALID_TARGET, "snapshot handle unresolved");
-				}
+				LIBASSERT_DEBUG_ASSERT(resolved.has_value());
 
 				modify.move_to_deck_top(modify.acquire(*resolved), {domain::Reason::RULE});
 			}
@@ -2883,11 +2930,7 @@ namespace cg::flow
 		for (const auto& [handle, record]: snapshot.state.cards)
 		{
 			const auto resolved = handles_.resolve(handle);
-			if (!resolved.has_value())
-			{
-				// FIXME: 理论上不会出现这种情况,但是如果真的出现了,如何恢复现场?
-				return fail(domain::RejectReason::INVALID_TARGET, "snapshot handle unresolved");
-			}
+			LIBASSERT_DEBUG_ASSERT(resolved.has_value());
 
 			state::CardState card_state
 			{
@@ -2953,10 +2996,7 @@ namespace cg::flow
 			for (const auto overlay: record.overlays)
 			{
 				const auto reference = handles_.resolve(overlay);
-				if (!reference.has_value())
-				{
-					return fail(domain::RejectReason::INVALID_TARGET, "snapshot overlay unresolved");
-				}
+				LIBASSERT_DEBUG_ASSERT(reference.has_value());
 
 				card_state.overlays.push_back(*reference);
 			}
@@ -2964,10 +3004,7 @@ namespace cg::flow
 			for (const auto material: record.summon_record.materials)
 			{
 				const auto reference = handles_.resolve(material);
-				if (!reference.has_value())
-				{
-					return fail(domain::RejectReason::INVALID_TARGET, "snapshot summon material unresolved");
-				}
+				LIBASSERT_DEBUG_ASSERT(reference.has_value());
 
 				card_state.summon_record.materials.push_back(*reference);
 			}

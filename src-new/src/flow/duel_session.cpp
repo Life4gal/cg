@@ -335,6 +335,21 @@ namespace cg::flow
 		}
 	}
 
+	auto DuelSession::current_status() const noexcept -> std::optional<Status>
+	{
+		if (!duel_.initialized())
+		{
+			return std::nullopt;
+		}
+
+		if (action_)
+		{
+			return Status::WAITING;
+		}
+
+		return duel_.outcome() ? Status::FINISHED : Status::IDLE;
+	}
+
 	auto DuelSession::progress() noexcept -> result_type<Status>
 	{
 		if (!action_->done())
