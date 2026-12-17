@@ -6785,6 +6785,48 @@ TEST_CASE("flow::DuelSession D6 连锁、付费选对象、卷回可分别等待
 	}
 }
 
+TEST_CASE("flow::DuelSession 初始化、查询目录并提交通用动作")
+{
+	using Status = flow::DuelSession::Status;
+	Fixture fixture{};
+	flow::DuelConfig config{};
+	config.seed = 42;
+	for (auto& deck: config.decks)
+	{
+		deck.assign(12, plain_monster);
+	}
+	flow::DuelSession session{90, fixture.cards(), config};
+
+	CHECK_FALSE(session.catalog().has_value());
+	CHECK_FALSE(session.expand(flow::CatalogAction::ADVANCE_PHASE).has_value());
+	CHECK_FALSE(session.start(flow::CatalogActionPayload{flow::AdvancePhaseAction{}}).has_value());
+	REQUIRE(session.initialize().has_value());
+	CHECK(session.initialize().error().reason == domain::RejectReason::ALREADY_PERFORMED);
+	const auto catalog = session.catalog();
+	REQUIRE(catalog.has_value());
+	CHECK(std::ranges::find(*catalog, flow::CatalogAction::ADVANCE_PHASE) != catalog->end());
+	const auto actions = session.expand(flow::CatalogAction::NORMAL_SUMMON);
+	REQUIRE(actions.has_value());
+	CHECK_FALSE(actions->empty());
+
+	const auto snapshot = session.snapshot();
+	REQUIRE(snapshot.has_value());
+	const auto advance = session.start(flow::CatalogActionPayload{flow::AdvancePhaseAction{}});
+	REQUIRE(advance.has_value());
+	if (*advance == Status::WAITING)
+	{
+		const auto pending = session.pending();
+		REQUIRE(pending.has_value());
+		CHECK_FALSE(session.catalog().has_value());
+		CHECK_FALSE(session.expand(flow::CatalogAction::NORMAL_SUMMON).has_value());
+		CHECK_FALSE(session.start(flow::CatalogActionPayload{flow::AdvancePhaseAction{}}).has_value());
+		CHECK_FALSE(session.restore(*snapshot).has_value());
+		const auto result = session.reply(pending->player, pending->id, {});
+		REQUIRE(result.has_value());
+	}
+	CHECK(session.catalog().has_value());
+}
+
 TEST_CASE("flow::DuelSession 银龙的轰咆在响应、选对象、落点和表示形式之间恢复")
 {
 	using Status = flow::DuelSession::Status;

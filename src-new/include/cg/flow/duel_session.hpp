@@ -5,6 +5,7 @@
 #include <vector>
 
 #include <cg/flow/duel.hpp>
+#include <cg/flow/catalog.hpp>
 
 namespace cg::flow
 {
@@ -146,6 +147,7 @@ namespace cg::flow
 		std::optional<execution::Task<result_type<>>> action_;
 
 		[[nodiscard]] auto progress() noexcept -> result_type<Status>;
+		[[nodiscard]] auto execute(CatalogActionPayload action) noexcept -> execution::Task<result_type<>>;
 
 	public:
 		DuelSession(std::uint64_t session, content::CardSet cards, DuelConfig config);
@@ -160,7 +162,11 @@ namespace cg::flow
 		[[nodiscard]] auto hash() const noexcept -> std::uint64_t;
 		[[nodiscard]] auto snapshot() const noexcept -> std::optional<Snapshot>;
 		[[nodiscard]] auto restore(const Snapshot& snapshot) noexcept -> result_type<>;
+		[[nodiscard]] auto catalog() const -> result_type<std::vector<CatalogAction>>;
+		[[nodiscard]] auto expand(CatalogAction action) const -> result_type<std::vector<CatalogEntry>>;
 
+		[[nodiscard]] auto initialize() noexcept -> result_type<Status>;
+		[[nodiscard]] auto start(CatalogActionPayload action) noexcept -> result_type<Status>;
 		[[nodiscard]] auto start(DeclareAttackAction action) noexcept -> result_type<Status>;
 		[[nodiscard]] auto pending() const -> std::optional<DecisionRequest>;
 		// 有序候选下标,空列表可用于放过响应,卷回放弃必须明确选中放弃项

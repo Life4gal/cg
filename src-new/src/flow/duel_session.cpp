@@ -33,6 +33,119 @@ namespace cg::flow
 		return duel_.outcome() ? Status::FINISHED : Status::IDLE;
 	}
 
+	auto DuelSession::execute(const CatalogActionPayload action) noexcept -> execution::Task<result_type<>>
+	{
+		const auto to_instance = [this](const Handle handle) noexcept -> std::optional<state::reference_slot_type>
+		{
+			return duel_.handles().resolve(handle);
+		};
+		const auto to_instances = [&](const std::vector<Handle>& handles) noexcept -> std::optional<state::reference_slots_type>
+		{
+			state::reference_slots_type instances;
+			instances.reserve(handles.size());
+
+			for (const auto handle: handles)
+			{
+				const auto instance = to_instance(handle);
+				if (!instance)
+				{
+					return std::nullopt;
+				}
+				instances.push_back(*instance);
+			}
+			return instances;
+		};
+
+		if (std::holds_alternative<AdvancePhaseAction>(action))
+		{
+			co_return co_await duel_.advance_phase_task();
+		}
+
+		if (const auto* summon = std::get_if<NormalSummonAction>(&action))
+		{
+			const auto card = to_instance(summon->card);
+			auto tributes = to_instances(summon->tributes);
+			if (!card || !tributes)
+			{
+				co_return std::unexpected{Rejection{.reason = domain::RejectReason::INVALID_TARGET, .detail = "unknown summon handle"}};
+			}
+
+			const auto method = tributes->empty() ? domain::SummonMethod::NORMAL : domain::SummonMethod::TRIBUTE;
+			co_return co_await duel_.place_normal_summon(*card, summon->column, false, method, *tributes);
+		}
+
+		if (const auto* summon = std::get_if<SetSummonAction>(&action))
+		{
+			const auto card = to_instance(summon->card);
+			auto tributes = to_instances(summon->tributes);
+			if (!card || !tributes)
+			{
+				co_return std::unexpected{Rejection{.reason = domain::RejectReason::INVALID_TARGET, .detail = "unknown summon handle"}};
+			}
+
+			const auto method = tributes->empty() ? domain::SummonMethod::NORMAL : domain::SummonMethod::TRIBUTE;
+			co_return co_await duel_.place_normal_summon(*card, summon->column, true, method, *tributes);
+		}
+
+		if (const auto* summon = std::get_if<FlipSummonAction>(&action))
+		{
+			const auto card = to_instance(summon->card);
+			if (!card)
+			{
+				co_return std::unexpected{Rejection{.reason = domain::RejectReason::INVALID_TARGET, .detail = "unknown monster handle"}};
+			}
+
+			co_return co_await duel_.flip_summon_task(*card);
+		}
+
+		if (const auto* change = std::get_if<ChangePositionAction>(&action))
+		{
+			const auto card = to_instance(change->card);
+			if (!card)
+			{
+				co_return std::unexpected{Rejection{.reason = domain::RejectReason::INVALID_TARGET, .detail = "unknown monster handle"}};
+			}
+
+			co_return co_await duel_.change_position_task(*card, change->position);
+		}
+
+		if (const auto* attack = std::get_if<DeclareAttackAction>(&action))
+		{
+			const auto attacker = to_instance(attack->attacker);
+			const auto target = attack->target ? to_instance(*attack->target) : std::nullopt;
+			if (!attacker || (attack->target && !target))
+			{
+				co_return std::unexpected{Rejection{.reason = domain::RejectReason::INVALID_TARGET, .detail = "unknown attack handle"}};
+			}
+
+			co_return co_await duel_.resolve_attack(*attacker, target);
+		}
+
+		if (const auto* activate = std::get_if<ActivateAction>(&action))
+		{
+			const auto source = to_instance(activate->card);
+			if (!source)
+			{
+				co_return std::unexpected{Rejection{.reason = domain::RejectReason::INVALID_TARGET, .detail = "unknown activation handle"}};
+			}
+
+			co_return co_await duel_.activate_task(*source, activate->effect);
+		}
+
+		if (const auto* set = std::get_if<SetSpellTrapAction>(&action))
+		{
+			const auto card = to_instance(set->card);
+			if (!card)
+			{
+				co_return std::unexpected{Rejection{.reason = domain::RejectReason::INVALID_TARGET, .detail = "unknown spell/trap handle"}};
+			}
+
+			co_return co_await duel_.set_spell_trap_task(*card, set->placement);
+		}
+
+		std::unreachable();
+	}
+
 	DuelSession::DuelSession(const std::uint64_t session, content::CardSet cards, DuelConfig config)
 		: id_{.session = session, .sequence = 0},
 		  duel_{std::move(cards), execution::DecisionDriver{wait_}, std::move(config)} {}
@@ -62,7 +175,54 @@ namespace cg::flow
 		return duel_.restore(snapshot);
 	}
 
-	auto DuelSession::start(const DeclareAttackAction action) noexcept -> result_type<Status>
+	auto DuelSession::catalog() const -> result_type<std::vector<CatalogAction>>
+	{
+		if (action_)
+		{
+			return busy();
+		}
+
+		if (!duel_.initialized())
+		{
+			return std::unexpected{Rejection{.reason = domain::RejectReason::NOT_INITIALIZED, .detail = "duel not initialized"}};
+		}
+
+		return duel_.catalog();
+	}
+
+	auto DuelSession::expand(const CatalogAction action) const -> result_type<std::vector<CatalogEntry>>
+	{
+		if (action_)
+		{
+			return busy();
+		}
+
+		if (!duel_.initialized())
+		{
+			return std::unexpected{Rejection{.reason = domain::RejectReason::NOT_INITIALIZED, .detail = "duel not initialized"}};
+		}
+
+		return duel_.expand(action);
+	}
+
+	auto DuelSession::initialize() noexcept -> result_type<Status>
+	{
+		if (action_)
+		{
+			return busy();
+		}
+
+		if (duel_.initialized())
+		{
+			return std::unexpected{Rejection{.reason = domain::RejectReason::ALREADY_PERFORMED, .detail = "duel already initialized"}};
+		}
+
+		action_.emplace(duel_.initialize_task());
+		action_->start();
+		return progress();
+	}
+
+	auto DuelSession::start(CatalogActionPayload action) noexcept -> result_type<Status>
 	{
 		if (action_)
 		{
@@ -72,16 +232,15 @@ namespace cg::flow
 		{
 			return std::unexpected{Rejection{.reason = domain::RejectReason::NOT_INITIALIZED, .detail = "duel not initialized"}};
 		}
-		const auto attacker = duel_.handles().resolve(action.attacker);
-		const auto target = action.target ? duel_.handles().resolve(*action.target) : std::nullopt;
-		if (!attacker || (action.target && !target))
-		{
-			return std::unexpected{Rejection{.reason = domain::RejectReason::INVALID_TARGET, .detail = "unknown attack handle"}};
-		}
 
-		action_.emplace(duel_.resolve_attack(*attacker, target));
+		action_.emplace(execute(std::move(action)));
 		action_->start();
 		return progress();
+	}
+
+	auto DuelSession::start(const DeclareAttackAction action) noexcept -> result_type<Status>
+	{
+		return start(CatalogActionPayload{action});
 	}
 
 	auto DuelSession::pending() const -> std::optional<DecisionRequest>
