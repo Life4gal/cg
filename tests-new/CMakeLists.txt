@@ -35,6 +35,7 @@ add_executable(
 	${CMAKE_CURRENT_SOURCE_DIR}/flow/deck_search.cpp
 
 	${CMAKE_CURRENT_SOURCE_DIR}/match.cpp
+	${CMAKE_CURRENT_SOURCE_DIR}/service/match_room.cpp
 )
 
 target_compile_definitions(
@@ -65,5 +66,6 @@ target_link_libraries(
 	PRIVATE
 
 	cg-core-new
+	cg-service-new
 	doctest::doctest
 )
