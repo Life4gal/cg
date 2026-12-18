@@ -181,6 +181,108 @@ TEST_CASE("flow::MatchReplay 龙之灵庙记录权威下标,重放后送墓同�
 	CHECK(changed.error().reason == flow::MatchReplay::Mismatch::STATUS);
 }
 
+TEST_CASE("flow::MatchReplay 巨大老鼠互相战破,重放到第二席选发后由第一席继续应答")
+{
+	using Request = flow::DecisionRequest;
+	constexpr auto first = domain::Player::FIRST;
+	constexpr auto second = domain::Player::SECOND;
+	constexpr domain::CardCode rat{97017120};
+	const test::TestEnvironment environment{std::array{std::filesystem::path{CG_CARDS_NEW_DIR}}};
+	const auto cards = environment.library.build(std::array{rat}).value();
+	flow::DuelConfig config{};
+	config.seed = 42;
+	for (auto& deck: config.decks)
+	{
+		deck.assign(10, rat);
+	}
+
+	flow::MatchRecord record;
+	flow::DuelSession live{45, cards, config, record};
+	REQUIRE(checked_status(live.initialize()) == Status::IDLE);
+	const auto play = [&](const Action action) -> Status
+	{
+		const auto entries = live.expand(action).value();
+		const auto choice = std::ranges::find(entries, true, &flow::CatalogEntry::available);
+		REQUIRE(choice != entries.end());
+		return checked_status(live.start(choice->action));
+	};
+
+	for (const auto player: {first, second})
+	{
+		REQUIRE(play(Action::ADVANCE_PHASE) == Status::IDLE);
+		REQUIRE(play(Action::ADVANCE_PHASE) == Status::IDLE);
+		REQUIRE(play(Action::NORMAL_SUMMON) == Status::IDLE);
+		REQUIRE(play(Action::ADVANCE_PHASE) == Status::IDLE);
+		if (player == first)
+		{
+			REQUIRE(play(Action::ADVANCE_PHASE) == Status::IDLE);
+		}
+	}
+	REQUIRE(play(Action::DECLARE_ATTACK) == Status::WAITING);
+
+	const auto trigger = [](const flow::DuelSession& session, const domain::Player player) -> std::pair<flow::DecisionId, flow::Handle>
+	{
+		const auto request = session.pending().value();
+		REQUIRE(request.player == player);
+		const auto& order = std::get<Request::TriggerOrderDecision>(request.payload);
+		REQUIRE(order.optional);
+		REQUIRE(order.candidates.size() == 1);
+		const auto& choice = order.candidates.front();
+		CHECK(choice.event == dsl::TriggerSource{domain::EventCode::BATTLE_DESTROYED});
+		CHECK(choice.cards == std::vector{choice.source});
+		return {request.id, choice.source};
+	};
+
+	// 回合玩家先选发,重放停在对方尚未决定的同一时点,原局答复不能跨局使用
+	const auto [attack, attacker] = trigger(live, second);
+	REQUIRE(checked_status(live.reply(second, attack, {0})) == Status::WAITING);
+	const auto [defend, defender] = trigger(live, first);
+	CHECK(attacker != defender);
+	const auto replay = flow::MatchReplay::run(46, cards, record).value();
+	const auto [restored, source] = trigger(*replay, first);
+	CHECK(source == defender);
+	CHECK(restored.session != defend.session);
+	CHECK_FALSE(replay->reply(first, defend, {0}).has_value());
+	REQUIRE(replay->pending().value().id == restored);
+	CHECK(replay->hash() == live.hash());
+
+	// 后入链的第一席先选卡,相同卡密的实例要能在重放后落到同一格
+	const auto resolve = [&](flow::DuelSession& session, const flow::DecisionId id) -> flow::Snapshot::reference_slots_type
+	{
+		flow::Snapshot::reference_slots_type summoned;
+		REQUIRE(checked_status(session.reply(first, id, {0})) == Status::WAITING);
+		for (const auto player: {first, second})
+		{
+			const auto selection = session.pending().value();
+			REQUIRE(selection.player == player);
+			const auto& choices = std::get<Request::CardSelectionDecision>(selection.payload).candidates;
+			REQUIRE(choices.size() > 1);
+			REQUIRE(checked_status(session.reply(player, selection.id, {1})) == Status::WAITING);
+
+			const auto placement = session.pending().value();
+			REQUIRE(placement.player == player);
+			const auto& location = std::get<Request::MonsterLocationDecision>(placement.payload);
+			CHECK(location.card == choices[1]);
+			REQUIRE(location.candidates.at(0).column == domain::FieldColumn::C1);
+			summoned.push_back(location.card);
+			REQUIRE(checked_status(session.reply(player, placement.id, {0})) == (player == first ? Status::WAITING : Status::IDLE));
+		}
+		const auto snapshot = session.snapshot().value();
+		for (const auto card: summoned)
+		{
+			const auto& monster = std::get<domain::MonsterPlacement>(snapshot.state.cards.at(card).placement);
+			CHECK(monster.column == domain::FieldColumn::C1);
+			CHECK(monster.position == domain::Position::FACE_UP_ATTACK);
+		}
+		return summoned;
+	};
+	const auto summoned = resolve(live, defend);
+	const auto resumed = resolve(*replay, restored);
+	CHECK(resumed == summoned);
+	CHECK(replay->hash() == live.hash());
+	CHECK(flow::MatchReplay::run(47, cards, record).value()->hash() == live.hash());
+}
+
 TEST_CASE("flow::Match 主动操作按局与空闲轮次校验,拒绝非法输入并保留当前决策")
 {
 	constexpr domain::CardCode spell{70500072};
