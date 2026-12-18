@@ -36,12 +36,14 @@ namespace cg::flow
 			std::optional<Rejection> execution_error;
 		};
 
+		using session_type = DecisionId::session_type;
+		using revision_type = CatalogId::revision_type;
 		// unexpected表示入口拒绝,调用方可继续使用原操作机会
 		using progress_result_type = result_type<Progress>;
 
 	private:
 		DecisionId id_;
-		std::uint64_t catalog_revision_;
+		revision_type catalog_revision_;
 		execution::DecisionWait wait_;
 		Duel duel_;
 		MatchRecord* record_;
@@ -59,9 +61,9 @@ namespace cg::flow
 		[[nodiscard]] auto start_resolved(CatalogActionPayload action) noexcept -> Progress;
 
 	public:
-		DuelSession(std::uint64_t session, content::CardSet cards, DuelConfig config) noexcept;
+		DuelSession(session_type session, content::CardSet cards, DuelConfig config) noexcept;
 		// 重建本局记录,调用方独占记录并保证其生命周期覆盖会话
-		DuelSession(std::uint64_t session, const content::CardSet& cards, const DuelConfig& config, MatchRecord& record) noexcept;
+		DuelSession(session_type session, const content::CardSet& cards, const DuelConfig& config, MatchRecord& record) noexcept;
 
 		DuelSession(const DuelSession&) noexcept = delete;
 		auto operator=(const DuelSession&) noexcept -> DuelSession& = delete;

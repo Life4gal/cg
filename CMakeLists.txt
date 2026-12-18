@@ -97,6 +97,7 @@ add_subdirectory(tests-new)
 
 # APP
 add_subdirectory(app)
+add_subdirectory(app-new)
 
 # ===================================================================================================
 # SCRIPTS

@@ -9,8 +9,11 @@ namespace cg::flow
 	class DecisionId
 	{
 	public:
-		std::uint64_t session;
-		std::uint64_t sequence;
+		using session_type = std::uint64_t;
+		using sequence_type = std::uint64_t;
+
+		session_type session;
+		sequence_type sequence;
 
 		[[nodiscard]] auto operator==(const DecisionId&) const noexcept -> bool = default;
 	};
@@ -19,8 +22,11 @@ namespace cg::flow
 	class CatalogId
 	{
 	public:
-		std::uint64_t session;
-		std::uint64_t revision;
+		using session_type = DecisionId::session_type;
+		using revision_type = std::uint64_t;
+
+		session_type session;
+		revision_type revision;
 		CatalogAction action;
 
 		[[nodiscard]] constexpr auto operator==(const CatalogId&) const noexcept -> bool = default;

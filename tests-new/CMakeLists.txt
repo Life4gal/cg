@@ -71,3 +71,5 @@ target_link_libraries(
 	cg-service-new
 	doctest::doctest
 )
+
+add_subdirectory(network)

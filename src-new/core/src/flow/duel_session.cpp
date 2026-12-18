@@ -162,13 +162,13 @@ namespace cg::flow
 		return result;
 	}
 
-	DuelSession::DuelSession(const std::uint64_t session, content::CardSet cards, DuelConfig config) noexcept
+	DuelSession::DuelSession(const session_type session, content::CardSet cards, DuelConfig config) noexcept
 		: id_{.session = session, .sequence = 0},
 		  catalog_revision_{0},
 		  duel_{std::move(cards), execution::DecisionDriver{wait_}, std::move(config)},
 		  record_{nullptr} {}
 
-	DuelSession::DuelSession(const std::uint64_t session, const content::CardSet& cards, const DuelConfig& config, MatchRecord& record) noexcept
+	DuelSession::DuelSession(const session_type session, const content::CardSet& cards, const DuelConfig& config, MatchRecord& record) noexcept
 		: DuelSession{session, cards, config}
 	{
 		record = MatchRecord{.fingerprint = cards.fingerprint(), .config = config, .steps = {}};

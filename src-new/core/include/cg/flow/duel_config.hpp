@@ -12,8 +12,11 @@ namespace cg::flow
 	class DuelConfig
 	{
 	public:
+		using deck_type = std::vector<domain::CardCode>;
+		using decks_type = std::array<deck_type, 2>;
+
 		// 双方卡组(卡密;按给定顺序放进卡组后洗切)
-		std::array<std::vector<domain::CardCode>, 2> decks;
+		decks_type decks;
 		// 初始生命值
 		std::underlying_type_t<domain::AttackDefense> life_points{8000};
 		// 初始手牌张数

@@ -1,8 +1,9 @@
 #include <cg/service/match_room.hpp>
 
 #include <array>
-#include <deque>
 #include <mutex>
+
+#include <cg/service/delivery_queue.hpp>
 
 namespace cg::service
 {
@@ -12,17 +13,9 @@ namespace cg::service
 		class Seat
 		{
 		public:
-			std::uint64_t generation{0};
+			generation_type generation{0};
 			bool connected{false};
-			std::deque<PlayerUpdate> updates;
-
-			auto deliver(PlayerUpdate update) -> void
-			{
-				if (connected)
-				{
-					updates.push_back(std::move(update));
-				}
-			}
+			DeliveryQueue delivery;
 		};
 
 		std::mutex mutex;
@@ -30,11 +23,11 @@ namespace cg::service
 		// 驱动借用记录,先销毁驱动再移交记录
 		std::optional<flow::MatchRecord> record;
 		std::optional<MatchDriver> driver;
-		std::vector<flow::Rejection> errors;
-		bool initialized;
+		errors_type errors;
+		DeliveryLimits limits;
 
-		State(const std::uint64_t session, const content::CardSet& cards, const flow::DuelConfig& config, const bool recording)
-			: initialized{false}
+		State(const session_type session, const content::CardSet& cards, const flow::DuelConfig& config, const bool recording, const DeliveryLimits capacity) noexcept
+			: limits{capacity}
 		{
 			if (recording)
 			{
@@ -53,6 +46,11 @@ namespace cg::service
 
 		~State() noexcept = default;
 
+		[[nodiscard]] auto full() const noexcept -> bool
+		{
+			return seats[0].delivery.full(limits) || seats[1].delivery.full(limits);
+		}
+
 		// 入口拒绝保留待答和队列,执行中途失败仍须同步双方实际局面
 		[[nodiscard]] auto publish(flow::result_type<MatchUpdate> result) -> flow::result_type<>
 		{
@@ -65,13 +63,37 @@ namespace cg::service
 				errors.push_back(std::move(*result->execution_error));
 			}
 
-			seats[0].deliver(std::move(result->first));
-			seats[1].deliver(std::move(result->second));
+			seats[0].delivery.push(std::move(result->first));
+			seats[1].delivery.push(std::move(result->second));
+
 			return {};
+		}
+
+		// 先检查双方容量,接受输入后即使超过字节水位也必须完整保存本步
+		template<typename Operation>
+		[[nodiscard]] auto advance(const Seat& seat, Operation operation) -> Connection::result_type<>
+		{
+			if (seat.delivery.acknowledged() != seat.delivery.sequence())
+			{
+				return std::unexpected{DeliveryError::CATCHING_UP};
+			}
+
+			if (full())
+			{
+				return std::unexpected{DeliveryError::QUEUE_FULL};
+			}
+
+			return
+					this->publish(operation()).transform_error(
+						[](const flow::Rejection& error) noexcept -> domain::RejectReason
+						{
+							return error.reason;
+						}
+					);
 		}
 	};
 
-	MatchRoom::Connection::Connection(const std::shared_ptr<State>& state, const domain::Player player, const std::uint64_t generation) noexcept
+	MatchRoom::Connection::Connection(const std::shared_ptr<State>& state, const domain::Player player, const generation_type generation) noexcept
 		: state_{state}, player_{player}, generation_{generation} {}
 
 	template<typename T, typename Operation>
@@ -92,27 +114,56 @@ namespace cg::service
 			return std::unexpected{Disconnected{}};
 		}
 
-		return operation(*state, seat).transform_error(
-			[](const flow::Rejection& error) noexcept -> error_type
+		return operation(*state, seat);
+	}
+
+	auto MatchRoom::Connection::next() const noexcept -> result_type<message_type>
+	{
+		return access<message_type>(
+			[]([[maybe_unused]] const State& state, State::Seat& seat) noexcept -> message_type
 			{
-				return error.reason;
+				return seat.delivery.next();
 			}
 		);
 	}
 
-	auto MatchRoom::Connection::receive() const noexcept -> result_type<std::optional<PlayerUpdate>>
+	auto MatchRoom::Connection::acknowledge(const sequence_type sequence) const noexcept -> result_type<>
 	{
-		return access<std::optional<PlayerUpdate>>(
-			[](State&, State::Seat& seat) noexcept -> flow::result_type<std::optional<PlayerUpdate>>
+		return access<void>(
+			[sequence]([[maybe_unused]] const State& state, State::Seat& seat) -> result_type<>
 			{
-				if (seat.updates.empty())
+				if (!seat.delivery.acknowledge(sequence))
 				{
-					return std::nullopt;
+					return std::unexpected{DeliveryError::INVALID_ACK};
+				}
+				return {};
+			}
+		);
+	}
+
+	auto MatchRoom::Connection::synchronize() const noexcept -> result_type<PlayerSynchronization>
+	{
+		return access<PlayerSynchronization>(
+			[&](State& state, const State::Seat& seat) -> result_type<PlayerSynchronization>
+			{
+				PlayerSynchronization result
+				{
+						.acknowledged = seat.delivery.acknowledged(),
+						.sequence = seat.delivery.sequence(),
+						.current = std::nullopt
+				};
+
+				if (result.sequence != 0)
+				{
+					auto current = state.driver->reconnect(player_);
+					if (!current)
+					{
+						return std::unexpected{current.error().reason};
+					}
+					result.current = *std::move(current);
 				}
 
-				auto update = std::move(seat.updates.front());
-				seat.updates.pop_front();
-				return update;
+				return result;
 			}
 		);
 	}
@@ -120,29 +171,47 @@ namespace cg::service
 	auto MatchRoom::Connection::expand(const flow::CatalogAction action) const noexcept -> result_type<std::optional<flow::PlayerActionView>>
 	{
 		return access<std::optional<flow::PlayerActionView>>(
-			[&](const State& state, State::Seat&) noexcept -> flow::result_type<std::optional<flow::PlayerActionView>>
+			[&](const State& state, State::Seat&) noexcept -> result_type<std::optional<flow::PlayerActionView>>
 			{
-				return state.driver->expand(player_, action);
+				return
+						state.driver->expand(player_, action).transform_error(
+							[](const flow::Rejection& error) noexcept -> domain::RejectReason
+							{
+								return error.reason;
+							}
+						);
 			}
 		);
 	}
 
-	auto MatchRoom::Connection::start(const flow::CatalogId& id, const std::size_t index) const noexcept -> result_type<>
+	auto MatchRoom::Connection::start(const flow::CatalogId& id, const index_type index) const noexcept -> result_type<>
 	{
 		return access<void>(
-			[&](State& state, State::Seat&) noexcept -> flow::result_type<>
+			[&](State& state, const State::Seat& seat) noexcept -> result_type<>
 			{
-				return state.publish(state.driver->start(player_, id, index));
+				return state.advance(
+					seat,
+					[&] noexcept -> flow::result_type<MatchUpdate>
+					{
+						return state.driver->start(player_, id, index);
+					}
+				);
 			}
 		);
 	}
 
-	auto MatchRoom::Connection::reply(const flow::DecisionId& id, std::vector<std::size_t> indices) const noexcept -> result_type<>
+	auto MatchRoom::Connection::reply(const flow::DecisionId& id, indices_type indices) const noexcept -> result_type<>
 	{
 		return access<void>(
-			[&](State& state, State::Seat&) noexcept -> flow::result_type<>
+			[&](State& state, const State::Seat& seat) noexcept -> result_type<>
 			{
-				return state.publish(state.driver->reply(player_, id, std::move(indices)));
+				return state.advance(
+					seat,
+					[&] noexcept -> flow::result_type<MatchUpdate>
+					{
+						return state.driver->reply(player_, id, std::move(indices));
+					}
+				);
 			}
 		);
 	}
@@ -150,10 +219,9 @@ namespace cg::service
 	auto MatchRoom::Connection::disconnect() const noexcept -> result_type<>
 	{
 		return access<void>(
-			[](State&, State::Seat& seat) noexcept -> flow::result_type<>
+			[]([[maybe_unused]] const State& state, State::Seat& seat) noexcept -> result_type<>
 			{
 				seat.connected = false;
-				seat.updates.clear();
 				return {};
 			}
 		);
@@ -167,8 +235,8 @@ namespace cg::service
 		return *state_;
 	}
 
-	MatchRoom::MatchRoom(const std::uint64_t session, const content::CardSet& cards, const flow::DuelConfig& config, const bool record) noexcept
-		: state_{std::make_shared<State>(session, cards, config, record)} {}
+	MatchRoom::MatchRoom(const session_type session, const content::CardSet& cards, const flow::DuelConfig& config, const bool record, const DeliveryLimits limits) noexcept
+		: state_{std::make_shared<State>(session, cards, config, record, limits)} {}
 
 	auto MatchRoom::connect(const domain::Player player) noexcept -> flow::result_type<Connection>
 	{
@@ -185,19 +253,10 @@ namespace cg::service
 		}
 
 		auto& seat = state.seats[std::to_underlying(player)];
-		if (state.initialized)
-		{
-			auto current = state.driver->reconnect(player);
-			if (!current)
-			{
-				return std::unexpected{std::move(current.error())};
-			}
-			seat.updates.clear();
-			seat.updates.push_back(*std::move(current));
-		}
-
+		seat.delivery.rebind();
 		seat.connected = true;
 		seat.generation += 1;
+
 		return Connection{state_, player, seat.generation};
 	}
 
@@ -215,16 +274,15 @@ namespace cg::service
 			return flow::fail(domain::RejectReason::NOT_INITIALIZED, "both seats must be connected");
 		}
 
-		auto result = state.publish(state.driver->initialize());
-		if (result)
+		if (state.full())
 		{
-			state.initialized = true;
+			return flow::fail(domain::RejectReason::INVALID_TARGET, "delivery capacity exhausted");
 		}
 
-		return result;
+		return state.publish(state.driver->initialize());
 	}
 
-	auto MatchRoom::take_errors() noexcept -> std::vector<flow::Rejection>
+	auto MatchRoom::take_errors() noexcept -> errors_type
 	{
 		auto& state = get_state();
 
@@ -240,7 +298,7 @@ namespace cg::service
 		for (auto& seat: state.seats)
 		{
 			seat.connected = false;
-			seat.updates.clear();
+			seat.delivery = {};
 		}
 
 		state.driver.reset();

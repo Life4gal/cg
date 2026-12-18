@@ -38,12 +38,12 @@ namespace cg::service
 		};
 	}
 
-	MatchDriver::MatchDriver(const std::uint64_t session, content::CardSet cards, flow::DuelConfig config) noexcept
+	MatchDriver::MatchDriver(const session_type session, content::CardSet cards, flow::DuelConfig config) noexcept
 		: session_{session, std::move(cards), std::move(config)},
 		  first_{domain::Player::FIRST},
 		  second_{domain::Player::SECOND} {}
 
-	MatchDriver::MatchDriver(const std::uint64_t session, const content::CardSet& cards, const flow::DuelConfig& config, flow::MatchRecord& record) noexcept
+	MatchDriver::MatchDriver(const session_type session, const content::CardSet& cards, const flow::DuelConfig& config, flow::MatchRecord& record) noexcept
 		: session_{session, cards, config, record},
 		  first_{domain::Player::FIRST},
 		  second_{domain::Player::SECOND} {}
@@ -63,12 +63,12 @@ namespace cg::service
 		return session_.expand_view(player == domain::Player::FIRST ? first_ : second_, action);
 	}
 
-	auto MatchDriver::start(const domain::Player player, const flow::CatalogId& id, const std::size_t index) noexcept -> flow::result_type<MatchUpdate>
+	auto MatchDriver::start(const domain::Player player, const flow::CatalogId& id, const index_type index) noexcept -> flow::result_type<MatchUpdate>
 	{
 		return update(session_.start_view(player, id, index));
 	}
 
-	auto MatchDriver::reply(const domain::Player player, const flow::DecisionId& id, std::vector<std::size_t> indices) noexcept -> flow::result_type<MatchUpdate>
+	auto MatchDriver::reply(const domain::Player player, const flow::DecisionId& id, indices_type indices) noexcept -> flow::result_type<MatchUpdate>
 	{
 		return update(session_.reply_view(player, id, std::move(indices)));
 	}

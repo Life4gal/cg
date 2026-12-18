@@ -3,7 +3,6 @@
 #include <expected>
 #include <optional>
 #include <span>
-#include <vector>
 
 #include <cg/flow/duel_session.hpp>
 
@@ -33,6 +32,12 @@ namespace cg::service
 	// 每次推进交付双方输出,入口拒绝通过unexpected返回
 	class MatchDriver
 	{
+	public:
+		using session_type = flow::CatalogId::session_type;
+		using indices_type = execution::DecisionWait::indices_type;
+		using index_type = indices_type::value_type;
+
+	private:
 		flow::DuelSession session_;
 		flow::PlayerViewBuilder first_;
 		flow::PlayerViewBuilder second_;
@@ -45,14 +50,14 @@ namespace cg::service
 		[[nodiscard]] auto update(flow::DuelSession::progress_result_type result) noexcept -> flow::result_type<MatchUpdate>;
 
 	public:
-		MatchDriver(std::uint64_t session, content::CardSet cards, flow::DuelConfig config) noexcept;
+		MatchDriver(session_type session, content::CardSet cards, flow::DuelConfig config) noexcept;
 		// 建立一份新记录,调用方按局独占并保证记录的生命周期覆盖驱动
-		MatchDriver(std::uint64_t session, const content::CardSet& cards, const flow::DuelConfig& config, flow::MatchRecord& record) noexcept;
+		MatchDriver(session_type session, const content::CardSet& cards, const flow::DuelConfig& config, flow::MatchRecord& record) noexcept;
 
 		[[nodiscard]] auto initialize() noexcept -> flow::result_type<MatchUpdate>;
 		[[nodiscard]] auto expand(domain::Player player, flow::CatalogAction action) const noexcept -> flow::result_type<std::optional<flow::PlayerActionView>>;
-		[[nodiscard]] auto start(domain::Player player, const flow::CatalogId& id, std::size_t index) noexcept -> flow::result_type<MatchUpdate>;
-		[[nodiscard]] auto reply(domain::Player player, const flow::DecisionId& id, std::vector<std::size_t> indices) noexcept -> flow::result_type<MatchUpdate>;
+		[[nodiscard]] auto start(domain::Player player, const flow::CatalogId& id, index_type index) noexcept -> flow::result_type<MatchUpdate>;
+		[[nodiscard]] auto reply(domain::Player player, const flow::DecisionId& id, indices_type indices) noexcept -> flow::result_type<MatchUpdate>;
 		// 同局重连沿用该玩家的身份记忆,临时展示仅随推进交付
 		[[nodiscard]] auto reconnect(domain::Player player) noexcept -> flow::result_type<PlayerUpdate>;
 

@@ -3,6 +3,7 @@ project(cg-service-new)
 add_library(
 	${PROJECT_NAME} STATIC
 
+	src/delivery_queue.cpp
 	src/match_driver.cpp
 	src/match_room.cpp
 )
@@ -13,7 +14,9 @@ target_sources(
 	BASE_DIRS include
 	FILES
 
+	include/cg/service/delivery_queue.hpp
 	include/cg/service/match_driver.hpp
+	include/cg/service/player_message.hpp
 	include/cg/service/match_room.hpp
 )
 
