@@ -78,7 +78,17 @@ TEST_CASE("network::protocol 主动候选按名称提交,决策按玩家顺序�
 	}
 
 	constexpr auto speed = domain::EffectSpeed::QUICK;
-	const std::array<flow::PlayerDecisionView::Payload, 6> decisions
+	using Order = flow::PlayerDecisionView::TriggerOrderDecision;
+	const Order::Choice trigger
+	{
+			.source = field,
+			.effect = effect,
+			.event = dsl::PeriodRef{domain::DamageStep::START},
+			.chain_link = 0,
+			.player = std::nullopt,
+			.amount = std::nullopt,
+	};
+	const std::array<flow::PlayerDecisionView::Payload, 7> decisions
 	{
 			flow::PlayerDecisionView::ChainResponseDecision{.length = 1, .speed = speed, .candidates = {{.source = hand, .effect = effect, .speed = speed}}},
 			flow::PlayerDecisionView::AttackReplayDecision{.attacker = field, .candidates = {execution::CancelAttack{}, execution::DirectAttack{}, field}},
@@ -86,15 +96,64 @@ TEST_CASE("network::protocol 主动候选按名称提交,决策按玩家顺序�
 			flow::PlayerDecisionView::DeckSelectionDecision{.min = 1, .max = 2, .candidates = {effect.code, effect.code}},
 			flow::PlayerDecisionView::MonsterLocationDecision{.card = hand, .candidates = {{column}}},
 			flow::PlayerDecisionView::MonsterPositionDecision{.card = hand, .candidates = {position}},
+			Order{.optional = false, .candidates = {trigger}},
 	};
-	constexpr std::array kinds{"chain_response", "attack_replay", "card_selection", "deck_selection", "monster_location", "monster_position"};
+	constexpr std::array kinds{"chain_response", "attack_replay", "card_selection", "deck_selection", "monster_location", "monster_position", "trigger_order"};
 	for (connection_type::index_type i = 0; i < decisions.size(); ++i)
 	{
 		const auto encoded = encode(flow::PlayerDecisionView{{.session = 1, .sequence = 2}, first, decisions[i]});
 		CHECK(encoded.at("kind") == kinds[i]);
 		CHECK(encoded.at("id").at("sequence") == "2");
 		CHECK_FALSE(encoded.at("candidates").empty());
+		if (std::holds_alternative<Order>(decisions[i]))
+		{
+			CHECK(encoded.at("optional") == false);
+			CHECK(encoded.at("candidates").front().at("event") == "damage_step_start");
+		}
 	}
+}
+
+TEST_CASE("network::protocol 对手抽卡只提供诱发摘要,替换抽到的卡不改变整条消息")
+{
+	using Action = flow::CatalogAction;
+	constexpr domain::CardCode watcher{70500060}, draw{70500004}, monster{70500001}, other{70500002};
+	const test::TestEnvironment environment{std::array{std::filesystem::path{CG_TEST_CARDS_DIR}}};
+	const auto cards = environment.library.build(std::array{watcher, draw, monster, other}).value();
+	const auto observe = [&](const domain::CardCode hidden)
+	{
+		flow::DuelConfig config{};
+		config.decks[0].assign(10, hidden);
+		config.decks[1].assign(10, monster);
+		service::MatchDriver driver{9, cards, config};
+		REQUIRE(driver.initialize().has_value());
+		auto setup = driver.snapshot().value();
+		setup.phase = domain::Phase::MAIN_1;
+		setup.state.cards.at(setup.state.player_boards[0].selection_order.front()).code = draw;
+		auto& observer = setup.state.cards.at(setup.state.player_boards[1].selection_order.front());
+		observer.code = watcher;
+		observer.placement = domain::MonsterPlacement{domain::FieldColumn::C2, domain::Position::FACE_UP_ATTACK};
+		REQUIRE(driver.restore(setup).has_value());
+		const auto action = driver.expand(first, Action::ACTIVATE).value().value();
+		const auto result = driver.start(first, action.id, 0).value();
+		CHECK_FALSE(result.first.pending.value().has_value());
+		const auto message = nlohmann::json::parse(update(9, {1, result.second}));
+		const auto& prompt = message.at("pending");
+		CHECK(prompt.at("kind") == "trigger_order");
+		CHECK(prompt.at("optional") == true);
+		REQUIRE(prompt.at("candidates").size() == 2);
+		const nlohmann::json expected
+		{
+				{"source", {{"zone", "monster"}, {"column", 1}, {"player", "second"}}},
+				{"effect", {{"code", 70500060}, {"index", 0}}},
+				{"event", "card_drawn"},
+				{"chain_link", 1},
+				{"player", "first"},
+				{"amount", 1}
+		};
+		CHECK(prompt.at("candidates").front() == expected);
+		return message;
+	};
+	CHECK(observe(monster) == observe(other));
 }
 
 TEST_CASE("network::protocol 替换对方隐藏手牌后本席消息相同,无法表达的待答只报告原因")

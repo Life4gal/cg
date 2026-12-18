@@ -424,7 +424,7 @@ TEST_CASE("service::MatchDriver 重连保留双方已知身份,恢复成功才�
 	CHECK_FALSE(visible(restored.second).has_value());
 }
 
-TEST_CASE("service::MatchDriver 区分入口拒绝、规则执行失败和待答视图缺失")
+TEST_CASE("service::MatchDriver 入口拒绝、规则执行失败和选发重连")
 {
 	constexpr domain::CardCode broken{70500049}, draw{70500004}, watcher{70500060};
 	constexpr auto player = domain::Player::FIRST;
@@ -457,7 +457,7 @@ TEST_CASE("service::MatchDriver 区分入口拒绝、规则执行失败和待答
 		record.steps.back().check.error.reset();
 		CHECK(flow::MatchReplay::run(35, cards, record).error().reason == flow::MatchReplay::Mismatch::EXECUTION_ERROR);
 	}
-	SUBCASE("诱发排序仅向应答方报告待答视图缺失,权威会话保持等待")
+	SUBCASE("选发换线后沿用原候选和编号,只记录已接受的有序答复")
 	{
 		bool placed = false;
 		for (auto& card: setup.state.cards | std::views::values)
@@ -477,10 +477,24 @@ TEST_CASE("service::MatchDriver 区分入口拒绝、规则执行失败和待答
 		const auto update = match.start(player, activate.id, 0).value();
 		CHECK_FALSE(update.execution_error.has_value());
 		REQUIRE(update.first.status == Status::WAITING);
-		REQUIRE_FALSE(update.first.pending.has_value());
-		CHECK(update.first.pending.error() == domain::RejectReason::UNSUPPORTED_DECISION_VIEW);
+		using Order = flow::PlayerDecisionView::TriggerOrderDecision;
+		const auto& prompt = update.first.pending.value().value();
+		const auto& order = std::get<Order>(prompt.payload);
+		REQUIRE(order.optional);
+		REQUIRE(order.candidates.size() == 2);
 		CHECK_FALSE(update.second.pending.value().has_value());
-		CHECK_FALSE(match.reconnect(player).value().pending.has_value());
 		CHECK_FALSE(match.snapshot().has_value());
+		const auto steps = record.steps.size();
+		CHECK_FALSE(match.reply(player, prompt.id, {1, 1}).has_value());
+		CHECK(record.steps.size() == steps);
+		const auto resumed = match.reconnect(player).value().pending.value().value();
+		CHECK(resumed.id == prompt.id);
+		CHECK(std::get<Order>(resumed.payload).candidates == order.candidates);
+		const auto result = match.reply(player, resumed.id, {1, 0}).value();
+		REQUIRE(result.first.status == Status::IDLE);
+		CHECK(result.first.view.life_points[0] == config.life_points + 1001);
+		REQUIRE(record.steps.size() == steps + 1);
+		CHECK(std::get<flow::MatchRecord::Reply>(record.steps.back().input).indices == service::MatchDriver::indices_type{1, 0});
+		CHECK(flow::MatchReplay::run(36, cards, record).value()->hash() == match.hash());
 	}
 }

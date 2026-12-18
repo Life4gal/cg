@@ -111,20 +111,32 @@ TEST_CASE("flow::DuelSession D6 连锁、付费选对象、卷回可分别等待
 		REQUIRE(triggers.candidates.size() == 2);
 		CHECK(triggers.candidates[0].source == observer);
 		CHECK(triggers.candidates[1].source == another);
+		const auto prompt = session.pending_view(attacker_view).value().value();
+		const auto& order = std::get<flow::PlayerDecisionView::TriggerOrderDecision>(prompt.payload);
+		CHECK(prompt.id == request.id);
+		CHECK_FALSE(order.optional);
+		REQUIRE(order.candidates.size() == 2);
+		CHECK(order.candidates[0].source.column == domain::FieldColumn::C2);
+		CHECK(order.candidates[1].source.column == domain::FieldColumn::C3);
+		CHECK(order.candidates[0].event == dsl::TriggerSource{domain::EventCode::ATTACK_DECLARED});
+		CHECK_FALSE(session.pending_view(defender_view).value().has_value());
 		const auto before = session.hash();
-		CHECK_FALSE(session.reply(attacker, request.id, {0}).has_value());
-		CHECK_FALSE(session.reply(attacker, request.id, {1, 1}).has_value());
-		CHECK_FALSE(session.reply(attacker, request.id, {0, 2}).has_value());
+		CHECK_FALSE(session.reply_view(attacker, request.id, {0}).has_value());
+		CHECK_FALSE(session.reply_view(attacker, request.id, {1, 1}).has_value());
+		CHECK_FALSE(session.reply_view(attacker, request.id, {0, 2}).has_value());
 		CHECK(session.pending()->id == request.id);
 		CHECK(session.hash() == before);
 
-		REQUIRE(checked_status(session.reply(attacker, request.id, {1, 0})) == Status::WAITING);
+		REQUIRE(checked_status(session.reply_view(attacker, request.id, {1, 0})) == Status::WAITING);
 		const auto chain = session.pending().value();
 		CHECK(std::get<Request::ChainResponseDecision>(chain.payload).length == 2);
 		REQUIRE(checked_status(session.reply(defender, chain.id, {})) == Status::WAITING);
 		const auto damage = session.pending().value();
 		CHECK(std::get<Request::TriggerOrderDecision>(damage.payload).candidates.size() == 2);
-		REQUIRE(checked_status(session.reply(attacker, damage.id, {0, 1})) == Status::IDLE);
+		const auto step = session.pending_view(attacker_view).value().value();
+		const auto& next = std::get<flow::PlayerDecisionView::TriggerOrderDecision>(step.payload);
+		CHECK(next.candidates.at(0).event == dsl::TriggerSource{dsl::PeriodRef{domain::DamageStep::START}});
+		REQUIRE(checked_status(session.reply_view(attacker, damage.id, {0, 1})) == Status::IDLE);
 		CHECK(session.snapshot()->state.player_boards[1].life_points == 8200);
 	}
 
@@ -287,7 +299,7 @@ TEST_CASE("flow::DuelSession 初始化、查询目录并提交通用动作")
 	CHECK(session.catalog().has_value());
 }
 
-TEST_CASE("flow::DuelSession 诱发排序和一对一的混合区域选择仅允许权威答复")
+TEST_CASE("flow::DuelSession 选发允许放过,一对一混合区域选择仍需权威答复")
 {
 	using Status = flow::DuelSession::Status;
 	constexpr domain::CardCode optional{70500060}, one_for_one{2295440}, stone{71039903};
@@ -334,6 +346,22 @@ TEST_CASE("flow::DuelSession 诱发排序和一对一的混合区域选择仅允
 	const auto before = session.hash();
 	CHECK_FALSE(session.pending_view(opponent).value().has_value());
 	const auto result = session.pending_view(builder);
+	if (code == quick_spell)
+	{
+		const auto& triggers = std::get<flow::DecisionRequest::TriggerOrderDecision>(request.payload);
+		REQUIRE(triggers.optional);
+		CHECK(triggers.candidates.size() == 2);
+		const auto& order = std::get<flow::PlayerDecisionView::TriggerOrderDecision>(result.value().value().payload);
+		CHECK(order.optional);
+		REQUIRE(order.candidates.size() == 2);
+		CHECK(order.candidates[0].effect == dsl::EffectRef{.code = optional, .index = 0});
+		CHECK(order.candidates[1].effect == dsl::EffectRef{.code = optional, .index = 1});
+		CHECK_FALSE(session.reply_view(domain::Player::SECOND, request.id, {0}).has_value());
+		CHECK(session.hash() == before);
+		REQUIRE(checked_status(session.reply_view(first, request.id, {})) == Status::IDLE);
+		return;
+	}
+
 	REQUIRE_FALSE(result.has_value());
 	CHECK(result.error().reason == domain::RejectReason::UNSUPPORTED_DECISION_VIEW);
 	const auto rejected = session.reply_view(first, request.id, {0});
@@ -341,18 +369,92 @@ TEST_CASE("flow::DuelSession 诱发排序和一对一的混合区域选择仅允
 	CHECK(rejected.error().reason == domain::RejectReason::UNSUPPORTED_DECISION_VIEW);
 	CHECK(session.hash() == before);
 	CHECK(session.pending().value().id == request.id);
-	if (code == quick_spell)
-	{
-		const auto& triggers = std::get<flow::DecisionRequest::TriggerOrderDecision>(request.payload);
-		REQUIRE(triggers.optional);
-		CHECK(triggers.candidates.size() == 2);
-		REQUIRE(checked_status(session.reply(first, request.id, {})) == Status::IDLE);
-		return;
-	}
 	const auto& selection = std::get<flow::DecisionRequest::CardSelectionDecision>(request.payload);
 	REQUIRE(selection.candidates == std::vector{in_deck});
 	REQUIRE(checked_status(session.reply(first, request.id, {0})) == Status::WAITING);
 	CHECK(std::holds_alternative<flow::DecisionRequest::MonsterLocationDecision>(session.pending()->payload));
+}
+
+TEST_CASE("flow::DuelSession 同一效果按抽卡批次选发,无法区分时保留原请求")
+{
+	using Status = flow::DuelSession::Status;
+	using Order = flow::PlayerDecisionView::TriggerOrderDecision;
+	constexpr auto first = domain::Player::FIRST;
+	constexpr auto second = domain::Player::SECOND;
+	constexpr domain::CardCode pot{55144522}, watcher{70500060}, twice{70500074};
+	const TestEnvironment environment{std::array{std::filesystem::path{CG_TEST_CARDS_DIR}, std::filesystem::path{CG_CARDS_NEW_DIR}}};
+	const auto cards = environment.library.build(std::array{plain_monster, quick_spell, pot, watcher, twice}).value();
+	flow::DuelConfig config{};
+	for (auto& deck: config.decks)
+	{
+		deck.assign(10, plain_monster);
+	}
+	flow::DuelSession session{77, cards, config};
+	REQUIRE(checked_status(session.initialize()) == Status::IDLE);
+	auto setup = session.snapshot().value();
+	setup.phase = domain::Phase::MAIN_1;
+	const auto& hand = setup.state.player_boards[0].selection_order;
+	const auto spell = hand.at(0);
+	auto& observer = setup.state.cards.at(setup.state.player_boards[1].selection_order.front());
+	observer.code = watcher;
+	observer.placement = domain::MonsterPlacement{domain::FieldColumn::C2, domain::Position::FACE_UP_ATTACK};
+	flow::PlayerViewBuilder actor{first}, viewer{second};
+
+	SUBCASE("同一链环内两次抽一的摘要相同,拒绝直接猜测下标")
+	{
+		setup.state.cards.at(spell).code = twice;
+		REQUIRE(session.restore(setup).has_value());
+		REQUIRE(checked_status(session.start(flow::CatalogActionPayload{flow::ActivateAction{spell, {twice, 0}}})) == Status::WAITING);
+		const auto pending = session.pending().value();
+		REQUIRE(std::get<flow::DecisionRequest::TriggerOrderDecision>(pending.payload).candidates.size() == 3);
+		CHECK_FALSE(session.pending_view(actor).value().has_value());
+		const auto view = session.pending_view(viewer);
+		REQUIRE_FALSE(view.has_value());
+		CHECK(view.error().reason == domain::RejectReason::UNSUPPORTED_DECISION_VIEW);
+		const auto rejected = session.reply_view(second, pending.id, {1});
+		REQUIRE_FALSE(rejected.has_value());
+		CHECK(rejected.error().reason == domain::RejectReason::UNSUPPORTED_DECISION_VIEW);
+		CHECK(session.pending().value().id == pending.id);
+		REQUIRE(checked_status(session.reply(second, pending.id, {})) == Status::IDLE);
+	}
+
+	SUBCASE("先抽一再抽二,按选择的批次回复生命值")
+	{
+		setup.state.cards.at(spell).code = pot;
+		auto& response = setup.state.cards.at(hand.at(1));
+		response.code = quick_spell;
+		response.placement = domain::SpellTrapPlacement{domain::FieldColumn::C1, domain::Position::FACE_DOWN_DEFENSE};
+		REQUIRE(session.restore(setup).has_value());
+		REQUIRE(checked_status(session.start(flow::CatalogActionPayload{flow::ActivateAction{spell, {pot, 0}}})) == Status::WAITING);
+		const auto chain = session.pending_view(actor).value().value();
+		REQUIRE(checked_status(session.reply_view(first, chain.id, {0})) == Status::WAITING);
+		CHECK_FALSE(session.pending_view(actor).value().has_value());
+		const auto pending = session.pending_view(viewer).value().value();
+		const auto& order = std::get<Order>(pending.payload);
+		REQUIRE(order.optional);
+		REQUIRE(order.candidates.size() == 3);
+		for (const auto& choice: order.candidates)
+		{
+			CHECK(choice.source.column == domain::FieldColumn::C2);
+			CHECK(choice.event == dsl::TriggerSource{domain::EventCode::CARD_DRAWN});
+			CHECK(choice.player == first);
+		}
+		CHECK(order.candidates[1].effect == order.candidates[2].effect);
+		CHECK(order.candidates[1].chain_link == 2);
+		CHECK(order.candidates[1].amount == 1);
+		CHECK(order.candidates[2].chain_link == 1);
+		CHECK(order.candidates[2].amount == 2);
+		SUBCASE("仅选择第二环的抽一")
+		{
+			REQUIRE(checked_status(session.reply_view(second, pending.id, {1})) == Status::IDLE);
+			CHECK(session.snapshot().value().state.player_boards[1].life_points == config.life_points + 1);
+		}
+		SUBCASE("先选第一环的抽二,次数用尽后跳过另一批")
+		{
+			REQUIRE(checked_status(session.reply_view(second, pending.id, {2, 1})) == Status::IDLE);
+			CHECK(session.snapshot().value().state.player_boards[1].life_points == config.life_points + 2);
+		}
+	}
 }
 
 TEST_CASE("flow::DuelSession 银龙的轰咆在响应、选对象、落点和表示形式之间恢复")

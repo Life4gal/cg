@@ -30,6 +30,31 @@ namespace cg::flow
 	class PlayerDecisionView
 	{
 	public:
+		// 同一优先级内按答复顺序入链,选发组允许只选部分或全部放过
+		class TriggerOrderDecision
+		{
+		public:
+			class Choice
+			{
+			public:
+				using link_type = execution::EventWindow::size_type;
+				using amount_type = execution::EventPayload::value_type;
+
+				CardLocation source;
+				dsl::EffectRef effect;
+				// 只投影当前事件允许公开的信息,不保存关联卡片
+				dsl::TriggerSource event;
+				link_type chain_link;
+				std::optional<domain::Player> player;
+				std::optional<amount_type> amount;
+
+				[[nodiscard]] auto operator==(const Choice&) const noexcept -> bool = default;
+			};
+
+			bool optional;
+			std::vector<Choice> candidates;
+		};
+
 		class ChainResponseDecision
 		{
 		public:
@@ -92,6 +117,7 @@ namespace cg::flow
 		};
 
 		class Payload : public std::variant<
+					TriggerOrderDecision,
 					ChainResponseDecision,
 					AttackReplayDecision,
 					CardSelectionDecision,

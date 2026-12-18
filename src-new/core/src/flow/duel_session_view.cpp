@@ -200,14 +200,61 @@ namespace cg::flow
 			return std::visit<std::optional<PlayerDecisionView::Payload>>(
 				utility::Overloaded
 				{
-						[](const execution::TriggerOrderDecision&) noexcept -> std::optional<PlayerDecisionView::Payload>
+						[&](const execution::TriggerOrderDecision& question) noexcept -> std::optional<PlayerDecisionView::Payload>
 						{
-							// 事件载荷的可见范围需单独确定
-							return std::nullopt;
+							PlayerDecisionView::TriggerOrderDecision result{.optional = question.optional, .candidates = {}};
+							result.candidates.reserve(question.candidates.size());
+
+							for (const auto& trigger: question.candidates)
+							{
+								const auto card = trigger.source.card;
+								const auto source = locate(query, question.player, card);
+								const auto code = card.get().code();
+
+								if (!source || !code || card.get().controller() != question.player)
+								{
+									return std::nullopt;
+								}
+
+								const auto& window = trigger.window;
+								PlayerDecisionView::TriggerOrderDecision::Choice choice
+								{
+										.source = *source,
+										.effect = {.code = *code, .index = trigger.source.index},
+										.event = window.source,
+										.chain_link = window.chain_link,
+										.player = std::nullopt,
+										.amount = std::nullopt,
+								};
+								if (const auto* event = std::get_if<domain::EventCode>(&window.source);
+									event &&
+									(
+										*event == domain::EventCode::CARD_DRAWN ||
+										*event == domain::EventCode::BATTLE_DAMAGE ||
+										*event == domain::EventCode::EFFECT_DAMAGE ||
+										*event == domain::EventCode::RECOVERED
+									)
+								)
+								{
+									choice.player = window.payload.player;
+									choice.amount = window.payload.amount;
+								}
+
+								// 同一效果可能匹配多批事件,摘要无法区分时保留整组等待,避免误选或改变权威下标
+								if (std::ranges::contains(result.candidates, choice))
+								{
+									return std::nullopt;
+								}
+
+								result.candidates.push_back(std::move(choice));
+							}
+
+							return result;
 						},
 						[&](const execution::ChainResponseDecision& question) noexcept -> std::optional<PlayerDecisionView::Payload>
 						{
 							PlayerDecisionView::ChainResponseDecision result{.length = question.length, .speed = question.speed, .candidates = {}};
+							result.candidates.reserve(question.candidates.size());
 
 							for (const auto& choice: question.candidates)
 							{
@@ -231,6 +278,7 @@ namespace cg::flow
 							}
 
 							PlayerDecisionView::AttackReplayDecision result{.attacker = *attacker, .candidates = {}};
+							result.candidates.reserve(question.candidates.size());
 
 							for (const auto& choice: question.candidates)
 							{
@@ -275,6 +323,7 @@ namespace cg::flow
 							}
 
 							PlayerDecisionView::CardSelectionDecision result{.min = question.min, .max = question.max, .candidates = {}};
+							result.candidates.reserve(question.candidates.size());
 
 							for (const auto card: question.candidates)
 							{

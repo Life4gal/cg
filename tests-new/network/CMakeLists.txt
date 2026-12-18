@@ -52,7 +52,11 @@ if(CG_NODE_WEBSOCKET STREQUAL "function")
 		NAME websocket_match
 		COMMAND "${CG_NODE_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/match.mjs" $<TARGET_FILE:cg-server-new> "${CMAKE_SOURCE_DIR}/tests-new/cards"
 	)
-	set_tests_properties(websocket_match PROPERTIES TIMEOUT 30)
+	add_test(
+		NAME websocket_trigger
+		COMMAND "${CG_NODE_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/trigger.mjs" $<TARGET_FILE:cg-server-new> "${CMAKE_SOURCE_DIR}/cards-new"
+	)
+	set_tests_properties(websocket_match websocket_trigger PROPERTIES TIMEOUT 30)
 else()
-	message(STATUS "Node.js 22+ required for websocket_match")
+	message(STATUS "Node.js 22+ required for websocket_match and websocket_trigger")
 endif()
