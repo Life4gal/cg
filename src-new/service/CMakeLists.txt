@@ -3,6 +3,7 @@ project(cg-service-new)
 add_library(
 	${PROJECT_NAME} STATIC
 
+	src/match_driver.cpp
 	src/match_room.cpp
 )
 
@@ -12,6 +13,7 @@ target_sources(
 	BASE_DIRS include
 	FILES
 
+	include/cg/service/match_driver.hpp
 	include/cg/service/match_room.hpp
 )
 

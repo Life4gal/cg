@@ -6,7 +6,7 @@
 #include <variant>
 #include <vector>
 
-#include <cg/flow/match_driver.hpp>
+#include <cg/service/match_driver.hpp>
 #include <cg/flow/match_record.hpp>
 
 namespace cg::service
@@ -44,7 +44,7 @@ namespace cg::service
 
 		public:
 			// 空表示当前没有待取消息,换线或关闭后返回Disconnected
-			[[nodiscard]] auto receive() const noexcept -> result_type<std::optional<flow::PlayerUpdate>>;
+			[[nodiscard]] auto receive() const noexcept -> result_type<std::optional<PlayerUpdate>>;
 			[[nodiscard]] auto expand(flow::CatalogAction action) const noexcept -> result_type<std::optional<flow::PlayerActionView>>;
 			[[nodiscard]] auto start(const flow::CatalogId& id, std::size_t index) const noexcept -> result_type<>;
 			[[nodiscard]] auto reply(const flow::DecisionId& id, std::vector<std::size_t> indices) const noexcept -> result_type<>;

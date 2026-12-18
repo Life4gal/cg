@@ -315,7 +315,7 @@ namespace cg::flow
 		}
 	}
 
-	auto DuelSession::resolve_action(const domain::Player player, const CatalogId& id, const std::size_t index) const -> result_type<CatalogActionPayload>
+	auto DuelSession::resolve_action(const domain::Player player, const CatalogId& id, const std::size_t index) const noexcept -> result_type<CatalogActionPayload>
 	{
 		if (action_)
 		{
@@ -345,7 +345,7 @@ namespace cg::flow
 		return std::move(action);
 	}
 
-	auto DuelSession::resolve_reply(const domain::Player player, const DecisionId id, std::vector<std::size_t>& indices) const noexcept -> result_type<std::size_t>
+	auto DuelSession::resolve_reply(const domain::Player player, const DecisionId id, std::vector<std::size_t>& indices) const noexcept -> result_type<>
 	{
 		const auto& question = wait_.question();
 		if (id != id_ || !question || detail::respondent(*question) != player)
@@ -377,10 +377,10 @@ namespace cg::flow
 			return unsupported_view();
 		}
 
-		return question->index();
+		return {};
 	}
 
-	auto DuelSession::expand_view(const PlayerViewBuilder& builder, const CatalogAction action) const -> result_type<std::optional<PlayerActionView>>
+	auto DuelSession::expand_view(const PlayerViewBuilder& builder, const CatalogAction action) const noexcept -> result_type<std::optional<PlayerActionView>>
 	{
 		if (action_)
 		{
@@ -416,7 +416,7 @@ namespace cg::flow
 		return view;
 	}
 
-	auto DuelSession::start_view(const domain::Player player, const CatalogId id, const std::size_t index) -> result_type<Status>
+	auto DuelSession::start_view(const domain::Player player, const CatalogId& id, const std::size_t index) noexcept -> progress_result_type
 	{
 		auto action = resolve_action(player, id, index);
 		if (!action)
@@ -424,10 +424,10 @@ namespace cg::flow
 			return std::unexpected{std::move(action.error())};
 		}
 
-		return start(*std::move(action));
+		return start_resolved(*std::move(action));
 	}
 
-	auto DuelSession::pending_view(const PlayerViewBuilder& builder) const -> result_type<std::optional<PlayerDecisionView>>
+	auto DuelSession::pending_view(const PlayerViewBuilder& builder) const noexcept -> result_type<std::optional<PlayerDecisionView>>
 	{
 		if (!duel_.initialized())
 		{
@@ -459,7 +459,7 @@ namespace cg::flow
 		return builder.build(duel_, disclosures);
 	}
 
-	auto DuelSession::reply_view(const domain::Player player, const DecisionId id, std::vector<std::size_t> indices) noexcept -> result_type<Status>
+	auto DuelSession::reply_view(const domain::Player player, const DecisionId id, std::vector<std::size_t> indices) noexcept -> progress_result_type
 	{
 		if (auto mapped = resolve_reply(player, id, indices);
 			!mapped)

@@ -1,6 +1,5 @@
-#include <cg/flow/duel_session.hpp>
-
 #include "fixture.hpp"
+#include "session_checks.hpp"
 
 using namespace cg;
 using namespace cg::test;
@@ -37,7 +36,7 @@ TEST_CASE("flow::DuelSession 在选择等待期间提供有序展示记录")
 	CHECK(std::ranges::find(visible_hand, reveal_spell, &flow::PlayerView::Card::code) != visible_hand.end());
 	CHECK(find_zone(opposing, first, domain::Zone::HAND).count == hand.size());
 	CHECK(find_zone(opposing, first, domain::Zone::HAND).cards.empty());
-	REQUIRE(session.start(flow::CatalogActionPayload{flow::ActivateAction{spell, {.code = reveal_spell, .index = 0}}}).value() == Status::WAITING);
+	REQUIRE(checked_status(session.start(flow::CatalogActionPayload{flow::ActivateAction{spell, {.code = reveal_spell, .index = 0}}})) == Status::WAITING);
 
 	const auto selection = session.pending().value();
 	REQUIRE(selection.player == first);
@@ -45,7 +44,7 @@ TEST_CASE("flow::DuelSession 在选择等待期间提供有序展示记录")
 
 	SUBCASE("成功恢复快照后丢弃旧状态线尚未取出的展示")
 	{
-		REQUIRE(session.reply(first, selection.id, {0}).value() == Status::IDLE);
+		REQUIRE(checked_status(session.reply(first, selection.id, {0})) == Status::IDLE);
 		REQUIRE(session.restore(snapshot).has_value());
 		CHECK(session.take_disclosures().empty());
 	}
@@ -92,7 +91,7 @@ TEST_CASE("flow::DuelSession 在选择等待期间提供有序展示记录")
 		CHECK(session.player_view(second_builder).value().disclosures.empty());
 		CHECK(session.hash() == before);
 		CHECK(session.pending().value().id == selection.id);
-		CHECK(session.reply(first, selection.id, {0}).value() == Status::IDLE);
+		CHECK(checked_status(session.reply(first, selection.id, {0})) == Status::IDLE);
 	}
 }
 
@@ -138,7 +137,7 @@ TEST_CASE("flow::DuelSession 旋风选择对方两张盖卡,只公开结算破�
 	flow::PlayerViewBuilder builder{first};
 	flow::PlayerViewBuilder opponent{second};
 	REQUIRE(session.restore(setup).has_value());
-	REQUIRE(session.start(flow::CatalogActionPayload{flow::ActivateAction{source, {.code = cyclone, .index = 0}}}).value() == Status::WAITING);
+	REQUIRE(checked_status(session.start(flow::CatalogActionPayload{flow::ActivateAction{source, {.code = cyclone, .index = 0}}})) == Status::WAITING);
 	const auto before = session.hash();
 	CHECK_FALSE(session.pending_view(opponent).value().has_value());
 	const auto request = session.pending_view(builder).value().value();
@@ -169,7 +168,7 @@ TEST_CASE("flow::DuelSession 旋风选择对方两张盖卡,只公开结算破�
 	CHECK(repeated.id == request.id);
 	CHECK(std::get<flow::PlayerDecisionView::CardSelectionDecision>(repeated.payload).candidates == selection.candidates);
 	CHECK(session.hash() == before);
-	REQUIRE(session.reply_view(first, request.id, {index}).value() == Status::IDLE);
+	REQUIRE(checked_status(session.reply_view(first, request.id, {index})) == Status::IDLE);
 	CHECK_FALSE(session.pending_view(builder).value().has_value());
 	const auto resolved = session.player_view(builder, session.take_disclosures()).value();
 	CHECK(resolved.disclosures.empty());
@@ -215,11 +214,11 @@ TEST_CASE("flow::DuelSession 月之书盖回后重连沿用视角记忆,恢复�
 		return find_slot(view, second, domain::Zone::MONSTER, column).card.value();
 	};
 	CHECK(monster().code == plain_monster);
-	REQUIRE(session.start(flow::CatalogActionPayload{flow::ActivateAction{spell, {.code = moon, .index = 0}}}).value() == Status::WAITING);
+	REQUIRE(checked_status(session.start(flow::CatalogActionPayload{flow::ActivateAction{spell, {.code = moon, .index = 0}}})) == Status::WAITING);
 	const auto selection = session.pending().value();
 	REQUIRE(std::get<flow::DecisionRequest::CardSelectionDecision>(selection.payload).candidates == std::vector{target});
 	CHECK(monster().position == domain::Position::FACE_UP_ATTACK);
-	REQUIRE(session.reply(first, selection.id, {0}).value() == Status::IDLE);
+	REQUIRE(checked_status(session.reply(first, selection.id, {0})) == Status::IDLE);
 	const auto covered = monster();
 	CHECK(covered.position == domain::Position::FACE_DOWN_DEFENSE);
 	CHECK(covered.code == plain_monster);

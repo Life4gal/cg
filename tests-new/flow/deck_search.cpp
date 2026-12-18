@@ -1,6 +1,5 @@
-#include <cg/flow/duel_session.hpp>
-
 #include "fixture.hpp"
+#include "session_checks.hpp"
 
 using namespace cg;
 using namespace cg::test;
@@ -62,7 +61,7 @@ TEST_CASE("flow::DuelSession 龙之灵庙的玩家检索顺序独立于牌序,�
 	for (auto* duel: {&session, &authority})
 	{
 		REQUIRE(duel->restore(setup).has_value());
-		REQUIRE(duel->start(flow::CatalogActionPayload{flow::ActivateAction{spell, {.code = shrine, .index = 0}}}).value() == Status::WAITING);
+		REQUIRE(checked_status(duel->start(flow::CatalogActionPayload{flow::ActivateAction{spell, {.code = shrine, .index = 0}}})) == Status::WAITING);
 	}
 	const auto check_final = [&]()
 	{
@@ -112,8 +111,8 @@ TEST_CASE("flow::DuelSession 龙之灵庙的玩家检索顺序独立于牌序,�
 	if (send_effect_first)
 	{
 		const auto index = index_of(selection, alternative_dragon);
-		REQUIRE(authority.reply(first, request.id, {index}).value() == Status::IDLE);
-		REQUIRE(session.reply_view(first, prompt.id, {0}).value() == Status::IDLE);
+		REQUIRE(checked_status(authority.reply(first, request.id, {index})) == Status::IDLE);
+		REQUIRE(checked_status(session.reply_view(first, prompt.id, {0})) == Status::IDLE);
 		check_final();
 		CHECK_FALSE(session.pending().has_value());
 		const auto final = session.snapshot().value();
@@ -124,8 +123,8 @@ TEST_CASE("flow::DuelSession 龙之灵庙的玩家检索顺序独立于牌序,�
 
 	const auto index = index_of(selection, selected_dragon);
 	CAPTURE(index);
-	REQUIRE(authority.reply(first, request.id, {index}).value() == Status::WAITING);
-	REQUIRE(session.reply_view(first, prompt.id, {1}).value() == Status::WAITING);
+	REQUIRE(checked_status(authority.reply(first, request.id, {index})) == Status::WAITING);
+	REQUIRE(checked_status(session.reply_view(first, prompt.id, {1})) == Status::WAITING);
 	CHECK(session.hash() == authority.hash());
 	const auto second = authority.pending().value();
 	REQUIRE(second.id != request.id);
@@ -164,8 +163,8 @@ TEST_CASE("flow::DuelSession 龙之灵庙的玩家检索顺序独立于牌序,�
 		answer.push_back(index_of(next, alternative_dragon));
 		view_answer.push_back(0);
 	}
-	REQUIRE(authority.reply(first, second.id, std::move(answer)).value() == Status::IDLE);
-	REQUIRE(session.reply_view(first, second_view.id, std::move(view_answer)).value() == Status::IDLE);
+	REQUIRE(checked_status(authority.reply(first, second.id, std::move(answer))) == Status::IDLE);
+	REQUIRE(checked_status(session.reply_view(first, second_view.id, std::move(view_answer))) == Status::IDLE);
 	CHECK_FALSE(session.reply_view(first, second_view.id, {}).has_value());
 	check_final();
 	const auto final = session.snapshot().value();
@@ -200,9 +199,9 @@ TEST_CASE("flow::DuelSession 龙觉醒旋律允许选择两张同名卡,拒绝�
 	flow::DuelSession session{77, *cards, config};
 	flow::PlayerViewBuilder builder{first};
 	REQUIRE(session.restore(setup).has_value());
-	REQUIRE(session.start(flow::CatalogActionPayload{flow::ActivateAction{spell, {.code = melody, .index = 0}}}).value() == Status::WAITING);
+	REQUIRE(checked_status(session.start(flow::CatalogActionPayload{flow::ActivateAction{spell, {.code = melody, .index = 0}}})) == Status::WAITING);
 	const auto cost = session.pending_view(builder).value().value();
-	REQUIRE(session.reply_view(first, cost.id, {0}).value() == Status::WAITING);
+	REQUIRE(checked_status(session.reply_view(first, cost.id, {0})) == Status::WAITING);
 	const auto prompt = session.pending_view(builder).value().value();
 	const auto& search = std::get<flow::PlayerDecisionView::DeckSelectionDecision>(prompt.payload);
 	REQUIRE(search.max == 2);
@@ -214,7 +213,7 @@ TEST_CASE("flow::DuelSession 龙觉醒旋律允许选择两张同名卡,拒绝�
 	CHECK_FALSE(session.reply_view(first, prompt.id, {1, 1}).has_value());
 	CHECK(session.hash() == before);
 	CHECK(session.pending().value().id == prompt.id);
-	REQUIRE(session.reply_view(first, prompt.id, {2, 1}).value() == Status::IDLE);
+	REQUIRE(checked_status(session.reply_view(first, prompt.id, {2, 1})) == Status::IDLE);
 	const auto final = session.snapshot().value();
 	CHECK(domain::zone_of(final.state.cards.at(deck.back()).placement) == domain::Zone::DECK);
 	CHECK(domain::zone_of(final.state.cards.at(deck[deck.size() - 2]).placement) == domain::Zone::HAND);
@@ -281,11 +280,11 @@ TEST_CASE("flow::DuelSession 限定检索在弃牌前检查候选,仅向对手�
 		REQUIRE(session.restore(setup).has_value());
 		flow::PlayerViewBuilder owner{first};
 		flow::PlayerViewBuilder opponent{domain::Player::SECOND};
-		REQUIRE(session.start(flow::CatalogActionPayload{action}).value() == Status::WAITING);
+		REQUIRE(checked_status(session.start(flow::CatalogActionPayload{action})) == Status::WAITING);
 		const auto cost = session.pending_view(owner).value().value();
 		REQUIRE(std::holds_alternative<flow::PlayerDecisionView::CardSelectionDecision>(cost.payload));
 		CHECK(session.take_disclosures().empty());
-		REQUIRE(session.reply_view(first, cost.id, {0}).value() == Status::WAITING);
+		REQUIRE(checked_status(session.reply_view(first, cost.id, {0})) == Status::WAITING);
 		const auto prompt = session.pending_view(owner).value().value();
 		const auto& search = std::get<flow::PlayerDecisionView::DeckSelectionDecision>(prompt.payload);
 		CHECK(search.min == 1);
@@ -297,7 +296,7 @@ TEST_CASE("flow::DuelSession 限定检索在弃牌前检查候选,仅向对手�
 		CHECK(session.hash() == before);
 		CHECK(session.pending().value().id == prompt.id);
 		CHECK(session.take_disclosures().empty());
-		REQUIRE(session.reply_view(first, prompt.id, std::move(answer)).value() == Status::IDLE);
+		REQUIRE(checked_status(session.reply_view(first, prompt.id, std::move(answer))) == Status::IDLE);
 
 		const auto disclosures = session.take_disclosures();
 		REQUIRE(disclosures.size() == 1);

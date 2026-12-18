@@ -1,6 +1,5 @@
 #include <cg/flow/match_record.hpp>
 
-#include <algorithm>
 #include <sstream>
 
 #include <cg/utility/hash.hpp>
@@ -71,12 +70,12 @@ namespace cg::flow
 		return result;
 	}
 
-	auto MatchRecord::capture(const DuelSession& session, const result_type<DuelSession::Status>& result) noexcept -> Check
+	auto MatchRecord::capture(const DuelSession& session, const DuelSession::Progress& progress) noexcept -> Check
 	{
 		return
 		{
-				.status = session.current_status().value(),
-				.error = result ? std::nullopt : std::optional{result.error().reason},
+				.status = progress.status,
+				.error = progress.execution_error ? std::optional{progress.execution_error->reason} : std::nullopt,
 				.hash = session.hash(),
 				.random_hash = session.random_hash(),
 				.order_hash = session.order_hash(),
@@ -109,7 +108,7 @@ namespace cg::flow
 				return std::unexpected{Failure{.reason = Mismatch::CHECKPOINT, .step = index}};
 			}
 			const auto& expected = record.steps[index].check;
-			const auto actual = MatchRecord::capture(*replay, replay->current_status().value());
+			const auto actual = MatchRecord::capture(*replay, {.status = replay->current_status().value(), .execution_error = std::nullopt});
 			if (const auto mismatch = compare(expected, actual, true))
 			{
 				return std::unexpected{Failure{.reason = *mismatch, .step = index}};
@@ -121,7 +120,7 @@ namespace cg::flow
 		{
 			const auto& [input, expected] = record.steps[index];
 			const auto invalid = std::unexpected{Failure{.reason = Mismatch::INPUT, .step = index}};
-			result_type<DuelSession::Status> result{};
+			DuelSession::progress_result_type result{};
 
 			if (std::holds_alternative<MatchRecord::Initialize>(input))
 			{
@@ -133,20 +132,6 @@ namespace cg::flow
 			}
 			else if (const auto* action = std::get_if<CatalogActionPayload>(&input))
 			{
-				// 校验完整权威参数,避免记录中的非法动作进入执行
-				if (const auto entries = replay->expand(catalog_action_of(*action));
-					!entries ||
-					!std::ranges::any_of(
-						*entries,
-						[&](const CatalogEntry& entry) noexcept -> bool
-						{
-							return entry.available && entry.action == *action;
-						}
-					)
-				)
-				{
-					return invalid;
-				}
 				result = replay->start(*action);
 			}
 			else if (const auto* answer = std::get_if<MatchRecord::Reply>(&input))
@@ -158,10 +143,6 @@ namespace cg::flow
 				}
 
 				result = replay->reply(answer->player, request->id, answer->indices);
-				if (!result && replay->current_status() == DuelSession::Status::WAITING)
-				{
-					return invalid;
-				}
 			}
 			else
 			{
@@ -170,11 +151,17 @@ namespace cg::flow
 				{
 					return invalid;
 				}
-				result = replay->current_status().value();
+				result = DuelSession::Progress{.status = replay->current_status().value(), .execution_error = std::nullopt};
+			}
+
+			if (!result)
+			{
+				return invalid;
 			}
 
 			std::ignore = replay->take_disclosures();
-			if (const auto mismatch = compare(expected, MatchRecord::capture(*replay, result)))
+
+			if (const auto mismatch = compare(expected, MatchRecord::capture(*replay, *result)))
 			{
 				return std::unexpected{Failure{.reason = *mismatch, .step = index}};
 			}

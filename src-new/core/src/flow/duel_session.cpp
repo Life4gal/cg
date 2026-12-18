@@ -5,41 +5,27 @@
 
 #include <cg/utility/functional.hpp>
 #include <cg/flow/detail/session.hpp>
+#include <cg/flow/match_record.hpp>
 
 namespace cg::flow
 {
-	auto DuelSession::current_status() const noexcept -> std::optional<Status>
-	{
-		if (!duel_.initialized())
-		{
-			return std::nullopt;
-		}
-
-		if (action_)
-		{
-			return Status::WAITING;
-		}
-
-		return duel_.outcome() ? Status::FINISHED : Status::IDLE;
-	}
-
-	auto DuelSession::progress() noexcept -> result_type<Status>
+	auto DuelSession::progress() noexcept -> Progress
 	{
 		if (!action_->done())
 		{
 			id_.sequence += 1;
-			return Status::WAITING;
+
+			return {.status = Status::WAITING, .execution_error = std::nullopt};
 		}
 
 		auto result = action_->await_resume();
 		action_.reset();
 
-		if (!result)
+		return
 		{
-			return std::unexpected{std::move(result.error())};
-		}
-
-		return duel_.outcome() ? Status::FINISHED : Status::IDLE;
+				.status = duel_.outcome() ? Status::FINISHED : Status::IDLE,
+				.execution_error = result ? std::nullopt : std::optional{std::move(result.error())},
+		};
 	}
 
 	auto DuelSession::execute(const CatalogActionPayload action) noexcept -> execution::Task<result_type<>>
@@ -155,10 +141,54 @@ namespace cg::flow
 		std::unreachable();
 	}
 
-	DuelSession::DuelSession(const std::uint64_t session, content::CardSet cards, DuelConfig config)
+	auto DuelSession::start_resolved(CatalogActionPayload action) noexcept -> Progress
+	{
+		// 进入规则执行即结束这一轮空闲期,包括挂起或结算中途失败的动作
+		catalog_revision_ += 1;
+		action_.emplace(execute(record_ ? action : std::move(action)));
+		action_->start();
+
+		auto result = progress();
+		if (record_)
+		{
+			record_->steps.push_back(
+				{
+						.input = std::move(action), // NOLINT(bugprone-use-after-move)
+						.check = MatchRecord::capture(*this, result)
+				}
+			);
+		}
+
+		return result;
+	}
+
+	DuelSession::DuelSession(const std::uint64_t session, content::CardSet cards, DuelConfig config) noexcept
 		: id_{.session = session, .sequence = 0},
 		  catalog_revision_{0},
-		  duel_{std::move(cards), execution::DecisionDriver{wait_}, std::move(config)} {}
+		  duel_{std::move(cards), execution::DecisionDriver{wait_}, std::move(config)},
+		  record_{nullptr} {}
+
+	DuelSession::DuelSession(const std::uint64_t session, const content::CardSet& cards, const DuelConfig& config, MatchRecord& record) noexcept
+		: DuelSession{session, cards, config}
+	{
+		record = MatchRecord{.fingerprint = cards.fingerprint(), .config = config, .steps = {}};
+		record_ = &record;
+	}
+
+	auto DuelSession::current_status() const noexcept -> std::optional<Status>
+	{
+		if (!duel_.initialized())
+		{
+			return std::nullopt;
+		}
+
+		if (action_)
+		{
+			return Status::WAITING;
+		}
+
+		return duel_.outcome() ? Status::FINISHED : Status::IDLE;
+	}
 
 	auto DuelSession::hash() const noexcept -> std::uint64_t
 	{
@@ -187,11 +217,21 @@ namespace cg::flow
 		{
 			catalog_revision_ += 1;
 			std::ignore = take_disclosures();
+
+			if (record_)
+			{
+				record_->steps.push_back(
+					{
+							.input = std::make_shared<const Snapshot>(snapshot),
+							.check = MatchRecord::capture(*this, {.status = current_status().value(), .execution_error = std::nullopt}),
+					}
+				);
+			}
 		}
 		return result;
 	}
 
-	auto DuelSession::catalog() const -> result_type<std::vector<CatalogAction>>
+	auto DuelSession::catalog() const noexcept -> result_type<std::vector<CatalogAction>>
 	{
 		if (action_)
 		{
@@ -206,7 +246,7 @@ namespace cg::flow
 		return duel_.catalog();
 	}
 
-	auto DuelSession::expand(const CatalogAction action) const -> result_type<std::vector<CatalogEntry>>
+	auto DuelSession::expand(const CatalogAction action) const noexcept -> result_type<std::vector<CatalogEntry>>
 	{
 		if (action_)
 		{
@@ -221,7 +261,7 @@ namespace cg::flow
 		return duel_.expand(action);
 	}
 
-	auto DuelSession::initialize() noexcept -> result_type<Status>
+	auto DuelSession::initialize() noexcept -> progress_result_type
 	{
 		if (action_)
 		{
@@ -235,10 +275,17 @@ namespace cg::flow
 
 		action_.emplace(duel_.initialize_task());
 		action_->start();
-		return progress();
+
+		auto result = progress();
+		if (record_)
+		{
+			record_->steps.push_back({.input = MatchRecord::Initialize{}, .check = MatchRecord::capture(*this, result)});
+		}
+
+		return result;
 	}
 
-	auto DuelSession::start(CatalogActionPayload action) noexcept -> result_type<Status>
+	auto DuelSession::start(CatalogActionPayload action) noexcept -> progress_result_type
 	{
 		if (action_)
 		{
@@ -249,19 +296,27 @@ namespace cg::flow
 			return fail(domain::RejectReason::NOT_INITIALIZED, "duel not initialized");
 		}
 
-		// 进入规则执行即结束这一轮空闲期,包括挂起或结算中途失败的动作
-		catalog_revision_ += 1;
-		action_.emplace(execute(std::move(action)));
-		action_->start();
-		return progress();
+		// 权威提交与重放共用完整候选校验。玩家入口已在映射时选出合法候选
+		const auto entries = duel_.expand(catalog_action_of(action));
+		const auto entry = std::ranges::find(entries, action, &CatalogEntry::action);
+		if (entry == entries.end())
+		{
+			return fail(domain::RejectReason::INVALID_TARGET, "unknown catalog action");
+		}
+		if (!entry->available)
+		{
+			return fail(entry->reason.value_or(domain::RejectReason::INVALID_TARGET), "unavailable catalog action");
+		}
+
+		return start_resolved(std::move(action));
 	}
 
-	auto DuelSession::start(const DeclareAttackAction action) noexcept -> result_type<Status>
+	auto DuelSession::start(const DeclareAttackAction action) noexcept -> progress_result_type
 	{
 		return start(CatalogActionPayload{action});
 	}
 
-	auto DuelSession::pending() const -> std::optional<DecisionRequest>
+	auto DuelSession::pending() const noexcept -> std::optional<DecisionRequest>
 	{
 		if (!wait_.question())
 		{
@@ -375,13 +430,30 @@ namespace cg::flow
 		return duel_.executor_.take_disclosures();
 	}
 
-	auto DuelSession::reply(const domain::Player player, const DecisionId id, std::vector<std::size_t> indices) noexcept -> result_type<Status>
+	auto DuelSession::reply(const domain::Player player, const DecisionId id, std::vector<std::size_t> indices) noexcept -> progress_result_type
 	{
-		if (id != id_ || !wait_.resume(player, std::move(indices)))
+		if (id != id_ || !wait_.question())
 		{
 			return detail::invalid_reply();
 		}
 
-		return progress();
+		// 恢复协程会释放当前问题,并可能立即进入下一次等待
+		const auto decision = wait_.question()->index();
+		if (!wait_.resume(player, record_ ? indices : std::move(indices)))
+		{
+			return detail::invalid_reply();
+		}
+
+		auto result = progress();
+		if (record_)
+		{
+			record_->steps.push_back(
+				{
+						.input = MatchRecord::Reply{.player = player, .decision = decision, .indices = std::move(indices)}, // NOLINT(bugprone-use-after-move)
+						.check = MatchRecord::capture(*this, result),
+				}
+			);
+		}
+		return result;
 	}
 }

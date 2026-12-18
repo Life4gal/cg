@@ -20,6 +20,7 @@ add_executable(
 	${CMAKE_CURRENT_SOURCE_DIR}/dry_run.cpp
 
 	${CMAKE_CURRENT_SOURCE_DIR}/flow/fixture.hpp
+	${CMAKE_CURRENT_SOURCE_DIR}/flow/session_checks.hpp
 	${CMAKE_CURRENT_SOURCE_DIR}/flow/turn.cpp
 	${CMAKE_CURRENT_SOURCE_DIR}/flow/summon.cpp
 	${CMAKE_CURRENT_SOURCE_DIR}/flow/activation.cpp
@@ -35,6 +36,7 @@ add_executable(
 	${CMAKE_CURRENT_SOURCE_DIR}/flow/deck_search.cpp
 
 	${CMAKE_CURRENT_SOURCE_DIR}/match.cpp
+	${CMAKE_CURRENT_SOURCE_DIR}/service/match_driver.cpp
 	${CMAKE_CURRENT_SOURCE_DIR}/service/match_room.cpp
 )
 

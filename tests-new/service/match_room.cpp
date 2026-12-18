@@ -36,7 +36,7 @@ namespace
 		}
 	};
 
-	[[nodiscard]] auto receive(const Connection& client, const domain::Player viewer, const Status status = Status::IDLE) -> flow::PlayerUpdate
+	[[nodiscard]] auto receive(const Connection& client, const domain::Player viewer, const Status status = Status::IDLE) -> service::PlayerUpdate
 	{
 		auto update = client.receive().value().value();
 		REQUIRE(update.view.viewer == viewer);

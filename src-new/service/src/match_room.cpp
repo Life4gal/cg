@@ -14,9 +14,9 @@ namespace cg::service
 		public:
 			std::uint64_t generation{0};
 			bool connected{false};
-			std::deque<flow::PlayerUpdate> updates;
+			std::deque<PlayerUpdate> updates;
 
-			auto deliver(flow::PlayerUpdate update) -> void
+			auto deliver(PlayerUpdate update) -> void
 			{
 				if (connected)
 				{
@@ -29,7 +29,7 @@ namespace cg::service
 		std::array<Seat, 2> seats;
 		// 驱动借用记录,先销毁驱动再移交记录
 		std::optional<flow::MatchRecord> record;
-		std::optional<flow::MatchDriver> driver;
+		std::optional<MatchDriver> driver;
 		std::vector<flow::Rejection> errors;
 		bool initialized;
 
@@ -54,7 +54,7 @@ namespace cg::service
 		~State() noexcept = default;
 
 		// 入口拒绝保留待答和队列,执行中途失败仍须同步双方实际局面
-		[[nodiscard]] auto publish(flow::result_type<flow::MatchUpdate> result) -> flow::result_type<>
+		[[nodiscard]] auto publish(flow::result_type<MatchUpdate> result) -> flow::result_type<>
 		{
 			if (!result)
 			{
@@ -100,10 +100,10 @@ namespace cg::service
 		);
 	}
 
-	auto MatchRoom::Connection::receive() const noexcept -> result_type<std::optional<flow::PlayerUpdate>>
+	auto MatchRoom::Connection::receive() const noexcept -> result_type<std::optional<PlayerUpdate>>
 	{
-		return access<std::optional<flow::PlayerUpdate>>(
-			[](State&, State::Seat& seat) noexcept -> flow::result_type<std::optional<flow::PlayerUpdate>>
+		return access<std::optional<PlayerUpdate>>(
+			[](State&, State::Seat& seat) noexcept -> flow::result_type<std::optional<PlayerUpdate>>
 			{
 				if (seat.updates.empty())
 				{

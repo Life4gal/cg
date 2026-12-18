@@ -14,7 +14,7 @@ namespace cg::flow
 	// 规则语义或决策类型顺序发生不兼容变化时递增版本
 	class MatchRecord
 	{
-		friend class MatchDriver;
+		friend class DuelSession;
 		friend class MatchReplay;
 
 	public:
@@ -59,7 +59,7 @@ namespace cg::flow
 		std::vector<Step> steps;
 
 	private:
-		[[nodiscard]] static auto capture(const DuelSession& session, const result_type<DuelSession::Status>& result) noexcept -> Check;
+		[[nodiscard]] static auto capture(const DuelSession& session, const DuelSession::Progress& progress) noexcept -> Check;
 	};
 
 	class MatchReplay
