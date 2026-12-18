@@ -13,27 +13,34 @@ namespace
 	constexpr auto second = domain::Player::SECOND;
 }
 
-TEST_CASE("network::protocol v1 精确解析编号,拒绝额外字段和越界输入")
+TEST_CASE("network::protocol v2 精确解析编号,拒绝额外字段和越界输入")
 {
-	const auto answer = decode(R"({"version":1,"type":"reply","request_id":"18446744073709551615","decision":{"session":"9007199254740993","sequence":"1"},"indices":[2,0]})");
+	const auto answer = decode(R"({"version":2,"type":"reply","request_id":"18446744073709551615","decision":{"session":"9007199254740993","sequence":"1"},"indices":[2,0]})");
 	REQUIRE(answer.has_value());
 	const auto& request = std::get<Request>(*answer);
 	CHECK(request.id == UINT64_MAX);
 	const auto& reply = std::get<Reply>(request.payload);
 	CHECK(reply.decision.session == 9007199254740993ull);
+	const nlohmann::json decision = reply.decision;
+	CHECK(decision.at("session") == "9007199254740993");
+	CHECK(decision.get<flow::DecisionId>() == reply.decision);
 	CHECK(reply.indices == connection_type::indices_type{2, 0});
 	for (const auto text:
 	     {
 			     R"({"v":1,"type":"ack","seq":"1"})",
-			     R"({"version":2,"type":"ack","seq":"1"})",
-			     R"({"version":1,"type":"ack","seq":"1","player":"first"})",
-			     R"({"version":1,"type":"ack","seq":"1","seq":"2"})",
-			     R"({"version":1,"type":"ack","seq":"18446744073709551616"})",
-			     R"({"version":1,"type":"ack","seq":1})",
-			     R"({"version":1,"type":"expand","request_id":"2","action":"unknown"})",
-			     R"({"version":1,"type":"reply","request_id":"1","decision":{"session":"3","sequence":"2"},"indices":[-1]})",
-			     R"({"version":1,"type":"reply","request_id":"1","decision":{"session":"3","sequence":"2"},"indices":[1.5]})",
-			     R"({"version":1,"type":"bind","session":"1","ticket":""})",
+			     R"({"version":1,"type":"ack","seq":"1"})",
+			     R"({"version":2,"type":"ack","seq":"1","player":"first"})",
+			     R"({"version":2,"type":"ack","seq":"1","seq":"2"})",
+			     R"({"version":2,"type":"ack","seq":"18446744073709551616"})",
+			     R"({"version":2,"type":"ack","seq":1})",
+			     R"({"version":2,"type":"expand","request_id":"2","action":"unknown"})",
+			     R"({"version":2,"type":"start","request_id":"1","catalog":{"session":"1","revision":"01","action":"activate"},"index":0})",
+			     R"({"version":2,"type":"start","request_id":"1","catalog":{"session":"1","revision":"1","action":"activate","extra":0},"index":0})",
+			     R"({"version":2,"type":"reply","request_id":"1","decision":{"session":"3","sequence":2},"indices":[]})",
+			     R"({"version":2,"type":"reply","request_id":"1","decision":{"session":"3","sequence":"2","extra":0},"indices":[]})",
+			     R"({"version":2,"type":"reply","request_id":"1","decision":{"session":"3","sequence":"2"},"indices":[-1]})",
+			     R"({"version":2,"type":"reply","request_id":"1","decision":{"session":"3","sequence":"2"},"indices":[1.5]})",
+			     R"({"version":2,"type":"bind","session":"1","ticket":""})",
 			     "[[[[]]]]",
 			     "{}",
 			     "{",
@@ -68,10 +75,10 @@ TEST_CASE("network::protocol 主动候选按名称提交,决策按玩家顺序�
 	{
 		const flow::PlayerActionView view{.id = {.session = 91, .revision = 4, .action = actions[i].action}, .player = first, .candidates = {candidates[i]}};
 		const auto response = nlohmann::json::parse(options(1, view));
-		CHECK(response.at("version") == 1);
+		CHECK(response.at("version") == 2);
 		const auto& encoded = response.at("options");
 		CHECK(encoded.at("candidates").size() == 1);
-		const nlohmann::json input{{"version", 1}, {"type", "start"}, {"request_id", "1"}, {"catalog", encoded.at("id")}, {"index", 0}};
+		const nlohmann::json input{{"version", 2}, {"type", "start"}, {"request_id", "1"}, {"catalog", encoded.at("id")}, {"index", 0}};
 		const auto decoded = decode(input.dump());
 		REQUIRE(decoded.has_value());
 		CHECK(std::get<Start>(std::get<Request>(*decoded).payload).catalog == view.id);
@@ -88,23 +95,29 @@ TEST_CASE("network::protocol 主动候选按名称提交,决策按玩家顺序�
 			.player = std::nullopt,
 			.amount = std::nullopt,
 	};
-	const std::array<flow::PlayerDecisionView::Payload, 7> decisions
+	const std::array<flow::PlayerDecisionView::Payload, 6> decisions
 	{
 			flow::PlayerDecisionView::ChainResponseDecision{.length = 1, .speed = speed, .candidates = {{.source = hand, .effect = effect, .speed = speed}}},
 			flow::PlayerDecisionView::AttackReplayDecision{.attacker = field, .candidates = {execution::CancelAttack{}, execution::DirectAttack{}, field}},
-			flow::PlayerDecisionView::CardSelectionDecision{.min = 1, .max = 1, .candidates = {hand}},
-			flow::PlayerDecisionView::DeckSelectionDecision{.min = 1, .max = 2, .candidates = {effect.code, effect.code}},
+			flow::PlayerDecisionView::CardSelectionDecision{.min = 1, .max = 1, .candidates = {hand, flow::PlayerDecisionView::DeckCard{effect.code}}},
 			flow::PlayerDecisionView::MonsterLocationDecision{.card = hand, .candidates = {{column}}},
 			flow::PlayerDecisionView::MonsterPositionDecision{.card = hand, .candidates = {position}},
 			Order{.optional = false, .candidates = {trigger}},
 	};
-	constexpr std::array kinds{"chain_response", "attack_replay", "card_selection", "deck_selection", "monster_location", "monster_position", "trigger_order"};
+	constexpr std::array kinds{"chain_response", "attack_replay", "card_selection", "monster_location", "monster_position", "trigger_order"};
 	for (connection_type::index_type i = 0; i < decisions.size(); ++i)
 	{
-		const auto encoded = encode(flow::PlayerDecisionView{{.session = 1, .sequence = 2}, first, decisions[i]});
+		const nlohmann::json encoded = flow::PlayerDecisionView{{.session = 1, .sequence = 2}, first, decisions[i]};
 		CHECK(encoded.at("kind") == kinds[i]);
 		CHECK(encoded.at("id").at("sequence") == "2");
 		CHECK_FALSE(encoded.at("candidates").empty());
+		if (std::holds_alternative<flow::PlayerDecisionView::CardSelectionDecision>(decisions[i]))
+		{
+			const nlohmann::json expected = nlohmann::json::array({{{"zone", "hand"}, {"player", "first"}, {"index", 0}}, {{"zone", "deck"}, {"code", 123}}});
+			CHECK(encoded.at("candidates") == expected);
+			CHECK(encoded.at("min") == 1);
+			CHECK(encoded.at("max") == 1);
+		}
 		if (std::holds_alternative<Order>(decisions[i]))
 		{
 			CHECK(encoded.at("optional") == false);

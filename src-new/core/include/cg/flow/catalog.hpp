@@ -39,7 +39,7 @@ namespace cg::flow
 		// 落点(必须是表侧攻击)
 		domain::FieldColumn column;
 		// 上级召唤的祭品;空 = 不需要祭品
-		std::vector<Handle> tributes;
+		handles_type tributes;
 
 		[[nodiscard]] auto operator==(const NormalSummonAction&) const noexcept -> bool = default;
 	};
@@ -53,7 +53,7 @@ namespace cg::flow
 		// 落点(必须是里侧守备)
 		domain::FieldColumn column;
 		// 上级召唤的祭品;空 = 不需要祭品
-		std::vector<Handle> tributes;
+		handles_type tributes;
 
 		[[nodiscard]] auto operator==(const SetSummonAction&) const noexcept -> bool = default;
 	};

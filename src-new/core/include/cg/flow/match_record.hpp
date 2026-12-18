@@ -11,7 +11,7 @@
 namespace cg::flow
 {
 	// 仅供权威端保存
-	// 规则语义或决策类型顺序发生不兼容变化时递增版本
+	// 规则语义或决策编号发生不兼容变化时递增版本
 	class MatchRecord
 	{
 		friend class DuelSession;
@@ -26,9 +26,8 @@ namespace cg::flow
 		{
 		public:
 			domain::Player player;
-			// DecisionRequest::Payload的类型下标
-			std::size_t decision;
-			std::vector<std::size_t> indices;
+			execution::Decision::Kind decision;
+			DuelSession::indices_type indices;
 		};
 
 		// 显式恢复也属于时间线输入,快照单独分配以保持普通步骤紧凑
@@ -97,7 +96,7 @@ namespace cg::flow
 		// 由调用方提供新局号
 		// 成功时交还可继续推进的权威会话
 		[[nodiscard]] static auto run(
-			std::uint64_t session,
+			DecisionId::session_type session,
 			content::CardSet cards,
 			const MatchRecord& record,
 			const Checkpoint* checkpoint = nullptr

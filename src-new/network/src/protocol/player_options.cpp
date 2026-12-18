@@ -6,29 +6,11 @@
 
 #include <libassert/assert.hpp>
 
-namespace cg::network::protocol
+namespace cg::flow
 {
 	namespace
 	{
-		[[nodiscard]] auto location(const flow::CardLocation& value) noexcept -> nlohmann::json
-		{
-			nlohmann::json result{{"zone", name(value.zone)}};
-
-			if (value.player)
-			{
-				result["player"] = name(*value.player);
-			}
-			if (value.column)
-			{
-				result["column"] = std::to_underlying(*value.column);
-			}
-			if (value.index)
-			{
-				result["index"] = *value.index;
-			}
-
-			return result;
-		}
+		using network::protocol::name;
 
 		[[nodiscard]] auto effect(const dsl::EffectRef& value) noexcept -> nlohmann::json
 		{
@@ -50,79 +32,6 @@ namespace cg::network::protocol
 			}
 
 			return result;
-		}
-
-		[[nodiscard]] auto candidate(const flow::PlayerActionView::Candidate& value) noexcept -> nlohmann::json
-		{
-			return std::visit<nlohmann::json>(
-				utility::Overloaded
-				{
-						[](const flow::PlayerActionView::AdvancePhase&) noexcept -> nlohmann::json
-						{
-							return nlohmann::json::object();
-						},
-						[](const flow::PlayerActionView::Summon& summon) noexcept -> nlohmann::json
-						{
-							return
-							{
-									{"card", location(summon.card)},
-									{"column", std::to_underlying(summon.column)},
-									{"tributes", choices(summon.tributes, location)}
-							};
-						},
-						[](const flow::PlayerActionView::FlipSummon& summon) noexcept -> nlohmann::json
-						{
-							return
-							{
-									{"card", location(summon.card)}
-							};
-						},
-						[](const flow::PlayerActionView::ChangePosition& change) noexcept -> nlohmann::json
-						{
-							return
-							{
-									{"card", location(change.card)},
-									{"position", name(change.position)}
-							};
-						},
-						[](const flow::PlayerActionView::DeclareAttack& attack) noexcept -> nlohmann::json
-						{
-							return
-							{
-									{"attacker", location(attack.attacker)},
-									{"target", attack.target ? location(*attack.target) : nlohmann::json(nullptr)}
-							};
-						},
-						[](const flow::PlayerActionView::Activate& activate) noexcept -> nlohmann::json
-						{
-							return
-							{
-									{"card", location(activate.card)},
-									{"effect", effect(activate.effect)}
-							};
-						},
-						[](const flow::PlayerActionView::SetSpellTrap& set) noexcept -> nlohmann::json
-						{
-							const auto column = domain::column_of(set.placement);
-							nlohmann::json placement
-							{
-									{"zone", column ? "spell_trap" : "field_spell"},
-									{"position", name(domain::position_of(set.placement).value())}
-							};
-							if (column)
-							{
-								placement["column"] = std::to_underlying(*column);
-							}
-
-							return
-							{
-									{"card", location(set.card)},
-									{"placement", std::move(placement)}
-							};
-						},
-				},
-				value
-			);
 		}
 
 		class TriggerName
@@ -194,151 +103,256 @@ namespace cg::network::protocol
 			magic_enum::enum_count<domain::BattleStep>() +
 			magic_enum::enum_count<domain::DamageStep>()
 		);
-
-		[[nodiscard]] auto trigger_choice(const flow::PlayerDecisionView::TriggerOrderDecision::Choice& choice) noexcept -> nlohmann::json
-		{
-			const auto event = std::ranges::find(triggers, choice.event, &TriggerName::source);
-			LIBASSERT_DEBUG_ASSERT(event != triggers.end());
-
-			nlohmann::json result
-			{
-					{"source", location(choice.source)},
-					{"effect", effect(choice.effect)},
-					{"event", event->name},
-					{"chain_link", choice.chain_link}
-			};
-			if (choice.player)
-			{
-				result["player"] = name(*choice.player);
-			}
-			if (choice.amount)
-			{
-				result["amount"] = *choice.amount;
-			}
-
-			return result;
-		}
-
-		[[nodiscard]] auto replay_choice(const flow::PlayerDecisionView::AttackReplayDecision::Choice& choice) noexcept -> nlohmann::json
-		{
-			return std::visit<nlohmann::json>(
-				utility::Overloaded{
-						[](execution::CancelAttack) noexcept -> nlohmann::json
-						{
-							return
-							{
-									{"kind", "cancel"}
-							};
-						},
-						[](execution::DirectAttack) noexcept -> nlohmann::json
-						{
-							return
-							{
-									{"kind", "direct"}
-							};
-						},
-						[](const flow::CardLocation& target) noexcept -> nlohmann::json
-						{
-							return
-							{
-									{"kind", "monster"},
-									{"target", location(target)}
-							};
-						},
-				},
-				choice
-			);
-		}
 	}
 
-	auto encode(const flow::PlayerActionView& view) noexcept -> nlohmann::json
+	auto to_json(nlohmann::json& result, const CatalogId& id) noexcept -> void
 	{
-		const auto action = std::ranges::find(actions, view.id.action, &ActionName::action);
-		LIBASSERT_DEBUG_ASSERT(action != actions.end());
+		const auto action = std::ranges::find(network::protocol::actions, id.action, &network::protocol::ActionName::action);
+		LIBASSERT_DEBUG_ASSERT(action != network::protocol::actions.end());
 
-		return
+		result =
 		{
-				{
-						"id",
-						{
-								{"session", std::to_string(view.id.session)},
-								{"revision", std::to_string(view.id.revision)},
-								{"action", action->name}
-						}
-				},
-				{"player", name(view.player)},
-				{"candidates", choices(view.candidates, candidate)},
+				{"session", std::to_string(id.session)},
+				{"revision", std::to_string(id.revision)},
+				{"action", action->name}
 		};
 	}
 
-	auto encode(const flow::PlayerDecisionView& view) noexcept -> nlohmann::json
+	auto to_json(nlohmann::json& result, const DecisionId& id) noexcept -> void
 	{
-		auto result = std::visit<nlohmann::json>(
+		result =
+		{
+				{"session", std::to_string(id.session)},
+				{"sequence", std::to_string(id.sequence)}
+		};
+	}
+
+	auto to_json(nlohmann::json& result, const CardLocation& location) noexcept -> void
+	{
+		result =
+		{
+				{"zone", name(location.zone)}
+		};
+
+		if (location.player)
+		{
+			result["player"] = name(*location.player);
+		}
+		if (location.column)
+		{
+			result["column"] = std::to_underlying(*location.column);
+		}
+		if (location.index)
+		{
+			result["index"] = *location.index;
+		}
+	}
+
+	auto to_json(nlohmann::json& result, const PlayerDecisionView::SelectionCard& selection) noexcept -> void
+	{
+		if (const auto* deck = std::get_if<PlayerDecisionView::DeckCard>(&selection))
+		{
+			result =
+			{
+					{"zone", name(domain::Zone::DECK)},
+					{"code", std::to_underlying(deck->code)}
+			};
+			return;
+		}
+
+		result = std::get<CardLocation>(selection);
+	}
+
+	auto to_json(nlohmann::json& result, const PlayerActionView::Candidate& candidate) noexcept -> void
+	{
+		result = std::visit<nlohmann::json>(
 			utility::Overloaded
 			{
-					[](const flow::PlayerDecisionView::TriggerOrderDecision& decision) noexcept -> nlohmann::json
+					[](const PlayerActionView::AdvancePhase&) noexcept -> nlohmann::json
+					{
+						return nlohmann::json::object();
+					},
+					[](const PlayerActionView::Summon& summon) noexcept -> nlohmann::json
+					{
+						return
+						{
+								{"card", summon.card},
+								{"column", std::to_underlying(summon.column)},
+								{"tributes", summon.tributes}
+						};
+					},
+					[](const PlayerActionView::FlipSummon& summon) noexcept -> nlohmann::json
+					{
+						return
+						{
+								{"card", summon.card}
+						};
+					},
+					[](const PlayerActionView::ChangePosition& change) noexcept -> nlohmann::json
+					{
+						return
+						{
+								{"card", change.card},
+								{"position", name(change.position)}
+						};
+					},
+					[](const PlayerActionView::DeclareAttack& attack) noexcept -> nlohmann::json
+					{
+						return
+						{
+								{"attacker", attack.attacker},
+								{"target", attack.target ? nlohmann::json(*attack.target) : nlohmann::json(nullptr)}
+						};
+					},
+					[](const PlayerActionView::Activate& activate) noexcept -> nlohmann::json
+					{
+						return
+						{
+								{"card", activate.card},
+								{"effect", effect(activate.effect)}
+						};
+					},
+					[](const PlayerActionView::SetSpellTrap& set) noexcept -> nlohmann::json
+					{
+						const auto column = domain::column_of(set.placement);
+						nlohmann::json placement
+						{
+								{"zone", column ? "spell_trap" : "field_spell"},
+								{"position", name(domain::position_of(set.placement).value())}
+						};
+						if (column)
+						{
+							placement["column"] = std::to_underlying(*column);
+						}
+
+						return
+						{
+								{"card", set.card},
+								{"placement", std::move(placement)}
+						};
+					},
+			},
+			candidate
+		);
+	}
+
+	auto to_json(nlohmann::json& result, const PlayerDecisionView::TriggerOrderDecision::Choice& choice) noexcept -> void
+	{
+		const auto event = std::ranges::find(triggers, choice.event, &TriggerName::source);
+		LIBASSERT_DEBUG_ASSERT(event != triggers.end());
+
+		result =
+		{
+				{"source", choice.source},
+				{"effect", effect(choice.effect)},
+				{"event", event->name},
+				{"chain_link", choice.chain_link}
+		};
+		if (choice.player)
+		{
+			result["player"] = name(*choice.player);
+		}
+		if (choice.amount)
+		{
+			result["amount"] = *choice.amount;
+		}
+	}
+
+	auto to_json(nlohmann::json& result, const PlayerDecisionView::ChainResponseDecision::Choice& choice) noexcept -> void
+	{
+		result =
+		{
+				{"source", choice.source},
+				{"effect", effect(choice.effect)},
+				{"speed", std::to_underlying(choice.speed)}
+		};
+	}
+
+	auto to_json(nlohmann::json& result, const PlayerDecisionView::AttackReplayDecision::Choice& choice) noexcept -> void
+	{
+		result = std::visit<nlohmann::json>(
+			utility::Overloaded{
+					[](execution::CancelAttack) noexcept -> nlohmann::json
+					{
+						return
+						{
+								{"kind", "cancel"}
+						};
+					},
+					[](execution::DirectAttack) noexcept -> nlohmann::json
+					{
+						return
+						{
+								{"kind", "direct"}
+						};
+					},
+					[](const CardLocation& target) noexcept -> nlohmann::json
+					{
+						return
+						{
+								{"kind", "monster"},
+								{"target", target}
+						};
+					},
+			},
+			choice
+		);
+	}
+
+	auto to_json(nlohmann::json& result, const PlayerActionView& view) noexcept -> void
+	{
+		result =
+		{
+				{"id", view.id},
+				{"player", name(view.player)},
+				{"candidates", view.candidates},
+		};
+	}
+
+	auto to_json(nlohmann::json& result, const PlayerDecisionView& view) noexcept -> void
+	{
+		result = std::visit<nlohmann::json>(
+			utility::Overloaded
+			{
+					[](const PlayerDecisionView::TriggerOrderDecision& decision) noexcept -> nlohmann::json
 					{
 						return
 						{
 								{"kind", "trigger_order"},
 								{"optional", decision.optional},
-								{"candidates", choices(decision.candidates, trigger_choice)}
+								{"candidates", decision.candidates}
 						};
 					},
-					[](const flow::PlayerDecisionView::ChainResponseDecision& decision) noexcept -> nlohmann::json
+					[](const PlayerDecisionView::ChainResponseDecision& decision) noexcept -> nlohmann::json
 					{
-						auto candidates =
-								choices(
-									decision.candidates,
-									[](const auto& choice) noexcept -> nlohmann::json
-									{
-										return
-										{
-												{"source", location(choice.source)},
-												{"effect", effect(choice.effect)},
-												{"speed", std::to_underlying(choice.speed)}
-										};
-									}
-								);
-
 						return
 						{
 								{"kind", "chain_response"},
 								{"length", decision.length},
 								{"speed", std::to_underlying(decision.speed)},
-								{"candidates", std::move(candidates)}
+								{"candidates", decision.candidates}
 						};
 					},
-					[](const flow::PlayerDecisionView::AttackReplayDecision& decision) noexcept -> nlohmann::json
+					[](const PlayerDecisionView::AttackReplayDecision& decision) noexcept -> nlohmann::json
 					{
 						return
 						{
 								{"kind", "attack_replay"},
-								{"attacker", location(decision.attacker)},
-								{"candidates", choices(decision.candidates, replay_choice)}
+								{"attacker", decision.attacker},
+								{"candidates", decision.candidates}
 						};
 					},
-					[](const flow::PlayerDecisionView::CardSelectionDecision& decision) noexcept -> nlohmann::json
+					[](const PlayerDecisionView::CardSelectionDecision& decision) noexcept -> nlohmann::json
 					{
 						return
 						{
 								{"kind", "card_selection"},
 								{"min", decision.min},
 								{"max", decision.max},
-								{"candidates", choices(decision.candidates, location)}
-						};
-					},
-					[](const flow::PlayerDecisionView::DeckSelectionDecision& decision) noexcept -> nlohmann::json
-					{
-						return
-						{
-								{"kind", "deck_selection"},
-								{"min", decision.min},
-								{"max", decision.max},
 								{"candidates", decision.candidates}
 						};
 					},
-					[](const flow::PlayerDecisionView::MonsterLocationDecision& decision) noexcept -> nlohmann::json
+					[](const PlayerDecisionView::MonsterLocationDecision& decision) noexcept -> nlohmann::json
 					{
 						auto columns =
 								choices(
@@ -352,11 +366,11 @@ namespace cg::network::protocol
 						return
 						{
 								{"kind", "monster_location"},
-								{"card", location(decision.card)},
+								{"card", decision.card},
 								{"candidates", std::move(columns)}
 						};
 					},
-					[](const flow::PlayerDecisionView::MonsterPositionDecision& decision) noexcept -> nlohmann::json
+					[](const PlayerDecisionView::MonsterPositionDecision& decision) noexcept -> nlohmann::json
 					{
 						auto positions =
 								choices(
@@ -370,7 +384,7 @@ namespace cg::network::protocol
 						return
 						{
 								{"kind", "monster_position"},
-								{"card", location(decision.card)},
+								{"card", decision.card},
 								{"candidates", std::move(positions)}
 						};
 					},
@@ -378,13 +392,7 @@ namespace cg::network::protocol
 			view.payload
 		);
 
-		result["id"] =
-		{
-				{"session", std::to_string(view.id.session)},
-				{"sequence", std::to_string(view.id.sequence)}
-		};
+		result["id"] = view.id;
 		result["player"] = name(view.player);
-
-		return result;
 	}
 }

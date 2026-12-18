@@ -103,10 +103,8 @@ namespace cg::test
 						for (const auto card: selected)
 						{
 							const auto found = std::ranges::find_if(decision.candidates, [&](const auto candidate) noexcept { return &candidate.get() == &card.get(); });
-							if (found != decision.candidates.end())
-							{
-								indices.push_back(static_cast<std::size_t>(found - decision.candidates.begin()));
-							}
+							// 非候选保留越界下标,交给驱动拒绝整组答复
+							indices.push_back(static_cast<execution::DecisionWait::indices_type::value_type>(found - decision.candidates.begin()));
 						}
 						return indices;
 					}

@@ -2,7 +2,6 @@
 
 #include <algorithm>
 #include <limits>
-#include <ranges>
 
 namespace cg::execution
 {
@@ -89,14 +88,7 @@ namespace cg::execution
 			return false;
 		}
 
-		if (const auto p = std::visit(
-				[](const auto& question)
-				{
-					return question.player;
-				},
-				*question_
-			);
-			p != player)
+		if (question_->player() != player)
 		{
 			return false;
 		}
@@ -165,31 +157,46 @@ namespace cg::execution
 		return wait.answer_.empty() ? std::numeric_limits<std::size_t>::max() : wait.answer_.front();
 	}
 
-	auto DecisionDriver::answer(const CardSelectionDecision& question) const noexcept -> Group
+	auto DecisionDriver::answer(const CardSelectionDecision& question) const noexcept -> std::optional<Group>
 	{
-		const auto& wait = wait_.get();
+		// 离线应答器可直接恢复任务,非法答复应使整次选卡失败
+		const auto& indices = wait_.get().answer_;
+		if (indices.size() < question.min || indices.size() > question.max || indices.size() > question.candidates.size())
+		{
+			return std::nullopt;
+		}
 
-		auto selected =
-				wait.answer_ |
-				std::views::transform(
-					[&](const std::size_t index) noexcept -> state::reference_slot_type
-					{
-						return question.candidates[index];
-					}
-				) |
-				std::ranges::to<Group::value_type>();
+		Group selected{};
+		selected.reserve(indices.size());
+		for (const auto index: indices)
+		{
+			if (index >= question.candidates.size())
+			{
+				return std::nullopt;
+			}
 
-		return Group{std::move(selected)};
+			// 同一实例即使出现在不同下标也只能选一次
+			const auto card = question.candidates[index];
+			if (std::ranges::contains(selected, card))
+			{
+				return std::nullopt;
+			}
+
+			selected.push_back(card);
+		}
+
+		return selected;
 	}
 
 	auto DecisionDriver::answer(const MonsterLocationDecision& question) const noexcept -> std::optional<domain::MonsterLocation>
 	{
 		const auto& wait = wait_.get();
 
-		if (wait.answer_.empty())
+		if (wait.answer_.size() != 1 || wait.answer_.front() >= question.candidates.size())
 		{
 			return std::nullopt;
 		}
+
 		return question.candidates[wait.answer_.front()];
 	}
 
@@ -197,10 +204,11 @@ namespace cg::execution
 	{
 		const auto& wait = wait_.get();
 
-		if (wait.answer_.empty())
+		if (wait.answer_.size() != 1 || wait.answer_.front() >= question.candidates.size())
 		{
 			return std::nullopt;
 		}
+
 		return question.candidates[wait.answer_.front()];
 	}
 

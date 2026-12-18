@@ -38,6 +38,8 @@ add_library(
 	# ===================================
 
 	src/execution/value.cpp
+	src/execution/event.cpp
+	src/execution/frame.cpp
 	src/execution/decision_driver.cpp
 	src/execution/chain.cpp
 	src/execution/card_state_resolver.cpp
@@ -69,7 +71,7 @@ add_library(
 	src/flow/duel_snapshot.cpp
 	src/flow/duel_catalog.cpp
 	src/flow/duel_session.cpp
-	src/flow/duel_session_view.cpp
+	src/flow/player_session.cpp
 	src/flow/player_view.cpp
 	src/flow/match_record.cpp
 )
@@ -199,6 +201,7 @@ target_sources(
 	include/cg/flow/decision_request.hpp
 	include/cg/flow/player_options.hpp
 	include/cg/flow/duel_session.hpp
+	include/cg/flow/player_session.hpp
 	include/cg/flow/player_view.hpp
 	include/cg/flow/match_record.hpp
 )

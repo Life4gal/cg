@@ -2,7 +2,6 @@
 
 #include <algorithm>
 #include <array>
-#include <tuple>
 
 #include <cg/utility/enum.hpp>
 #include <cg/state/query.hpp>
@@ -23,10 +22,8 @@ namespace cg::flow
 		}
 	}
 
-	auto Duel::projection(const domain::Player viewer) const noexcept -> Projection
+	auto Duel::projection() const noexcept -> Projection
 	{
-		std::ignore = viewer;
-
 		const state::Query query{state_};
 
 		Projection projection
@@ -67,16 +64,8 @@ namespace cg::flow
 			}
 		}
 
-		// 场上可见卡:位置公开(卡密是否公开由viewer决定,最小切片不区分)
-		constexpr utility::EnumMask field_zones
-		{
-				domain::Zone::MONSTER,
-				domain::Zone::EXTRA_MONSTER,
-				domain::Zone::SPELL_TRAP,
-				domain::Zone::FIELD_SPELL,
-		};
-
-		for (const auto card: query.collect_zones_card(field_zones))
+		// 按实例句柄记录场上位置
+		for (const auto card: query.collect_zones_card(domain::field_zones))
 		{
 			const auto& instance = card.get();
 

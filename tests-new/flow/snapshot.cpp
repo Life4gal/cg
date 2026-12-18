@@ -25,7 +25,7 @@ TEST_CASE("flow::Duel 快照与恢复")
 
 	const auto snapshot = duel.snapshot();
 	const auto random_sequence_before = snapshot.random_sequence;
-	const auto before = duel.projection(domain::Player::FIRST);
+	const auto before = duel.projection();
 
 	// 恢复会重建实例:跨恢复必须用handle,不能持有旧引用
 	const auto summoned_handle = duel.handles().handle_of(summoned);
@@ -44,7 +44,7 @@ TEST_CASE("flow::Duel 快照与恢复")
 	// 随机源也要原样回来
 	CHECK(duel.snapshot().random_sequence == random_sequence_before);
 
-	const auto after = duel.projection(domain::Player::FIRST);
+	const auto after = duel.projection();
 	CHECK(after.hash == before.hash);
 	CHECK(after.turn_player == before.turn_player);
 	CHECK(after.phase == before.phase);
@@ -63,7 +63,7 @@ TEST_CASE("flow::Duel 快照与恢复")
 	CHECK(restored->get().code() == plain_monster);
 }
 
-TEST_CASE("flow::Duel 公共投影不包含手牌和里侧卡身份")
+TEST_CASE("flow::Duel 权威投影保留场上句柄,替换手牌和里侧卡密不改变投影")
 {
 	Fixture fixture{};
 	TestSelector selector{};
@@ -81,16 +81,15 @@ TEST_CASE("flow::Duel 公共投影不包含手牌和里侧卡身份")
 	setup.state.cards.at(set_card).placement = domain::MonsterPlacement{domain::FieldColumn::C1, domain::Position::FACE_DOWN_DEFENSE};
 	REQUIRE(duel.restore(setup).has_value());
 
-	const auto first_view = duel.projection(domain::Player::FIRST);
-	const auto second_view = duel.projection(domain::Player::SECOND);
-	CHECK(first_view.hash == second_view.hash);
+	const auto before = duel.projection();
+	REQUIRE(before.visible.size() == 1);
+	CHECK(before.visible.front().handle == set_card);
 
 	auto altered = duel.snapshot();
 	altered.state.cards.at(private_hand).code = weak_defense_monster;
 	altered.state.cards.at(set_card).code = weak_defense_monster;
 	REQUIRE(duel.restore(altered).has_value());
-	CHECK(duel.projection(domain::Player::FIRST).hash == first_view.hash);
-	CHECK(duel.projection(domain::Player::SECOND).hash == second_view.hash);
+	CHECK(duel.projection().hash == before.hash);
 }
 
 TEST_CASE("flow::Duel 快照恢复后仍保留盖放当回合的限制")

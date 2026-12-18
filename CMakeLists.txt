@@ -96,7 +96,6 @@ add_subdirectory(tests-new)
 # EXECUTABLE
 
 # APP
-add_subdirectory(app)
 add_subdirectory(app-new)
 
 # ===================================================================================================

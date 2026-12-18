@@ -11,9 +11,7 @@
 
 namespace cg::flow
 {
-	// 公共投影:任何一方都能看到的公共信息 + hash
-	// - 用于失步检测与差分测试;不含隐藏身份/手牌内容
-	// - viewer只影响"可见卡是否带卡密",最小切片先只记录公共部分
+	// 权威端用于差分检查的区域计数与场上实例位置,玩家视图由PlayerViewBuilder生成
 	class Projection
 	{
 	public:

@@ -51,19 +51,16 @@ namespace
 		return config;
 	}
 
-	[[nodiscard]] auto duel_config(const nlohmann::json& room) noexcept(false) -> flow::DuelConfig
+	[[nodiscard]] auto read_decks(const nlohmann::json& value) noexcept(false) -> flow::DuelConfig::decks_type
 	{
-		flow::DuelConfig duel{};
-		duel.seed = setting(room, "seed", duel.seed);
-		duel.life_points = setting(room, "life_points", duel.life_points);
-
-		const auto& decks = room.at("decks").get_ref<const nlohmann::json::array_t&>();
-		if (decks.size() != duel.decks.size())
+		flow::DuelConfig::decks_type decks;
+		const auto& inputs = value.get_ref<const nlohmann::json::array_t&>();
+		if (inputs.size() != decks.size())
 		{
 			throw std::invalid_argument{"invalid deck count"};
 		}
 
-		for (auto&& [deck, input]: std::views::zip(duel.decks, decks))
+		for (auto&& [deck, input]: std::views::zip(decks, inputs))
 		{
 			const auto& codes = input.get_ref<const nlohmann::json::array_t&>();
 			deck.reserve(codes.size());
@@ -71,6 +68,20 @@ namespace
 			{
 				deck.push_back(domain::CardCode{unsigned_number<card_code_type>(code)});
 			}
+		}
+
+		return decks;
+	}
+
+	[[nodiscard]] auto duel_config(const nlohmann::json& room) noexcept(false) -> flow::DuelConfig
+	{
+		flow::DuelConfig duel{};
+		duel.seed = setting(room, "seed", duel.seed);
+		duel.life_points = setting(room, "life_points", duel.life_points);
+		duel.decks = read_decks(room.at("decks"));
+		if (room.contains("extra_decks"))
+		{
+			duel.extra_decks = read_decks(room.at("extra_decks"));
 		}
 
 		return duel;
@@ -96,6 +107,10 @@ namespace
 			const auto duel = duel_config(room);
 			auto codes = duel.decks[0];
 			codes.append_range(duel.decks[1]);
+			for (const auto& deck: duel.extra_decks)
+			{
+				codes.append_range(deck);
+			}
 			auto cards = library.build(codes);
 			if (!cards)
 			{

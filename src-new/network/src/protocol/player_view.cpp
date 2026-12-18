@@ -2,94 +2,6 @@
 
 namespace cg::network::protocol
 {
-	namespace
-	{
-		using protocol::name;
-
-		[[nodiscard]] auto name(const domain::Phase value) noexcept -> std::string_view
-		{
-			switch (value)
-			{
-				case domain::Phase::DRAW:
-				{
-					return "draw";
-				}
-				case domain::Phase::STANDBY:
-				{
-					return "standby";
-				}
-				case domain::Phase::MAIN_1:
-				{
-					return "main_1";
-				}
-				case domain::Phase::BATTLE:
-				{
-					return "battle";
-				}
-				case domain::Phase::MAIN_2:
-				{
-					return "main_2";
-				}
-				case domain::Phase::END:
-				{
-					return "end";
-				}
-				default: // NOLINT(clang-diagnostic-covered-switch-default)
-				{
-					std::unreachable();
-				}
-			}
-		}
-
-		[[nodiscard]] auto name(const domain::WinReason value) noexcept -> std::string_view
-		{
-			switch (value)
-			{
-				case domain::WinReason::LIFE_POINTS:
-				{
-					return "life_points";
-				}
-				case domain::WinReason::DECK_OUT:
-				{
-					return "deck_out";
-				}
-				case domain::WinReason::EFFECT:
-				{
-					return "effect";
-				}
-				case domain::WinReason::SURRENDER:
-				{
-					return "surrender";
-				}
-				default: // NOLINT(clang-diagnostic-covered-switch-default)
-				{
-					std::unreachable();
-				}
-			}
-		}
-
-		[[nodiscard]] auto card(const flow::PlayerView::Card& value) noexcept -> nlohmann::json
-		{
-			nlohmann::json result
-			{
-					{"owner", name(value.owner)},
-					{"controller", name(value.controller)}
-			};
-
-			if (value.code)
-			{
-				result["code"] = std::to_underlying(*value.code);
-			}
-
-			if (value.position)
-			{
-				result["position"] = name(*value.position);
-			}
-
-			return result;
-		}
-	}
-
 	[[nodiscard]] auto name(const domain::Player player) noexcept -> std::string_view
 	{
 		switch (player)
@@ -182,10 +94,127 @@ namespace cg::network::protocol
 			}
 		}
 	}
+}
 
-	auto encode(const flow::PlayerView& view) noexcept -> nlohmann::json
+namespace cg::flow
+{
+	namespace
 	{
-		nlohmann::json result
+		using network::protocol::name;
+
+		[[nodiscard]] auto name(const domain::Phase value) noexcept -> std::string_view
+		{
+			switch (value)
+			{
+				case domain::Phase::DRAW:
+				{
+					return "draw";
+				}
+				case domain::Phase::STANDBY:
+				{
+					return "standby";
+				}
+				case domain::Phase::MAIN_1:
+				{
+					return "main_1";
+				}
+				case domain::Phase::BATTLE:
+				{
+					return "battle";
+				}
+				case domain::Phase::MAIN_2:
+				{
+					return "main_2";
+				}
+				case domain::Phase::END:
+				{
+					return "end";
+				}
+				default: // NOLINT(clang-diagnostic-covered-switch-default)
+				{
+					std::unreachable();
+				}
+			}
+		}
+
+		[[nodiscard]] auto name(const domain::WinReason value) noexcept -> std::string_view
+		{
+			switch (value)
+			{
+				case domain::WinReason::LIFE_POINTS:
+				{
+					return "life_points";
+				}
+				case domain::WinReason::DECK_OUT:
+				{
+					return "deck_out";
+				}
+				case domain::WinReason::EFFECT:
+				{
+					return "effect";
+				}
+				case domain::WinReason::SURRENDER:
+				{
+					return "surrender";
+				}
+				default: // NOLINT(clang-diagnostic-covered-switch-default)
+				{
+					std::unreachable();
+				}
+			}
+		}
+	}
+
+	auto to_json(nlohmann::json& result, const PlayerView::Card& card) noexcept -> void
+	{
+		result =
+		{
+				{"owner", name(card.owner)},
+				{"controller", name(card.controller)}
+		};
+
+		if (card.code)
+		{
+			result["code"] = std::to_underlying(*card.code);
+		}
+
+		if (card.position)
+		{
+			result["position"] = name(*card.position);
+		}
+	}
+
+	auto to_json(nlohmann::json& result, const PlayerView::Zone& zone) noexcept -> void
+	{
+		result =
+		{
+				{"player", name(zone.player)},
+				{"zone", name(zone.zone)},
+				{"count", zone.count},
+				{"cards", zone.cards}
+		};
+	}
+
+	auto to_json(nlohmann::json& result, const PlayerView::FieldSlot& slot) noexcept -> void
+	{
+		result =
+		{
+				{"zone", name(slot.zone)},
+				{"card", slot.card ? nlohmann::json(*slot.card) : nlohmann::json(nullptr)}
+		};
+		if (slot.player)
+		{
+			result["player"] = name(*slot.player);
+		}
+		if (slot.column)
+		{
+			result["column"] = std::to_underlying(*slot.column);
+		}
+	}
+
+	auto to_json(nlohmann::json& result, const PlayerView& view) noexcept -> void
+	{
+		result =
 		{
 				{"viewer", name(view.viewer)},
 				{"turn_id", std::to_underlying(view.turn_id)},
@@ -193,8 +222,8 @@ namespace cg::network::protocol
 				{"phase", name(view.phase)},
 				{"life_points", view.life_points},
 				{"outcome", nullptr},
-				{"zones", nlohmann::json::array()},
-				{"field", nlohmann::json::array()},
+				{"zones", view.zones},
+				{"field", view.field},
 				{"disclosures", nlohmann::json::array()},
 		};
 
@@ -208,47 +237,10 @@ namespace cg::network::protocol
 			};
 		}
 
-		for (const auto& zone: view.zones)
-		{
-			nlohmann::json entry
-			{
-					{"player", name(zone.player)},
-					{"zone", name(zone.zone)},
-					{"count", zone.count},
-					{"cards", nlohmann::json::array()}
-			};
-			for (const auto& visible: zone.cards)
-			{
-				entry["cards"].push_back(card(visible));
-			}
-
-			result["zones"].push_back(std::move(entry));
-		}
-		for (const auto& slot: view.field)
-		{
-			nlohmann::json entry
-			{
-					{"zone", name(slot.zone)},
-					{"card", slot.card ? card(*slot.card) : nlohmann::json(nullptr)}
-			};
-			if (slot.player)
-			{
-				entry["player"] = name(*slot.player);
-			}
-			if (slot.column)
-			{
-				entry["column"] = std::to_underlying(*slot.column);
-			}
-
-			result["field"].push_back(std::move(entry));
-		}
-
 		// 接收者已由视图构建器过滤,仅交付本席可见的有序卡密
 		for (const auto& disclosure: view.disclosures)
 		{
 			result["disclosures"].push_back(nlohmann::json{{"cards", disclosure.cards}});
 		}
-
-		return result;
 	}
 }

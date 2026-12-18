@@ -3,6 +3,8 @@
 #include <span>
 #include <variant>
 
+#include <cg/utility/variant.hpp>
+
 #include <cg/domain/effect.hpp>
 #include <cg/domain/field.hpp>
 #include <cg/domain/player.hpp>
@@ -13,6 +15,7 @@
 
 #include <cg/execution/effect_source.hpp>
 #include <cg/execution/event.hpp>
+#include <cg/execution/value.hpp>
 
 namespace cg::execution
 {
@@ -40,12 +43,14 @@ namespace cg::execution
 	class TriggerOrderDecision
 	{
 	public:
+		using candidates_type = std::span<const TriggerChoice>;
+
 		// 需要做出选择的玩家
 		domain::Player player;
 		// true = 选发组(可选子集);false = 必发组(必须全选,仅决定顺序)
 		bool optional;
 		// 候选;驱动返回的索引指向此列表,顺序即发动顺序
-		std::span<const TriggerChoice> candidates;
+		candidates_type candidates;
 	};
 
 	// ==========================================================================================================
@@ -68,6 +73,8 @@ namespace cg::execution
 	class ChainResponseDecision
 	{
 	public:
+		using candidates_type = std::span<const ChainResponseChoice>;
+
 		// FIXME: 定义在合适的位置
 		using size_type = std::uint16_t;
 		constexpr static size_type max_length = 64;
@@ -79,7 +86,7 @@ namespace cg::execution
 		// 新环必须达到的速度下限(已有环时为最后一环的速度;否则NONE)
 		domain::EffectSpeed speed;
 		// 候选;驱动返回的下标指向此列表,返回空 = 放过
-		std::span<const ChainResponseChoice> candidates;
+		candidates_type candidates;
 	};
 
 	// ==========================================================================================================
@@ -106,9 +113,11 @@ namespace cg::execution
 	class AttackReplayDecision
 	{
 	public:
+		using candidates_type = std::span<const AttackReplayChoice>;
+
 		domain::Player player;
 		state::reference_slot_type attacker;
-		std::span<const AttackReplayChoice> candidates;
+		candidates_type candidates;
 	};
 
 	// ==========================================================================================================
@@ -120,16 +129,25 @@ namespace cg::execution
 	{
 		ORDINARY,
 		OWN_DECK_SEARCH,
+		OWN_HAND_OR_DECK,
 	};
 
 	class CardSelectionDecision
 	{
 	public:
+		using candidates_type = std::span<const state::reference_slot_type>;
+		using size_type = candidates_type::size_type;
+
 		domain::Player player;
 		CardSelectionKind kind;
-		std::size_t min;
-		std::size_t max;
-		std::span<const state::reference_slot_type> candidates;
+		size_type min;
+		size_type max;
+		candidates_type candidates;
+
+		[[nodiscard]] constexpr auto allows_deck_search() const noexcept -> bool
+		{
+			return kind == CardSelectionKind::OWN_DECK_SEARCH || kind == CardSelectionKind::OWN_HAND_OR_DECK;
+		}
 	};
 
 	// ==========================================================================================================
@@ -139,17 +157,21 @@ namespace cg::execution
 	class MonsterLocationDecision
 	{
 	public:
+		using candidates_type = std::span<const domain::MonsterLocation>;
+
 		domain::Player player;
-		state::reference_slot_type card;
-		std::span<const domain::MonsterLocation> candidates;
+		Card card;
+		candidates_type candidates;
 	};
 
 	class MonsterPositionDecision
 	{
 	public:
+		using candidates_type = std::span<const domain::Position>;
+
 		domain::Player player;
-		state::reference_slot_type card;
-		std::span<const domain::Position> candidates;
+		Card card;
+		candidates_type candidates;
 	};
 
 	// ==========================================================================================================
@@ -167,5 +189,31 @@ namespace cg::execution
 	{
 	public:
 		using variant::variant;
+
+		enum class Kind : std::uint8_t
+		{
+			TRIGGER_ORDER = utility::variant_index_v<TriggerOrderDecision, Decision>,
+			CHAIN_RESPONSE = utility::variant_index_v<ChainResponseDecision, Decision>,
+			ATTACK_REPLAY = utility::variant_index_v<AttackReplayDecision, Decision>,
+			CARD_SELECTION = utility::variant_index_v<CardSelectionDecision, Decision>,
+			MONSTER_LOCATION = utility::variant_index_v<MonsterLocationDecision, Decision>,
+			MONSTER_POSITION = utility::variant_index_v<MonsterPositionDecision, Decision>,
+		};
+
+		[[nodiscard]] constexpr auto kind() const noexcept -> Kind
+		{
+			return static_cast<Kind>(index());
+		}
+
+		[[nodiscard]] constexpr auto player() const noexcept -> domain::Player
+		{
+			return std::visit(
+				[](const auto& question) noexcept -> domain::Player
+				{
+					return question.player;
+				},
+				*this
+			);
+		}
 	};
 }

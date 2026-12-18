@@ -1,0 +1,48 @@
+{
+	"identity": {
+		"spell": {"tags": ["NORMAL"]}
+	},
+	"effects": [
+		{
+			"type": "activated",
+			"activation": {"mode": "activation"},
+			"effect": [
+				{
+					"call": "pick_resolution",
+					"args": {
+						"players": ["SELF"], "zones": ["DECK"], "min": 1, "max": 1,
+						"filter": {"call": "is_code", "args": {"card": {"call": "$"}, "code": 70500001}}
+					},
+					"bind": "selected"
+				},
+				{
+					"call": "special_summon",
+					"args": {
+						"card": {
+							"call": "sole_card",
+							"args": {
+								"group": {
+									"call": "find_cards",
+									"args": {
+										"players": ["SELF"], "zones": ["DECK"],
+										"filter": {"call": "is_code", "args": {"card": {"call": "$"}, "code": 70500015}}
+									}
+								}
+							}
+						},
+						"method": "EFFECT_SPECIAL",
+						"positions": ["FACE_UP_ATTACK", "FACE_UP_DEFENSE"]
+					}
+				},
+				{
+					"call": "pick_resolution",
+					"args": {
+						"players": ["SELF", "OPPONENT"], "zones": ["DECK"], "min": 1, "max": 1,
+						"filter": {"call": "is_code", "args": {"card": {"call": "$"}, "code": 70500001}}
+					},
+					"bind": "both_decks"
+				}
+			]
+		}
+	]
+}

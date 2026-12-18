@@ -17,7 +17,6 @@ namespace cg
 {
 	namespace dsl
 	{
-		class ActionCall;
 		class Expression;
 		class ExpressionList;
 	}
@@ -34,10 +33,12 @@ namespace cg
 
 	namespace execution
 	{
+		enum class InvokeMode : std::uint8_t;
+		class Binding;
 		class Context;
 		class CardStateResolver;
 		class Interpreter;
-	};
+	}
 }
 
 namespace cg::execution::primitives
@@ -80,12 +81,12 @@ namespace cg::execution::primitives
 	};
 
 	using handler_type = auto(const Call&, Context&) noexcept -> std::optional<Value>;
+	using action_handler_type = auto(const Call&, Context&, StatementResult&) noexcept -> std::optional<Value>;
 	using interactive_handler_type = auto(const Call&, Context&) noexcept -> Task<std::optional<Value>>;
 
 	[[nodiscard]] auto find_handler(dsl::Primitive primitive) noexcept -> handler_type*;
+	[[nodiscard]] auto find_action_handler(dsl::Primitive primitive) noexcept -> action_handler_type*;
 	[[nodiscard]] auto find_interactive_handler(dsl::Primitive primitive) noexcept -> interactive_handler_type*;
-
-	[[nodiscard]] auto finish_action(const dsl::ActionCall& action, Value& value, const state::State& state, const Context& context) noexcept -> StatementResult;
 
 	handler_type is_code;
 	handler_type is_card_type;
@@ -121,6 +122,11 @@ namespace cg::execution::primitives
 	handler_type sole_card;
 	handler_type equipped_card;
 
+	[[nodiscard]] auto bind_selection(const Call& call, const Context& context, Group selected) noexcept -> Binding;
+	[[nodiscard]] auto players_of(const Context& context, EnumMask mask) noexcept -> std::vector<domain::Player>;
+	[[nodiscard]] auto collect(const state::State& state, std::span<const domain::Player> players, utility::EnumMask<domain::Zone> zones) noexcept -> Group;
+	[[nodiscard]] auto select(const DecisionDriver& decisions, InvokeMode mode, CardSelectionDecision decision) noexcept -> Task<std::optional<Group>>;
+
 	handler_type find_cards;
 	handler_type exists_matching;
 	interactive_handler_type pick;
@@ -130,7 +136,7 @@ namespace cg::execution::primitives
 	handler_type send_to_graveyard;
 	handler_type return_to_deck;
 	handler_type release;
-	handler_type draw;
+	action_handler_type draw;
 	handler_type add_to_hand;
 	handler_type banish;
 	handler_type change_position;
@@ -152,7 +158,7 @@ namespace cg::execution::primitives
 	handler_type change_attack_target;
 	handler_type negate_attack;
 
-	handler_type effect_damage;
+	action_handler_type effect_damage;
 	handler_type recover_life;
 	handler_type pay_life;
 	handler_type pay_half_life;
@@ -176,22 +182,11 @@ namespace cg::execution::primitives
 		return utility::EnumMask<T>{static_cast<typename utility::EnumMask<T>::value_type>(mask)};
 	}
 
-	inline constexpr utility::EnumMask extra_deck_subtypes
+	constexpr utility::EnumMask extra_deck_subtypes
 	{
 			domain::CardSubtype::FUSION,
 			domain::CardSubtype::SYNCHRO,
 			domain::CardSubtype::XYZ,
 			domain::CardSubtype::LINK,
 	};
-
-	[[nodiscard]] auto players_of(const Context& context, EnumMask mask) noexcept -> std::vector<domain::Player>;
-	[[nodiscard]] auto collect(const state::State& state, std::span<const domain::Player> players, utility::EnumMask<domain::Zone> zones) noexcept -> Group;
-	[[nodiscard]] auto select(
-		const DecisionDriver& decisions,
-		const Context& context,
-		const Group& candidates,
-		std::size_t min,
-		std::size_t max,
-		CardSelectionKind kind = CardSelectionKind::ORDINARY
-	) noexcept -> Task<std::optional<Group>>;
 }

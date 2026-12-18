@@ -96,8 +96,8 @@ namespace cg::execution
 		[[nodiscard]] auto answer(const ChainResponseDecision& question) const noexcept -> std::optional<std::size_t>;
 		// 攻击
 		[[nodiscard]] auto answer(const AttackReplayDecision& question) const noexcept -> std::size_t;
-		// 选卡
-		[[nodiscard]] auto answer(const CardSelectionDecision& question) const noexcept -> Group;
+		// 空组表示合法放过,空值表示非法答复
+		[[nodiscard]] auto answer(const CardSelectionDecision& question) const noexcept -> std::optional<Group>;
 		// 选位置
 		[[nodiscard]] auto answer(const MonsterLocationDecision& question) const noexcept -> std::optional<domain::MonsterLocation>;
 		// 选表示形式

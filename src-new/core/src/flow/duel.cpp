@@ -1,6 +1,5 @@
 #include <cg/flow/duel.hpp>
 
-#include <algorithm>
 #include <tuple>
 
 #include <cg/utility/enum.hpp>
@@ -18,6 +17,7 @@ namespace cg::flow
 
 		for (const auto player: {domain::Player::FIRST, domain::Player::SECOND})
 		{
+			// 主卡组
 			for (const auto code: config_.decks[std::to_underlying(player)])
 			{
 				auto& card = state_.create_card(player, code);
@@ -26,7 +26,17 @@ namespace cg::flow
 				modify.move_to_deck_top(card, {domain::Reason::RULE});
 			}
 
+			// 主卡组需要洗牌
 			modify.shuffle_deck(player, random_);
+
+			// 额外卡组
+			for (const auto code: config_.extra_decks[std::to_underlying(player)])
+			{
+				auto& card = state_.create_card(player, code);
+				handles_.assign(card);
+
+				modify.move_to_extra_deck(card, {domain::Reason::RULE});
+			}
 		}
 	}
 
@@ -162,17 +172,7 @@ namespace cg::flow
 				}
 			);
 
-			// 选择结果必须是手牌里的不重复实例;不合格直接拒绝,不替玩家猜
-			const auto valid =
-					chosen.size() == excess && std::ranges::all_of(
-						chosen,
-						[&](const state::reference_slot_type card) noexcept -> bool
-						{
-							return std::ranges::contains(hand, card) && std::ranges::count(chosen, card) == 1;
-						}
-					);
-
-			if (!valid)
+			if (!chosen.has_value())
 			{
 				co_return fail(domain::RejectReason::INVALID_TARGET, "hand limit discard selection rejected");
 			}
@@ -180,7 +180,7 @@ namespace cg::flow
 			state::Modify modify{state_};
 
 			execution::EventWindowList windows{};
-			for (const auto card: chosen)
+			for (const auto card: *chosen)
 			{
 				modify.move_to_graveyard(modify.acquire(card), {domain::Reason::DISCARD, domain::Reason::RULE});
 

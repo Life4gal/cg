@@ -1,14 +1,11 @@
 #pragma once
 
 #include <optional>
-#include <span>
 #include <vector>
 
 #include <cg/flow/duel.hpp>
 #include <cg/flow/catalog.hpp>
 #include <cg/flow/decision_request.hpp>
-#include <cg/flow/player_options.hpp>
-#include <cg/flow/player_view.hpp>
 
 namespace cg::flow
 {
@@ -19,6 +16,8 @@ namespace cg::flow
 	class DuelSession
 	{
 		friend class MatchRecord;
+		friend class MatchReplay;
+		friend class PlayerSession;
 
 	public:
 		enum class Status : std::uint8_t
@@ -38,6 +37,7 @@ namespace cg::flow
 
 		using session_type = DecisionId::session_type;
 		using revision_type = CatalogId::revision_type;
+		using indices_type = execution::DecisionWait::indices_type;
 		// unexpected表示入口拒绝,调用方可继续使用原操作机会
 		using progress_result_type = result_type<Progress>;
 
@@ -53,9 +53,6 @@ namespace cg::flow
 		[[nodiscard]] auto random_hash() const noexcept -> std::uint64_t;
 		// 规则指纹按卡密汇总列表区域,重放还需区分同名实例和候选顺序
 		[[nodiscard]] auto order_hash() const noexcept -> std::uint64_t;
-		[[nodiscard]] auto resolve_action(domain::Player player, const CatalogId& id, std::size_t index) const noexcept -> result_type<CatalogActionPayload>;
-		// 将玩家下标映射为权威下标,使用本次问题的候选顺序
-		[[nodiscard]] auto resolve_reply(domain::Player player, DecisionId id, std::vector<std::size_t>& indices) const noexcept -> result_type<>;
 		[[nodiscard]] auto progress() noexcept -> Progress;
 		[[nodiscard]] auto execute(CatalogActionPayload action) noexcept -> execution::Task<result_type<>>;
 		[[nodiscard]] auto start_resolved(CatalogActionPayload action) noexcept -> Progress;
@@ -79,26 +76,15 @@ namespace cg::flow
 		// 恢复成功后丢弃未取出的展示,调用方同时重置双方构建器并清理旧状态线的待发数据
 		[[nodiscard]] auto restore(const Snapshot& snapshot) noexcept -> result_type<>;
 		[[nodiscard]] auto catalog() const noexcept -> result_type<std::vector<CatalogAction>>;
-		[[nodiscard]] auto expand(CatalogAction action) const noexcept -> result_type<std::vector<CatalogEntry>>;
-		// 仅向当前行动者提供可用候选,无候选时返回空,等待期间拒绝查询
-		[[nodiscard]] auto expand_view(const PlayerViewBuilder& builder, CatalogAction action) const noexcept -> result_type<std::optional<PlayerActionView>>;
+		[[nodiscard]] auto expand(CatalogAction action) const noexcept -> result_type<CatalogEntries>;
 
 		[[nodiscard]] auto initialize() noexcept -> progress_result_type;
 		[[nodiscard]] auto start(CatalogActionPayload action) noexcept -> progress_result_type;
 		[[nodiscard]] auto start(DeclareAttackAction action) noexcept -> progress_result_type;
-		// 由服务端传入已绑定的玩家,按当前轮次重新展开并提交所选动作
-		[[nodiscard]] auto start_view(domain::Player player, const CatalogId& id, std::size_t index) noexcept -> progress_result_type;
 		[[nodiscard]] auto pending() const noexcept -> std::optional<DecisionRequest>;
-		// 空闲或他人应答时返回空,无法完整定位候选时返回UNSUPPORTED_DECISION_VIEW
-		[[nodiscard]] auto pending_view(const PlayerViewBuilder& builder) const noexcept -> result_type<std::optional<PlayerDecisionView>>;
 		// 取出自上次读取以来执行产生的展示信息,同一批记录供双方视图复用
 		[[nodiscard]] auto take_disclosures() noexcept -> execution::DisclosureList;
-		// 初始化后每次推进返回时分别更新双方构建器,包括等待决策和对局结束时
-		// 仅读取会话,按构建器的视角过滤传入的展示并更新其身份记忆
-		[[nodiscard]] auto player_view(PlayerViewBuilder& builder, std::span<const execution::Disclosure> disclosures = {}) const noexcept -> result_type<PlayerView>;
 		// pending()的权威候选下标,空列表可用于放过响应,卷回放弃必须明确选中放弃项
-		[[nodiscard]] auto reply(domain::Player player, DecisionId id, std::vector<std::size_t> indices) noexcept -> progress_result_type;
-		// pending_view()的玩家候选下标,牌组检索按本次请求的展示顺序转换
-		[[nodiscard]] auto reply_view(domain::Player player, DecisionId id, std::vector<std::size_t> indices) noexcept -> progress_result_type;
+		[[nodiscard]] auto reply(domain::Player player, DecisionId id, indices_type indices) noexcept -> progress_result_type;
 	};
 }

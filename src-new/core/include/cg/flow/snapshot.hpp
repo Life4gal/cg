@@ -23,8 +23,6 @@ namespace cg::flow
 	class Snapshot
 	{
 	public:
-		using reference_slots_type = std::vector<Handle>;
-
 		// state::CardState
 		class CardState
 		{
@@ -41,7 +39,7 @@ namespace cg::flow
 				// 召唤前的位置
 				domain::Placement from;
 				// 召唤使用的素材
-				reference_slots_type materials;
+				handles_type materials;
 			};
 
 			class ScriptStatePerCard
@@ -78,7 +76,7 @@ namespace cg::flow
 			utility::EnumMask<state::TurnFlag> turn_flags;
 
 			// 当前持有的超量素材
-			reference_slots_type overlays;
+			handles_type overlays;
 
 			// 跨区域后即使回到原位置也不能恢复旧关联,翻面和同类场区内移动保留关联
 			state::CardRelation::generation_type generation;
@@ -105,9 +103,9 @@ namespace cg::flow
 				std::underlying_type_t<domain::AttackDefense> life_points;
 
 				// 卡组需要保证顺序一致
-				reference_slots_type deck_zones;
+				handles_type deck_zones;
 				// 其他列表区域的遍历顺序决定待答候选下标
-				reference_slots_type selection_order;
+				handles_type selection_order;
 			};
 
 			class LingeringModifier

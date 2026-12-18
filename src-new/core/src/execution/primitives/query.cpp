@@ -487,7 +487,8 @@ namespace cg::execution::primitives
 		return Integer{static_cast<Integer::value_type>(group->size())};
 	}
 
-	auto sole_card(const Call& call, Context&) noexcept -> std::optional<Value>
+	// ReSharper disable once CppParameterMayBeConstPtrOrRef
+	auto sole_card(const Call& call, Context& context) noexcept -> std::optional<Value>
 	{
 		const auto* group = call.argument<Group>(0);
 		if (group == nullptr || group->size() != 1)
@@ -495,10 +496,15 @@ namespace cg::execution::primitives
 			return std::nullopt;
 		}
 
+		if (const auto* selection = std::get_if<DeckSelection>(context.frame.find(call.expressions.get().front())))
+		{
+			return selection->cards().front();
+		}
+
 		return Card{*group->begin()};
 	}
 
-	auto equipped_card(const Call&, Context&) noexcept -> std::optional<Value>
+	auto equipped_card(const Call&, [[maybe_unused]] Context& context) noexcept -> std::optional<Value>
 	{
 		LIBASSERT_DEBUG_ASSERT(false, "primitive `equipped_card` is not implemented");
 

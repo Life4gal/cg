@@ -208,7 +208,7 @@ namespace cg::execution::primitives
 		return Void{};
 	}
 
-	auto draw(const Call& call, Context& context) noexcept -> std::optional<Value>
+	auto draw(const Call& call, Context& context, StatementResult& result) noexcept -> std::optional<Value>
 	{
 		const auto* players_mask = call.argument<EnumMask>(0);
 		const auto* count = call.argument<Integer>(1);
@@ -220,13 +220,13 @@ namespace cg::execution::primitives
 		// 干跑:校验已过,不落地副作用
 		if (context.mode == InvokeMode::DRY_RUN || *count <= 0)
 		{
-			return DrawResult{};
+			return Integer{0};
 		}
 
 		const state::Query query{call.state};
 		state::Modify modify{call.state};
 
-		DrawResult result{};
+		Integer::value_type drawn{};
 
 		for (const auto players = players_of(context, *players_mask);
 		     const auto player: players)
@@ -236,7 +236,8 @@ namespace cg::execution::primitives
 			// - 先记录败方,即使一张也抽不到,仍要处理同时抽卡的另一方(如变形壶)
 			if (peek_result.insufficient())
 			{
-				result.insufficient.add_with(player);
+				result.resolution.losers.add_with(player);
+				result.resolution.reason = domain::WinReason::DECK_OUT;
 			}
 
 			if (peek_result.cards.empty())
@@ -245,14 +246,13 @@ namespace cg::execution::primitives
 			}
 
 			auto cards = modify.draw_available_cards(peek_result);
-			result.drawn = result.drawn + static_cast<Integer::value_type>(cards.size());
+			drawn += static_cast<Integer::value_type>(cards.size());
 
 			const auto amount = static_cast<EventPayload::value_type>(cards.size());
 			context.pending_events.emplace_back(domain::EventCode::CARD_DRAWN, std::move(cards), player, amount);
 		}
 
-		// 如`星云新宇侠`部分抽到且有候选时仍要选卡,流程层在本环返回后检查败方
-		return result;
+		return Integer{drawn};
 	}
 
 	auto add_to_hand(const Call& call, Context& context) noexcept -> std::optional<Value>

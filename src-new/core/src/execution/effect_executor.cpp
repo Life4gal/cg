@@ -105,14 +105,7 @@ namespace cg::execution
 
 	auto EffectExecutor::resolve_effect_task(const dsl::ActivatedEffect& effect, Context& context) const noexcept -> Task<std::optional<Resolution>>
 	{
-		// 本环开始处理时逐张排除已失去关联的对象,之后脚本仍能检查刚由本环送墓的实例
-		for (auto& value: context.frame.bindings | std::views::values)
-		{
-			if (const auto* targets = std::get_if<Targets>(&value))
-			{
-				value = targets->related();
-			}
-		}
+		context.frame.resolve_targets();
 
 		const auto result = co_await interpreter_.execute_statements(effect.effect, context);
 		co_return result ? std::optional{result->resolution} : std::nullopt;

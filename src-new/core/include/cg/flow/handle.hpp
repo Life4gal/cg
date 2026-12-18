@@ -19,6 +19,8 @@ namespace cg::flow
 		using Opacity::Opacity;
 	};
 
+	using handles_type = std::vector<Handle>;
+
 	// Handle ↔ 实例引用
 	// - 引擎内部一律用state::reference_slot_type;只有协议/投影/快照在边界转换
 	// - 实例只增不删(State的deque),所以 handle 一经分配不再变化

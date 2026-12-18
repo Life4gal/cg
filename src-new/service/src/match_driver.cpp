@@ -1,24 +1,29 @@
 #include <cg/service/match_driver.hpp>
 
+#include <span>
+
 #include <cg/flow/match_record.hpp>
 
 namespace cg::service
 {
-	auto MatchDriver::player_update(
-		flow::PlayerViewBuilder& builder,
-		const flow::DuelSession::Status status,
-		const std::span<const execution::Disclosure> disclosures
-	) const noexcept -> PlayerUpdate
+	namespace
 	{
-		auto view = session_.player_view(builder, disclosures).value();
-		auto pending = session_.pending_view(builder).transform_error(
-			[](const flow::Rejection& error) noexcept -> domain::RejectReason
-			{
-				return error.reason;
-			}
-		);
+		[[nodiscard]] auto make_player_update(
+			flow::PlayerSession& player,
+			const flow::DuelSession::Status status,
+			const std::span<const execution::Disclosure> disclosures
+		) noexcept -> PlayerUpdate
+		{
+			auto view = player.view(disclosures).value();
+			auto pending = player.pending().transform_error(
+				[](const flow::Rejection& error) noexcept -> domain::RejectReason
+				{
+					return error.reason;
+				}
+			);
 
-		return {.status = status, .view = std::move(view), .pending = std::move(pending)};
+			return {.status = status, .view = std::move(view), .pending = std::move(pending)};
+		}
 	}
 
 	auto MatchDriver::update(flow::DuelSession::progress_result_type result) noexcept -> flow::result_type<MatchUpdate>
@@ -32,21 +37,19 @@ namespace cg::service
 
 		return MatchUpdate
 		{
-				.first = player_update(first_, result->status, disclosures),
-				.second = player_update(second_, result->status, disclosures),
+				.first = make_player_update(players_[0], result->status, disclosures),
+				.second = make_player_update(players_[1], result->status, disclosures),
 				.execution_error = std::move(result->execution_error),
 		};
 	}
 
 	MatchDriver::MatchDriver(const session_type session, content::CardSet cards, flow::DuelConfig config) noexcept
 		: session_{session, std::move(cards), std::move(config)},
-		  first_{domain::Player::FIRST},
-		  second_{domain::Player::SECOND} {}
+		  players_{flow::PlayerSession{session_, domain::Player::FIRST}, flow::PlayerSession{session_, domain::Player::SECOND}} {}
 
 	MatchDriver::MatchDriver(const session_type session, const content::CardSet& cards, const flow::DuelConfig& config, flow::MatchRecord& record) noexcept
 		: session_{session, cards, config, record},
-		  first_{domain::Player::FIRST},
-		  second_{domain::Player::SECOND} {}
+		  players_{flow::PlayerSession{session_, domain::Player::FIRST}, flow::PlayerSession{session_, domain::Player::SECOND}} {}
 
 	auto MatchDriver::initialize() noexcept -> flow::result_type<MatchUpdate>
 	{
@@ -55,27 +58,35 @@ namespace cg::service
 
 	auto MatchDriver::expand(const domain::Player player, const flow::CatalogAction action) const noexcept -> flow::result_type<std::optional<flow::PlayerActionView>>
 	{
-		if (player != domain::Player::FIRST && player != domain::Player::SECOND)
+		if (std::to_underlying(player) >= players_.size())
 		{
 			return flow::fail(domain::RejectReason::INVALID_TARGET, "invalid player");
 		}
 
-		return session_.expand_view(player == domain::Player::FIRST ? first_ : second_, action);
+		return players_[std::to_underlying(player)].expand(action);
 	}
 
 	auto MatchDriver::start(const domain::Player player, const flow::CatalogId& id, const index_type index) noexcept -> flow::result_type<MatchUpdate>
 	{
-		return update(session_.start_view(player, id, index));
+		if (std::to_underlying(player) >= players_.size())
+		{
+			return flow::fail(domain::RejectReason::INVALID_TARGET, "invalid player");
+		}
+		return update(players_[std::to_underlying(player)].start(id, index));
 	}
 
 	auto MatchDriver::reply(const domain::Player player, const flow::DecisionId& id, indices_type indices) noexcept -> flow::result_type<MatchUpdate>
 	{
-		return update(session_.reply_view(player, id, std::move(indices)));
+		if (std::to_underlying(player) >= players_.size())
+		{
+			return flow::fail(domain::RejectReason::INVALID_TARGET, "invalid player");
+		}
+		return update(players_[std::to_underlying(player)].reply(id, std::move(indices)));
 	}
 
 	auto MatchDriver::reconnect(const domain::Player player) noexcept -> flow::result_type<PlayerUpdate>
 	{
-		if (player != domain::Player::FIRST && player != domain::Player::SECOND)
+		if (std::to_underlying(player) >= players_.size())
 		{
 			return flow::fail(domain::RejectReason::INVALID_TARGET, "invalid player");
 		}
@@ -86,7 +97,7 @@ namespace cg::service
 			return flow::fail(domain::RejectReason::NOT_INITIALIZED, "duel not initialized");
 		}
 
-		return player_update(player == domain::Player::FIRST ? first_ : second_, *status, {});
+		return make_player_update(players_[std::to_underlying(player)], *status, {});
 	}
 
 	auto MatchDriver::hash() const noexcept -> std::uint64_t
@@ -106,8 +117,10 @@ namespace cg::service
 			return std::unexpected{std::move(result.error())};
 		}
 
-		first_.reset();
-		second_.reset();
+		for (auto& player: players_)
+		{
+			player.reset();
+		}
 
 		return update(flow::DuelSession::Progress{.status = session_.current_status().value(), .execution_error = std::nullopt});
 	}

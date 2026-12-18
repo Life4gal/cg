@@ -1,6 +1,6 @@
 #pragma once
 
-#include <cg/flow/duel_session.hpp>
+#include <cg/flow/player_session.hpp>
 
 #include <doctest/doctest.h>
 

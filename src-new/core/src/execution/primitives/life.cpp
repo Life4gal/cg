@@ -6,8 +6,9 @@
 
 namespace cg::execution::primitives
 {
-	auto effect_damage(const Call& call, Context& context) noexcept -> std::optional<Value>
+	auto effect_damage(const Call& call, Context& context, StatementResult& result) noexcept -> std::optional<Value>
 	{
+		const state::Query query{call.state};
 		state::Modify modify{call.state};
 
 		const auto* players_mask = call.argument<EnumMask>(0);
@@ -31,6 +32,13 @@ namespace cg::execution::primitives
 			modify.change_life_points(player, -value);
 
 			context.pending_events.emplace_back(domain::EventCode::EFFECT_DAMAGE, context.source, player, value);
+		}
+
+		// 同一次效果伤害先处理所有玩家,双方LP同时归零时保留双方败北的结果
+		if (const auto losers = query.players_without_life_points();
+			!losers.empty())
+		{
+			result = {StatementFlow::RETURN, {.losers = losers, .reason = domain::WinReason::LIFE_POINTS}};
 		}
 
 		return Void{};

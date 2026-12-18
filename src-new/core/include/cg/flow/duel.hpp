@@ -386,8 +386,8 @@ namespace cg::flow
 		[[nodiscard]] auto turn() const noexcept -> const Turn&;
 		// 胜负(进行中为空)
 		[[nodiscard]] auto outcome() const noexcept -> const std::optional<Outcome>&;
-		// 公共投影(含hash,供失步检测/差分)
-		[[nodiscard]] auto projection(domain::Player viewer) const noexcept -> Projection;
+		// 权威端差分检查(含局内句柄和投影指纹)
+		[[nodiscard]] auto projection() const noexcept -> Projection;
 		// 全量状态指纹:状态层 + 流程层(回合/阶段/战斗步骤/连锁/优先权/进行中攻击/胜负)
 		[[nodiscard]] auto hash() const noexcept -> std::uint64_t;
 		// 正在构筑的连锁(窗口外为空,引用只在本次响应期间有效)
@@ -475,7 +475,7 @@ namespace cg::flow
 		[[nodiscard]] auto catalog() const noexcept -> std::vector<CatalogAction>;
 
 		// 展开某一类的全部候选(每条都带可用性与拒绝理由)
-		[[nodiscard]] auto expand(CatalogAction action) const noexcept -> std::vector<CatalogEntry>;
+		[[nodiscard]] auto expand(CatalogAction action) const noexcept -> CatalogEntries;
 
 		// ================================================================
 		// ---- 快照 ----

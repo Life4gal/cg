@@ -26,7 +26,7 @@ namespace cg::flow
 		[[nodiscard]] constexpr auto operator==(const CardLocation&) const noexcept -> bool = default;
 	};
 
-	// 仅供当前应答玩家使用,候选下标交给reply_view
+	// 仅供当前应答玩家使用,候选下标交给PlayerSession::reply
 	class PlayerDecisionView
 	{
 	public:
@@ -51,8 +51,10 @@ namespace cg::flow
 				[[nodiscard]] auto operator==(const Choice&) const noexcept -> bool = default;
 			};
 
+			using candidates_type = std::vector<Choice>;
+
 			bool optional;
-			std::vector<Choice> candidates;
+			candidates_type candidates;
 		};
 
 		class ChainResponseDecision
@@ -67,9 +69,11 @@ namespace cg::flow
 				domain::EffectSpeed speed;
 			};
 
+			using candidates_type = std::vector<Choice>;
+
 			execution::ChainResponseDecision::size_type length;
 			domain::EffectSpeed speed;
-			std::vector<Choice> candidates;
+			candidates_type candidates;
 		};
 
 		class AttackReplayDecision
@@ -81,39 +85,54 @@ namespace cg::flow
 				using variant::variant;
 			};
 
+			using candidates_type = std::vector<Choice>;
+
 			CardLocation attacker;
-			std::vector<Choice> candidates;
+			candidates_type candidates;
+		};
+
+		// 牌组卡只显示卡密,同名实例按本题下标区分
+		class DeckCard
+		{
+		public:
+			domain::CardCode code;
+
+			[[nodiscard]] constexpr auto operator==(const DeckCard&) const noexcept -> bool = default;
+		};
+
+		class SelectionCard : public std::variant<CardLocation, DeckCard>
+		{
+		public:
+			using variant::variant;
 		};
 
 		class CardSelectionDecision
 		{
 		public:
-			std::size_t min;
-			std::size_t max;
-			std::vector<CardLocation> candidates;
-		};
+			using candidates_type = std::vector<SelectionCard>;
+			using size_type = candidates_type::size_type;
 
-		// 己方牌组检索,卡密可重复,下标仅在当前请求内有效
-		class DeckSelectionDecision
-		{
-		public:
-			std::size_t min;
-			std::size_t max;
-			std::vector<domain::CardCode> candidates;
+			size_type min;
+			size_type max;
+			candidates_type candidates;
 		};
 
 		class MonsterLocationDecision
 		{
 		public:
-			CardLocation card;
-			std::vector<domain::MonsterLocation> candidates;
+			using candidates_type = std::vector<domain::MonsterLocation>;
+
+			SelectionCard card;
+			candidates_type candidates;
 		};
 
 		class MonsterPositionDecision
 		{
 		public:
-			CardLocation card;
-			std::vector<domain::Position> candidates;
+			using candidates_type = std::vector<domain::Position>;
+
+			SelectionCard card;
+			candidates_type candidates;
 		};
 
 		class Payload : public std::variant<
@@ -121,7 +140,6 @@ namespace cg::flow
 					ChainResponseDecision,
 					AttackReplayDecision,
 					CardSelectionDecision,
-					DeckSelectionDecision,
 					MonsterLocationDecision,
 					MonsterPositionDecision
 				>

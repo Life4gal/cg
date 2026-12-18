@@ -7,7 +7,7 @@
 
 #include <cg/dsl/vocabulary.hpp>
 
-#include <cg/execution/value.hpp>
+#include <cg/execution/frame.hpp>
 #include <cg/execution/task.hpp>
 #include <cg/execution/decision_driver.hpp>
 #include <cg/execution/resolution.hpp>
@@ -63,10 +63,12 @@ namespace cg::execution
 		std::reference_wrapper<const content::CardSet> card_set_;
 		std::reference_wrapper<const CardStateResolver> state_resolver_;
 
+		// 迭代期间脚本可以再次写入绑定,循环体挂起前先取得本次遍历的全部元素
+		[[nodiscard]] auto loop_cards(const dsl::Expression& expression, Context& context) const noexcept -> std::optional<DeckSelection::value_type>;
+
 		[[nodiscard]] auto prepare(dsl::Primitive primitive, const dsl::ExpressionList& expressions, Context& context) const noexcept -> std::optional<primitives::Call>;
-		[[nodiscard]] auto invoke(dsl::Primitive primitive, const dsl::ExpressionList& expressions, Context& context) const noexcept -> std::optional<Value>;
-		[[nodiscard]] auto invoke_interactive(const dsl::ActionCall& call, Context& context) const noexcept -> Task<std::optional<Value>>;
-		[[nodiscard]] auto complete_action(const dsl::ActionCall& call, Context& context, std::size_t before, Value& value) const noexcept -> StatementResult;
+		[[nodiscard]] auto invoke(dsl::Primitive primitive, const dsl::ExpressionList& expressions, Context& context, StatementResult* result = nullptr) const noexcept -> std::optional<Value>;
+		[[nodiscard]] auto invoke_interactive(const dsl::ActionCall& call, Context& context) const noexcept -> Task<std::optional<Binding>>;
 		// null-opt表示执行失败,RETURN逐层传到本段入口,不影响下一段或下一环
 		[[nodiscard]] auto execute_statements(const dsl::StatementList& statements, Context& context) const noexcept -> Task<std::optional<StatementResult>>;
 

@@ -64,7 +64,7 @@ namespace cg::network::protocol
 					{"session", std::to_string(session)},
 					{"seq", std::to_string(sequence)},
 					{"status", name(value.status)},
-					{"view", encode(value.view)},
+					{"view", value.view},
 					{"pending", nullptr},
 			};
 
@@ -74,7 +74,7 @@ namespace cg::network::protocol
 			}
 			else if (*value.pending)
 			{
-				message["pending"] = encode(**value.pending);
+				message["pending"] = **value.pending;
 			}
 
 			return message.dump();
@@ -178,7 +178,7 @@ namespace cg::network::protocol
 				{"version", version},
 				{"type", "options"},
 				{"request_id", std::to_string(request)},
-				{"options", view ? encode(*view) : nlohmann::json(nullptr)}
+				{"options", view ? nlohmann::json(*view) : nlohmann::json(nullptr)}
 		}.dump();
 	}
 

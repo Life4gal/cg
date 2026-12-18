@@ -311,7 +311,7 @@ namespace cg::flow
 					.candidates = candidates
 			}
 		);
-		if (selected.size() != 1 || !std::ranges::contains(candidates, *selected.begin()))
+		if (!selected || selected->empty())
 		{
 			co_return;
 		}
@@ -322,7 +322,7 @@ namespace cg::flow
 		}
 
 		// 连锁 1 也在本环选卡,原连锁收尾后才进行召唤
-		const auto card = *selected.begin();
+		const auto card = *selected->begin();
 		if (!context.has_linked_chain())
 		{
 			after_chain.push_back(card);

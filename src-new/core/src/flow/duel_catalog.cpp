@@ -124,7 +124,7 @@ namespace cg::flow
 
 				for (const auto& materials: material_sets)
 				{
-					std::vector<Handle> tributes{};
+					handles_type tributes{};
 					tributes.reserve(materials.size());
 
 					for (const auto material: materials)
@@ -505,7 +505,7 @@ namespace cg::flow
 		return actions;
 	}
 
-	auto Duel::expand(const CatalogAction action) const noexcept -> std::vector<CatalogEntry>
+	auto Duel::expand(const CatalogAction action) const noexcept -> CatalogEntries
 	{
 		if (!initialized_ || outcome_.has_value())
 		{

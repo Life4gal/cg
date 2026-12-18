@@ -71,12 +71,12 @@ TEST_CASE("flow::MatchReplay 权威会话只记录已接受的输入,非法动�
 			REQUIRE(checked_status(session.start(flow::CatalogActionPayload{flow::AdvancePhaseAction{}})) == Status::IDLE);
 		}
 
-		flow::PlayerViewBuilder viewer{player};
-		const auto options = session.expand_view(viewer, Action::ACTIVATE).value().value();
+		flow::PlayerSession viewer{session, player};
+		const auto options = viewer.expand(Action::ACTIVATE).value().value();
 		const auto rejected = session.start(invalid);
 		REQUIRE_FALSE(rejected.has_value());
 		CHECK(rejected.error().reason == domain::RejectReason::INVALID_TARGET);
-		CHECK(session.expand_view(viewer, Action::ACTIVATE).value().value() == options);
+		CHECK(viewer.expand(Action::ACTIVATE).value().value() == options);
 		REQUIRE(record.steps.size() == 3);
 
 		const auto activate = session.expand(Action::ACTIVATE).value().front().action;
@@ -92,13 +92,21 @@ TEST_CASE("flow::MatchReplay 权威会话只记录已接受的输入,非法动�
 		REQUIRE(record.steps.size() == 5);
 		CHECK(std::get<flow::CatalogActionPayload>(record.steps[3].input) == activate);
 		const auto& answer = std::get<flow::MatchRecord::Reply>(record.steps[4].input);
-		CHECK(answer.decision == prompt.payload.index());
+		CHECK(answer.decision == execution::Decision::Kind::CARD_SELECTION);
 		CHECK(answer.indices == std::vector<std::size_t>{1});
 		CHECK(record.steps.back().check.hash == session.hash());
 	}
 
 	const auto replay = flow::MatchReplay::run(41, cards, record).value();
 	CHECK(replay->hash() == record.steps.back().check.hash);
+
+	auto wrong_kind = record;
+	std::get<flow::MatchRecord::Reply>(wrong_kind.steps[4].input).decision = execution::Decision::Kind::MONSTER_LOCATION;
+	const auto mismatch = flow::MatchReplay::run(42, cards, wrong_kind);
+	REQUIRE_FALSE(mismatch.has_value());
+	CHECK(mismatch.error().step == 4);
+	CHECK(mismatch.error().reason == flow::MatchReplay::Mismatch::INPUT);
+
 	record.steps[3].input = invalid;
 	const auto changed = flow::MatchReplay::run(42, cards, record);
 	REQUIRE_FALSE(changed.has_value());
@@ -161,13 +169,13 @@ TEST_CASE("flow::MatchReplay 龙之灵庙记录权威下标,重放后送墓同�
 	{
 		flow::DuelSession match{31, cards, config, record};
 		REQUIRE(match.restore(setup).has_value());
-		flow::PlayerViewBuilder builder{player};
-		const auto activate = match.expand_view(builder, Action::ACTIVATE).value().value();
-		REQUIRE(checked_status(match.start_view(player, activate.id, 0)) == Status::WAITING);
-		const auto prompt = match.pending_view(builder).value().value();
-		const auto& selection = std::get<flow::PlayerDecisionView::DeckSelectionDecision>(prompt.payload);
-		REQUIRE(selection.candidates.front() == alternative);
-		REQUIRE(checked_status(match.reply_view(player, prompt.id, {0})) == Status::IDLE);
+		flow::PlayerSession participant{match, player};
+		const auto activate = participant.expand(Action::ACTIVATE).value().value();
+		REQUIRE(checked_status(participant.start(activate.id, 0)) == Status::WAITING);
+		const auto prompt = participant.pending().value().value();
+		const auto& selection = std::get<flow::PlayerDecisionView::CardSelectionDecision>(prompt.payload);
+		REQUIRE(std::get<flow::PlayerDecisionView::DeckCard>(selection.candidates.front()).code == alternative);
+		REQUIRE(checked_status(participant.reply(prompt.id, {0})) == Status::IDLE);
 	}
 	REQUIRE(record.steps.size() == 3);
 	const auto& answer = std::get<flow::MatchRecord::Reply>(record.steps.back().input);
@@ -247,9 +255,9 @@ TEST_CASE("flow::MatchReplay 巨大老鼠互相战破,重放到第二席选发�
 	CHECK(replay->hash() == live.hash());
 
 	// 后入链的第一席先选卡,相同卡密的实例要能在重放后落到同一格
-	const auto resolve = [&](flow::DuelSession& session, const flow::DecisionId id) -> flow::Snapshot::reference_slots_type
+	const auto resolve = [&](flow::DuelSession& session, const flow::DecisionId id) -> flow::handles_type
 	{
-		flow::Snapshot::reference_slots_type summoned;
+		flow::handles_type summoned;
 		REQUIRE(checked_status(session.reply(first, id, {0})) == Status::WAITING);
 		for (const auto player: {first, second})
 		{
@@ -294,40 +302,40 @@ TEST_CASE("flow::Match 主动操作按局与空闲轮次校验,拒绝非法输�
 		deck.assign(10, spell);
 	}
 	flow::DuelSession session{3, cards, config};
-	flow::PlayerViewBuilder owner{domain::Player::FIRST};
-	constexpr auto player = domain::Player::FIRST;
-	CHECK(session.expand_view(owner, Action::ACTIVATE).error().reason == domain::RejectReason::NOT_INITIALIZED);
+	flow::PlayerSession owner{session, domain::Player::FIRST};
+	flow::PlayerSession opponent{session, domain::Player::SECOND};
+	CHECK(owner.expand(Action::ACTIVATE).error().reason == domain::RejectReason::NOT_INITIALIZED);
 	REQUIRE(checked_status(session.initialize()) == Status::IDLE);
-	const auto advance = session.expand_view(owner, Action::ADVANCE_PHASE).value().value();
-	CHECK_FALSE(session.expand_view(owner, Action::ACTIVATE).value().has_value());
+	const auto advance = owner.expand(Action::ADVANCE_PHASE).value().value();
+	CHECK_FALSE(owner.expand(Action::ACTIVATE).value().has_value());
 	REQUIRE(checked_status(session.start(flow::CatalogActionPayload{flow::AdvancePhaseAction{}})) == Status::IDLE);
-	CHECK_FALSE(session.start_view(player, advance.id, 0).has_value());
-	const auto next = session.expand_view(owner, Action::ADVANCE_PHASE).value().value();
-	REQUIRE(checked_status(session.start_view(player, next.id, 0)) == Status::IDLE);
+	CHECK_FALSE(owner.start(advance.id, 0).has_value());
+	const auto next = owner.expand(Action::ADVANCE_PHASE).value().value();
+	REQUIRE(checked_status(owner.start(next.id, 0)) == Status::IDLE);
 	const auto snapshot = session.snapshot().value();
-	const auto before = session.expand_view(owner, Action::ACTIVATE).value().value();
+	const auto before = owner.expand(Action::ACTIVATE).value().value();
 	REQUIRE(session.restore(snapshot).has_value());
 	owner.reset();
-	const auto current = session.expand_view(owner, Action::ACTIVATE).value().value();
+	const auto current = owner.expand(Action::ACTIVATE).value().value();
 	CHECK(current.id != before.id);
 	CHECK(current.candidates == before.candidates);
 	const auto hash = session.hash();
 	auto foreign = current.id;
 	++foreign.session;
-	CHECK_FALSE(session.start_view(player, foreign, 0).has_value());
-	CHECK_FALSE(session.start_view(player, before.id, 0).has_value());
-	CHECK_FALSE(session.start_view(domain::Player::SECOND, current.id, 0).has_value());
-	CHECK_FALSE(session.start_view(player, current.id, current.candidates.size()).has_value());
+	CHECK_FALSE(owner.start(foreign, 0).has_value());
+	CHECK_FALSE(owner.start(before.id, 0).has_value());
+	CHECK_FALSE(opponent.start(current.id, 0).has_value());
+	CHECK_FALSE(owner.start(current.id, current.candidates.size()).has_value());
 	CHECK(session.hash() == hash);
-	CHECK(session.expand_view(owner, Action::ACTIVATE).value().value() == current);
-	REQUIRE(checked_status(session.start_view(player, current.id, 0)) == Status::WAITING);
-	const auto prompt = session.pending_view(owner).value().value();
-	CHECK_FALSE(session.expand_view(owner, Action::ADVANCE_PHASE).has_value());
-	CHECK_FALSE(session.start_view(player, current.id, 0).has_value());
-	CHECK(session.pending_view(owner).value().value().id == prompt.id);
-	REQUIRE(checked_status(session.reply_view(player, prompt.id, {0})) == Status::IDLE);
-	CHECK_FALSE(session.start_view(player, current.id, 0).has_value());
-	CHECK(session.expand_view(owner, Action::ACTIVATE).value().value().id != current.id);
+	CHECK(owner.expand(Action::ACTIVATE).value().value() == current);
+	REQUIRE(checked_status(owner.start(current.id, 0)) == Status::WAITING);
+	const auto prompt = owner.pending().value().value();
+	CHECK_FALSE(owner.expand(Action::ADVANCE_PHASE).has_value());
+	CHECK_FALSE(owner.start(current.id, 0).has_value());
+	CHECK(owner.pending().value().value().id == prompt.id);
+	REQUIRE(checked_status(owner.reply(prompt.id, {0})) == Status::IDLE);
+	CHECK_FALSE(owner.start(current.id, 0).has_value());
+	CHECK(owner.expand(Action::ACTIVATE).value().value().id != current.id);
 }
 
 TEST_CASE("flow::Match 玩家主动候选按手牌与场上位置提交,隐藏对手里侧身份")
@@ -345,7 +353,7 @@ TEST_CASE("flow::Match 玩家主动候选按手牌与场上位置提交,隐藏�
 		deck.assign(10, monster);
 	}
 	flow::DuelSession session{4, cards, config};
-	flow::PlayerViewBuilder builder{first};
+	flow::PlayerSession participant{session, first};
 	REQUIRE(checked_status(session.initialize()) == Status::IDLE);
 	auto setup = session.snapshot().value();
 	setup.phase = domain::Phase::MAIN_1;
@@ -366,7 +374,7 @@ TEST_CASE("flow::Match 玩家主动候选按手牌与场上位置提交,隐藏�
 	setup.state.cards.at(hand[3]).code = spell;
 	setup.state.cards.at(other.front()).placement = domain::MonsterPlacement{Column::C4, Position::FACE_DOWN_DEFENSE};
 	REQUIRE(session.restore(setup).has_value());
-	const auto initial = session.player_view(builder).value();
+	const auto initial = participant.view().value();
 	const auto zone = std::ranges::find_if(initial.zones,
 	                                       [](const flow::PlayerView::Zone& pile) noexcept -> bool
 	                                       {
@@ -375,13 +383,13 @@ TEST_CASE("flow::Match 玩家主动候选按手牌与场上位置提交,隐藏�
 	REQUIRE(zone != initial.zones.end());
 	const auto submit = [&](const View& view, const std::size_t index)
 	{
-		REQUIRE(checked_status(session.start_view(first, view.id, index)) == Status::IDLE);
+		REQUIRE(checked_status(participant.start(view.id, index)) == Status::IDLE);
 		return session.snapshot().value();
 	};
 
 	SUBCASE("盖放魔法卡,提交末项")
 	{
-		const auto view = session.expand_view(builder, Action::SET_SPELL_TRAP).value().value();
+		const auto view = participant.expand(Action::SET_SPELL_TRAP).value().value();
 		REQUIRE(view.candidates.size() == 5);
 		const auto& set = std::get<View::SetSpellTrap>(view.candidates.back());
 		CHECK(zone->cards.at(set.card.index.value()).code == spell);
@@ -392,7 +400,7 @@ TEST_CASE("flow::Match 玩家主动候选按手牌与场上位置提交,隐藏�
 
 	SUBCASE("上级盖放,两只祭品包含里侧怪兽")
 	{
-		const auto view = session.expand_view(builder, Action::SET_SUMMON).value().value();
+		const auto view = participant.expand(Action::SET_SUMMON).value().value();
 		const auto found = std::ranges::find_if(view.candidates,
 		                                        [](const View::Candidate& candidate) noexcept -> bool
 		                                        {
@@ -412,8 +420,8 @@ TEST_CASE("flow::Match 玩家主动候选按手牌与场上位置提交,隐藏�
 
 	SUBCASE("过滤不可用项后反转召唤和改变表示形式")
 	{
-		const auto flip = session.expand_view(builder, Action::FLIP_SUMMON).value().value();
-		const auto change = session.expand_view(builder, Action::CHANGE_POSITION).value().value();
+		const auto flip = participant.expand(Action::FLIP_SUMMON).value().value();
+		const auto change = participant.expand(Action::CHANGE_POSITION).value().value();
 		REQUIRE(flip.candidates.size() == 1);
 		CHECK(std::get<View::FlipSummon>(flip.candidates.front()).card.column == Column::C2);
 		REQUIRE(change.candidates.size() == 1);
@@ -422,8 +430,8 @@ TEST_CASE("flow::Match 玩家主动候选按手牌与场上位置提交,隐藏�
 		CHECK(choice.position == Position::FACE_UP_DEFENSE);
 		const auto changed = submit(change, 0);
 		CHECK(std::get<domain::MonsterPlacement>(changed.state.cards.at(hand[0]).placement).position == choice.position);
-		CHECK_FALSE(session.start_view(first, flip.id, 0).has_value());
-		const auto flipped = submit(session.expand_view(builder, Action::FLIP_SUMMON).value().value(), 0);
+		CHECK_FALSE(participant.start(flip.id, 0).has_value());
+		const auto flipped = submit(participant.expand(Action::FLIP_SUMMON).value().value(), 0);
 		CHECK(std::get<domain::MonsterPlacement>(flipped.state.cards.at(hand[1]).placement).position == Position::FACE_UP_ATTACK);
 	}
 
@@ -432,12 +440,12 @@ TEST_CASE("flow::Match 玩家主动候选按手牌与场上位置提交,隐藏�
 		setup.turn_id = domain::TurnId{3};
 		setup.phase = domain::Phase::BATTLE;
 		REQUIRE(session.restore(setup).has_value());
-		builder.reset();
-		const auto original = session.expand_view(builder, Action::DECLARE_ATTACK).value().value();
+		participant.reset();
+		const auto original = participant.expand(Action::DECLARE_ATTACK).value().value();
 		setup.state.cards.at(other.front()).code = tribute;
 		REQUIRE(session.restore(setup).has_value());
-		builder.reset();
-		const auto view = session.expand_view(builder, Action::DECLARE_ATTACK).value().value();
+		participant.reset();
+		const auto view = participant.expand(Action::DECLARE_ATTACK).value().value();
 		CHECK(view.candidates == original.candidates);
 		REQUIRE(view.candidates.size() == 1);
 		const auto& attack = std::get<View::DeclareAttack>(view.candidates.front());

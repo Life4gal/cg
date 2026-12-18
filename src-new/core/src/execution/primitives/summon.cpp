@@ -143,7 +143,13 @@ namespace cg::execution::primitives
 
 		// 效果特招在结算到这一环时立刻落地(不另开连锁,也没有可被"无效召唤"的宣言窗口)
 		// - 落地成功的事件进pending_events,由流程层在本条连锁结算完之后开新时点
-		const auto location = co_await call.decisions.get().ask<MonsterLocationDecision>({.player = context.controller, .card = *card, .candidates = candidates});
+		const auto location = co_await call.decisions.get().ask<MonsterLocationDecision>(
+			{
+					.player = context.controller,
+					.card = *card,
+					.candidates = candidates
+			}
+		);
 		if (!location.has_value() || !std::ranges::contains(candidates, *location))
 		{
 			co_return std::nullopt;
@@ -156,7 +162,13 @@ namespace cg::execution::primitives
 			std::ranges::copy(allowed, choices.begin());
 
 			const auto options = std::span{choices}.first(allowed.size());
-			const auto selected = co_await call.decisions.get().ask<MonsterPositionDecision>({.player = context.controller, .card = *card, .candidates = options});
+			const auto selected = co_await call.decisions.get().ask<MonsterPositionDecision>(
+				{
+						.player = context.controller,
+						.card = *card,
+						.candidates = options
+				}
+			);
 			if (!selected || !std::ranges::contains(options, *selected))
 			{
 				co_return std::nullopt;
@@ -192,7 +204,7 @@ namespace cg::execution::primitives
 		// 仪式怪兽:自己手牌、仪式怪兽、脚本含RitualProcedure
 		auto monster_candidates = collect(call.state, {&context.controller, 1}, utility::EnumMask{domain::Zone::HAND});
 		std::erase_if(
-			monster_candidates.operator Group::value_type&(),
+			monster_candidates.value(),
 			[&](const state::reference_slot_type card) noexcept -> bool
 			{
 				const auto code = card.get().code();
@@ -238,7 +250,17 @@ namespace cg::execution::primitives
 			monster_candidates = *std::move(filtered);
 		}
 
-		const auto selected_monster = co_await select(call.decisions, context, monster_candidates, 1, 1);
+		const auto selected_monster = co_await select(
+			call.decisions,
+			context.mode,
+			{
+					.player = context.controller,
+					.kind = CardSelectionKind::ORDINARY,
+					.min = 1,
+					.max = 1,
+					.candidates = monster_candidates
+			}
+		);
 		if (!selected_monster.has_value() || selected_monster->empty())
 		{
 			co_return std::nullopt;
@@ -296,7 +318,7 @@ namespace cg::execution::primitives
 			utility::EnumMask{domain::Zone::HAND, domain::Zone::MONSTER, domain::Zone::EXTRA_MONSTER}
 		);
 		std::erase_if(
-			material_candidates.operator Group::value_type&(),
+			material_candidates.value(),
 			[&](const state::reference_slot_type card) noexcept -> bool
 			{
 				if (card == monster)
@@ -332,7 +354,17 @@ namespace cg::execution::primitives
 			co_return std::nullopt;
 		}
 
-		const auto selected_materials = co_await select(call.decisions, context, *filtered, 1, filtered->size());
+		const auto selected_materials = co_await select(
+			call.decisions,
+			context.mode,
+			{
+					.player = context.controller,
+					.kind = CardSelectionKind::ORDINARY,
+					.min = 1,
+					.max = filtered->size(),
+					.candidates = *filtered
+			}
+		);
 		if (!selected_materials.has_value() || selected_materials->empty())
 		{
 			co_return std::nullopt;
@@ -344,7 +376,7 @@ namespace cg::execution::primitives
 			total_level += static_cast<std::uint64_t>(call.card_state_resolver.get().level(material));
 		}
 
-		if (std::cmp_not_equal(total_level, target_level->operator Integer::value_type()))
+		if (std::cmp_not_equal(total_level, target_level->value()))
 		{
 			co_return std::nullopt;
 		}
@@ -361,7 +393,13 @@ namespace cg::execution::primitives
 			co_return Void{};
 		}
 
-		const auto location = co_await call.decisions.get().ask<MonsterLocationDecision>({.player = context.controller, .card = monster, .candidates = candidates});
+		const auto location = co_await call.decisions.get().ask<MonsterLocationDecision>(
+			{
+					.player = context.controller,
+					.card = Card{monster},
+					.candidates = candidates
+			}
+		);
 		if (!location.has_value() || !std::ranges::contains(candidates, *location))
 		{
 			co_return std::nullopt;

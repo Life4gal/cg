@@ -1,10 +1,10 @@
 #pragma once
 
+#include <array>
 #include <expected>
 #include <optional>
-#include <span>
 
-#include <cg/flow/duel_session.hpp>
+#include <cg/flow/player_session.hpp>
 
 namespace cg::service
 {
@@ -13,9 +13,11 @@ namespace cg::service
 	class PlayerUpdate
 	{
 	public:
+		using pending_type = std::expected<std::optional<flow::PlayerDecisionView>, domain::RejectReason>;
+
 		flow::DuelSession::Status status;
 		flow::PlayerView view;
-		std::expected<std::optional<flow::PlayerDecisionView>, domain::RejectReason> pending;
+		pending_type pending;
 	};
 
 	// 仅供权威端分发
@@ -33,20 +35,14 @@ namespace cg::service
 	class MatchDriver
 	{
 	public:
-		using session_type = flow::CatalogId::session_type;
-		using indices_type = execution::DecisionWait::indices_type;
+		using session_type = flow::DuelSession::session_type;
+		using indices_type = flow::PlayerSession::indices_type;
 		using index_type = indices_type::value_type;
 
 	private:
 		flow::DuelSession session_;
-		flow::PlayerViewBuilder first_;
-		flow::PlayerViewBuilder second_;
+		std::array<flow::PlayerSession, 2> players_;
 
-		[[nodiscard]] auto player_update(
-			flow::PlayerViewBuilder& builder,
-			flow::DuelSession::Status status,
-			std::span<const execution::Disclosure> disclosures
-		) const noexcept -> PlayerUpdate;
 		[[nodiscard]] auto update(flow::DuelSession::progress_result_type result) noexcept -> flow::result_type<MatchUpdate>;
 
 	public:

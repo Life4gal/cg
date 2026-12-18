@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+	<meta charset="utf-8">
+	<meta name="viewport" content="width=device-width, initial-scale=1">
+	<meta name="referrer" content="no-referrer">
+	<title>星轨 · 双人决斗</title>
+	<link rel="icon" href="data:,">
+	<link rel="stylesheet" href="arena.css">
+	<script type="module" src="client.mjs"></script>
+</head>
+<body>
+	<main>
+		<div class="orrery" aria-hidden="true"></div>
+		<header id="opponent" class="rival"></header>
+		<section id="field" aria-label="决斗场地"></section>
+		<header id="self"></header>
+		<aside id="preview" hidden></aside>
+		<section id="controls" aria-live="polite"></section>
+		<section id="notice" role="status">连接中…</section>
+		<dialog id="gallery"><h2></h2><div></div><form method="dialog"><button>关闭</button></form></dialog>
+	</main>
+</body>
+</html>

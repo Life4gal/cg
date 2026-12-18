@@ -10,6 +10,79 @@
 
 namespace cg::execution::primitives
 {
+	namespace
+	{
+		[[nodiscard]] auto selection_kind(const Call& call) noexcept -> CardSelectionKind
+		{
+			// 权限取自脚本声明的完整范围,不能从筛选后剩下的卡片推断
+			const auto players = to_enum_mask<domain::PlayerSelector>(*call.argument<EnumMask>(0));
+			const auto zones = to_enum_mask<domain::Zone>(*call.argument<EnumMask>(1));
+
+			if (players == utility::EnumMask{domain::PlayerSelector::SELF})
+			{
+				if (zones == utility::EnumMask{domain::Zone::DECK})
+				{
+					return CardSelectionKind::OWN_DECK_SEARCH;
+				}
+				if (zones == utility::EnumMask{domain::Zone::HAND, domain::Zone::DECK})
+				{
+					return CardSelectionKind::OWN_HAND_OR_DECK;
+				}
+			}
+
+			return CardSelectionKind::ORDINARY;
+		}
+
+		[[nodiscard]] auto candidates_for(const Call& call, const std::size_t filter_index, Context& context) noexcept -> std::optional<Group>
+		{
+			const auto* players = call.argument<EnumMask>(0);
+			const auto* zones = call.argument<EnumMask>(1);
+			if (players == nullptr || zones == nullptr)
+			{
+				return std::nullopt;
+			}
+
+			auto cards = collect(call.state, players_of(context, *players), to_enum_mask<domain::Zone>(*zones));
+			if (call.expressions.get().size() <= filter_index)
+			{
+				return cards;
+			}
+
+			// 先排除本次发动的来源实例,同名的其他卡仍参与条件检查和取对象
+			if (call.expressions.get().size() > filter_index + 1)
+			{
+				const auto* exclude = call.argument<Boolean>(filter_index + 1);
+				if (exclude == nullptr)
+				{
+					return std::nullopt;
+				}
+				if (*exclude)
+				{
+					std::erase(cards.value(), context.source);
+				}
+			}
+			return call.interpreter.get().filter(call.expressions.get()[filter_index], cards, context);
+		}
+	}
+
+	auto bind_selection(const Call& call, const Context& context, Group selected) noexcept -> Binding
+	{
+		if (call.primitive == dsl::Primitive::PICK_TARGET && context.mode != InvokeMode::DRY_RUN)
+		{
+			return Targets{selected};
+		}
+
+		if (call.primitive == dsl::Primitive::PICK_RESOLUTION && context.mode == InvokeMode::EXECUTE && !selected.empty())
+		{
+			if (selection_kind(call) != CardSelectionKind::ORDINARY)
+			{
+				return DeckSelection{selected, context.controller};
+			}
+		}
+
+		return Value{std::move(selected)};
+	}
+
 	auto players_of(const Context& context, const EnumMask mask) noexcept -> std::vector<domain::Player>
 	{
 		const auto selectors = to_enum_mask<domain::PlayerSelector>(mask);
@@ -75,85 +148,28 @@ namespace cg::execution::primitives
 		return result;
 	}
 
-	auto select(
-		const DecisionDriver& decisions,
-		const Context& context,
-		const Group& candidates,
-		const std::size_t min,
-		const std::size_t max,
-		const CardSelectionKind kind
-	) noexcept -> Task<std::optional<Group>>
+	auto select(const DecisionDriver& decisions, const InvokeMode mode, const CardSelectionDecision decision) noexcept -> Task<std::optional<Group>>
 	{
+		const auto candidates = decision.candidates;
+		const auto min = decision.min;
+		const auto max = decision.max;
+
 		if (min > max || candidates.size() < min)
 		{
 			co_return std::nullopt;
 		}
-
 		if (max == 0 || candidates.empty())
 		{
 			co_return Group{};
 		}
 
 		// 干跑仅检查候选张数,不消耗玩家决策
-		if (context.mode == InvokeMode::DRY_RUN)
+		if (mode == InvokeMode::DRY_RUN)
 		{
 			co_return Group{candidates.begin(), candidates.begin() + static_cast<std::ptrdiff_t>(min)};
 		}
 
-		// 引擎不自动决策:必须由外部提供选择
-		auto selected = co_await decisions.ask<CardSelectionDecision>({.player = context.controller, .kind = kind, .min = min, .max = max, .candidates = candidates});
-		if (selected.size() < min || selected.size() > max)
-		{
-			co_return std::nullopt;
-		}
-
-		Group result{};
-		result.reserve(selected.size());
-		for (const auto card: selected)
-		{
-			if (!std::ranges::contains(candidates, card) || std::ranges::contains(result, card))
-			{
-				co_return std::nullopt;
-			}
-
-			result.push_back(card);
-		}
-
-		co_return result;
-	}
-
-	namespace
-	{
-		[[nodiscard]] auto candidates_for(const Call& call, const std::size_t filter_index, Context& context) noexcept -> std::optional<Group>
-		{
-			const auto* players = call.argument<EnumMask>(0);
-			const auto* zones = call.argument<EnumMask>(1);
-			if (players == nullptr || zones == nullptr)
-			{
-				return std::nullopt;
-			}
-
-			auto cards = collect(call.state, players_of(context, *players), to_enum_mask<domain::Zone>(*zones));
-			if (call.expressions.get().size() <= filter_index)
-			{
-				return cards;
-			}
-
-			// 先排除本次发动的来源实例,同名的其他卡仍参与条件检查和取对象
-			if (call.expressions.get().size() > filter_index + 1)
-			{
-				const auto* exclude = call.argument<Boolean>(filter_index + 1);
-				if (exclude == nullptr)
-				{
-					return std::nullopt;
-				}
-				if (*exclude)
-				{
-					std::erase(static_cast<Group::value_type&>(cards), context.source);
-				}
-			}
-			return call.interpreter.get().filter(call.expressions.get()[filter_index], cards, context);
-		}
+		co_return co_await decisions.ask(decision);
 	}
 
 	auto find_cards(const Call& call, Context& context) noexcept -> std::optional<Value>
@@ -227,13 +243,15 @@ namespace cg::execution::primitives
 			co_return Group{};
 		}
 
-		// candidates_for已校验玩家和区域参数,只对明确从己方整个牌组筛选的选择开放检索视图
-		const auto players = to_enum_mask<domain::PlayerSelector>(*call.argument<EnumMask>(0));
-		const auto zones = to_enum_mask<domain::Zone>(*call.argument<EnumMask>(1));
-		const auto search = players == utility::EnumMask{domain::PlayerSelector::SELF} && zones == utility::EnumMask{domain::Zone::DECK};
-		const auto kind = search ? CardSelectionKind::OWN_DECK_SEARCH : CardSelectionKind::ORDINARY;
-
-		auto selected = co_await select(call.decisions, context, *candidates, static_cast<std::size_t>(*min), static_cast<std::size_t>(*max), kind);
+		const CardSelectionDecision decision
+		{
+				.player = context.controller,
+				.kind = selection_kind(call),
+				.min = static_cast<CardSelectionDecision::size_type>(*min),
+				.max = static_cast<CardSelectionDecision::size_type>(*max),
+				.candidates = *candidates,
+		};
+		auto selected = co_await select(call.decisions, context.mode, decision);
 		if (!selected.has_value())
 		{
 			co_return std::nullopt;

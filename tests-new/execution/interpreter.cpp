@@ -9,15 +9,18 @@ TEST_CASE("execution::EffectExecutor 结算选择空组只跳过依赖选卡的�
 	constexpr domain::CardCode code{70100004};
 	constexpr auto player = domain::Player::FIRST;
 	// 在送墓分支外追加回复,区分空组与提前结束整个效果
-	const auto script = read_inline_script(code,
-	                                       trigger_monster(R"(
+	const auto script = read_inline_script(
+		code,
+		trigger_monster(
+			R"(
 		{"call":"pick_resolution","args":{"players":["SELF"],"zones":["DECK"],"min":1,"max":1},"bind":"selected"},
 		{"if":{"gt":[{"call":"group_size","args":{"group":{"var":"selected"}}},0]},"then":[
 			{"call":"send_to_graveyard","args":{"cards":{"var":"selected"}}}
 		]},
 		{"call":"recover_life","args":{"players":["SELF"],"amount":1000}}
 	)",
-	                                                       false));
+			false)
+	);
 	REQUIRE(script.has_value());
 	const auto* activated = first_activated(*script);
 	REQUIRE(activated != nullptr);
@@ -33,6 +36,7 @@ TEST_CASE("execution::EffectExecutor 结算选择空组只跳过依赖选卡的�
 		REQUIRE(executor.resolve_effect(*activated, context));
 		CHECK(selector.calls == 0);
 		CHECK(query.count_zone_card(player, domain::Zone::GRAVEYARD) == 0);
+		CHECK(query.life_points(player) == 9000);
 	}
 	SUBCASE("有候选时只询问一次")
 	{
@@ -45,16 +49,15 @@ TEST_CASE("execution::EffectExecutor 结算选择空组只跳过依赖选卡的�
 			CHECK(selector.calls == 1);
 			CHECK(state::zone_of(candidate) == domain::Zone::DECK);
 			CHECK(query.life_points(player) == 8000);
-			return;
 		}
 		SUBCASE("选到的卡送墓")
 		{
 			REQUIRE(executor.resolve_effect(*activated, context));
 			CHECK(selector.calls == 1);
 			CHECK(state::zone_of(candidate) == domain::Zone::GRAVEYARD);
+			CHECK(query.life_points(player) == 9000);
 		}
 	}
-	CHECK(query.life_points(player) == 9000);
 }
 
 TEST_CASE("execution::EffectExecutor 空组与单张及多张的数量查询")
@@ -89,6 +92,64 @@ TEST_CASE("execution::EffectExecutor 空组与单张及多张的数量查询")
 		REQUIRE(executor.resolve_effect(*activated, context));
 		CHECK(query.life_points(player) == 8000 + count);
 		CHECK(selector.calls == (count == 0 ? 0 : 1));
+	}
+}
+
+TEST_CASE("execution::DecisionDriver 可选选卡区分主动放过和非法答复")
+{
+	constexpr domain::CardCode code{70100005};
+	constexpr auto player = domain::Player::FIRST;
+	const auto script = read_inline_script(
+		code,
+		trigger_monster(R"(
+			{"call":"pick_resolution","args":{"players":["SELF"],"zones":["DECK"],"min":0,"max":2},"bind":"selected"},
+			{"call":"recover_life","args":{"players":["SELF"],"amount":100}}
+		)", false)
+	);
+	REQUIRE(script.has_value());
+	const auto* activated = first_activated(*script);
+	REQUIRE(activated != nullptr);
+
+	class Selector final : public TestSelector
+	{
+	public:
+		execution::Group answer;
+
+		[[nodiscard]] auto select_cards(const execution::CardSelectionDecision&) noexcept -> execution::Group override
+		{
+			return answer;
+		}
+	} selector{};
+
+	state::State world{};
+	state::Modify modify{world};
+	const state::Query query{world};
+	execution::EffectExecutor executor{world, g_random, selector.decisions, content::CardSet{inline_environment.vocabulary}};
+	auto& source = world.create_card(player, code);
+	auto& candidate = world.create_card(player, code);
+	execution::Context context{player, source};
+	modify.set_life_points(player, 8000);
+	modify.move_to_deck_top(candidate, {domain::Reason::RULE});
+	modify.move_to_deck_top(world.create_card(player, code), {domain::Reason::RULE});
+
+	SUBCASE("放过后继续执行")
+	{
+		REQUIRE(executor.resolve_effect(*activated, context));
+		CHECK(query.life_points(player) == 8100);
+	}
+	SUBCASE("非法答复中止结算")
+	{
+		SUBCASE("混入候选外的同名实例")
+		{
+			selector.answer = execution::Group{state::reference_slots_type{candidate, source}};
+		}
+		SUBCASE("重复选择同一实例")
+		{
+			selector.answer = execution::Group{state::reference_slots_type{candidate, candidate}};
+		}
+		CHECK_FALSE(executor.resolve_effect(*activated, context));
+		CHECK(context.frame.bindings.empty());
+		CHECK(query.life_points(player) == 8000);
 	}
 }
 
@@ -329,7 +390,7 @@ TEST_CASE("execution::Interpreter 作用域参数之后的普通实参仍在选�
 	REQUIRE(executor.activate(*activated, context));
 	CHECK(selector.calls == 1);
 	REQUIRE(context.frame.bindings.size() == 1);
-	const auto selected = std::get<execution::Targets>(context.frame.bindings.begin()->second).related();
+	const auto selected = std::get<execution::Group>(context.frame.bindings.begin()->second.value());
 	REQUIRE(selected.size() == 1);
 	CHECK(&selected.begin()->get() == &other);
 }
@@ -392,7 +453,7 @@ TEST_CASE("execution::Interpreter 循环内提前返回保留此前抽卡不足�
 	REQUIRE(dry_run.has_value());
 	CHECK(dry_run->losers.empty());
 	REQUIRE(probe.frame.bindings.size() == 1);
-	CHECK(std::get<execution::Integer>(probe.frame.bindings.begin()->second) == execution::Integer{0});
+	CHECK(std::get<execution::Integer>(probe.frame.bindings.begin()->second.value()) == execution::Integer{0});
 	CHECK(query.life_points(player) == 8000);
 	CHECK(probe.pending_events.empty());
 	execution::Context context{player, source};
@@ -620,4 +681,23 @@ TEST_CASE("execution::EffectExecutor C4 同环的同时处理、后续处理与�
 	}
 	const auto triggers = executor.collect_triggered(windows, player);
 	CHECK(triggers.size() == (increased ? 1 : second_draw && !current ? 3 : 2));
+}
+
+TEST_CASE("execution::DeckSelection 仅选择者可查看原实例,跨区域返回牌组后关联失效")
+{
+	constexpr auto first = domain::Player::FIRST;
+	state::State world{};
+	state::Modify modify{world};
+	auto& instance = world.create_card(first, domain::CardCode{70500001});
+	modify.move_to_deck_top(instance, {domain::Reason::RULE});
+	const execution::Group group{state::reference_slots_type{instance}};
+	const execution::DeckSelection selection{group, first};
+	const auto& card = selection.cards().front();
+	CHECK(card.reveals_deck_card(first));
+	CHECK_FALSE(card.reveals_deck_card(domain::Player::SECOND));
+	CHECK_FALSE(execution::Card{instance}.reveals_deck_card(first));
+	modify.move_to_hand(instance, {domain::Reason::EFFECT});
+	modify.move_to_deck_top(instance, {domain::Reason::EFFECT});
+	CHECK_FALSE(card.reveals_deck_card(first));
+	CHECK(selection.group() == group);
 }

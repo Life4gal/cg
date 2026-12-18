@@ -147,7 +147,7 @@ namespace cg::flow
 										.placement = card_state.placement,
 										.permanent_flags = card_state.permanent_flags,
 										.turn_flags = card_state.turn_flags,
-										.overlays = instance.overlays() | std::views::transform(to_handle) | std::ranges::to<Snapshot::reference_slots_type>(),
+										.overlays = instance.overlays() | std::views::transform(to_handle) | std::ranges::to<handles_type>(),
 										.generation = card_state.generation,
 										.move_provenance =
 										{
@@ -163,7 +163,7 @@ namespace cg::flow
 												.method = card_state.summon_record.method,
 												.turn_id = card_state.summon_record.turn_id,
 												.from = card_state.summon_record.from,
-												.materials = card_state.summon_record.materials | std::views::transform(to_handle) | std::ranges::to<Snapshot::reference_slots_type>(),
+												.materials = card_state.summon_record.materials | std::views::transform(to_handle) | std::ranges::to<handles_type>(),
 										},
 										.script_states = [&]() noexcept -> Snapshot::CardState::ScriptStatePerCardList
 										{

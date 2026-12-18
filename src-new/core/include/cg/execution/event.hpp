@@ -11,6 +11,11 @@
 
 #include <cg/dsl/trigger.hpp>
 
+namespace cg::dsl
+{
+	enum class Conjunction : std::uint8_t;
+}
+
 namespace cg::execution
 {
 	// 事件载荷:两个事件类型共有、且"可能没有"的附加信息
@@ -92,23 +97,14 @@ namespace cg::execution
 
 		// first是调用原语前的事件数
 		// 保留首条的批次边界,将同一动作的其余记录并入这一批
-		auto group_from(const size_type first) noexcept -> void
-		{
-			for (auto index = first + 1; index < size(); ++index)
-			{
-				this->operator[](index).same_batch = true;
-			}
-		}
+		auto group_from(size_type first) noexcept -> void;
+
+		// 原语执行完毕后,按连接词决定与前一批事件的时点关系
+		auto group_from(size_type first, dsl::Conjunction conjunction) noexcept -> void;
 
 		// 后段已执行完毕,只从它开始前的位置向前回溯,保留后段新产生的事件
 		// 遇到已过时点的记录或发动代价就停止,这些记录仍要参与链后的诱发收集
-		auto break_effect(const size_type before) noexcept -> void
-		{
-			for (auto index = before; index != 0 && this->operator[](index - 1).stage == PendingEvent::Stage::CURRENT; --index)
-			{
-				this->operator[](index - 1).stage = PendingEvent::Stage::EARLIER;
-			}
-		}
+		auto break_effect(size_type before) noexcept -> void;
 	};
 
 	// - 同一时点可能同时有多个事件(如一次效果同时破坏两张卡)
@@ -172,22 +168,10 @@ namespace cg::execution
 		using vector::vector;
 
 		// 流程层的一次处理也可能产生多条记录,如手牌调整时同时丢弃多张卡
-		auto group_from(const size_type first) noexcept -> void
-		{
-			for (auto index = first + 1; index < size(); ++index)
-			{
-				this->operator[](index).same_batch = true;
-			}
-		}
+		auto group_from(size_type first) noexcept -> void;
 
 		// 流程层在追加新窗口前调用,例如召唤宣言前先结束祭品解放的即时响应时点
-		auto break_effect() noexcept -> void
-		{
-			for (auto& window: *this)
-			{
-				window.current = false;
-			}
-		}
+		auto break_effect() noexcept -> void;
 	};
 
 	// FIXME: 放到一个合适的地方

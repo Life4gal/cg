@@ -83,7 +83,7 @@ namespace cg::flow
 	}
 
 	auto MatchReplay::run(
-		const std::uint64_t session,
+		const DecisionId::session_type session,
 		content::CardSet cards,
 		const MatchRecord& record,
 		const Checkpoint* checkpoint
@@ -136,13 +136,13 @@ namespace cg::flow
 			}
 			else if (const auto* answer = std::get_if<MatchRecord::Reply>(&input))
 			{
-				const auto request = replay->pending();
-				if (!request || request->player != answer->player || request->payload.index() != answer->decision)
+				const auto& question = replay->wait_.question();
+				if (!question || question->kind() != answer->decision)
 				{
 					return invalid;
 				}
 
-				result = replay->reply(answer->player, request->id, answer->indices);
+				result = replay->reply(answer->player, replay->id_, answer->indices);
 			}
 			else
 			{

@@ -1,4 +1,4 @@
-#include <cg/flow/duel_session.hpp>
+#include <cg/flow/player_session.hpp>
 
 #include <algorithm>
 #include <ranges>
@@ -12,48 +12,13 @@ namespace cg::flow
 {
 	namespace
 	{
-		[[nodiscard]] auto unsupported_view() -> std::unexpected<Rejection>
+		[[nodiscard]] auto unsupported_view() noexcept -> std::unexpected<Rejection>
 		{
 			return fail(domain::RejectReason::UNSUPPORTED_DECISION_VIEW, "unsupported decision or candidate location");
 		}
 
-		class DeckCandidate
-		{
-		public:
-			domain::CardCode code;
-			Handle handle;
-			std::size_t index;
-		};
-
-		// 同一等待点的查询和答复使用相同排序,句柄只在权威端区分同名实例
-		[[nodiscard]] auto deck_candidates(const HandleTable& handles, const execution::CardSelectionDecision& question) -> std::optional<std::vector<DeckCandidate>>
-		{
-			std::vector<DeckCandidate> result;
-			result.reserve(question.candidates.size());
-			for (const auto card: question.candidates)
-			{
-				const auto& instance = card.get();
-				const auto code = instance.code();
-				const auto handle = handles.handle_of(card);
-				if (instance.controller() != question.player || state::zone_of(instance) != domain::Zone::DECK || !code || !handle)
-				{
-					return std::nullopt;
-				}
-				result.push_back({.code = *code, .handle = *handle, .index = result.size()});
-			}
-
-			std::ranges::sort(
-				result,
-				[](const DeckCandidate& lhs, const DeckCandidate& rhs) noexcept -> bool
-				{
-					return lhs.code == rhs.code ? lhs.handle < rhs.handle : lhs.code < rhs.code;
-				}
-			);
-			return result;
-		}
-
 		// 区域下标遵循PlayerViewBuilder的查询顺序,同名卡按实例区分
-		[[nodiscard]] auto locate(const state::Query& query, const domain::Player viewer, const state::reference_slot_type card) -> std::optional<CardLocation>
+		[[nodiscard]] auto locate(const state::Query& query, const domain::Player viewer, const state::reference_slot_type card) noexcept -> std::optional<CardLocation>
 		{
 			const auto& instance = card.get();
 			const auto player = instance.controller();
@@ -93,7 +58,82 @@ namespace cg::flow
 			};
 		}
 
-		[[nodiscard]] auto action_candidate(const Duel& duel, const state::Query& query, const domain::Player player, const CatalogActionPayload& action) -> std::optional<PlayerActionView::Candidate>
+		class SearchCandidate
+		{
+		public:
+			std::optional<CardLocation> hand;
+			domain::CardCode code;
+			Handle handle;
+			execution::CardSelectionDecision::size_type index;
+
+			[[nodiscard]] auto view() const noexcept -> PlayerDecisionView::SelectionCard
+			{
+				if (hand)
+				{
+					return *hand;
+				}
+
+				return PlayerDecisionView::DeckCard{code};
+			}
+		};
+
+		using search_candidates_type = std::vector<SearchCandidate>;
+
+		// 查询和答复共用排序规则,先按手牌位置,再按卡密,句柄只在权威端区分同名实例
+		[[nodiscard]] auto search_candidates(const Duel& duel, const execution::CardSelectionDecision& question) noexcept -> std::optional<search_candidates_type>
+		{
+			const state::Query query{duel.state()};
+
+			search_candidates_type result;
+			result.reserve(question.candidates.size());
+			for (const auto card: question.candidates)
+			{
+				const auto& instance = card.get();
+				const auto code = instance.code();
+				const auto handle = duel.handles().handle_of(card);
+				if (instance.controller() != question.player || !code || !handle)
+				{
+					return std::nullopt;
+				}
+
+				std::optional<CardLocation> hand;
+				if (const auto zone = state::zone_of(instance);
+					zone == domain::Zone::HAND && question.kind == execution::CardSelectionKind::OWN_HAND_OR_DECK)
+				{
+					hand = locate(query, question.player, card);
+					if (!hand)
+					{
+						return std::nullopt;
+					}
+				}
+				else if (zone != domain::Zone::DECK)
+				{
+					return std::nullopt;
+				}
+
+				result.push_back({.hand = hand, .code = *code, .handle = *handle, .index = result.size()});
+			}
+
+			std::ranges::sort(
+				result,
+				[](const SearchCandidate& lhs, const SearchCandidate& rhs) noexcept -> bool
+				{
+					if (lhs.hand || rhs.hand)
+					{
+						return lhs.hand && (!rhs.hand || lhs.hand->index < rhs.hand->index);
+					}
+					return lhs.code == rhs.code ? lhs.handle < rhs.handle : lhs.code < rhs.code;
+				}
+			);
+			return result;
+		}
+
+		[[nodiscard]] auto action_candidate(
+			const Duel& duel,
+			const state::Query& query,
+			const domain::Player player,
+			const CatalogActionPayload& action
+		) noexcept -> std::optional<PlayerActionView::Candidate>
 		{
 			const auto location = [&](const Handle handle) -> std::optional<CardLocation>
 			{
@@ -104,11 +144,11 @@ namespace cg::flow
 			return std::visit(
 				utility::Overloaded
 				{
-						[](const AdvancePhaseAction& advance) -> std::optional<PlayerActionView::Candidate>
+						[](const AdvancePhaseAction&) noexcept -> std::optional<PlayerActionView::Candidate>
 						{
 							return PlayerActionView::AdvancePhase{};
 						},
-						[&](const DeclareAttackAction& attack) -> std::optional<PlayerActionView::Candidate>
+						[&](const DeclareAttackAction& attack) noexcept -> std::optional<PlayerActionView::Candidate>
 						{
 							const auto attacker = location(attack.attacker);
 							const auto target = attack.target ? location(*attack.target) : std::nullopt;
@@ -116,9 +156,10 @@ namespace cg::flow
 							{
 								return std::nullopt;
 							}
+
 							return PlayerActionView::DeclareAttack{.attacker = *attacker, .target = target};
 						},
-						[&]<typename Action>(const Action& choice) -> std::optional<PlayerActionView::Candidate>
+						[&]<typename Action>(const Action& choice) noexcept -> std::optional<PlayerActionView::Candidate>
 						{
 							const auto source = duel.handles().resolve(choice.card);
 							if (!source || source->get().controller() != player)
@@ -173,29 +214,24 @@ namespace cg::flow
 			);
 		}
 
-		// 空闲时由回合玩家操作
-		// 查询与提交共用同一顺序,过滤后再按玩家下标选择
-		[[nodiscard]] auto available_actions(const Duel& duel, const domain::Player player, const CatalogAction action) -> std::vector<CatalogEntry>
-		{
-			if (player != duel.turn().turn_player() || !std::ranges::contains(duel.catalog(), action))
-			{
-				return {};
-			}
-
-			auto entries = duel.expand(action);
-			std::erase_if(
-				entries,
-				[](const CatalogEntry& entry) noexcept -> bool
-				{
-					return !entry.available;
-				}
-			);
-			return entries;
-		}
-
-		[[nodiscard]] auto decision_payload(const Duel& duel, const execution::Decision& decision) -> std::optional<PlayerDecisionView::Payload>
+		[[nodiscard]] auto decision_payload(const Duel& duel, const execution::Decision& decision) noexcept -> std::optional<PlayerDecisionView::Payload>
 		{
 			const state::Query query{duel.state()};
+
+			const auto summon_card = [&](const auto& question) noexcept -> std::optional<PlayerDecisionView::SelectionCard>
+			{
+				if (question.card.reveals_deck_card(question.player))
+				{
+					const auto code = question.card.instance().code();
+					if (!code)
+					{
+						return std::nullopt;
+					}
+					return PlayerDecisionView::DeckCard{*code};
+				}
+
+				return locate(query, question.player, question.card);
+			};
 
 			return std::visit<std::optional<PlayerDecisionView::Payload>>(
 				utility::Overloaded
@@ -306,19 +342,19 @@ namespace cg::flow
 						},
 						[&](const execution::CardSelectionDecision& question) noexcept -> std::optional<PlayerDecisionView::Payload>
 						{
-							if (question.kind == execution::CardSelectionKind::OWN_DECK_SEARCH)
+							if (question.allows_deck_search())
 							{
-								const auto ordered = deck_candidates(duel.handles(), question);
+								const auto ordered = search_candidates(duel, question);
 								if (!ordered)
 								{
 									return std::nullopt;
 								}
 
-								return PlayerDecisionView::DeckSelectionDecision
+								return PlayerDecisionView::CardSelectionDecision
 								{
 										.min = question.min,
 										.max = question.max,
-										.candidates = *ordered | std::views::transform(&DeckCandidate::code) | std::ranges::to<std::vector<domain::CardCode>>(),
+										.candidates = *ordered | std::views::transform(&SearchCandidate::view) | std::ranges::to<PlayerDecisionView::CardSelectionDecision::candidates_type>(),
 								};
 							}
 
@@ -333,14 +369,14 @@ namespace cg::flow
 									return std::nullopt;
 								}
 
-								result.candidates.push_back(*location);
+								result.candidates.emplace_back(*location);
 							}
 
 							return result;
 						},
 						[&](const execution::MonsterLocationDecision& question) noexcept -> std::optional<PlayerDecisionView::Payload>
 						{
-							const auto card = locate(query, question.player, question.card);
+							const auto card = summon_card(question);
 							if (!card)
 							{
 								return std::nullopt;
@@ -350,7 +386,7 @@ namespace cg::flow
 						},
 						[&](const execution::MonsterPositionDecision& question) noexcept -> std::optional<PlayerDecisionView::Payload>
 						{
-							const auto card = locate(query, question.player, question.card);
+							const auto card = summon_card(question);
 							if (!card)
 							{
 								return std::nullopt;
@@ -364,48 +400,156 @@ namespace cg::flow
 		}
 	}
 
-	auto DuelSession::resolve_action(const domain::Player player, const CatalogId& id, const std::size_t index) const noexcept -> result_type<CatalogActionPayload>
+	// 展开与提交使用同一轮目录和过滤顺序,只接受本席的可用动作
+	auto PlayerSession::available_actions(const CatalogId& id) const noexcept -> result_type<CatalogEntries>
 	{
-		if (action_)
+		const auto& session = session_.get();
+
+		const auto catalog = session.catalog();
+		if (!catalog)
 		{
-			return detail::busy();
+			return std::unexpected{catalog.error()};
 		}
-		if (!duel_.initialized())
-		{
-			return fail(domain::RejectReason::NOT_INITIALIZED, "duel not initialized");
-		}
-		if (id.session != id_.session || id.revision != catalog_revision_)
+
+		if (id.session != session.id_.session || id.revision != session.catalog_revision_)
 		{
 			return fail(domain::RejectReason::INVALID_TARGET, "invalid catalog id");
 		}
+		if (builder_.viewer() != session.duel_.turn().turn_player() || !std::ranges::contains(*catalog, id.action))
+		{
+			return CatalogEntries{};
+		}
 
-		auto entries = available_actions(duel_, player, id.action);
-		if (index >= entries.size())
+		auto entries = session.duel_.expand(id.action);
+		std::erase_if(
+			entries,
+			[](const CatalogEntry& entry) noexcept -> bool
+			{
+				return !entry.available;
+			}
+		);
+
+		return entries;
+	}
+
+	PlayerSession::PlayerSession(DuelSession& session, const domain::Player player) noexcept
+		: session_{session},
+		  builder_{player} {}
+
+	auto PlayerSession::view(const std::span<const execution::Disclosure> disclosures) noexcept -> result_type<PlayerView>
+	{
+		const auto& session = session_.get();
+
+		if (!session.duel_.initialized())
+		{
+			return fail(domain::RejectReason::NOT_INITIALIZED, "duel not initialized");
+		}
+
+		return builder_.build(session.duel_, disclosures);
+	}
+
+	auto PlayerSession::reset() noexcept -> void
+	{
+		builder_.reset();
+	}
+
+	auto PlayerSession::expand(const CatalogAction action) const noexcept -> result_type<std::optional<PlayerActionView>>
+	{
+		const auto& session = session_.get();
+
+		const CatalogId id{.session = session.id_.session, .revision = session.catalog_revision_, .action = action};
+		const auto entries = available_actions(id);
+		if (!entries)
+		{
+			return std::unexpected{entries.error()};
+		}
+		if (entries->empty())
+		{
+			return std::nullopt;
+		}
+
+		const state::Query query{session.duel_.state()};
+
+		const auto player = builder_.viewer();
+		PlayerActionView view{.id = id, .player = player, .candidates = {}};
+		view.candidates.reserve(entries->size());
+		for (const auto& entry: *entries)
+		{
+			auto candidate = action_candidate(session.duel_, query, player, entry.action);
+			if (!candidate)
+			{
+				return unsupported_view();
+			}
+			view.candidates.push_back(*std::move(candidate));
+		}
+
+		return view;
+	}
+
+	// ReSharper disable once CppMemberFunctionMayBeConst
+	auto PlayerSession::start(const CatalogId& id, const index_type index) noexcept -> progress_result_type
+	{
+		auto& session = session_.get();
+
+		auto entries = available_actions(id);
+		if (!entries)
+		{
+			return std::unexpected{std::move(entries.error())};
+		}
+		if (index >= entries->size())
 		{
 			return fail(domain::RejectReason::INVALID_TARGET, "invalid catalog choice");
 		}
 
-		auto& action = entries[index].action;
-		if (!action_candidate(duel_, state::Query{duel_.state()}, player, action))
+		auto& action = (*entries)[index].action;
+		if (!action_candidate(session.duel_, state::Query{session.duel_.state()}, builder_.viewer(), action))
 		{
 			return unsupported_view();
 		}
 
-		return std::move(action);
+		return session.start_resolved(std::move(action));
 	}
 
-	auto DuelSession::resolve_reply(const domain::Player player, const DecisionId id, std::vector<std::size_t>& indices) const noexcept -> result_type<>
+	auto PlayerSession::pending() const noexcept -> result_type<std::optional<PlayerDecisionView>>
 	{
-		const auto& question = wait_.question();
-		if (id != id_ || !question || detail::respondent(*question) != player)
+		const auto& session = session_.get();
+
+		if (!session.duel_.initialized())
+		{
+			return fail(domain::RejectReason::NOT_INITIALIZED, "duel not initialized");
+		}
+
+		const auto& question = session.wait_.question();
+		if (!question || question->player() != builder_.viewer())
+		{
+			return std::nullopt;
+		}
+
+		auto payload = decision_payload(session.duel_, *question);
+		if (!payload)
+		{
+			return unsupported_view();
+		}
+
+		return PlayerDecisionView{.id = session.id_, .player = builder_.viewer(), .payload = *std::move(payload)};
+	}
+
+	// ReSharper disable once CppMemberFunctionMayBeConst
+	auto PlayerSession::reply(const DecisionId id, indices_type indices) noexcept -> progress_result_type
+	{
+		auto& session = session_.get();
+
+		const auto player = builder_.viewer();
+		const auto& question = session.wait_.question();
+		if (id != session.id_ || !question || question->player() != player)
 		{
 			return detail::invalid_reply();
 		}
 
 		if (const auto* selection = std::get_if<execution::CardSelectionDecision>(&*question);
-			selection && selection->kind == execution::CardSelectionKind::OWN_DECK_SEARCH)
+			selection && selection->allows_deck_search())
 		{
-			const auto ordered = deck_candidates(duel_.handles(), *selection);
+			const auto ordered = search_candidates(session.duel_, *selection);
 			if (!ordered)
 			{
 				return unsupported_view();
@@ -421,100 +565,11 @@ namespace cg::flow
 				index = (*ordered)[index].index;
 			}
 		}
-		else if (!decision_payload(duel_, *question))
+		else if (!decision_payload(session.duel_, *question))
 		{
 			return unsupported_view();
 		}
 
-		return {};
-	}
-
-	auto DuelSession::expand_view(const PlayerViewBuilder& builder, const CatalogAction action) const noexcept -> result_type<std::optional<PlayerActionView>>
-	{
-		if (action_)
-		{
-			return detail::busy();
-		}
-		if (!duel_.initialized())
-		{
-			return fail(domain::RejectReason::NOT_INITIALIZED, "duel not initialized");
-		}
-
-		const state::Query query{duel_.state()};
-
-		const auto player = builder.viewer();
-		const auto entries = available_actions(duel_, player, action);
-		if (entries.empty())
-		{
-			return std::nullopt;
-		}
-
-		PlayerActionView view{.id = {.session = id_.session, .revision = catalog_revision_, .action = action}, .player = player, .candidates = {}};
-		view.candidates.reserve(entries.size());
-
-		for (const auto& entry: entries)
-		{
-			auto candidate = action_candidate(duel_, query, player, entry.action);
-			if (!candidate)
-			{
-				return unsupported_view();
-			}
-			view.candidates.push_back(*std::move(candidate));
-		}
-
-		return view;
-	}
-
-	auto DuelSession::start_view(const domain::Player player, const CatalogId& id, const std::size_t index) noexcept -> progress_result_type
-	{
-		auto action = resolve_action(player, id, index);
-		if (!action)
-		{
-			return std::unexpected{std::move(action.error())};
-		}
-
-		return start_resolved(*std::move(action));
-	}
-
-	auto DuelSession::pending_view(const PlayerViewBuilder& builder) const noexcept -> result_type<std::optional<PlayerDecisionView>>
-	{
-		if (!duel_.initialized())
-		{
-			return fail(domain::RejectReason::NOT_INITIALIZED, "duel not initialized");
-		}
-
-		const auto& question = wait_.question();
-		if (!question || detail::respondent(*question) != builder.viewer())
-		{
-			return std::nullopt;
-		}
-
-		auto payload = decision_payload(duel_, *question);
-		if (!payload)
-		{
-			return unsupported_view();
-		}
-
-		return PlayerDecisionView{.id = id_, .player = builder.viewer(), .payload = *std::move(payload)};
-	}
-
-	auto DuelSession::player_view(PlayerViewBuilder& builder, const std::span<const execution::Disclosure> disclosures) const noexcept -> result_type<PlayerView>
-	{
-		if (!duel_.initialized())
-		{
-			return fail(domain::RejectReason::NOT_INITIALIZED, "duel not initialized");
-		}
-
-		return builder.build(duel_, disclosures);
-	}
-
-	auto DuelSession::reply_view(const domain::Player player, const DecisionId id, std::vector<std::size_t> indices) noexcept -> progress_result_type
-	{
-		if (auto mapped = resolve_reply(player, id, indices);
-			!mapped)
-		{
-			return std::unexpected{std::move(mapped.error())};
-		}
-		return reply(player, id, std::move(indices));
+		return session.reply(player, id, std::move(indices));
 	}
 }

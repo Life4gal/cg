@@ -14,7 +14,7 @@ namespace cg::network::protocol
 	using identifier_type = std::uint64_t;
 	using request_id_type = identifier_type;
 
-	constexpr std::uint32_t version = 1;
+	constexpr std::uint32_t version = 2;
 	constexpr ServerConfig::size_type max_message_bytes = 1024uz * 1024;
 
 	class Bind

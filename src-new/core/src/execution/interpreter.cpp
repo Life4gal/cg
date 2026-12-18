@@ -110,6 +110,28 @@ namespace cg::execution
 		return true;
 	}
 
+	auto Interpreter::loop_cards(const dsl::Expression& expression, Context& context) const noexcept -> std::optional<DeckSelection::value_type>
+	{
+		if (const auto* selection = std::get_if<DeckSelection>(context.frame.find(expression)))
+		{
+			return selection->cards();
+		}
+
+		const auto value = evaluate(expression, context);
+		if (!value.has_value())
+		{
+			return std::nullopt;
+		}
+
+		const auto* group = std::get_if<Group>(&*value);
+		if (group == nullptr)
+		{
+			return std::nullopt;
+		}
+
+		return DeckSelection::value_type{group->begin(), group->end()};
+	}
+
 	auto Interpreter::prepare(const dsl::Primitive primitive, const dsl::ExpressionList& expressions, Context& context) const noexcept -> std::optional<primitives::Call>
 	{
 		const auto* definition = card_set_.get().vocabulary().find(primitive);
@@ -154,12 +176,13 @@ namespace cg::execution
 		return call;
 	}
 
-	auto Interpreter::invoke(const dsl::Primitive primitive, const dsl::ExpressionList& expressions, Context& context) const noexcept -> std::optional<Value>
+	auto Interpreter::invoke(const dsl::Primitive primitive, const dsl::ExpressionList& expressions, Context& context, StatementResult* result) const noexcept -> std::optional<Value>
 	{
 		// 表达式和普通动作始终同步求值
 		// 仅选择、特殊召唤和仪式召唤需要保留实参
 		const auto handler = primitives::find_handler(primitive);
-		if (handler == nullptr)
+		const auto action = result ? primitives::find_action_handler(primitive) : nullptr;
+		if (!handler && !action)
 		{
 			return std::nullopt;
 		}
@@ -169,7 +192,11 @@ namespace cg::execution
 #endif
 
 		const auto call = prepare(primitive, expressions, context);
-		auto value = call ? handler(*call, context) : std::nullopt;
+		if (!call)
+		{
+			return std::nullopt;
+		}
+		auto value = action ? action(*call, context, *result) : handler(*call, context);
 
 #ifndef NDEBUG
 		if (context.mode == InvokeMode::DRY_RUN)
@@ -181,7 +208,7 @@ namespace cg::execution
 		return value;
 	}
 
-	auto Interpreter::invoke_interactive(const dsl::ActionCall& call, Context& context) const noexcept -> Task<std::optional<Value>>
+	auto Interpreter::invoke_interactive(const dsl::ActionCall& call, Context& context) const noexcept -> Task<std::optional<Binding>>
 	{
 #ifndef NDEBUG
 		const auto dry_run_before = context.mode == InvokeMode::DRY_RUN ? state_.get().hash() : std::uint64_t{0};
@@ -203,39 +230,14 @@ namespace cg::execution
 		}
 #endif
 
-		co_return value;
-	}
-
-	auto Interpreter::complete_action(const dsl::ActionCall& call, Context& context, const std::size_t before, Value& value) const noexcept -> StatementResult
-	{
-		auto& events = context.pending_events;
-		// 一次动作可产生多条记录,同一效果只对这批记录触发一次
-		events.group_from(before);
-
-		// 只有执行到标有连接词的动作才划分时点
-		// 抽卡后再加攻即使没有新增事件,也会错过抽卡时点
-		if (call.conjunction == dsl::Conjunction::THEN || call.conjunction == dsl::Conjunction::ALSO_AFTER_THAT)
+		if (value && call.binding)
 		{
-			events.break_effect(before);
+			if (auto* group = std::get_if<Group>(&*value))
+			{
+				co_return primitives::bind_selection(*prepared, context, std::move(*group));
+			}
 		}
-		else if (
-			call.conjunction != dsl::Conjunction::NONE &&
-			before != 0 &&
-			before < events.size() &&
-			events[before - 1].stage == PendingEvent::Stage::CURRENT
-		)
-		{
-			// 同时处理时,把本次动作的第一条记录接入前一批,不跨越代价或已结束的时点
-			events[before].same_batch = true;
-		}
-
-		const auto result = primitives::finish_action(call, value, state_, context);
-		if (result.flow == StatementFlow::CONTINUE && call.binding.has_value())
-		{
-			context.frame.bindings.insert_or_assign(*call.binding, std::move(value));
-		}
-
-		return result;
+		co_return std::move(value);
 	}
 
 	auto Interpreter::execute_statements(const dsl::StatementList& statements, Context& context) const noexcept -> Task<std::optional<StatementResult>>
@@ -247,33 +249,37 @@ namespace cg::execution
 			if (const auto* action = std::get_if<dsl::ActionCall>(&statement))
 			{
 				const auto before = context.pending_events.size();
-				std::optional<Value> value;
+				auto& outcome = next.emplace();
+				std::optional<Binding> binding;
 				if (primitives::find_interactive_handler(action->primitive))
 				{
-					value = co_await invoke_interactive(*action, context);
+					binding = co_await invoke_interactive(*action, context);
 				}
 				else
 				{
-					value = invoke(action->primitive, action->args, context);
+					binding = invoke(action->primitive, action->args, context, &outcome);
 				}
-				if (!value)
+				if (!binding)
 				{
 					co_return std::nullopt;
 				}
-				next = complete_action(*action, context, before, *value);
+				context.pending_events.group_from(before, action->conjunction);
+				if (outcome.flow == StatementFlow::CONTINUE && action->binding)
+				{
+					context.frame.bindings.insert_or_assign(*action->binding, *std::move(binding));
+				}
 			}
 			else if (const auto* loop = std::get_if<dsl::ForEach>(&statement))
 			{
-				// 迭代中的组由本层持有,循环体等待答复时绑定和当前位置一同保留。
-				const auto value = evaluate(loop->group, context);
-				const auto* group = value ? std::get_if<Group>(&*value) : nullptr;
-				if (!group)
+				const auto cards = loop_cards(loop->group, context);
+				if (!cards)
 				{
 					co_return std::nullopt;
 				}
-				for (const auto card: *group)
+
+				for (const auto& card: *cards)
 				{
-					context.frame.bindings.insert_or_assign(loop->binding, Card{card});
+					context.frame.bindings.insert_or_assign(loop->binding, card);
 					const auto iteration = co_await execute_statements(loop->body, context);
 					if (!iteration || !result.append(*iteration))
 					{
@@ -342,7 +348,13 @@ namespace cg::execution
 				continue;
 			}
 
-			LIBASSERT_DEBUG_ASSERT(primitives::find_handler(definition.primitive) != nullptr || primitives::find_interactive_handler(definition.primitive) != nullptr, "原语缺少处理器", definition.name);
+			LIBASSERT_DEBUG_ASSERT(
+				primitives::find_handler(definition.primitive) != nullptr ||
+				primitives::find_action_handler(definition.primitive) != nullptr ||
+				primitives::find_interactive_handler(definition.primitive) != nullptr,
+				"原语缺少处理器",
+				definition.name
+			);
 		}
 #endif
 	}
@@ -404,17 +416,8 @@ namespace cg::execution
 					},
 					[&](const dsl::BindingRef& binding) noexcept -> std::optional<Value>
 					{
-						const auto it = context.frame.bindings.find(binding.id);
-						if (it == context.frame.bindings.end())
-						{
-							return std::nullopt;
-						}
-
-						if (const auto* targets = std::get_if<Targets>(&it->second))
-						{
-							return targets->related();
-						}
-						return it->second;
+						const auto* entry = context.frame.find(binding.id);
+						return entry ? std::optional{entry->value()} : std::nullopt;
 					},
 					[&](const dsl::PrimitiveCall& call) noexcept -> std::optional<Value>
 					{

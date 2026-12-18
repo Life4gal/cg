@@ -34,7 +34,7 @@ namespace cg::flow
 		{
 			return duel_.handles().resolve(handle);
 		};
-		const auto to_instances = [&](const std::vector<Handle>& handles) noexcept -> std::optional<state::reference_slots_type>
+		const auto to_instances = [&](const handles_type& handles) noexcept -> std::optional<state::reference_slots_type>
 		{
 			state::reference_slots_type instances;
 			instances.reserve(handles.size());
@@ -246,7 +246,7 @@ namespace cg::flow
 		return duel_.catalog();
 	}
 
-	auto DuelSession::expand(const CatalogAction action) const noexcept -> result_type<std::vector<CatalogEntry>>
+	auto DuelSession::expand(const CatalogAction action) const noexcept -> result_type<CatalogEntries>
 	{
 		if (action_)
 		{
@@ -327,12 +327,13 @@ namespace cg::flow
 		{
 			return duel_.handles().handle_of(card).value();
 		};
-		const auto to_handles = [&](const std::span<const state::reference_slot_type>& cards)noexcept -> std::vector<Handle>
+
+		const auto to_handles = [&](const std::span<const state::reference_slot_type> cards) noexcept -> flow::handles_type
 		{
-			return cards | std::views::transform(to_handle) | std::ranges::to<std::vector<Handle>>();
+			return cards | std::views::transform(to_handle) | std::ranges::to<flow::handles_type>();
 		};
 
-		const auto player = detail::respondent(*wait_.question());
+		const auto player = wait_.question()->player();
 		auto payload = std::visit<DecisionRequest::Payload>(
 			utility::Overloaded
 			{
@@ -355,7 +356,7 @@ namespace cg::flow
 										};
 									}
 								) |
-								std::ranges::to<std::vector<DecisionRequest::TriggerOrderDecision::Choice>>();
+								std::ranges::to<DecisionRequest::TriggerOrderDecision::candidates_type>();
 
 						return {.candidates = std::move(candidates), .optional = question.optional};
 					},
@@ -374,7 +375,7 @@ namespace cg::flow
 										};
 									}
 								) |
-								std::ranges::to<std::vector<DecisionRequest::ChainResponseDecision::Choice>>();
+								std::ranges::to<DecisionRequest::ChainResponseDecision::candidates_type>();
 
 						return {.length = question.length, .speed = question.speed, .candidates = std::move(candidates)};
 					},
@@ -388,7 +389,7 @@ namespace cg::flow
 										return std::visit<DecisionRequest::AttackReplayDecision::Choice>(
 											utility::Overloaded
 											{
-													[&](const execution::AttackMonster& attack) noexcept-> Handle
+													[&](const execution::AttackMonster& attack) noexcept -> Handle
 													{
 														return to_handle(attack.target);
 													},
@@ -401,7 +402,7 @@ namespace cg::flow
 										);
 									}
 								) |
-								std::ranges::to<std::vector<DecisionRequest::AttackReplayDecision::Choice>>();
+								std::ranges::to<DecisionRequest::AttackReplayDecision::candidates_type>();
 
 						return {.attacker = to_handle(question.attacker), .candidates = std::move(candidates)};
 					},
@@ -430,7 +431,7 @@ namespace cg::flow
 		return duel_.executor_.take_disclosures();
 	}
 
-	auto DuelSession::reply(const domain::Player player, const DecisionId id, std::vector<std::size_t> indices) noexcept -> progress_result_type
+	auto DuelSession::reply(const domain::Player player, const DecisionId id, indices_type indices) noexcept -> progress_result_type
 	{
 		if (id != id_ || !wait_.question())
 		{
@@ -438,7 +439,7 @@ namespace cg::flow
 		}
 
 		// 恢复协程会释放当前问题,并可能立即进入下一次等待
-		const auto decision = wait_.question()->index();
+		const auto decision = wait_.question()->kind();
 		if (!wait_.resume(player, record_ ? indices : std::move(indices)))
 		{
 			return detail::invalid_reply();

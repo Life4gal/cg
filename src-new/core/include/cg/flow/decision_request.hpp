@@ -30,12 +30,14 @@ namespace cg::flow
 				dsl::TriggerSource event;
 				execution::EventWindow::size_type chain_link;
 				// execution::EventWindow.EventPayload
-				std::vector<Handle> cards;
+				handles_type cards;
 				std::optional<domain::Player> player;
 				std::optional<execution::EventPayload::value_type> amount;
 			};
 
-			std::vector<Choice> candidates;
+			using candidates_type = std::vector<Choice>;
+
+			candidates_type candidates;
 			bool optional;
 		};
 
@@ -52,9 +54,11 @@ namespace cg::flow
 				domain::EffectSpeed speed;
 			};
 
+			using candidates_type = std::vector<Choice>;
+
 			execution::ChainResponseDecision::size_type length;
 			domain::EffectSpeed speed;
-			std::vector<Choice> candidates;
+			candidates_type candidates;
 		};
 
 		// execution::AttackReplayDecision
@@ -68,33 +72,42 @@ namespace cg::flow
 				using variant::variant;
 			};
 
+			using candidates_type = std::vector<Choice>;
+
 			Handle attacker;
-			std::vector<Choice> candidates;
+			candidates_type candidates;
 		};
 
 		// execution::CardSelectionDecision
 		class CardSelectionDecision
 		{
 		public:
-			std::size_t min;
-			std::size_t max;
-			std::vector<Handle> candidates;
+			using candidates_type = handles_type;
+			using size_type = candidates_type::size_type;
+
+			size_type min;
+			size_type max;
+			candidates_type candidates;
 		};
 
 		// execution::MonsterLocationDecision
 		class MonsterLocationDecision
 		{
 		public:
+			using candidates_type = std::vector<domain::MonsterLocation>;
+
 			Handle card;
-			std::vector<domain::MonsterLocation> candidates;
+			candidates_type candidates;
 		};
 
 		// execution::MonsterPositionDecision
 		class MonsterPositionDecision
 		{
 		public:
+			using candidates_type = std::vector<domain::Position>;
+
 			Handle card;
-			std::vector<domain::Position> candidates;
+			candidates_type candidates;
 		};
 
 		// execution::Decision

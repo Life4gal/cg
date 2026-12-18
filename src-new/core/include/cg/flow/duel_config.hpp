@@ -17,6 +17,8 @@ namespace cg::flow
 
 		// 双方卡组(卡密;按给定顺序放进卡组后洗切)
 		decks_type decks;
+		// 双方额外卡组,开局里侧放置,不参与主卡组洗切和起手抽卡
+		decks_type extra_decks;
 		// 初始生命值
 		std::underlying_type_t<domain::AttackDefense> life_points{8000};
 		// 初始手牌张数

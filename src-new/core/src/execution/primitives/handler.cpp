@@ -1,8 +1,5 @@
 #include <cg/execution/handler.hpp>
 
-#include <cg/state/query.hpp>
-#include <cg/execution/context.hpp>
-
 namespace cg::execution::primitives
 {
 	namespace
@@ -61,7 +58,7 @@ namespace cg::execution::primitives
 			write(dsl::Primitive::SEND_TO_GRAVEYARD, &send_to_graveyard);
 			write(dsl::Primitive::RETURN_TO_DECK, &return_to_deck);
 			write(dsl::Primitive::RELEASE, &release);
-			write(dsl::Primitive::DRAW, &draw);
+			// write(dsl::Primitive::DRAW, &draw);
 			write(dsl::Primitive::ADD_TO_HAND, &add_to_hand);
 			write(dsl::Primitive::BANISH, &banish);
 			write(dsl::Primitive::CHANGE_POSITION, &change_position);
@@ -83,7 +80,7 @@ namespace cg::execution::primitives
 			write(dsl::Primitive::CHANGE_ATTACK_TARGET, &change_attack_target);
 			write(dsl::Primitive::NEGATE_ATTACK, &negate_attack);
 
-			write(dsl::Primitive::EFFECT_DAMAGE, &effect_damage);
+			// write(dsl::Primitive::EFFECT_DAMAGE, &effect_damage);
 			write(dsl::Primitive::RECOVER_LIFE, &recover_life);
 			write(dsl::Primitive::PAY_LIFE, &pay_life);
 			write(dsl::Primitive::PAY_HALF_LIFE, &pay_half_life);
@@ -111,6 +108,26 @@ namespace cg::execution::primitives
 		return index < handlers.size() ? handlers[index] : nullptr;
 	}
 
+	// 会改变语句控制流或产生败方的动作,额外接收本条语句的处理结果
+	auto find_action_handler(const dsl::Primitive primitive) noexcept -> action_handler_type*
+	{
+		switch (primitive)
+		{
+			case dsl::Primitive::DRAW:
+			{
+				return &draw;
+			}
+			case dsl::Primitive::EFFECT_DAMAGE:
+			{
+				return &effect_damage;
+			}
+			default:
+			{
+				return nullptr;
+			}
+		}
+	}
+
 	auto find_interactive_handler(const dsl::Primitive primitive) noexcept -> interactive_handler_type*
 	{
 		switch (primitive)
@@ -130,44 +147,9 @@ namespace cg::execution::primitives
 				return &ritual_summon;
 			}
 			default:
-				return nullptr;
-		}
-	}
-
-	auto finish_action(const dsl::ActionCall& action, Value& value, const state::State& state, const Context& context) noexcept -> StatementResult
-	{
-		// 脚本只读实抽数
-		// 未抽足者随本环返回,本环仍可按实抽数继续处理
-		if (action.primitive == dsl::Primitive::DRAW)
-		{
-			const auto [drawn, insufficient] = std::get<DrawResult>(value);
-			value = Integer{drawn};
-
-			return {StatementFlow::CONTINUE, {.losers = insufficient, .reason = domain::WinReason::DECK_OUT}};
-		}
-
-		if (context.mode == InvokeMode::DRY_RUN)
-		{
-			return {};
-		}
-
-		// 同一次效果伤害先处理所有玩家,双方LP同时归零时保留双方败北的结果
-		if (action.primitive == dsl::Primitive::EFFECT_DAMAGE)
-		{
-			const state::Query query{state};
-			if (const auto losers = query.players_without_life_points();
-				!losers.empty())
 			{
-				return {StatementFlow::RETURN, {.losers = losers, .reason = domain::WinReason::LIFE_POINTS}};
+				return nullptr;
 			}
 		}
-
-		// 只有实际取对象的绑定需要跨越建链和结算保存关联
-		if (action.primitive == dsl::Primitive::PICK_TARGET && action.binding.has_value())
-		{
-			value = Targets{std::get<Group>(value)};
-		}
-
-		return {};
 	}
 }

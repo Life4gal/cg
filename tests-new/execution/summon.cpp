@@ -60,7 +60,7 @@ namespace
 		{
 			CHECK(decision.player == domain::Player::FIRST);
 			CHECK_FALSE(decision.candidates.empty());
-			monster = &decision.card.get();
+			monster = &decision.card.instance();
 			++locations;
 			return decision.candidates.empty() ? std::nullopt : std::optional{decision.candidates.back()};
 		}
@@ -68,7 +68,7 @@ namespace
 		[[nodiscard]] auto select_monster_position(const execution::MonsterPositionDecision& decision) noexcept -> std::optional<domain::Position> override
 		{
 			CHECK(decision.player == domain::Player::FIRST);
-			CHECK(monster == &decision.card.get());
+			CHECK(monster == &decision.card.instance());
 			CHECK(locations == 1);
 			CHECK(state::zone_of(decision.card) != domain::Zone::MONSTER);
 			constexpr std::array expected{domain::Position::FACE_UP_ATTACK, domain::Position::FACE_UP_DEFENSE};

@@ -7,12 +7,26 @@ import { connect } from './socket.mjs';
 const sage = 8240199;
 const stone = 71039903;
 const rat = 97017120;
-const rooms = [
-	{ session: 200, tickets: ['sage-left', 'sage-right'], seed: 42, decks: [[stone, sage, stone, sage, stone, sage], Array(10).fill(rat)] },
-	{ session: 201, tickets: ['rat-left', 'rat-right'], seed: 42, decks: [Array(10).fill(rat), Array(10).fill(rat)] },
+const one = 2295440;
+const players = ['first', 'second'];
+const mixedDeck = [stone, one, stone, one, stone, one];
+const scenarios = [
+	{ session: 200, name: 'sage', deck: [stone, sage, stone, sage, stone, sage], steps: 6 },
+	{ session: 201, name: 'pass', deck: Array(10).fill(rat), steps: 13 },
+	{ session: 202, name: 'battle', deck: Array(10).fill(rat), steps: 17 },
+	{ session: 203, name: 'hand', deck: mixedDeck, steps: 8 },
+	{ session: 204, name: 'deck', deck: mixedDeck, steps: 8 },
 ];
+const rooms = scenarios.map(({ session, name, deck }) => ({
+	session, tickets: [name + '-left', name + '-right'], seed: 42, decks: [deck, Array(10).fill(rat)],
+	extra_decks: [[23995346], [23995346, 23995346]],
+}));
 
-async function play(port, room) {
+function zone(view, player, name) {
+	return view.zones.find(entry => entry.player === player && entry.zone === name);
+}
+
+async function play(port, room, scenario) {
 	const session = String(room.session);
 	const seats = await Promise.all(room.tickets.map(ticket => connect(port, session, ticket)));
 	await Promise.all(seats.map(seat => seat.receive('bound')));
@@ -25,6 +39,14 @@ async function play(port, room) {
 		for (const [index, message] of updates.entries()) {
 			assert.equal(message.seq, String(sequence));
 			assert.equal(message.pending_error, undefined);
+			assert.deepEqual(message.view.disclosures, []);
+			for (const player of players) {
+				assert.deepEqual(zone(message.view, player, 'deck').cards, []);
+				const extra = zone(message.view, player, 'extra_deck');
+				assert.equal(extra.count, room.extra_decks[players.indexOf(player)].length);
+				assert.deepEqual(extra.cards, []);
+			}
+			assert.deepEqual(zone(message.view, players[1 - index], 'hand').cards, []);
 			seats[index].send('ack', { seq: message.seq });
 		}
 	}
@@ -36,46 +58,63 @@ async function play(port, room) {
 		await advance();
 	}
 
-	async function reply(index, indices) {
+	function question(index, kind) {
 		assert.equal(updates[1 - index].pending, null);
+		const { pending } = updates[index];
+		assert.equal(pending.player, players[index]);
+		assert.equal(pending.kind, kind);
+		return pending;
+	}
+
+	async function reconnect(index) {
+		const previous = seats[index];
+		const { pending } = updates[index];
+		// 同一连接先收到拒绝,确保之前的确认已经生效,非法答复也保留原问题
+		const invalid = { decision: pending.id, indices: [0, 0] };
+		assert.equal((await previous.request('reply', invalid)).accepted, false);
+		seats[index] = await connect(port, session, room.tickets[index]);
+		assert.equal((await seats[index].receive('bound')).acknowledged, String(sequence));
+		await previous.closed;
+		const sync = await seats[index].receive('sync');
+		assert.deepEqual(sync.pending, pending);
+		assert.deepEqual(sync.view, updates[index].view);
+	}
+
+	async function reply(index, indices) {
 		const decision = updates[index].pending.id;
 		assert.equal((await seats[index].request('reply', { decision, indices })).accepted, true);
 		await advance();
 	}
 
 	function trigger(index, code, event, location) {
-		const player = index === 0 ? 'first' : 'second';
-		const { pending } = updates[index];
-		assert.equal(pending.player, player);
-		assert.equal(pending.kind, 'trigger_order');
+		const player = players[index];
+		const pending = question(index, 'trigger_order');
 		assert.equal(pending.optional, true);
 		assert.deepEqual(pending.candidates, [{ source: { player, ...location }, effect: { code, index: 0 }, event, chain_link: 0 }]);
 		return pending;
 	}
 
-	await advance();
-	await act(0);
-	await act(0);
-	await act(0, 'normal_summon');
-	if (room.session === 200) {
-		const pending = trigger(0, sage, 'normal_summon_success', { zone: 'monster', column: 0 });
-		const invalid = { decision: pending.id, indices: [0, 0] };
-		assert.equal((await seats[0].request('reply', invalid)).accepted, false);
+	function checkMonster(player, column, code, position) {
+		for (const { view } of updates) {
+			const slot = view.field.find(entry => entry.zone === 'monster' && entry.player === player && entry.column === column);
+			assert.deepEqual(slot.card, { owner: player, controller: player, code, position });
+		}
+	}
 
-		// 上次答复被拒绝,确认过的待答随新连接的同步消息恢复
-		const previous = seats[0];
-		seats[0] = await connect(port, session, room.tickets[0]);
-		assert.equal((await seats[0].receive('bound')).acknowledged, String(sequence));
-		await previous.closed;
-		assert.deepEqual((await seats[0].receive('sync')).pending, pending);
+	async function summonSage() {
+		await act(0, 'normal_summon');
+		const pending = trigger(0, sage, 'normal_summon_success', { zone: 'monster', column: 0 });
+		await reconnect(0);
 		await reply(0, [0]);
-		assert.equal(updates[0].pending.kind, 'deck_selection');
-		assert.deepEqual(updates[0].pending.candidates, [stone]);
+		assert.deepEqual(question(0, 'card_selection').candidates, [{ zone: 'deck', code: stone }]);
 		assert.equal((await seats[0].request('reply', { decision: pending.id, indices: [0] })).accepted, false);
 		await reply(0, [0]);
-		const hand = updates[0].view.zones.find(zone => zone.player === 'first' && zone.zone === 'hand');
+		const hand = zone(updates[0].view, 'first', 'hand');
 		assert.equal(hand.cards.filter(card => card.code === stone).length, 3);
-	} else {
+	}
+
+	async function battle(activate) {
+		await act(0, 'normal_summon');
 		await act(0);
 		await act(0);
 		await act(1);
@@ -85,9 +124,58 @@ async function play(port, room) {
 		await act(1, 'declare_attack');
 		for (const index of [1, 0]) {
 			trigger(index, rat, 'battle_destroyed', { zone: 'graveyard', index: 0 });
-			await reply(index, []);
+			await reply(index, activate ? [0] : []);
+		}
+		if (activate) {
+			for (const index of [0, 1]) {
+				const search = question(index, 'card_selection');
+				assert.deepEqual(search.candidates, Array(5 - index).fill({ zone: 'deck', code: rat }));
+				await reply(index, [1]);
+				assert.deepEqual(question(index, 'monster_location').card, { zone: 'deck', code: rat });
+				await reconnect(index);
+				const column = index === 0 ? 1 : 3;
+				await reply(index, [column]);
+				checkMonster(players[index], column, rat, 'face_up_attack');
+			}
 		}
 		assert.equal(updates[0].view.phase, 'battle');
+	}
+
+	async function oneForOne(fromDeck) {
+		await act(0, 'activate');
+		assert.deepEqual(question(0, 'card_selection').candidates, [0, 3].map(index => ({ zone: 'hand', player: 'first', index })));
+		await reply(0, [0]);
+		const mixed = question(0, 'card_selection');
+		assert.deepEqual(mixed.candidates, [{ zone: 'hand', player: 'first', index: 2 }, { zone: 'deck', code: stone }]);
+		assert.equal(zone(updates[0].view, 'first', 'hand').cards[2].code, stone);
+		await reconnect(0);
+		const selected = fromDeck ? 1 : 0;
+		await reply(0, [selected]);
+		const location = question(0, 'monster_location');
+		assert.deepEqual(location.card, mixed.candidates[selected]);
+		assert.deepEqual(location.candidates, [0, 1, 2, 3, 4]);
+		await reply(0, [2]);
+		const position = question(0, 'monster_position');
+		assert.deepEqual(position.card, location.card);
+		assert.deepEqual(position.candidates, ['face_up_attack', 'face_up_defense']);
+		await reconnect(0);
+		await reply(0, [1]);
+		checkMonster('first', 2, stone, 'face_up_defense');
+		for (const { view } of updates) {
+			assert.equal(zone(view, 'first', 'hand').count, fromDeck ? 3 : 2);
+			assert.equal(zone(view, 'first', 'deck').count, fromDeck ? 0 : 1);
+		}
+	}
+
+	await advance();
+	await act(0);
+	await act(0);
+	if (scenario === 'sage') {
+		await summonSage();
+	} else if (scenario === 'pass' || scenario === 'battle') {
+		await battle(scenario === 'battle');
+	} else {
+		await oneForOne(scenario === 'deck');
 	}
 	for (const [index, seat] of seats.entries()) {
 		assert.equal(updates[index].status, 'idle');
@@ -102,11 +190,11 @@ const deadline = setTimeout(() => server.kill(), 20000);
 try {
 	server.stdin.write(JSON.stringify({ cards: process.argv[3], rooms }) + '\n');
 	const { port } = JSON.parse((await output.next()).value);
-	await Promise.all(rooms.map(room => play(port, room)));
+	await Promise.all(rooms.map((room, index) => play(port, room, scenarios[index].name)));
 	server.stdin.end('stop\n');
-	for (const room of rooms) {
+	for (const { session, steps } of scenarios) {
 		const summary = JSON.parse((await output.next()).value);
-		assert.deepEqual(summary, { session: room.session, steps: room.session === 200 ? 6 : 13, errors: 0 });
+		assert.deepEqual(summary, { session, steps, errors: 0 });
 	}
 	assert.equal((await stopped)[0], 0);
 } finally {

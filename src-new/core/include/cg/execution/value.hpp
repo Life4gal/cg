@@ -1,5 +1,6 @@
 #pragma once
 
+#include <optional>
 #include <variant>
 #include <vector>
 
@@ -31,6 +32,11 @@ namespace cg::execution
 			return value_;
 		}
 
+		[[nodiscard]] constexpr auto value() const noexcept -> value_type
+		{
+			return *this;
+		}
+
 		[[nodiscard]] constexpr auto operator==(const Boolean&) const noexcept -> bool = default;
 	};
 
@@ -53,30 +59,37 @@ namespace cg::execution
 			return value_;
 		}
 
+		[[nodiscard]] constexpr auto value() const noexcept -> value_type
+		{
+			return *this;
+		}
+
 		[[nodiscard]] constexpr auto operator==(const Integer&) const noexcept -> bool = default;
 	};
 
 	class Card
 	{
+		friend class DeckSelection;
+
 	public:
 		using value_type = state::reference_slot_type;
 
 	private:
-		value_type value_;
+		state::CardRelation relation_;
+		std::optional<domain::Player> viewer_;
+
+		Card(value_type card, domain::Player viewer) noexcept;
 
 	public:
-		constexpr explicit Card(const value_type value) noexcept
-			: value_{value} {}
+		explicit Card(value_type card) noexcept;
 
-		[[nodiscard]] constexpr explicit(false) operator value_type() const noexcept
-		{
-			return value_;
-		}
+		[[nodiscard]] auto reveals_deck_card(domain::Player viewer) const noexcept -> bool;
 
-		[[nodiscard]] constexpr explicit(false) operator value_type::type&() const noexcept
-		{
-			return value_.get();
-		}
+		[[nodiscard]] explicit(false) operator value_type() const noexcept;
+		[[nodiscard]] explicit(false) operator value_type::type&() const noexcept;
+
+		[[nodiscard]] auto value() const noexcept -> value_type;
+		[[nodiscard]] auto instance() const noexcept -> value_type::type&;
 
 		[[nodiscard]] auto operator==(const Card& other) const noexcept -> bool;
 	};
@@ -167,6 +180,16 @@ namespace cg::execution
 			return value_;
 		}
 
+		[[nodiscard]] constexpr auto value() noexcept -> value_type&
+		{
+			return *this;
+		}
+
+		[[nodiscard]] constexpr auto value() const noexcept -> const value_type&
+		{
+			return *this;
+		}
+
 		[[nodiscard]] constexpr auto operator==(const Group&) const noexcept -> bool = default;
 	};
 
@@ -188,36 +211,12 @@ namespace cg::execution
 			return value_;
 		}
 
+		[[nodiscard]] constexpr auto value() const noexcept -> value_type
+		{
+			return *this;
+		}
+
 		[[nodiscard]] constexpr auto operator==(const EnumMask&) const noexcept -> bool = default;
-	};
-
-	// 一次抽卡可能涉及双方,脚本只绑定实抽总数,未抽足者由语句层接收
-	// FIXME: 有没有更好的设计?
-	class DrawResult
-	{
-	public:
-		// 抽取的数量
-		Integer::value_type drawn;
-		// 无法抽取的玩家
-		utility::EnumMask<domain::Player> insufficient;
-
-		[[nodiscard]] constexpr auto operator==(const DrawResult&) const noexcept -> bool = default;
-	};
-
-	// 仅在选定对象到本环开始处理之间保存关联周期,DSL读取的值仍为Group
-	// FIXME: 有没有更好的设计?
-	class Targets
-	{
-	public:
-		using value_type = std::vector<state::CardRelation>;
-
-	private:
-		value_type cards_;
-
-	public:
-		explicit Targets(const Group& cards) noexcept;
-
-		[[nodiscard]] auto related() const noexcept -> Group;
 	};
 
 	// 表达式求值与原语调用结果
@@ -233,11 +232,7 @@ namespace cg::execution
 				// dsl::ValueClass::GROUP
 				Group,
 				// dsl::ValueClass::ENUM_SET
-				EnumMask,
-				// 仅用于原语返回,不直接写入脚本绑定
-				DrawResult,
-				// 仅用于取对象的绑定
-				Targets
+				EnumMask
 			>
 	{
 	public:

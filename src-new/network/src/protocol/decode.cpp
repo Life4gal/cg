@@ -20,7 +20,7 @@ namespace cg::network::protocol
 			}
 		}
 
-		// v1最深为reply的下标数组或start的目录编号,拒绝重复字段和额外嵌套
+		// 最深为reply的下标数组或start的目录编号,拒绝重复字段和额外嵌套
 		[[nodiscard]] auto parse(const std::string_view text) noexcept(false) -> nlohmann::json
 		{
 			require(text.size() <= max_message_bytes);
@@ -119,26 +119,16 @@ namespace cg::network::protocol
 
 			if (type == "start")
 			{
-				const auto& catalog = message.at("catalog");
-				require(message.size() == 5 && catalog.size() == 3);
-
-				const flow::CatalogId id
-				{
-						.session = identifier(catalog.at("session")),
-						.revision = identifier(catalog.at("revision")),
-						.action = action_of(catalog.at("action")),
-				};
-
-				return Request{.id = request, .payload = Start{.catalog = id, .index = index_of(message.at("index"))}};
+				require(message.size() == 5);
+				return Request{.id = request, .payload = Start{.catalog = message.at("catalog").get<flow::CatalogId>(), .index = index_of(message.at("index"))}};
 			}
 
 			if (type == "reply")
 			{
-				const auto& decision = message.at("decision");
 				const auto& indices = message.at("indices");
-				require(message.size() == 5 && decision.size() == 2 && indices.is_array());
+				require(message.size() == 5 && indices.is_array());
 
-				Reply reply{.decision = {.session = identifier(decision.at("session")), .sequence = identifier(decision.at("sequence"))}, .indices = {}};
+				Reply reply{.decision = message.at("decision").get<flow::DecisionId>(), .indices = {}};
 				reply.indices.reserve(indices.size());
 				for (const auto& index: indices)
 				{
@@ -158,5 +148,29 @@ namespace cg::network::protocol
 		}
 
 		return std::unexpected{"unknown_message"};
+	}
+}
+
+namespace cg::flow
+{
+	auto from_json(const nlohmann::json& value, CatalogId& id) noexcept(false) -> void
+	{
+		network::protocol::require(value.size() == 3);
+		id =
+		{
+				.session = network::protocol::identifier(value.at("session")),
+				.revision = network::protocol::identifier(value.at("revision")),
+				.action = network::protocol::action_of(value.at("action")),
+		};
+	}
+
+	auto from_json(const nlohmann::json& value, DecisionId& id) noexcept(false) -> void
+	{
+		network::protocol::require(value.size() == 2);
+		id =
+		{
+				.session = network::protocol::identifier(value.at("session")),
+				.sequence = network::protocol::identifier(value.at("sequence")),
+		};
 	}
 }
