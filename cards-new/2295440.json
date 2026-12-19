@@ -98,6 +98,17 @@
 						"method": "EFFECT_SPECIAL",
 						"positions": ["FACE_UP_ATTACK", "FACE_UP_DEFENSE"]
 					}
+				},
+				{
+					"if": {
+						"not": {
+							"call": "summoned_from_hand",
+							"args": {"card": {"call": "sole_card", "args": {"group": {"var": "selected"}}}}
+						}
+					},
+					"then": [
+						{"call": "shuffle_deck", "args": {"players": ["SELF"]}}
+					]
 				}
 			]
 		}

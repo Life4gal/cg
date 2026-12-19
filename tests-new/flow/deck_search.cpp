@@ -1,11 +1,39 @@
 #include "fixture.hpp"
 #include "session_checks.hpp"
 
+#include <sstream>
+
 #include <cg/flow/match_record.hpp>
 
 using namespace cg;
 using namespace cg::test;
 using namespace cg::test::flow_tests;
+
+namespace
+{
+	// 从原牌序移除指定实例,用检索前快照的随机源独立切洗一次
+	auto check_deck_after_search(const flow::Snapshot& before, const flow::Snapshot& after, const flow::handles_type& removed) -> void
+	{
+		auto expected = before.state.player_boards[0].deck_zones;
+		for (const auto card: removed)
+		{
+			REQUIRE(std::erase(expected, card) == 1);
+		}
+
+		std::mt19937_64 random{};
+		std::istringstream input{before.random_sequence};
+		REQUIRE(static_cast<bool>(input >> random));
+		if (!removed.empty())
+		{
+			std::ranges::shuffle(expected, random);
+		}
+		std::ostringstream output{};
+		output << random;
+		CHECK(after.random_sequence == output.str());
+		CHECK(after.state.player_boards[0].deck_zones == expected);
+		CHECK(after.state.player_boards[1].deck_zones == before.state.player_boards[1].deck_zones);
+	}
+}
 
 TEST_CASE("flow::DuelSession 龙之灵庙的玩家检索顺序独立于牌序,答复对应同一实例")
 {
@@ -73,6 +101,13 @@ TEST_CASE("flow::DuelSession 龙之灵庙的玩家检索顺序独立于牌序,�
 		CHECK(actual.random_sequence == expected.random_sequence);
 		CHECK(actual.state.player_boards[0].deck_zones == expected.state.player_boards[0].deck_zones);
 		CHECK_FALSE(participant.pending().value().has_value());
+
+		flow::DuelSession restored{76, *cards, config};
+		REQUIRE(restored.restore(actual).has_value());
+		const auto snapshot = restored.snapshot().value();
+		CHECK(restored.hash() == session.hash());
+		CHECK(snapshot.random_sequence == actual.random_sequence);
+		CHECK(snapshot.state.player_boards[0].deck_zones == actual.state.player_boards[0].deck_zones);
 	};
 	const auto request = authority.pending().value();
 	const auto before = session.hash();
@@ -120,6 +155,7 @@ TEST_CASE("flow::DuelSession 龙之灵庙的玩家检索顺序独立于牌序,�
 		const auto final = session.snapshot().value();
 		CHECK(domain::zone_of(final.state.cards.at(alternative_dragon).placement) == domain::Zone::GRAVEYARD);
 		CHECK(final.state.player_boards[0].deck_zones.size() == deck.size() - 1);
+		check_deck_after_search(setup, final, {alternative_dragon});
 		return;
 	}
 
@@ -134,6 +170,10 @@ TEST_CASE("flow::DuelSession 龙之灵庙的玩家检索顺序独立于牌序,�
 	CHECK(next.min == 0);
 	CHECK(next.max == 1);
 	CHECK(next.candidates.size() == selection.candidates.size() - 1);
+	// 两次送墓属于同一段处理,第二次询问仍沿用移除第一张后的牌序
+	auto remaining = selection.candidates;
+	std::erase(remaining, selected_dragon);
+	CHECK(next.candidates == remaining);
 	CHECK_FALSE(std::ranges::contains(next.candidates, selected_dragon));
 	CHECK(std::ranges::contains(next.candidates, other_dragon));
 	CHECK_FALSE(std::ranges::contains(next.candidates, excluded_spell));
@@ -174,6 +214,12 @@ TEST_CASE("flow::DuelSession 龙之灵庙的玩家检索顺序独立于牌序,�
 	CHECK(domain::zone_of(final.state.cards.at(other_dragon).placement) == domain::Zone::DECK);
 	CHECK(domain::zone_of(final.state.cards.at(alternative_dragon).placement) == (send_second ? domain::Zone::GRAVEYARD : domain::Zone::DECK));
 	CHECK(final.state.player_boards[0].deck_zones.size() == deck.size() - (send_second ? 2 : 1));
+	flow::handles_type removed{selected_dragon};
+	if (send_second)
+	{
+		removed.push_back(alternative_dragon);
+	}
+	check_deck_after_search(setup, final, removed);
 }
 
 TEST_CASE("flow::DuelSession 龙觉醒旋律允许选择两张同名卡,拒绝重复选择同一实例")
@@ -220,6 +266,7 @@ TEST_CASE("flow::DuelSession 龙觉醒旋律允许选择两张同名卡,拒绝�
 	CHECK(domain::zone_of(final.state.cards.at(deck.back()).placement) == domain::Zone::DECK);
 	CHECK(domain::zone_of(final.state.cards.at(deck[deck.size() - 2]).placement) == domain::Zone::HAND);
 	CHECK(domain::zone_of(final.state.cards.at(deck[deck.size() - 3]).placement) == domain::Zone::HAND);
+	check_deck_after_search(setup, final, {deck[deck.size() - 2], deck[deck.size() - 3]});
 }
 
 TEST_CASE("flow::DuelSession 限定检索在弃牌前检查候选,仅向对手展示实际入手的卡")
@@ -348,6 +395,7 @@ TEST_CASE("flow::DuelSession 一对一按手牌位置与牌组卡密混选,重�
 	const auto selected = std::min(deck.at(0), deck.at(1));
 	const auto other = std::max(deck.at(0), deck.at(1));
 	auto from_hand = false;
+	auto only_hand = false;
 	SUBCASE("两张同名白石与贤士") {}
 	SUBCASE("反转牌序后仍选择同一张白石")
 	{
@@ -355,9 +403,14 @@ TEST_CASE("flow::DuelSession 一对一按手牌位置与牌组卡密混选,重�
 	}
 	SUBCASE("筛选后只剩手牌")
 	{
+		only_hand = true;
 		from_hand = true;
 	}
-	if (!from_hand)
+	SUBCASE("牌组也有候选时从手牌特召")
+	{
+		from_hand = true;
+	}
+	if (!only_hand)
 	{
 		setup.state.cards.at(selected).code = stone;
 		setup.state.cards.at(other).code = stone;
@@ -380,7 +433,7 @@ TEST_CASE("flow::DuelSession 一对一按手牌位置与牌组卡密混选,重�
 	const auto& location = std::get<flow::CardLocation>(mixed.candidates.at(0));
 	CHECK(location == flow::CardLocation{first, domain::Zone::HAND, std::nullopt, 1});
 	CHECK(visible.at(location.index.value()).code == stone);
-	if (from_hand)
+	if (only_hand)
 	{
 		REQUIRE(mixed.candidates.size() == 1);
 	}
@@ -427,6 +480,7 @@ TEST_CASE("flow::DuelSession 一对一按手牌位置与牌组卡密混选,重�
 		CHECK(monster.column == domain::FieldColumn::C2);
 		CHECK(monster.position == domain::Position::FACE_UP_DEFENSE);
 		CHECK(domain::zone_of(final.state.cards.at(other).placement) == domain::Zone::DECK);
+		check_deck_after_search(setup, final, from_hand ? flow::handles_type{} : flow::handles_type{selected});
 	}
 	CHECK(session.hash() == replay->hash());
 	CHECK(flow::MatchReplay::run(82, cards, record).value()->hash() == session.hash());
@@ -455,7 +509,8 @@ TEST_CASE("flow::DuelSession 检索不能授权另一张牌组卡的特召询问
 	flow::PlayerSession opponent{session, domain::Player::SECOND};
 	REQUIRE(checked_status(session.start(flow::CatalogActionPayload{flow::ActivateAction{source, {.code = spell, .index = 0}}})) == Status::WAITING);
 	const auto search = owner.pending().value().value();
-	CHECK(std::get<flow::PlayerDecisionView::CardSelectionDecision>(search.payload).candidates == flow::PlayerDecisionView::CardSelectionDecision::candidates_type(4, flow::PlayerDecisionView::DeckCard{plain_monster}));
+	CHECK(std::get<flow::PlayerDecisionView::CardSelectionDecision>(search.payload).candidates == flow::PlayerDecisionView::CardSelectionDecision::candidates_type(4, flow::PlayerDecisionView::DeckCard
+		{plain_monster}));
 	REQUIRE(checked_status(owner.reply(search.id, {0})) == Status::WAITING);
 	const auto unsupported = [&]()
 	{
@@ -511,8 +566,13 @@ TEST_CASE("flow::PlayerSession 牌组多选穿插手牌操作后,按选择顺序
 	const auto hand = owner.pending().value().value();
 	CHECK(std::holds_alternative<flow::CardLocation>(std::get<Request::CardSelectionDecision>(hand.payload).candidates.front()));
 	REQUIRE(checked_status(owner.reply(hand.id, {0})) == Status::WAITING);
+	const auto before_summons = record.steps.back().check.random_hash;
+	flow::handles_type summoned;
 	for (const auto code: {weak_defense_monster, plain_monster})
 	{
+		// 上一只已落场时仍在同一段循环中
+		CHECK(record.steps.back().check.random_hash == before_summons);
+		summoned.push_back(std::get<flow::DecisionRequest::MonsterLocationDecision>(session.pending()->payload).card);
 		const auto placement = owner.pending().value().value();
 		const auto& location = std::get<Request::MonsterLocationDecision>(placement.payload);
 		CHECK(std::get<Request::DeckCard>(location.card).code == code);
@@ -523,5 +583,6 @@ TEST_CASE("flow::PlayerSession 牌组多选穿插手牌操作后,按选择顺序
 		CHECK_FALSE(opponent.pending().value().has_value());
 		REQUIRE(checked_status(owner.reply(position.id, {1})) == (code == plain_monster ? Status::IDLE : Status::WAITING));
 	}
+	check_deck_after_search(setup, session.snapshot().value(), summoned);
 	CHECK(flow::MatchReplay::run(85, cards, record).value()->hash() == session.hash());
 }

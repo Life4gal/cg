@@ -781,6 +781,16 @@ namespace cg::content
 			"返回卡组(默认洗牌;top = 放到卡组顶)"
 		);
 		do_register(
+			"shuffle_deck",
+			dsl::PrimitiveKind::ACTION,
+			{dsl::Phase::COST, dsl::Phase::RESOLVE},
+			{
+					{.name = "players", .kind = dsl::ParamDefinition::Value{.type = type_id("players")}, .required = true},
+			},
+			type_id("void"),
+			"立即切洗指定玩家的主卡组"
+		);
+		do_register(
 			"draw",
 			dsl::PrimitiveKind::ACTION,
 			{dsl::Phase::RESOLVE},

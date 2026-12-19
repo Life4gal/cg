@@ -24,12 +24,14 @@
 					},
 					"bind": "field_spell"
 				},
+				{"guard": {"gt": [{"call": "group_size", "args": {"group": {"var": "field_spell"}}}, 0]}},
 				{
 					"call": "add_to_hand",
 					"args": {
 						"cards": {"var": "field_spell"}
 					}
-				}
+				},
+				{"call": "shuffle_deck", "args": {"players": ["SELF"]}}
 			]
 		}
 	]

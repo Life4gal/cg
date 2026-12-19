@@ -104,7 +104,8 @@ TEST_CASE("execution::DecisionDriver 可选选卡区分主动放过和非法答�
 		trigger_monster(R"(
 			{"call":"pick_resolution","args":{"players":["SELF"],"zones":["DECK"],"min":0,"max":2},"bind":"selected"},
 			{"call":"recover_life","args":{"players":["SELF"],"amount":100}}
-		)", false)
+		)",
+		                false)
 	);
 	REQUIRE(script.has_value());
 	const auto* activated = first_activated(*script);
@@ -681,6 +682,121 @@ TEST_CASE("execution::EffectExecutor C4 同环的同时处理、后续处理与�
 	}
 	const auto triggers = executor.collect_triggered(windows, player);
 	CHECK(triggers.size() == (increased ? 1 : second_draw && !current ? 3 : 2));
+}
+
+TEST_CASE("execution::Interpreter shuffle_deck 只在执行到洗牌语句时切洗")
+{
+	constexpr auto player = domain::Player::FIRST;
+	constexpr domain::CardCode code{70100004};
+	constexpr domain::CardCode monster{70500001};
+	const TestEnvironment environment{std::array{std::filesystem::path{CG_TEST_CARDS_DIR}}};
+	const auto cards = environment.library.build(std::array{monster});
+	REQUIRE(cards.has_value());
+	state::State world{};
+	state::Modify modify{world};
+	const state::Query query{world};
+	TestSelector selector{};
+	std::mt19937_64 random{42};
+	execution::EffectExecutor executor{world, random, selector.decisions, *cards};
+	execution::Context context{player, world.create_card(player, code)};
+	for (auto index = 0; index < 6; ++index)
+	{
+		modify.move_to_deck_top(world.create_card(player, monster), {domain::Reason::RULE});
+	}
+
+	auto expected = query.collect_zone_card(player, domain::Zone::DECK);
+	auto expected_random = random;
+	std::string body{R"(
+		{"call":"pick_resolution","args":{"players":["SELF"],"zones":["DECK"],"min":1,"max":1},"bind":"selected"},
+		{"call":"add_to_hand","args":{"cards":{"var":"selected"}}},
+		{"call":"reveal","args":{"cards":{"var":"selected"}}}
+	)"};
+	// 默认选择牌组底的实例
+	const auto selected = expected.front();
+	expected.erase(expected.begin());
+	bool draw = false;
+	SUBCASE("提前返回跳过后续洗牌")
+	{
+		body += R"(,{"guard":false},{"call":"shuffle_deck","args":{"players":["SELF"]}})";
+	}
+	SUBCASE("检索后洗牌")
+	{
+		body += R"(,{"call":"shuffle_deck","args":{"players":["SELF"]}})";
+		std::ranges::shuffle(expected, expected_random);
+		SUBCASE("只洗牌保留入手时点") {}
+		SUBCASE("追加抽卡取洗牌后的顶牌")
+		{
+			body += R"(,{"conjunction":"THEN","call":"draw","args":{"players":["SELF"],"count":1}})";
+			draw = true;
+		}
+	}
+
+	const auto script = read_inline_script(code, trigger_monster(body, false));
+	REQUIRE(script.has_value());
+	const auto* activated = first_activated(*script);
+	REQUIRE(activated != nullptr);
+	REQUIRE(executor.resolve_effect(*activated, context).has_value());
+	REQUIRE(context.pending_events.size() == (draw ? 2 : 1));
+	const auto& added = context.pending_events.front();
+	CHECK(added.code == domain::EventCode::RETURNED_TO_HAND);
+	CHECK(added.payload.sole_card() == &selected.get());
+	CHECK(added.stage == (draw ? execution::PendingEvent::Stage::EARLIER : execution::PendingEvent::Stage::CURRENT));
+	if (draw)
+	{
+		const auto& drawn = context.pending_events.back();
+		CHECK(drawn.code == domain::EventCode::CARD_DRAWN);
+		CHECK(drawn.payload.sole_card() == &expected.back().get());
+		expected.pop_back();
+	}
+	CHECK(random == expected_random);
+	CHECK(query.collect_zone_card(player, domain::Zone::DECK) == expected);
+}
+
+TEST_CASE("execution::EffectExecutor shuffle_deck 支付代价时各席切洗一次,试判保留牌序和随机源")
+{
+	constexpr auto first = domain::Player::FIRST;
+	constexpr auto second = domain::Player::SECOND;
+	constexpr domain::CardCode code{70100004};
+	const auto script = read_inline_script(code,
+	                                       R"({
+		"identity":{"spell":{"tags":["NORMAL"]}},
+		"effects":[{
+			"type":"activated","activation":{"mode":"activation"},
+			"cost":[{"call":"shuffle_deck","args":{"players":["OPPONENT","SELF"]}}],
+			"effect":[{"call":"draw","args":{"players":["SELF"],"count":1}}]
+		}]
+	})");
+	REQUIRE(script.has_value());
+	const auto* activated = first_activated(*script);
+	REQUIRE(activated != nullptr);
+	state::State world{};
+	state::Modify modify{world};
+	const state::Query query{world};
+	TestSelector selector{};
+	std::mt19937_64 random{42};
+	execution::EffectExecutor executor{world, random, selector.decisions, content::CardSet{inline_environment.vocabulary}};
+	execution::Context context{second, world.create_card(second, code)};
+	for (const auto player: {first, second})
+	{
+		for (auto index = 0; index < 6; ++index)
+		{
+			modify.move_to_deck_top(world.create_card(player, code), {domain::Reason::RULE});
+		}
+	}
+	auto first_deck = query.collect_zone_card(first, domain::Zone::DECK);
+	auto second_deck = query.collect_zone_card(second, domain::Zone::DECK);
+	auto expected_random = random;
+	REQUIRE(executor.can_activate(*activated, context).feasible());
+	CHECK(random == expected_random);
+	CHECK(query.collect_zone_card(first, domain::Zone::DECK) == first_deck);
+	CHECK(query.collect_zone_card(second, domain::Zone::DECK) == second_deck);
+
+	REQUIRE(executor.activate(*activated, context));
+	std::ranges::shuffle(first_deck, expected_random);
+	std::ranges::shuffle(second_deck, expected_random);
+	CHECK(random == expected_random);
+	CHECK(query.collect_zone_card(first, domain::Zone::DECK) == first_deck);
+	CHECK(query.collect_zone_card(second, domain::Zone::DECK) == second_deck);
 }
 
 TEST_CASE("execution::DeckSelection 仅选择者可查看原实例,跨区域返回牌组后关联失效")

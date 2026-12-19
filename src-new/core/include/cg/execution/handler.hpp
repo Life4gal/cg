@@ -135,6 +135,7 @@ namespace cg::execution::primitives
 	handler_type reveal;
 	handler_type send_to_graveyard;
 	handler_type return_to_deck;
+	handler_type shuffle_deck;
 	handler_type release;
 	action_handler_type draw;
 	handler_type add_to_hand;

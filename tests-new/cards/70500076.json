@@ -12,6 +12,7 @@
 					"args": {"players": ["SELF"], "zones": ["DECK"], "min": 2, "max": 2},
 					"bind": "monsters"
 				},
+				{"guard": {"gt": [{"call": "group_size", "args": {"group": {"var": "monsters"}}}, 0]}},
 				{
 					"call": "pick_resolution",
 					"args": {"players": ["SELF"], "zones": ["HAND"], "min": 1, "max": 1},
@@ -27,7 +28,8 @@
 							"args": {"card": {"var": "monster"}, "method": "EFFECT_SPECIAL", "positions": ["FACE_UP_ATTACK", "FACE_UP_DEFENSE"]}
 						}
 					]
-				}
+				},
+				{"call": "shuffle_deck", "args": {"players": ["SELF"]}}
 			]
 		}
 	]

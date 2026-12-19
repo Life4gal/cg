@@ -56,24 +56,26 @@
 					"args": {"cards": {"var": "first"}}
 				},
 				{
-					"guard": {
-						"call": "is_in_zone",
-						"args": {
-							"card": {"call": "sole_card", "args": {"group": {"var": "first"}}},
-							"zones": ["GRAVEYARD"]
-						}
-					}
-				},
-				{
 					"if": {
-						"call": "is_card_subtype",
-						"args": {
-							"card": {
-								"call": "sole_card",
-								"args": {"group": {"var": "first"}}
+						"and": [
+							{
+								"call": "is_in_zone",
+								"args": {
+									"card": {"call": "sole_card", "args": {"group": {"var": "first"}}},
+									"zones": ["GRAVEYARD"]
+								}
 							},
-							"subtype": "NORMAL"
-						}
+							{
+								"call": "is_card_subtype",
+								"args": {
+									"card": {
+										"call": "sole_card",
+										"args": {"group": {"var": "first"}}
+									},
+									"subtype": "NORMAL"
+								}
+							}
+						]
 					},
 					"then": [
 						{
@@ -103,7 +105,8 @@
 							"args": {"cards": {"var": "second"}}
 						}
 					]
-				}
+				},
+				{"call": "shuffle_deck", "args": {"players": ["SELF"]}}
 			]
 		}
 	]

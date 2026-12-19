@@ -146,12 +146,6 @@ namespace cg::execution::primitives
 		std::vector<domain::Player> owners{};
 		for (const auto card: *cards)
 		{
-			auto* instance = &modify.acquire(card);
-			if (instance == nullptr)
-			{
-				return std::nullopt;
-			}
-
 			const auto owner = card.get().owner();
 			if (top)
 			{
@@ -176,6 +170,31 @@ namespace cg::execution::primitives
 			{
 				modify.shuffle_deck(owner, call.random);
 			}
+		}
+
+		return Void{};
+	}
+
+	// ReSharper disable once CppParameterMayBeConstPtrOrRef
+	auto shuffle_deck(const Call& call, Context& context) noexcept -> std::optional<Value>
+	{
+		state::Modify modify{call.state};
+
+		const auto* players = call.argument<EnumMask>(0);
+		if (players == nullptr)
+		{
+			return std::nullopt;
+		}
+
+		// 干跑:校验已过,不落地副作用
+		if (context.mode == InvokeMode::DRY_RUN)
+		{
+			return Void{};
+		}
+
+		for (const auto player: players_of(context, *players))
+		{
+			modify.shuffle_deck(player, call.random);
 		}
 
 		return Void{};

@@ -72,7 +72,8 @@
 						"method": "EFFECT_SPECIAL",
 						"positions": ["FACE_UP_ATTACK"]
 					}
-				}
+				},
+				{"call": "shuffle_deck", "args": {"players": ["SELF"]}}
 			]
 		}
 	]

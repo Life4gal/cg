@@ -182,6 +182,12 @@ TEST_CASE("flow::MatchReplay 龙之灵庙记录权威下标,重放后送墓同�
 	CHECK(answer.indices == std::vector<std::size_t>{2});
 	const auto replay = flow::MatchReplay::run(32, cards, record).value();
 	CHECK(domain::zone_of(replay->snapshot().value().state.cards.at(selected).placement) == domain::Zone::GRAVEYARD);
+	auto previous = record;
+	previous.version = 1;
+	const auto incompatible = flow::MatchReplay::run(34, cards, previous);
+	REQUIRE_FALSE(incompatible.has_value());
+	CHECK(incompatible.error().reason == flow::MatchReplay::Mismatch::VERSION);
+	CHECK_FALSE(incompatible.error().step.has_value());
 	std::get<flow::MatchRecord::Reply>(record.steps.back().input).indices = {0};
 	const auto changed = flow::MatchReplay::run(33, cards, record);
 	REQUIRE_FALSE(changed.has_value());
@@ -285,6 +291,14 @@ TEST_CASE("flow::MatchReplay 巨大老鼠互相战破,重放到第二席选发�
 		return summoned;
 	};
 	const auto summoned = resolve(live, defend);
+	// 两个链环各自完成洗牌,选卡与落点答复之间不消耗随机源
+	const auto& steps = record.steps;
+	REQUIRE(steps.size() >= 5);
+	const auto before = steps.size() - 5;
+	CHECK(steps[before].check.random_hash == steps[before + 1].check.random_hash);
+	CHECK(steps[before + 1].check.random_hash != steps[before + 2].check.random_hash);
+	CHECK(steps[before + 2].check.random_hash == steps[before + 3].check.random_hash);
+	CHECK(steps[before + 3].check.random_hash != steps[before + 4].check.random_hash);
 	const auto resumed = resolve(*replay, restored);
 	CHECK(resumed == summoned);
 	CHECK(replay->hash() == live.hash());

@@ -36,7 +36,8 @@
 				{
 					"if": {"gt": [{"call": "group_size", "args": {"group": {"var": "selected"}}}, 0]},
 					"then": [
-						{"call": "send_to_graveyard", "args": {"cards": {"var": "selected"}}}
+						{"call": "send_to_graveyard", "args": {"cards": {"var": "selected"}}},
+						{"call": "shuffle_deck", "args": {"players": ["SELF"]}}
 					]
 				}
 			]

@@ -34,10 +34,12 @@
 					},
 					"bind": "selected"
 				},
+				{"guard": {"gt": [{"call": "group_size", "args": {"group": {"var": "selected"}}}, 0]}},
 				{
 					"call": "add_to_hand",
 					"args": {"cards": {"var": "selected"}}
-				}
+				},
+				{"call": "shuffle_deck", "args": {"players": ["SELF"]}}
 			]
 		}
 	]

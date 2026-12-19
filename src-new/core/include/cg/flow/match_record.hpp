@@ -18,7 +18,8 @@ namespace cg::flow
 		friend class MatchReplay;
 
 	public:
-		constexpr static std::uint32_t current_version = 1;
+		// v2:从牌组检索后切洗,后续牌序和随机序列均可能变化
+		constexpr static std::uint32_t current_version = 2;
 
 		class Initialize {};
 

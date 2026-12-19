@@ -57,6 +57,7 @@ namespace cg::execution::primitives
 			write(dsl::Primitive::REVEAL, &reveal);
 			write(dsl::Primitive::SEND_TO_GRAVEYARD, &send_to_graveyard);
 			write(dsl::Primitive::RETURN_TO_DECK, &return_to_deck);
+			write(dsl::Primitive::SHUFFLE_DECK, &shuffle_deck);
 			write(dsl::Primitive::RELEASE, &release);
 			// write(dsl::Primitive::DRAW, &draw);
 			write(dsl::Primitive::ADD_TO_HAND, &add_to_hand);
