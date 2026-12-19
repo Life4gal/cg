@@ -408,7 +408,7 @@ export class Arena {
 		} else if (pending_error) {
 			controls.textContent = '当前问题无法显示 · ' + pending_error;
 		} else if (pending) {
-			prompt(view, pending, reply, column);
+			if (reply) prompt(view, pending, reply, column);
 		} else if (message.status === 'waiting' || view.turn_player !== view.viewer) {
 			controls.className = 'waiting';
 			controls.textContent = '等待对方操作';

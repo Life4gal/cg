@@ -6,11 +6,14 @@ const port = Number(params.get('port'));
 const session = params.get('session');
 const ticket = params.get('ticket');
 const placementKey = 'placement:' + ticket;
+const timingKey = 'timing:' + ticket;
 const arena = new Arena();
 const notice = document.querySelector('#notice');
+const timing = document.querySelector('#timing');
 let socket;
 let requestId = 0;
 let submission;
+let passTiming;
 let catchingUp = false;
 const queries = new Set();
 const catalogs = [];
@@ -41,13 +44,19 @@ function start(catalog, index) {
 	submit('start', { catalog, index });
 }
 
+function setTiming(enabled) {
+	timing.ariaPressed = String(enabled);
+	timing.textContent = enabled ? '全时点' : '关闭时点';
+	timing.title = enabled ? '询问可选发动，点击关闭' : '自动放过可选发动，点击开启';
+}
+
 function offerActions() {
-	arena.offer(catalogs, start);
 	// 当前席位已处理完阶段待答。仅有一个合法推进动作时，按通常提交路径推进。
-	if (arena.view.phase !== 'draw' && arena.view.phase !== 'standby') return;
-	if (catalogs.length !== 1) return;
-	const [{ id, candidates }] = catalogs;
-	if (id.action === 'advance_phase' && candidates.length === 1) start(id, 0);
+	if (['draw', 'standby', 'end'].includes(arena.view.phase) && catalogs.length === 1) {
+		const [{ id, candidates }] = catalogs;
+		if (id.action === 'advance_phase' && candidates.length === 1) return start(id, 0);
+	}
+	arena.offer(catalogs, start);
 }
 
 function present(message) {
@@ -56,20 +65,30 @@ function present(message) {
 	catalogs.length = 0;
 	submission = undefined;
 	arena.lock(false);
-	// 同一标签页刷新时，仍能把表示形式选项放在刚选中的格子旁
 	const { pending } = message;
+
+	// 只有连锁响应和选发诱发可以自动放过。必发排序与效果处理中的选择仍需手动答复。
+	passTiming = undefined;
+	if (pending?.kind === 'chain_response' || (pending?.kind === 'trigger_order' && pending.optional)) {
+		passTiming = () => submit('reply', { decision: pending.id, indices: [] });
+	}
+	const autoPass = passTiming && timing.ariaPressed === 'false';
+
+	// 同一标签页刷新时，仍能把表示形式选项放在刚选中的格子旁
 	const placement = JSON.parse(sessionStorage.getItem(placementKey));
 	const showPlacement = pending?.kind === 'monster_position' && placement?.seq === message.seq;
 	if (!showPlacement) sessionStorage.removeItem(placementKey);
-	arena.render(message, indices => {
+	const reply = indices => {
 		if (pending.kind === 'monster_location') {
 			const seq = String(BigInt(message.seq) + 1n);
 			sessionStorage.setItem(placementKey, JSON.stringify({ seq, column: pending.candidates[indices[0]] }));
 		}
 		submit('reply', { decision: pending.id, indices });
-	}, showPlacement ? placement.column : undefined);
+	};
+	arena.render(message, autoPass ? undefined : reply, showPlacement ? placement.column : undefined);
 	if (message.type === 'update') send('ack', { seq: message.seq });
-	if (message.status === 'idle' && !message.pending && !message.pending_error && message.view.turn_player === message.view.viewer) {
+	if (autoPass) return passTiming();
+	if (message.status === 'idle' && !pending && !message.pending_error && message.view.turn_player === message.view.viewer) {
 		for (const action of Object.keys(actions)) {
 			const request_id = String(++requestId);
 			queries.add(request_id);
@@ -123,7 +142,7 @@ function receive(message) {
 			} else if (!message.accepted && message.request_id === submission) {
 				submission = undefined;
 				arena.lock(false);
-				status('操作被拒绝 · ' + message.reason);
+				status('操作被拒绝 · ' + message.reason, true);
 			}
 			break;
 		case 'error':
@@ -138,6 +157,11 @@ function receive(message) {
 }
 
 function connect() {
+	if (socket?.readyState === WebSocket.OPEN) {
+		socket.onclose = socket.onmessage = null;
+		socket.close();
+	}
+	passTiming = undefined;
 	status('连接中…');
 	socket = new WebSocket('ws://127.0.0.1:' + port + '/duel');
 	socket.onopen = () => send('bind', { session, ticket });
@@ -147,6 +171,14 @@ function connect() {
 		status('连接已断开', true);
 	};
 }
+
+setTiming(sessionStorage.getItem(timingKey) !== 'off');
+timing.onclick = () => {
+	const enabled = timing.ariaPressed !== 'true';
+	sessionStorage.setItem(timingKey, enabled ? 'on' : 'off');
+	setTiming(enabled);
+	if (!enabled) passTiming?.();
+};
 
 if (Number.isInteger(port) && port > 0 && port <= 65535 && ticket && session) connect();
 else status('请使用本机服务输出的席位链接进入对局。');
