@@ -51,9 +51,9 @@ namespace cg::flow
 			return instances;
 		};
 
-		if (std::holds_alternative<AdvancePhaseAction>(action))
+		if (const auto* advance = std::get_if<AdvancePhaseAction>(&action))
 		{
-			co_return co_await duel_.advance_phase_task();
+			co_return co_await duel_.advance_phase_task(advance->destination);
 		}
 
 		if (const auto* summon = std::get_if<NormalSummonAction>(&action))
@@ -294,6 +294,13 @@ namespace cg::flow
 		if (!duel_.initialized())
 		{
 			return fail(domain::RejectReason::NOT_INITIALIZED, "duel not initialized");
+		}
+
+		// 无参数的推进沿用原阶段顺序,记录时保存实际申请的目的地
+		if (auto* advance = std::get_if<AdvancePhaseAction>(&action);
+			advance && !advance->destination)
+		{
+			advance->destination = duel_.turn().next_phase();
 		}
 
 		// 权威提交与重放共用完整候选校验。玩家入口已在映射时选出合法候选

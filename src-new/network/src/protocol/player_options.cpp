@@ -168,9 +168,12 @@ namespace cg::flow
 		result = std::visit<nlohmann::json>(
 			utility::Overloaded
 			{
-					[](const PlayerActionView::AdvancePhase&) noexcept -> nlohmann::json
+					[](const PlayerActionView::AdvancePhase& advance) noexcept -> nlohmann::json
 					{
-						return nlohmann::json::object();
+						return
+						{
+								{"destination", advance.destination ? name(*advance.destination) : "end_turn"}
+						};
 					},
 					[](const PlayerActionView::Summon& summon) noexcept -> nlohmann::json
 					{

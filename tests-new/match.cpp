@@ -114,6 +114,56 @@ TEST_CASE("flow::MatchReplay 权威会话只记录已接受的输入,非法动�
 	CHECK(changed.error().reason == flow::MatchReplay::Mismatch::INPUT);
 }
 
+TEST_CASE("flow::MatchReplay 后手从主要阶段1直接进入结束阶段,重放校验所选目的地")
+{
+	constexpr domain::CardCode monster{70500001};
+	const test::TestEnvironment environment{std::array{std::filesystem::path{CG_TEST_CARDS_DIR}}};
+	const auto cards = environment.library.build(std::array{monster}).value();
+	flow::DuelConfig config{};
+	for (auto& deck: config.decks)
+	{
+		deck.assign(10, monster);
+	}
+
+	flow::MatchRecord record;
+	flow::DuelSession session{45, cards, config, record};
+	flow::PlayerSession viewer{session, domain::Player::SECOND};
+	REQUIRE(checked_status(session.initialize()) == Status::IDLE);
+	for (int i = 0; i < 6; ++i)
+	{
+		REQUIRE(checked_status(session.start(flow::CatalogActionPayload{flow::AdvancePhaseAction{}})) == Status::IDLE);
+	}
+	REQUIRE(viewer.view().value().phase == domain::Phase::MAIN_1);
+	const auto options = viewer.expand(Action::ADVANCE_PHASE).value().value();
+	REQUIRE(options.candidates.size() == 2);
+	CHECK(std::get<View::AdvancePhase>(options.candidates[0]).destination == domain::Phase::BATTLE);
+	CHECK(std::get<View::AdvancePhase>(options.candidates[1]).destination == domain::Phase::END);
+
+	const flow::CatalogActionPayload invalid{flow::AdvancePhaseAction{domain::Phase::MAIN_2}};
+	CHECK_FALSE(session.start(invalid).has_value());
+	CHECK_FALSE(viewer.start(options.id, 2).has_value());
+	CHECK(viewer.expand(Action::ADVANCE_PHASE).value().value() == options);
+	CHECK(record.steps.size() == 7);
+
+	REQUIRE(checked_status(viewer.start(options.id, 1)) == Status::IDLE);
+	CHECK(viewer.view().value().phase == domain::Phase::END);
+	CHECK_FALSE(viewer.start(options.id, 0).has_value());
+	REQUIRE(record.steps.size() == 8);
+	auto& input = std::get<flow::CatalogActionPayload>(record.steps.back().input);
+	CHECK(std::get<flow::AdvancePhaseAction>(input).destination == domain::Phase::END);
+	CHECK(flow::MatchReplay::run(46, cards, record).value()->hash() == session.hash());
+
+	// 旧记录中的无参推进仍沿用默认路径
+	record.steps[1].input = flow::CatalogActionPayload{flow::AdvancePhaseAction{}};
+	CHECK(flow::MatchReplay::run(46, cards, record).value()->hash() == session.hash());
+
+	input = flow::AdvancePhaseAction{domain::Phase::BATTLE};
+	const auto changed = flow::MatchReplay::run(47, cards, record);
+	REQUIRE_FALSE(changed.has_value());
+	CHECK(changed.error().reason == flow::MatchReplay::Mismatch::STATE);
+	CHECK(changed.error().step == 7);
+}
+
 TEST_CASE("flow::MatchReplay 合法发动后结算失败仍返回实际状态并写入记录")
 {
 	constexpr domain::CardCode broken{70500049};

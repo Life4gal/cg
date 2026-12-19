@@ -42,38 +42,50 @@ namespace cg::flow
 		return full_order;
 	}
 
+	auto Turn::next_phases() const noexcept -> std::span<const domain::Phase>
+	{
+		// 主要阶段1可以直接结束,进入战斗阶段后才有主要阶段2
+		if (phase_ == domain::Phase::MAIN_1 && !is_first_turn())
+		{
+			constexpr static std::array choices{domain::Phase::BATTLE, domain::Phase::END};
+			return choices;
+		}
+
+		const auto phases = available_phase_order();
+		const auto it = std::ranges::find(phases, phase_);
+		if (it == phases.end() || std::next(it) == phases.end())
+		{
+			return {};
+		}
+
+		return {std::next(it), 1};
+	}
+
 	auto Turn::next_phase() const noexcept -> std::optional<domain::Phase>
 	{
-		const auto phases = available_phase_order();
-
-		const auto it = std::ranges::find(phases, phase_);
-		if (it == phases.end())
+		const auto choices = next_phases();
+		if (choices.empty())
 		{
-			// 不存在的阶段?
-			// 理论上不可能
 			return std::nullopt;
 		}
 
-		const auto next = std::next(it);
-		if (next == phases.end())
-		{
-			// 结束阶段
-			return std::nullopt;
-		}
-
-		return *next;
+		return choices.front();
 	}
 
 	auto Turn::advance_phase() noexcept -> bool
 	{
 		const auto next = next_phase();
-		if (!next.has_value())
+		return next && advance_phase(*next);
+	}
+
+	auto Turn::advance_phase(const domain::Phase destination) noexcept -> bool
+	{
+		if (!std::ranges::contains(next_phases(), destination))
 		{
 			return false;
 		}
 
-		// 设置为下一阶段
-		phase_ = *next;
+		phase_ = destination;
 
 		return true;
 	}

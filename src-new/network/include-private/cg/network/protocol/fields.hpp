@@ -31,6 +31,7 @@ namespace cg::network::protocol
 	[[nodiscard]] auto name(domain::Player player) noexcept -> std::string_view;
 	[[nodiscard]] auto name(domain::Zone zone) noexcept -> std::string_view;
 	[[nodiscard]] auto name(domain::Position position) noexcept -> std::string_view;
+	[[nodiscard]] auto name(domain::Phase phase) noexcept -> std::string_view;
 	[[nodiscard]] auto name(domain::RejectReason reason) noexcept -> std::string_view;
 }
 

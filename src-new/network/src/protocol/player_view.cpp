@@ -94,6 +94,41 @@ namespace cg::network::protocol
 			}
 		}
 	}
+
+	[[nodiscard]] auto name(const domain::Phase phase) noexcept -> std::string_view
+	{
+		switch (phase)
+		{
+			case domain::Phase::DRAW:
+			{
+				return "draw";
+			}
+			case domain::Phase::STANDBY:
+			{
+				return "standby";
+			}
+			case domain::Phase::MAIN_1:
+			{
+				return "main_1";
+			}
+			case domain::Phase::BATTLE:
+			{
+				return "battle";
+			}
+			case domain::Phase::MAIN_2:
+			{
+				return "main_2";
+			}
+			case domain::Phase::END:
+			{
+				return "end";
+			}
+			default: // NOLINT(clang-diagnostic-covered-switch-default)
+			{
+				std::unreachable();
+			}
+		}
+	}
 }
 
 namespace cg::flow
@@ -101,41 +136,6 @@ namespace cg::flow
 	namespace
 	{
 		using network::protocol::name;
-
-		[[nodiscard]] auto name(const domain::Phase value) noexcept -> std::string_view
-		{
-			switch (value)
-			{
-				case domain::Phase::DRAW:
-				{
-					return "draw";
-				}
-				case domain::Phase::STANDBY:
-				{
-					return "standby";
-				}
-				case domain::Phase::MAIN_1:
-				{
-					return "main_1";
-				}
-				case domain::Phase::BATTLE:
-				{
-					return "battle";
-				}
-				case domain::Phase::MAIN_2:
-				{
-					return "main_2";
-				}
-				case domain::Phase::END:
-				{
-					return "end";
-				}
-				default: // NOLINT(clang-diagnostic-covered-switch-default)
-				{
-					std::unreachable();
-				}
-			}
-		}
 
 		[[nodiscard]] auto name(const domain::WinReason value) noexcept -> std::string_view
 		{

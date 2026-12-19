@@ -65,10 +65,21 @@ namespace cg::flow
 	{
 		CatalogEntries entries{};
 
-		CatalogEntry entry{.action = AdvancePhaseAction{}, .available = false, .reason = std::nullopt};
-		record_check(entry, can_advance_phase());
+		const auto append = [&](const std::optional<domain::Phase> destination) noexcept -> void
+		{
+			CatalogEntry entry{.action = AdvancePhaseAction{destination}, .available = false, .reason = std::nullopt};
+			record_check(entry, can_advance_phase(destination));
+			entries.push_back(std::move(entry));
+		};
 
-		entries.push_back(std::move(entry));
+		if (turn_.phase() == domain::Phase::END)
+		{
+			append(std::nullopt);
+		}
+		for (const auto destination: turn_.next_phases())
+		{
+			append(destination);
+		}
 
 		return entries;
 	}

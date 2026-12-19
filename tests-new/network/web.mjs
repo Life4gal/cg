@@ -34,18 +34,31 @@ try {
 
 	const seats = await Promise.all([first, second].map(seat => connect(seat.port, seat.session, seat.ticket)));
 	await Promise.all(seats.map(seat => seat.receive('bound')));
-	for (const phase of ['draw', 'standby']) {
+	async function checkPhase(phase) {
 		const updates = await Promise.all(seats.map(seat => seat.receive('update')));
 		assert.deepEqual(updates.map(update => update.view.viewer), ['first', 'second']);
 		for (const [index, update] of updates.entries()) {
 			assert.equal(update.view.phase, phase);
 			seats[index].send('ack', { seq: update.seq });
 		}
-		if (phase === 'draw') {
-			const { options } = await seats[0].request('expand', { action: 'advance_phase' }, 'options');
-			assert.ok((await seats[0].request('start', { catalog: options.id, index: 0 })).accepted);
-		}
 	}
+
+	async function advance(seat, phase, destinations, index = 0) {
+		await checkPhase(phase);
+		const { options } = await seat.request('expand', { action: 'advance_phase' }, 'options');
+		assert.deepEqual(options.candidates.map(item => item.destination), destinations);
+		assert.ok((await seat.request('start', { catalog: options.id, index })).accepted);
+	}
+
+	await advance(seats[0], 'draw', ['standby']);
+	await advance(seats[0], 'standby', ['main_1']);
+	await advance(seats[0], 'main_1', ['end']);
+	await advance(seats[0], 'end', ['end_turn']);
+	await advance(seats[1], 'draw', ['standby']);
+	await advance(seats[1], 'standby', ['main_1']);
+	await advance(seats[1], 'main_1', ['battle', 'end'], 1);
+	await checkPhase('end');
+
 	// 浏览器保留预连接时也能正常停止
 	const { hostname, port } = new URL(first.origin);
 	const idle = createConnection({ host: hostname, port: Number(port) });
@@ -60,7 +73,7 @@ try {
 	}
 	assert.equal((await stopped)[0], 0);
 	await closed;
-	assert.deepEqual(replay, { session: 1, steps: 2, errors: 0 });
+	assert.deepEqual(replay, { session: 1, steps: 8, errors: 0 });
 	await assert.rejects(fetch(first.origin));
 } finally {
 	clearTimeout(deadline);

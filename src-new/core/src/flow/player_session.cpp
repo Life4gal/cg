@@ -144,9 +144,9 @@ namespace cg::flow
 			return std::visit(
 				utility::Overloaded
 				{
-						[](const AdvancePhaseAction&) noexcept -> std::optional<PlayerActionView::Candidate>
+						[](const AdvancePhaseAction& advance) noexcept -> std::optional<PlayerActionView::Candidate>
 						{
-							return PlayerActionView::AdvancePhase{};
+							return PlayerActionView::AdvancePhase{.destination = advance.destination};
 						},
 						[&](const DeclareAttackAction& attack) noexcept -> std::optional<PlayerActionView::Candidate>
 						{

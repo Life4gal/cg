@@ -63,9 +63,11 @@ namespace cg::flow
 		// 当前阶段
 		[[nodiscard]] auto phase() const noexcept -> domain::Phase;
 
-		// 可推进到的阶段顺序 -- 不是当前阶段可推进到的阶段顺序,而是当前回合可推进到的阶段顺序
+		// 当前回合的完整阶段顺序
 		[[nodiscard]] auto available_phase_order() const noexcept -> std::span<const domain::Phase>;
-		// 当前阶段的下一个阶段,如果是最后一个阶段则返回null-opt
+		// 当前阶段可直接进入的阶段,默认路径排在首位
+		[[nodiscard]] auto next_phases() const noexcept -> std::span<const domain::Phase>;
+		// 默认的下一阶段,结束阶段返回空
 		[[nodiscard]] auto next_phase() const noexcept -> std::optional<domain::Phase>;
 
 		// =================================
@@ -75,6 +77,7 @@ namespace cg::flow
 		// 推进到下一个阶段
 		// 返回是否成功,已经是最后一个阶段时失败,此时需要使用end_turn结束回合
 		auto advance_phase() noexcept -> bool;
+		auto advance_phase(domain::Phase destination) noexcept -> bool;
 
 		// 结束当前回合
 		// 当且仅当 phase == domain::Phase::END 时有效

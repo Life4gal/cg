@@ -348,7 +348,7 @@ namespace cg::flow
 		// ================================================================
 
 		auto initialize_task() noexcept -> execution::Task<result_type<>>;
-		auto advance_phase_task() noexcept -> execution::Task<result_type<>>;
+		auto advance_phase_task(std::optional<domain::Phase> destination = std::nullopt) noexcept -> execution::Task<result_type<>>;
 		auto change_position_task(state::reference_slot_type card, domain::Position position) noexcept -> execution::Task<result_type<>>;
 		auto flip_summon_task(state::reference_slot_type card) noexcept -> execution::Task<result_type<>>;
 		auto activate_task(state::reference_slot_type source, dsl::EffectRef effect) noexcept -> execution::Task<result_type<>>;
@@ -406,7 +406,7 @@ namespace cg::flow
 		// ================================================================
 
 		// 能否推进阶段
-		[[nodiscard]] auto can_advance_phase() const noexcept -> result_type<>;
+		[[nodiscard]] auto can_advance_phase(std::optional<domain::Phase> destination = std::nullopt) const noexcept -> result_type<>;
 
 		// 能否通常召唤:主阶段、召唤权、手牌、怪兽、落点空,且存在"不需要祭品"的召唤形式
 		[[nodiscard]] auto can_normal_summon(state::reference_slot_type card, domain::FieldColumn column) const noexcept -> result_type<>;
@@ -447,8 +447,8 @@ namespace cg::flow
 		// ---- 动作(先判后做;失败不留副作用) ----
 		// ================================================================
 
-		// 请求退出当前阶段。对方发动时处理完仍在原阶段,调用方按当前阶段重新选择动作
-		auto advance_phase() noexcept -> result_type<>;
+		// 请求退出当前阶段,对方发动时处理完仍在原阶段,调用方按当前阶段重新选择动作
+		auto advance_phase(std::optional<domain::Phase> destination = std::nullopt) noexcept -> result_type<>;
 		// 通常召唤(表侧攻击)/盖放(里侧守备);两者共用每回合一次召唤权
 		auto normal_summon(state::reference_slot_type card, domain::FieldColumn column, bool setting) noexcept -> result_type<>;
 		// 上级召唤:先解放祭品,再上级召唤(与通常召唤共用每回合一次)

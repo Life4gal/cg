@@ -7,6 +7,7 @@
 #include <cg/utility/variant.hpp>
 
 #include <cg/domain/field.hpp>
+#include <cg/domain/phase.hpp>
 #include <cg/domain/reject_reason.hpp>
 
 #include <cg/dsl/effect_ref.hpp>
@@ -19,10 +20,12 @@ namespace cg::flow
 	// ---- 流程 ----
 	// ================================================================
 
-	// 推进阶段:无参数
+	// 未指定目的地时按默认路径推进,结束阶段则结束回合
 	class AdvancePhaseAction
 	{
 	public:
+		std::optional<domain::Phase> destination;
+
 		[[nodiscard]] constexpr auto operator==(const AdvancePhaseAction&) const noexcept -> bool = default;
 	};
 

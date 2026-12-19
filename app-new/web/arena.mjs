@@ -346,17 +346,6 @@ function prompt(view, question, reply, column) {
 	refresh();
 }
 
-function nextPhase(view) {
-	switch (view.phase) {
-		case 'draw': return phases.standby;
-		case 'standby': return phases.main_1;
-		case 'main_1': return Number(view.turn_id) === 1 ? phases.end : phases.battle;
-		case 'battle': return phases.main_2;
-		case 'main_2': return phases.end;
-		case 'end': return '结束回合';
-	}
-}
-
 function destination(item) {
 	if (item.column !== undefined) return { player: item.card.player, zone: 'monster', column: item.column };
 	if (item.placement) return { player: item.card.player, ...item.placement };
@@ -429,7 +418,7 @@ export class Arena {
 	offer(catalogs, start) {
 		for (const { id, candidates } of catalogs) {
 			if (id.action === 'advance_phase') {
-				this.offerPhase(() => start(id, 0));
+				this.offerPhase(candidates, index => start(id, index));
 				continue;
 			}
 			const entries = candidates.map((item, index) => ({
@@ -448,13 +437,16 @@ export class Arena {
 		this.showMenu();
 	}
 
-	offerPhase(advance) {
+	offerPhase(candidates, advance) {
 		this.phaseNode.disabled = false;
 		this.phaseNode.title = actions.advance_phase;
 		this.phaseNode.onclick = () => {
 			this.showMenu();
 			controls.className = 'phase-menu';
-			controls.replaceChildren(button(nextPhase(this.view), advance, 'primary'));
+			for (const [index, { destination }] of candidates.entries()) {
+				const label = destination === 'end_turn' ? '结束回合' : phases[destination];
+				controls.append(button(label, () => advance(index), 'primary'));
+			}
 		};
 	}
 

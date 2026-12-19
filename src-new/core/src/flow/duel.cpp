@@ -1,5 +1,6 @@
 #include <cg/flow/duel.hpp>
 
+#include <algorithm>
 #include <tuple>
 
 #include <cg/utility/enum.hpp>
@@ -253,9 +254,9 @@ namespace cg::flow
 		co_return co_await begin_turn();
 	}
 
-	auto Duel::advance_phase_task() noexcept -> execution::Task<result_type<>>
+	auto Duel::advance_phase_task(const std::optional<domain::Phase> destination) noexcept -> execution::Task<result_type<>>
 	{
-		if (auto check = can_advance_phase();
+		if (auto check = can_advance_phase(destination);
 			!check)
 		{
 			co_return check;
@@ -277,8 +278,14 @@ namespace cg::flow
 			}
 		}
 
-		if (turn_.advance_phase())
+		if (turn_.phase() != domain::Phase::END)
 		{
+			if (const auto advanced = destination ? turn_.advance_phase(*destination) : turn_.advance_phase();
+				!advanced)
+			{
+				co_return fail(domain::RejectReason::WRONG_PHASE, "cannot enter requested phase");
+			}
+
 			co_return co_await open_current_phase_window();
 		}
 
@@ -346,7 +353,7 @@ namespace cg::flow
 		return chain_window_.has_value() ? chain_window_->chain.get() : empty;
 	}
 
-	auto Duel::can_advance_phase() const noexcept -> result_type<>
+	auto Duel::can_advance_phase(const std::optional<domain::Phase> destination) const noexcept -> result_type<>
 	{
 		if (!initialized_)
 		{
@@ -363,11 +370,16 @@ namespace cg::flow
 			return fail(domain::RejectReason::WRONG_PHASE, "cannot advance phase during a chain window");
 		}
 
+		if (destination && !std::ranges::contains(turn_.next_phases(), *destination))
+		{
+			return fail(domain::RejectReason::WRONG_PHASE, "invalid phase destination");
+		}
+
 		return {};
 	}
 
-	auto Duel::advance_phase() noexcept -> result_type<>
+	auto Duel::advance_phase(const std::optional<domain::Phase> destination) noexcept -> result_type<>
 	{
-		return decisions_.run(advance_phase_task());
+		return decisions_.run(advance_phase_task(destination));
 	}
 }

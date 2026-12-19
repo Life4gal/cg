@@ -120,6 +120,25 @@ TEST_CASE("flow::Duel C3 链后与请求退出阶段时的优先权")
 		CHECK(selector.chain_windows.back().front().effect.code == plain_trap);
 	}
 
+	SUBCASE("主要阶段1直接结束只询问退出和结束阶段的响应")
+	{
+		advance_to(duel, domain::Phase::MAIN_1);
+		selector.chain_windows.clear();
+		const auto before = duel.hash();
+		const auto rejected = duel.advance_phase(domain::Phase::MAIN_2);
+		REQUIRE_FALSE(rejected.has_value());
+		CHECK(rejected.error().reason == domain::RejectReason::WRONG_PHASE);
+		CHECK(duel.hash() == before);
+		CHECK(selector.chain_windows.empty());
+
+		REQUIRE(duel.advance_phase(domain::Phase::END).has_value());
+		CHECK(duel.turn().phase() == domain::Phase::END);
+		REQUIRE(selector.chain_windows.size() == 3);
+		CHECK(selector.chain_windows[0].at(0).source == trap);
+		CHECK(selector.chain_windows[1].at(0).effect.code == quick_spell);
+		CHECK(selector.chain_windows[2].at(0).source == trap);
+	}
+
 	SUBCASE("请求退出时返回非法响应,保留阶段和原盖卡")
 	{
 		advance_to(duel, domain::Phase::MAIN_1);
@@ -137,7 +156,12 @@ TEST_CASE("flow::Duel C3 链后与请求退出阶段时的优先权")
 	SUBCASE("请求退出阶段时对方发动,处理后仍在原阶段")
 	{
 		auto phase = domain::Phase::MAIN_1;
+		std::optional<domain::Phase> destination;
 		SUBCASE("主要阶段 1") {}
+		SUBCASE("主要阶段 1 请求直接结束,对方响应后改选战斗")
+		{
+			destination = domain::Phase::END;
+		}
 		SUBCASE("战斗阶段")
 		{
 			phase = domain::Phase::BATTLE;
@@ -150,7 +174,7 @@ TEST_CASE("flow::Duel C3 链后与请求退出阶段时的优先权")
 		selector.chain_windows.clear();
 		selector.chain_lengths.clear();
 		selector.chain_accepts = 1;
-		REQUIRE(duel.advance_phase().has_value());
+		REQUIRE(duel.advance_phase(destination).has_value());
 		CHECK(duel.turn().phase() == phase);
 		CHECK(state::zone_of(trap) == domain::Zone::GRAVEYARD);
 		REQUIRE(selector.chain_windows.size() == 4);
@@ -393,8 +417,12 @@ TEST_CASE("flow::Turn 第一回合阶段顺序与回合切换")
 
 	REQUIRE(turn.advance_phase());
 	REQUIRE(turn.advance_phase());
+	CHECK(std::ranges::equal(turn.next_phases(), std::array{domain::Phase::END}));
+	CHECK_FALSE(turn.advance_phase(domain::Phase::BATTLE));
+	CHECK(turn.phase() == domain::Phase::MAIN_1);
 	REQUIRE(turn.advance_phase());
 	CHECK(turn.phase() == domain::Phase::END);
+	CHECK(turn.next_phases().empty());
 	CHECK_FALSE(turn.advance_phase());
 
 	REQUIRE(turn.end_turn());
@@ -402,6 +430,14 @@ TEST_CASE("flow::Turn 第一回合阶段顺序与回合切换")
 	CHECK_FALSE(turn.is_first_turn());
 	CHECK(turn.phase() == domain::Phase::DRAW);
 	CHECK(turn.available_phase_order().size() == 6);
+
+	REQUIRE(turn.advance_phase());
+	REQUIRE(turn.advance_phase());
+	CHECK(std::ranges::equal(turn.next_phases(), std::array{domain::Phase::BATTLE, domain::Phase::END}));
+	CHECK_FALSE(turn.advance_phase(domain::Phase::MAIN_2));
+	CHECK(turn.phase() == domain::Phase::MAIN_1);
+	REQUIRE(turn.advance_phase(domain::Phase::END));
+	CHECK(turn.phase() == domain::Phase::END);
 }
 
 TEST_CASE("flow::Duel 双方起手从洗切后的卡组顶部抽取")

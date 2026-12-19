@@ -5,6 +5,7 @@
 #include <vector>
 
 #include <cg/domain/card.hpp>
+#include <cg/domain/phase.hpp>
 #include <cg/execution/decision.hpp>
 #include <cg/flow/input_id.hpp>
 
@@ -160,6 +161,9 @@ namespace cg::flow
 		class AdvancePhase
 		{
 		public:
+			// 空表示结束回合
+			std::optional<domain::Phase> destination;
+
 			[[nodiscard]] constexpr auto operator==(const AdvancePhase&) const noexcept -> bool = default;
 		};
 
