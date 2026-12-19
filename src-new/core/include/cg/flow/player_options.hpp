@@ -118,10 +118,10 @@ namespace cg::flow
 			candidates_type candidates;
 		};
 
-		class MonsterLocationDecision
+		class FieldLocationDecision
 		{
 		public:
-			using candidates_type = std::vector<domain::MonsterLocation>;
+			using candidates_type = std::vector<CardLocation>;
 
 			SelectionCard card;
 			candidates_type candidates;
@@ -141,7 +141,7 @@ namespace cg::flow
 					ChainResponseDecision,
 					AttackReplayDecision,
 					CardSelectionDecision,
-					MonsterLocationDecision,
+					FieldLocationDecision,
 					MonsterPositionDecision
 				>
 		{

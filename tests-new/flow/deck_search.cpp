@@ -92,6 +92,7 @@ TEST_CASE("flow::DuelSession 龙之灵庙的玩家检索顺序独立于牌序,�
 	{
 		REQUIRE(duel->restore(setup).has_value());
 		REQUIRE(checked_status(duel->start(flow::CatalogActionPayload{flow::ActivateAction{spell, {.code = shrine, .index = 0}}})) == Status::WAITING);
+		REQUIRE(checked_status(place_hand_spell(*duel)) == Status::WAITING);
 	}
 	const auto check_final = [&]()
 	{
@@ -248,6 +249,7 @@ TEST_CASE("flow::DuelSession 龙觉醒旋律允许选择两张同名卡,拒绝�
 	flow::PlayerSession participant{session, first};
 	REQUIRE(session.restore(setup).has_value());
 	REQUIRE(checked_status(session.start(flow::CatalogActionPayload{flow::ActivateAction{spell, {.code = melody, .index = 0}}})) == Status::WAITING);
+	REQUIRE(checked_status(place_hand_spell(session)) == Status::WAITING);
 	const auto cost = participant.pending().value().value();
 	REQUIRE(checked_status(participant.reply(cost.id, {0})) == Status::WAITING);
 	const auto prompt = participant.pending().value().value();
@@ -331,6 +333,7 @@ TEST_CASE("flow::DuelSession 限定检索在弃牌前检查候选,仅向对手�
 		flow::PlayerSession owner{session, first};
 		flow::PlayerSession opponent{session, domain::Player::SECOND};
 		REQUIRE(checked_status(session.start(flow::CatalogActionPayload{action})) == Status::WAITING);
+		REQUIRE(checked_status(place_hand_spell(session)) == Status::WAITING);
 		const auto cost = owner.pending().value().value();
 		REQUIRE(std::holds_alternative<flow::PlayerDecisionView::CardSelectionDecision>(cost.payload));
 		CHECK(session.take_disclosures().empty());
@@ -423,6 +426,7 @@ TEST_CASE("flow::DuelSession 一对一按手牌位置与牌组卡密混选,重�
 	flow::PlayerSession opponent{session, domain::Player::SECOND};
 	REQUIRE(session.restore(setup).has_value());
 	REQUIRE(checked_status(session.start(flow::CatalogActionPayload{flow::ActivateAction{source, {.code = spell, .index = 0}}})) == Status::WAITING);
+	REQUIRE(checked_status(place_hand_spell(session)) == Status::WAITING);
 	const auto cost = owner.pending().value().value();
 	REQUIRE(checked_status(owner.reply(cost.id, {0})) == Status::WAITING);
 	const auto prompt = owner.pending().value().value();
@@ -464,7 +468,7 @@ TEST_CASE("flow::DuelSession 一对一按手牌位置与牌组卡密混选,重�
 		flow::PlayerSession viewer{*duel, first};
 		flow::PlayerSession observer{*duel, domain::Player::SECOND};
 		const auto placement = viewer.pending().value().value();
-		const auto& zones = std::get<Request::MonsterLocationDecision>(placement.payload);
+		const auto& zones = std::get<Request::FieldLocationDecision>(placement.payload);
 		CHECK(zones.card == mixed.candidates[index]);
 		CHECK_FALSE(observer.pending().value().has_value());
 		CHECK_FALSE(viewer.reply(placement.id, {zones.candidates.size()}).has_value());
@@ -508,6 +512,7 @@ TEST_CASE("flow::DuelSession 检索不能授权另一张牌组卡的特召询问
 	flow::PlayerSession owner{session, first};
 	flow::PlayerSession opponent{session, domain::Player::SECOND};
 	REQUIRE(checked_status(session.start(flow::CatalogActionPayload{flow::ActivateAction{source, {.code = spell, .index = 0}}})) == Status::WAITING);
+	REQUIRE(checked_status(place_hand_spell(session)) == Status::WAITING);
 	const auto search = owner.pending().value().value();
 	CHECK(std::get<flow::PlayerDecisionView::CardSelectionDecision>(search.payload).candidates == flow::PlayerDecisionView::CardSelectionDecision::candidates_type(4, flow::PlayerDecisionView::DeckCard
 		{plain_monster}));
@@ -559,6 +564,7 @@ TEST_CASE("flow::PlayerSession 牌组多选穿插手牌操作后,按选择顺序
 	flow::PlayerSession opponent{session, domain::Player::SECOND};
 	const auto action = owner.expand(flow::CatalogAction::ACTIVATE).value().value();
 	REQUIRE(checked_status(owner.start(action.id, 0)) == Status::WAITING);
+	REQUIRE(checked_status(place_hand_spell(session)) == Status::WAITING);
 	const auto search = owner.pending().value().value();
 	const auto& choices = std::get<Request::CardSelectionDecision>(search.payload).candidates;
 	REQUIRE(choices.size() == 5);
@@ -574,7 +580,7 @@ TEST_CASE("flow::PlayerSession 牌组多选穿插手牌操作后,按选择顺序
 		CHECK(record.steps.back().check.random_hash == before_summons);
 		summoned.push_back(std::get<flow::DecisionRequest::MonsterLocationDecision>(session.pending()->payload).card);
 		const auto placement = owner.pending().value().value();
-		const auto& location = std::get<Request::MonsterLocationDecision>(placement.payload);
+		const auto& location = std::get<Request::FieldLocationDecision>(placement.payload);
 		CHECK(std::get<Request::DeckCard>(location.card).code == code);
 		CHECK_FALSE(opponent.pending().value().has_value());
 		REQUIRE(checked_status(owner.reply(placement.id, {0})) == Status::WAITING);

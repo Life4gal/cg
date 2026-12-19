@@ -5,6 +5,20 @@
 
 namespace cg::execution
 {
+	namespace
+	{
+		template<typename T>
+		[[nodiscard]] auto single_choice(const std::span<const T> candidates, const DecisionWait::indices_type& indices) noexcept -> std::optional<T>
+		{
+			if (indices.size() != 1 || indices.front() >= candidates.size())
+			{
+				return std::nullopt;
+			}
+
+			return candidates[indices.front()];
+		}
+	}
+
 	auto DecisionWait::accepts(const indices_type& indices) const noexcept -> bool
 	{
 		// 单选默认恰好一项,连锁可放过,必发组须给出完整顺序
@@ -190,26 +204,17 @@ namespace cg::execution
 
 	auto DecisionDriver::answer(const MonsterLocationDecision& question) const noexcept -> std::optional<domain::MonsterLocation>
 	{
-		const auto& wait = wait_.get();
+		return single_choice(question.candidates, wait_.get().answer_);
+	}
 
-		if (wait.answer_.size() != 1 || wait.answer_.front() >= question.candidates.size())
-		{
-			return std::nullopt;
-		}
-
-		return question.candidates[wait.answer_.front()];
+	auto DecisionDriver::answer(const SpellTrapLocationDecision& question) const noexcept -> std::optional<domain::SpellTrapLocation>
+	{
+		return single_choice(question.candidates, wait_.get().answer_);
 	}
 
 	auto DecisionDriver::answer(const MonsterPositionDecision& question) const noexcept -> std::optional<domain::Position>
 	{
-		const auto& wait = wait_.get();
-
-		if (wait.answer_.size() != 1 || wait.answer_.front() >= question.candidates.size())
-		{
-			return std::nullopt;
-		}
-
-		return question.candidates[wait.answer_.front()];
+		return single_choice(question.candidates, wait_.get().answer_);
 	}
 
 	DecisionDriver::DecisionDriver(DecisionWait& wait) noexcept

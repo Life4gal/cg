@@ -64,31 +64,36 @@ async function slowConnection(port) {
 	const opening = await right.receive('update');
 	right.send('ack', { seq: '2' });
 	assert.equal((await right.receive('error')).reason, 'invalid_ack');
-	for (let seq = 1; seq <= 4; ++seq) {
+	for (let seq = 1; seq <= 5; ++seq) {
 		const update = await left.receive('update');
 		assert.equal(update.seq, String(seq));
 		left.send('ack', { seq: update.seq });
 		if (seq === 4) {
+			assert.equal(update.pending.kind, 'field_location');
+			assert.equal((await left.request('reply', { decision: update.pending.id, indices: [0] })).accepted, true);
+			continue;
+		}
+		if (seq === 5) {
 			const reply = { decision: update.pending.id, indices: [0] };
 			assert.equal((await left.request('reply', reply)).reason, 'queue_full');
 			await right.closed;
 			const late = await connect(port, '102', 'right-102');
 			assert.equal((await late.receive('bound')).acknowledged, '0');
-			for (let i = 1; i <= 4; ++i) {
+			for (let i = 1; i <= 5; ++i) {
 				const replay = await late.receive('update');
 				assert.equal(replay.seq, String(i));
 				if (i === 1) {
 					assert.deepEqual(replay, opening);
 				}
-				if (i === 4) {
+				if (i === 5) {
 					assert.equal(replay.view.disclosures.length, 2);
 				}
 				late.send('ack', { seq: replay.seq });
 			}
 			await late.receive('sync');
 			assert.equal((await left.request('reply', reply)).accepted, true);
-			assert.equal((await left.receive('update')).seq, '5');
-			assert.equal((await late.receive('update')).seq, '5');
+			assert.equal((await left.receive('update')).seq, '6');
+			assert.equal((await late.receive('update')).seq, '6');
 			late.close();
 			left.close();
 			return;
@@ -100,7 +105,7 @@ async function slowConnection(port) {
 }
 
 try {
-	server.stdin.write(JSON.stringify({ cards: process.argv[3], rooms, messages: 4, delivery_ms: 1500, reconnect_ms: 1000 }) + '\n');
+	server.stdin.write(JSON.stringify({ cards: process.argv[3], rooms, messages: 5, delivery_ms: 1500, reconnect_ms: 1000 }) + '\n');
 	const { port } = JSON.parse((await output.next()).value);
 	await Promise.all([
 		...rooms.slice(0, 2).flatMap(room => [play(port, room, 0), play(port, room, 1)]),
@@ -112,7 +117,7 @@ try {
 		const summary = JSON.parse((await output.next()).value);
 		assert.equal(summary.session, room.session);
 		assert.equal(summary.errors, 0);
-		assert.equal(summary.steps, ({ 102: 5, 103: 1 })[room.session] ?? 12);
+		assert.equal(summary.steps, ({ 102: 6, 103: 1 })[room.session] ?? 13);
 		if (room.session < 102) {
 			assert.equal(summary.winner, 1);
 			assert.equal(summary.reason, 0);

@@ -100,6 +100,16 @@ namespace cg::flow
 			candidates_type candidates;
 		};
 
+		// execution::SpellTrapLocationDecision
+		class SpellTrapLocationDecision
+		{
+		public:
+			using candidates_type = std::vector<domain::SpellTrapLocation>;
+
+			Handle card;
+			candidates_type candidates;
+		};
+
 		// execution::MonsterPositionDecision
 		class MonsterPositionDecision
 		{
@@ -117,6 +127,7 @@ namespace cg::flow
 					AttackReplayDecision,
 					CardSelectionDecision,
 					MonsterLocationDecision,
+					SpellTrapLocationDecision,
 					MonsterPositionDecision
 				>
 		{

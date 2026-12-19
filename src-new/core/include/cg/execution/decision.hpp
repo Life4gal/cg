@@ -164,6 +164,16 @@ namespace cg::execution
 		candidates_type candidates;
 	};
 
+	class SpellTrapLocationDecision
+	{
+	public:
+		using candidates_type = std::span<const domain::SpellTrapLocation>;
+
+		domain::Player player;
+		state::reference_slot_type card;
+		candidates_type candidates;
+	};
+
 	class MonsterPositionDecision
 	{
 	public:
@@ -184,6 +194,7 @@ namespace cg::execution
 				AttackReplayDecision,
 				CardSelectionDecision,
 				MonsterLocationDecision,
+				SpellTrapLocationDecision,
 				MonsterPositionDecision
 			>
 	{
@@ -197,6 +208,7 @@ namespace cg::execution
 			ATTACK_REPLAY = utility::variant_index_v<AttackReplayDecision, Decision>,
 			CARD_SELECTION = utility::variant_index_v<CardSelectionDecision, Decision>,
 			MONSTER_LOCATION = utility::variant_index_v<MonsterLocationDecision, Decision>,
+			SPELL_TRAP_LOCATION = utility::variant_index_v<SpellTrapLocationDecision, Decision>,
 			MONSTER_POSITION = utility::variant_index_v<MonsterPositionDecision, Decision>,
 		};
 

@@ -299,8 +299,8 @@ function chooseResponse(view, candidates, list, reply) {
 
 function prompt(view, question, reply, column) {
 	const { kind, candidates, optional } = question;
-	if (kind === 'monster_location') {
-		highlight(candidates.map(candidate => monsterZone(view, candidate)), index => reply([index]));
+	if (kind === 'field_location') {
+		highlight(candidates, index => reply([index]));
 		return;
 	}
 	if (kind === 'monster_position') {

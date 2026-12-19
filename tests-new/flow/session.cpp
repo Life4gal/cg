@@ -336,6 +336,7 @@ TEST_CASE("flow::DuelSession 选发允许放过,一对一仅剩牌组候选时�
 	flow::PlayerSession opponent{session, domain::Player::SECOND};
 	REQUIRE(session.restore(setup).has_value());
 	REQUIRE(checked_status(session.start(flow::CatalogActionPayload{flow::ActivateAction{spell, {.code = code, .index = 0}}})) == Status::WAITING);
+	REQUIRE(checked_status(place_hand_spell(session)) == Status::WAITING);
 	if (code == one_for_one)
 	{
 		const auto cost = participant.pending().value().value();
@@ -375,7 +376,7 @@ TEST_CASE("flow::DuelSession 选发允许放过,一对一仅剩牌组候选时�
 	REQUIRE(selection.candidates == std::vector{in_deck});
 	REQUIRE(checked_status(participant.reply(request.id, {0})) == Status::WAITING);
 	const auto location = participant.pending().value().value();
-	CHECK(std::get<Request::DeckCard>(std::get<Request::MonsterLocationDecision>(location.payload).card).code == stone);
+	CHECK(std::get<Request::DeckCard>(std::get<Request::FieldLocationDecision>(location.payload).card).code == stone);
 	CHECK_FALSE(opponent.pending().value().has_value());
 	CHECK_FALSE(participant.reply(request.id, {0}).has_value());
 	REQUIRE(checked_status(participant.reply(location.id, {0})) == Status::WAITING);
@@ -417,6 +418,7 @@ TEST_CASE("flow::DuelSession 同一效果按抽卡批次选发,无法区分时�
 		setup.state.cards.at(spell).code = twice;
 		REQUIRE(session.restore(setup).has_value());
 		REQUIRE(checked_status(session.start(flow::CatalogActionPayload{flow::ActivateAction{spell, {twice, 0}}})) == Status::WAITING);
+		REQUIRE(checked_status(place_hand_spell(session)) == Status::WAITING);
 		const auto pending = session.pending().value();
 		REQUIRE(std::get<flow::DecisionRequest::TriggerOrderDecision>(pending.payload).candidates.size() == 3);
 		CHECK_FALSE(actor.pending().value().has_value());
@@ -438,6 +440,7 @@ TEST_CASE("flow::DuelSession 同一效果按抽卡批次选发,无法区分时�
 		response.placement = domain::SpellTrapPlacement{domain::FieldColumn::C1, domain::Position::FACE_DOWN_DEFENSE};
 		REQUIRE(session.restore(setup).has_value());
 		REQUIRE(checked_status(session.start(flow::CatalogActionPayload{flow::ActivateAction{spell, {pot, 0}}})) == Status::WAITING);
+		REQUIRE(checked_status(place_hand_spell(session)) == Status::WAITING);
 		const auto chain = actor.pending().value().value();
 		REQUIRE(checked_status(actor.reply(chain.id, {0})) == Status::WAITING);
 		CHECK_FALSE(actor.pending().value().has_value());
@@ -558,7 +561,7 @@ TEST_CASE("flow::DuelSession 银龙的轰咆在响应、选对象、落点和表
 	REQUIRE(checked_status(defending.reply(selection.id, {0})) == Status::WAITING);
 	const auto location = observe(defender);
 	CHECK(std::get<flow::DecisionRequest::MonsterLocationDecision>(session.pending()->payload).card == target);
-	const auto& zones = std::get<Request::MonsterLocationDecision>(location.payload);
+	const auto& zones = std::get<Request::FieldLocationDecision>(location.payload);
 	CHECK(std::get<flow::CardLocation>(zones.card) == grave);
 	REQUIRE(zones.candidates.size() == domain::total_field_columns);
 	CHECK_FALSE(defending.reply(location.id, {zones.candidates.size()}).has_value());

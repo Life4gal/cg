@@ -21,7 +21,7 @@ async function bind() {
 async function act(message) {
 	if (message.pending) {
 		assert.equal(message.pending.player, player);
-		assert.equal(message.pending.kind, 'card_selection');
+		assert.equal(message.pending.kind, applied === 4 ? 'field_location' : 'card_selection');
 		assert.ok(message.pending.candidates.length > 2);
 		const reply = { decision: message.pending.id, indices: [2] };
 		const invalid = await client.request('reply', { ...reply, indices: [] });
@@ -36,7 +36,7 @@ async function act(message) {
 	if (applied === 2) {
 		assert.equal((await client.request('start', previousStart)).accepted, false);
 	}
-	const actions = { 3: 'activate', 9: 'normal_summon', 11: 'declare_attack' };
+	const actions = { 3: 'activate', 10: 'normal_summon', 12: 'declare_attack' };
 	const action = actions[applied] ?? 'advance_phase';
 	const { options } = await client.request('expand', { action }, 'options');
 	assert.equal(options.player, player);
@@ -67,14 +67,14 @@ function apply(message) {
 			assert.deepEqual(zone.cards, []);
 		}
 	}
-	assert.equal(disclosures.length, applied === 4 ? (first ? 1 : 2) : 0);
+	assert.equal(disclosures.length, applied === 5 ? (first ? 1 : 2) : 0);
 	for (const disclosure of disclosures) {
 		assert.deepEqual(Object.keys(disclosure), ['cards']);
 		assert.ok(disclosure.cards.length > 0);
 		assert.ok(disclosure.cards.every(code => code === 70500072));
 		displays++;
 	}
-	if (applied === 4) {
+	if (applied === 5) {
 		assert.equal(message.status, 'waiting');
 		assert.equal(Boolean(message.pending), first);
 		originalDecision = message.pending?.id;
@@ -82,7 +82,7 @@ function apply(message) {
 }
 
 await bind();
-while (applied < 12 || synchronizing) {
+while (applied < 13 || synchronizing) {
 	const message = await client.receive();
 	if (message.type === 'sync') {
 		assert.ok(synchronizing);
@@ -95,11 +95,11 @@ while (applied < 12 || synchronizing) {
 	} else {
 		assert.equal(message.type, 'update');
 		apply(message);
-		if (applied === 4) {
+		if (applied === 5) {
 			// 客户端已应用,故意在确认前换线。新连接必须收到完整的原始更新。
 			const previous = client;
 			const bound = await bind();
-			assert.equal(bound.acknowledged, '3');
+			assert.equal(bound.acknowledged, '4');
 			await previous.closed;
 			const duplicate = await client.receive('update');
 			assert.deepEqual(duplicate, message);
@@ -111,7 +111,7 @@ while (applied < 12 || synchronizing) {
 	if (!synchronizing) {
 		await act(message);
 	}
-	if (applied === 12) {
+	if (applied === 13) {
 		assert.equal(message.status, 'finished');
 		assert.deepEqual(message.view.outcome, { winner: 'second', reason: 'life_points' });
 		assert.equal(message.view.life_points[0], 0);
@@ -123,7 +123,7 @@ const final = await client.request('expand', { action: 'advance_phase' }, 'optio
 assert.equal(final.options, null);
 client.close();
 await client.closed;
-assert.equal((await bind()).acknowledged, '12');
+assert.equal((await bind()).acknowledged, '13');
 assert.equal((await client.receive('sync')).view.outcome.winner, 'second');
 client.close();
 await client.closed;

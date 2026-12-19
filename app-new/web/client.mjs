@@ -1,6 +1,6 @@
 import { Arena, actions } from './arena.mjs';
 
-const version = 2;
+const version = 3;
 const params = new URLSearchParams(location.hash.slice(1));
 const port = Number(params.get('port'));
 const session = params.get('session');
@@ -79,9 +79,10 @@ function present(message) {
 	const showPlacement = pending?.kind === 'monster_position' && placement?.seq === message.seq;
 	if (!showPlacement) sessionStorage.removeItem(placementKey);
 	const reply = indices => {
-		if (pending.kind === 'monster_location') {
+		const location = pending.kind === 'field_location' && pending.candidates[indices[0]];
+		if (location?.zone === 'monster') {
 			const seq = String(BigInt(message.seq) + 1n);
-			sessionStorage.setItem(placementKey, JSON.stringify({ seq, column: pending.candidates[indices[0]] }));
+			sessionStorage.setItem(placementKey, JSON.stringify({ seq, column: location.column }));
 		}
 		submit('reply', { decision: pending.id, indices });
 	};

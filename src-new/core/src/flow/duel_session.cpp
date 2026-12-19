@@ -422,6 +422,10 @@ namespace cg::flow
 					{
 						return {.card = to_handle(question.card), .candidates = {question.candidates.begin(), question.candidates.end()}};
 					},
+					[&](const execution::SpellTrapLocationDecision& question) noexcept -> DecisionRequest::SpellTrapLocationDecision
+					{
+						return {.card = to_handle(question.card), .candidates = {question.candidates.begin(), question.candidates.end()}};
+					},
 					[&](const execution::MonsterPositionDecision& question) noexcept -> DecisionRequest::MonsterPositionDecision
 					{
 						return {.card = to_handle(question.card), .candidates = {question.candidates.begin(), question.candidates.end()}};

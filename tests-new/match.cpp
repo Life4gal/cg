@@ -39,6 +39,8 @@ TEST_CASE("flow::Match 中途快照恢复后手牌候选下标仍指向相同实
 	const auto action = live.expand(Action::ACTIVATE).value().front().action;
 	REQUIRE(checked_status(live.start(action)) == Status::WAITING);
 	REQUIRE(checked_status(restored.start(action)) == Status::WAITING);
+	REQUIRE(checked_status(test::place_hand_spell(live)) == Status::WAITING);
+	REQUIRE(checked_status(test::place_hand_spell(restored)) == Status::WAITING);
 	using Selection = flow::DecisionRequest::CardSelectionDecision;
 	const auto original = live.pending().value();
 	const auto replay = restored.pending().value();
@@ -81,17 +83,19 @@ TEST_CASE("flow::MatchReplay 权威会话只记录已接受的输入,非法动�
 
 		const auto activate = session.expand(Action::ACTIVATE).value().front().action;
 		REQUIRE(checked_status(session.start(activate)) == Status::WAITING);
+		REQUIRE(checked_status(test::place_hand_spell(session)) == Status::WAITING);
 		const auto prompt = session.pending().value();
 		CHECK_FALSE(session.start(activate).has_value());
 		CHECK_FALSE(session.reply(domain::opponent_of(player), prompt.id, {1}).has_value());
 		CHECK_FALSE(session.reply(player, prompt.id, {}).has_value());
 		CHECK(session.current_status() == Status::WAITING);
-		REQUIRE(record.steps.size() == 4);
+		REQUIRE(record.steps.size() == 5);
 		REQUIRE(checked_status(session.reply(player, prompt.id, {1})) == Status::IDLE);
 		CHECK_FALSE(session.reply(player, prompt.id, {1}).has_value());
-		REQUIRE(record.steps.size() == 5);
+		REQUIRE(record.steps.size() == 6);
 		CHECK(std::get<flow::CatalogActionPayload>(record.steps[3].input) == activate);
-		const auto& answer = std::get<flow::MatchRecord::Reply>(record.steps[4].input);
+		CHECK(std::get<flow::MatchRecord::Reply>(record.steps[4].input).decision == execution::Decision::Kind::SPELL_TRAP_LOCATION);
+		const auto& answer = std::get<flow::MatchRecord::Reply>(record.steps[5].input);
 		CHECK(answer.decision == execution::Decision::Kind::CARD_SELECTION);
 		CHECK(answer.indices == std::vector<std::size_t>{1});
 		CHECK(record.steps.back().check.hash == session.hash());
@@ -184,13 +188,14 @@ TEST_CASE("flow::MatchReplay 合法发动后结算失败仍返回实际状态并
 	}
 
 	const auto activate = session.expand(Action::ACTIVATE).value().front().action;
-	const auto result = session.start(activate);
+	REQUIRE(checked_status(session.start(activate)) == Status::WAITING);
+	const auto result = test::place_hand_spell(session);
 	REQUIRE(result.has_value());
 	CHECK(result->status == Status::IDLE);
 	CHECK(session.current_status() == result->status);
 	REQUIRE(result->execution_error.has_value());
 	CHECK(result->execution_error->reason == domain::RejectReason::RESOLUTION_FAILED);
-	REQUIRE(record.steps.size() == 4);
+	REQUIRE(record.steps.size() == 5);
 	CHECK(record.steps.back().check.error == result->execution_error->reason);
 	CHECK(record.steps.back().check.status == result->status);
 	CHECK(flow::MatchReplay::run(44, cards, record).value()->hash() == session.hash());
@@ -222,18 +227,19 @@ TEST_CASE("flow::MatchReplay 龙之灵庙记录权威下标,重放后送墓同�
 		flow::PlayerSession participant{match, player};
 		const auto activate = participant.expand(Action::ACTIVATE).value().value();
 		REQUIRE(checked_status(participant.start(activate.id, 0)) == Status::WAITING);
+		REQUIRE(checked_status(test::place_hand_spell(match)) == Status::WAITING);
 		const auto prompt = participant.pending().value().value();
 		const auto& selection = std::get<flow::PlayerDecisionView::CardSelectionDecision>(prompt.payload);
 		REQUIRE(std::get<flow::PlayerDecisionView::DeckCard>(selection.candidates.front()).code == alternative);
 		REQUIRE(checked_status(participant.reply(prompt.id, {0})) == Status::IDLE);
 	}
-	REQUIRE(record.steps.size() == 3);
+	REQUIRE(record.steps.size() == 4);
 	const auto& answer = std::get<flow::MatchRecord::Reply>(record.steps.back().input);
 	CHECK(answer.indices == std::vector<std::size_t>{2});
 	const auto replay = flow::MatchReplay::run(32, cards, record).value();
 	CHECK(domain::zone_of(replay->snapshot().value().state.cards.at(selected).placement) == domain::Zone::GRAVEYARD);
 	auto previous = record;
-	previous.version = 1;
+	previous.version = 2;
 	const auto incompatible = flow::MatchReplay::run(34, cards, previous);
 	REQUIRE_FALSE(incompatible.has_value());
 	CHECK(incompatible.error().reason == flow::MatchReplay::Mismatch::VERSION);
@@ -241,7 +247,7 @@ TEST_CASE("flow::MatchReplay 龙之灵庙记录权威下标,重放后送墓同�
 	std::get<flow::MatchRecord::Reply>(record.steps.back().input).indices = {0};
 	const auto changed = flow::MatchReplay::run(33, cards, record);
 	REQUIRE_FALSE(changed.has_value());
-	CHECK(changed.error().step == 2);
+	CHECK(changed.error().step == 3);
 	CHECK(changed.error().reason == flow::MatchReplay::Mismatch::STATUS);
 }
 
@@ -393,6 +399,7 @@ TEST_CASE("flow::Match 主动操作按局与空闲轮次校验,拒绝非法输�
 	CHECK(session.hash() == hash);
 	CHECK(owner.expand(Action::ACTIVATE).value().value() == current);
 	REQUIRE(checked_status(owner.start(current.id, 0)) == Status::WAITING);
+	REQUIRE(checked_status(test::place_hand_spell(session)) == Status::WAITING);
 	const auto prompt = owner.pending().value().value();
 	CHECK_FALSE(owner.expand(Action::ADVANCE_PHASE).has_value());
 	CHECK_FALSE(owner.start(current.id, 0).has_value());

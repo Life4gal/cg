@@ -214,6 +214,24 @@ namespace cg::flow
 			);
 		}
 
+		template<typename Locations>
+		[[nodiscard]] auto field_locations(
+			const domain::Player player,
+			const domain::Zone zone,
+			const Locations& locations
+		) noexcept -> PlayerDecisionView::FieldLocationDecision::candidates_type
+		{
+			PlayerDecisionView::FieldLocationDecision::candidates_type candidates;
+			candidates.reserve(locations.size());
+
+			for (const auto location: locations)
+			{
+				candidates.push_back({.player = player, .zone = zone, .column = location.column, .index = std::nullopt});
+			}
+
+			return candidates;
+		}
+
 		[[nodiscard]] auto decision_payload(const Duel& duel, const execution::Decision& decision) noexcept -> std::optional<PlayerDecisionView::Payload>
 		{
 			const state::Query query{duel.state()};
@@ -382,7 +400,25 @@ namespace cg::flow
 								return std::nullopt;
 							}
 
-							return PlayerDecisionView::MonsterLocationDecision{.card = *card, .candidates = {question.candidates.begin(), question.candidates.end()}};
+							return PlayerDecisionView::FieldLocationDecision
+							{
+									.card = *card,
+									.candidates = field_locations(question.player, domain::Zone::MONSTER, question.candidates),
+							};
+						},
+						[&](const execution::SpellTrapLocationDecision& question) noexcept -> std::optional<PlayerDecisionView::Payload>
+						{
+							const auto card = locate(query, question.player, question.card);
+							if (!card)
+							{
+								return std::nullopt;
+							}
+
+							return PlayerDecisionView::FieldLocationDecision
+							{
+									.card = *card,
+									.candidates = field_locations(question.player, domain::Zone::SPELL_TRAP, question.candidates),
+							};
 						},
 						[&](const execution::MonsterPositionDecision& question) noexcept -> std::optional<PlayerDecisionView::Payload>
 						{

@@ -95,6 +95,9 @@ TEST_CASE("service::MatchRoom 双端对局在等待中换线,终局关闭后由�
 	play(left, Action::ADVANCE_PHASE);
 	synchronized();
 	play(left, Action::ACTIVATE, 1);
+	const auto placement = receive(left, first, Status::WAITING);
+	CHECK_FALSE(receive(right, second, Status::WAITING).pending.value().has_value());
+	REQUIRE(left.reply(placement.pending.value()->id, {0}).has_value());
 	const auto waiting = receive(left, first, Status::WAITING);
 	const auto opponent = receive(right, second, Status::WAITING);
 	CHECK(waiting.view.disclosures.size() == 1);
@@ -146,7 +149,7 @@ TEST_CASE("service::MatchRoom 双端对局在等待中换线,终局关闭后由�
 	CHECK_FALSE(right.next().has_value());
 	CHECK_FALSE(room.connect(first).has_value());
 	CHECK_FALSE(room.initialize().has_value());
-	REQUIRE(record.steps.size() == 12);
+	REQUIRE(record.steps.size() == 13);
 	const auto replay = flow::MatchReplay::run(101, fixture.cards, record).value();
 	CHECK(replay->hash() == record.steps.back().check.hash);
 	CHECK(replay->snapshot().value().outcome.value().winner == second);
@@ -196,11 +199,15 @@ TEST_CASE("service::MatchRoom 并行两局隔离编号和消息,同一轮次仅�
 	play(left_a, Action::ADVANCE_PHASE);
 	CHECK(receive(left_a, first).view.phase == domain::Phase::MAIN_1);
 	play(left_a, Action::ACTIVATE);
+	const auto placement_a = receive(left_a, first, Status::WAITING);
+	REQUIRE(left_a.reply(placement_a.pending.value()->id, {0}).has_value());
 	CHECK(left_b.next().value() == nullptr);
 	CHECK(right_b.next().value() == nullptr);
 	play(left_b, Action::ADVANCE_PHASE);
 	CHECK(receive(left_b, first).view.phase == domain::Phase::MAIN_1);
 	play(left_b, Action::ACTIVATE);
+	const auto placement_b = receive(left_b, first, Status::WAITING);
+	REQUIRE(left_b.reply(placement_b.pending.value()->id, {0}).has_value());
 	const auto live_a = a.connect(first).value();
 	const auto live_b = b.connect(first).value();
 	const auto prompt_a = receive(live_a, first, Status::WAITING);
@@ -213,13 +220,14 @@ TEST_CASE("service::MatchRoom 并行两局隔离编号和消息,同一轮次仅�
 	CHECK_FALSE(live_a.reply(decision_b, {0}).has_value());
 	CHECK_FALSE(live_b.reply(decision_a, {0}).has_value());
 	const auto record = a.close().value();
-	CHECK(record.steps.size() == 4);
+	CHECK(record.steps.size() == 5);
 	CHECK_FALSE(live_a.reply(decision_a, {0}).has_value());
 	CHECK_FALSE(right_a.next().has_value());
 	REQUIRE(right_b.disconnect().has_value());
 	REQUIRE(live_b.reply(decision_b, {0}).has_value());
 	const auto rejoined = b.connect(second).value();
 	CHECK(receive(rejoined, second).view.phase == domain::Phase::MAIN_1);
+	CHECK(receive(rejoined, second, Status::WAITING).view.disclosures.empty());
 	CHECK(receive(rejoined, second, Status::WAITING).view.disclosures.size() == 2);
 	CHECK(receive(rejoined, second).view.disclosures.empty());
 	CHECK(rejoined.next().value() == nullptr);
@@ -251,6 +259,9 @@ TEST_CASE("service::MatchRoom 入口拒绝只返回原因,执行失败同步双�
 		CHECK(right.next().value() == nullptr);
 		CHECK(room.take_errors().empty());
 		REQUIRE(left.start(options.id, 0).has_value());
+		const auto placement = receive(left, first, Status::WAITING);
+		CHECK_FALSE(receive(right, second, Status::WAITING).pending.value().has_value());
+		REQUIRE(left.reply(placement.pending.value()->id, {0}).has_value());
 		CHECK(receive(left, first).view.phase == domain::Phase::MAIN_1);
 		CHECK(receive(right, second).view.phase == domain::Phase::MAIN_1);
 		const auto errors = room.take_errors();
@@ -278,31 +289,33 @@ TEST_CASE("service::MatchRoom 换线重提未确认展示,拒绝跳号和旧连�
 	}
 	std::ignore = receive(left, first);
 	play(left, Action::ACTIVATE);
+	const auto placement = receive(left, first, Status::WAITING);
+	REQUIRE(left.reply(placement.pending.value()->id, {0}).has_value());
 	const auto original = left.next().value();
 	REQUIRE(original != nullptr);
-	CHECK(original->sequence == 4);
+	CHECK(original->sequence == 5);
 	CHECK(left.next().value() == original);
 	const auto prompt = original->update.pending.value().value().id;
 	const auto rejoined = room.connect(first).value();
-	CHECK_FALSE(left.acknowledge(4).has_value());
+	CHECK_FALSE(left.acknowledge(5).has_value());
 	CHECK_FALSE(left.synchronize().has_value());
-	CHECK_FALSE(rejoined.acknowledge(4).has_value());
-	CHECK(rejoined.next().value() == original);
 	CHECK_FALSE(rejoined.acknowledge(5).has_value());
+	CHECK(rejoined.next().value() == original);
+	CHECK_FALSE(rejoined.acknowledge(6).has_value());
 	CHECK(std::get<service::DeliveryError>(rejoined.reply(prompt, {0}).error()) == service::DeliveryError::CATCHING_UP);
 	const auto current = rejoined.synchronize().value();
-	CHECK(current.acknowledged == 3);
-	CHECK(current.sequence == 4);
+	CHECK(current.acknowledged == 4);
+	CHECK(current.sequence == 5);
 	CHECK(current.current->view.disclosures.empty());
 	CHECK(current.current->pending.value().value().id == prompt);
-	REQUIRE(rejoined.acknowledge(4).has_value());
+	REQUIRE(rejoined.acknowledge(5).has_value());
+	CHECK(rejoined.acknowledge(5).has_value());
 	CHECK(rejoined.acknowledge(4).has_value());
-	CHECK(rejoined.acknowledge(3).has_value());
 	REQUIRE(rejoined.reply(prompt, {0}).has_value());
 
 	const auto late = room.connect(second).value();
-	CHECK(late.synchronize().value().sequence == 5);
-	for (Connection::sequence_type sequence = 1; sequence <= 3; ++sequence)
+	CHECK(late.synchronize().value().sequence == 6);
+	for (Connection::sequence_type sequence = 1; sequence <= 4; ++sequence)
 	{
 		CHECK(late.next().value()->sequence == sequence);
 		REQUIRE(late.acknowledge(sequence).has_value());
@@ -312,7 +325,7 @@ TEST_CASE("service::MatchRoom 换线重提未确认展示,拒绝跳号和旧连�
 	CHECK(waiting.view.disclosures[0].cards == waiting.view.disclosures[1].cards);
 	CHECK_FALSE(waiting.pending.value().has_value());
 	CHECK(receive(late, second).view.disclosures.empty());
-	CHECK(room.close().value().steps.size() == 5);
+	CHECK(room.close().value().steps.size() == 6);
 	CHECK(original->update.view.disclosures.size() == 1);
 }
 
@@ -341,9 +354,12 @@ TEST_CASE("service::MatchRoom 单席积压阻止推进,清理后仍可使用原�
 		std::ignore = receive(right, second);
 		REQUIRE(left.start(id, 0).has_value());
 	}
-	const auto prompt = receive(left, first, Status::WAITING).pending.value().value().id;
-	CHECK(std::get<service::DeliveryError>(left.reply(prompt, {0}).error()) == service::DeliveryError::QUEUE_FULL);
-	CHECK(receive(right, second, Status::WAITING).view.disclosures.size() == 2);
-	REQUIRE(left.reply(prompt, {0}).has_value());
-	CHECK(room.close().value().steps.size() == 5);
+	for (const auto count: {0u, 2u})
+	{
+		const auto prompt = receive(left, first, Status::WAITING).pending.value().value().id;
+		CHECK(std::get<service::DeliveryError>(left.reply(prompt, {0}).error()) == service::DeliveryError::QUEUE_FULL);
+		CHECK(receive(right, second, Status::WAITING).view.disclosures.size() == count);
+		REQUIRE(left.reply(prompt, {0}).has_value());
+	}
+	CHECK(room.close().value().steps.size() == 6);
 }

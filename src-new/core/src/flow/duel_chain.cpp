@@ -115,7 +115,6 @@ namespace cg::flow
 
 	auto Duel::append_chain_link(execution::Chain& chain, const state::reference_slot_type source, const dsl::EffectRef effect) noexcept -> execution::Task<result_type<>>
 	{
-		// 玩家只选效果
 		// 翻面或落场前按同一套规则重新判定,将事件留在实际入链的上下文中
 		execution::Context context{source.get().controller(), source};
 		const auto speed = check_activation(context, effect);
@@ -131,18 +130,13 @@ namespace cg::flow
 			state::Modify modify{state_};
 			modify.face_up(modify.acquire(source), effect.code);
 		}
-
-		// 手牌发动的魔法:先落场
-		if (state::zone_of(source) == domain::Zone::HAND)
+		else if (zone == domain::Zone::HAND)
 		{
-			const auto placement = spell_activation_placement(source);
-			if (!placement.has_value())
+			if (auto placed = co_await place_hand_spell(source);
+				!placed)
 			{
-				co_return fail(domain::RejectReason::ZONE_OCCUPIED, "no zone for spell activation");
+				co_return placed;
 			}
-
-			state::Modify modify{state_};
-			modify.place(modify.acquire(source), *placement);
 		}
 
 		execution::ChainLink link{context.controller, *speed, source, effect, std::move(context)};

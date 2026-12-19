@@ -98,9 +98,11 @@ namespace cg::execution
 		[[nodiscard]] auto answer(const AttackReplayDecision& question) const noexcept -> std::size_t;
 		// 空组表示合法放过,空值表示非法答复
 		[[nodiscard]] auto answer(const CardSelectionDecision& question) const noexcept -> std::optional<Group>;
-		// 选位置
+		// 选怪兽位置
 		[[nodiscard]] auto answer(const MonsterLocationDecision& question) const noexcept -> std::optional<domain::MonsterLocation>;
-		// 选表示形式
+		// 选魔陷位置
+		[[nodiscard]] auto answer(const SpellTrapLocationDecision& question) const noexcept -> std::optional<domain::SpellTrapLocation>;
+		// 选怪兽表示形式
 		[[nodiscard]] auto answer(const MonsterPositionDecision& question) const noexcept -> std::optional<domain::Position>;
 
 	public:

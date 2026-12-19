@@ -108,6 +108,10 @@ namespace cg::test
 						}
 						return indices;
 					}
+					else if constexpr (std::same_as<decision_type, execution::SpellTrapLocationDecision>)
+					{
+						return {0};
+					}
 					else if constexpr (std::same_as<decision_type, execution::MonsterLocationDecision>)
 					{
 						const auto choice = selector.select_monster_location(decision);

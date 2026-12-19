@@ -57,12 +57,21 @@ TEST_CASE("service::MatchDriver 从初始化经目录和玩家答复推进到终
 		CHECK(right.outcome.has_value() == (status == Status::FINISHED));
 		if (status == Status::WAITING)
 		{
-			REQUIRE(batch.size() == 2);
-			REQUIRE(left.disclosures.size() == 1);
-			REQUIRE(right.disclosures.size() == 2);
-			CHECK(left.disclosures.front().cards == batch.front().cards);
-			CHECK(right.disclosures.back().cards == batch.back().cards);
-			CHECK(update.first.pending.value().has_value());
+			REQUIRE(update.first.pending.value().has_value());
+			if (std::holds_alternative<flow::PlayerDecisionView::FieldLocationDecision>(update.first.pending.value()->payload))
+			{
+				CHECK(batch.empty());
+				CHECK(left.disclosures.empty());
+				CHECK(right.disclosures.empty());
+			}
+			else
+			{
+				REQUIRE(batch.size() == 2);
+				REQUIRE(left.disclosures.size() == 1);
+				REQUIRE(right.disclosures.size() == 2);
+				CHECK(left.disclosures.front().cards == batch.front().cards);
+				CHECK(right.disclosures.back().cards == batch.back().cards);
+			}
 			CHECK_FALSE(update.second.pending.value().has_value());
 			CHECK_FALSE(live.expand(first, Action::ADVANCE_PHASE).has_value());
 			CHECK_FALSE(live.snapshot().has_value());
@@ -125,6 +134,8 @@ TEST_CASE("service::MatchDriver 从初始化经目录和玩家答复推进到终
 	start(Action::ADVANCE_PHASE);
 	start(Action::ADVANCE_PHASE);
 	start(Action::ACTIVATE, Status::WAITING);
+	current = live.reply(first, current.first.pending.value()->id, {0}).value();
+	observe(current, checked_status(test::place_hand_spell(replay)));
 	const auto prompt = current.first.pending.value().value();
 	CHECK_FALSE(live.restore(initial).has_value());
 	CHECK_FALSE(live.reply(second, prompt.id, {0}).has_value());
@@ -189,7 +200,8 @@ TEST_CASE("service::MatchDriver 关闭原会话后从开局及空闲检查点重
 		play(first, Action::ADVANCE_PHASE);
 		play(first, Action::ADVANCE_PHASE);
 		checkpoint = {record.steps.size() - 1, match.snapshot().value()};
-		const auto prompt = play(first, Action::ACTIVATE, 1).first.pending.value().value();
+		const auto placement = play(first, Action::ACTIVATE, 1).first.pending.value().value();
+		const auto prompt = match.reply(first, placement.id, {3}).value().first.pending.value().value();
 		const auto count = record.steps.size();
 		CHECK_FALSE(match.restore(checkpoint.snapshot).has_value());
 		CHECK_FALSE(match.reply(second, prompt.id, {0}).has_value());
@@ -206,10 +218,11 @@ TEST_CASE("service::MatchDriver 关闭原会话后从开局及空闲检查点重
 		REQUIRE(play(second, Action::DECLARE_ATTACK).second.status == Status::FINISHED);
 		final = match.snapshot().value();
 	}
-	REQUIRE(record.steps.size() == 12);
+	REQUIRE(record.steps.size() == 13);
 	CHECK(record.fingerprint == cards.fingerprint());
 	CHECK(record.config.seed == config.seed);
-	const auto& reply = std::get<Record::Reply>(record.steps.at(4).input);
+	CHECK(std::get<Record::Reply>(record.steps.at(4).input).indices == service::MatchDriver::indices_type{3});
+	const auto& reply = std::get<Record::Reply>(record.steps.at(5).input);
 	CHECK(reply.player == first);
 	CHECK(reply.indices == std::vector<std::size_t>{2});
 	for (const auto* start: std::array<const Replay::Checkpoint*, 2>{nullptr, &checkpoint})
@@ -226,7 +239,7 @@ TEST_CASE("service::MatchDriver 关闭原会话后从开局及空闲检查点重
 
 	SUBCASE("回放到等待点后使用本局编号继续")
 	{
-		record.steps.resize(4);
+		record.steps.resize(5);
 		auto replay = Replay::run(22, cards, record).value();
 		const auto pending = replay->pending().value();
 		CHECK(pending.id.session == 22);
@@ -332,7 +345,7 @@ TEST_CASE("service::MatchDriver 连续等待逐次转交应答权,重连保持�
 	};
 	answer.operator()<Request::ChainResponseDecision>(defender);
 	answer.operator()<Request::CardSelectionDecision>(defender);
-	answer.operator()<Request::MonsterLocationDecision>(defender);
+	answer.operator()<Request::FieldLocationDecision>(defender);
 	answer.operator()<Request::MonsterPositionDecision>(defender);
 	answer.operator()<Request::AttackReplayDecision>(attacker);
 	CHECK(current.first.status == Status::IDLE);
@@ -385,7 +398,8 @@ TEST_CASE("service::MatchDriver 重连保留双方已知身份,恢复成功才�
 	CHECK(visible(initial.first) == monster);
 	CHECK(visible(initial.second) == monster);
 	const auto activate = match.expand(first, Action::ACTIVATE).value().value();
-	const auto waiting = match.start(first, activate.id, 0).value();
+	const auto placement = match.start(first, activate.id, 0).value();
+	const auto waiting = match.reply(first, placement.first.pending.value().value().id, {0}).value();
 	const auto covered = match.reply(first, waiting.first.pending.value().value().id, {0}).value();
 	REQUIRE(covered.first.status == Status::IDLE);
 	CHECK(visible(covered.first) == monster);
@@ -445,13 +459,14 @@ TEST_CASE("service::MatchDriver 入口拒绝、规则执行失败和选发重连
 		REQUIRE(match.restore(setup).has_value());
 		const auto activate = match.expand(player, Action::ACTIVATE).value().value();
 		CHECK_FALSE(match.start(player, activate.id, activate.candidates.size()).has_value());
-		const auto failed = match.start(player, activate.id, 0).value();
+		const auto placement = match.start(player, activate.id, 0).value();
+		const auto failed = match.reply(player, placement.first.pending.value().value().id, {0}).value();
 		CHECK(failed.execution_error.value().reason == domain::RejectReason::RESOLUTION_FAILED);
 		CHECK(failed.first.status == Status::IDLE);
 		CHECK(failed.second.status == Status::IDLE);
 		CHECK_FALSE(match.start(player, activate.id, 0).has_value());
 		CHECK(match.snapshot().has_value());
-		REQUIRE(record.steps.size() == 3);
+		REQUIRE(record.steps.size() == 4);
 		CHECK(record.steps.back().check.error == domain::RejectReason::RESOLUTION_FAILED);
 		CHECK(flow::MatchReplay::run(34, cards, record).value()->hash() == match.hash());
 		record.steps.back().check.error.reset();
@@ -474,7 +489,8 @@ TEST_CASE("service::MatchDriver 入口拒绝、规则执行失败和选发重连
 		}
 		REQUIRE(match.restore(setup).has_value());
 		const auto activate = match.expand(player, Action::ACTIVATE).value().value();
-		const auto update = match.start(player, activate.id, 0).value();
+		const auto placement = match.start(player, activate.id, 0).value();
+		const auto update = match.reply(player, placement.first.pending.value().value().id, {0}).value();
 		CHECK_FALSE(update.execution_error.has_value());
 		REQUIRE(update.first.status == Status::WAITING);
 		using Order = flow::PlayerDecisionView::TriggerOrderDecision;

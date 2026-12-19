@@ -230,8 +230,8 @@ namespace cg::flow
 		// ---- 魔陷辅助 ----
 		// ================================================================
 
-		// 手牌魔法发动时的落点(场地魔法区/第一个空魔陷列);没有空位返回空
-		[[nodiscard]] auto spell_activation_placement(state::reference_slot_type card) const noexcept -> std::optional<domain::Placement>;
+		// 手牌魔法通过发动判定后,先确定落点再支付代价、选择对象
+		auto place_hand_spell(state::reference_slot_type card) noexcept -> execution::Task<result_type<>>;
 		// 结算后是否送墓(通常魔法/速攻魔法;永续/装备/场地留场)
 		[[nodiscard]] auto resolves_to_graveyard(state::reference_slot_type card) const noexcept -> bool;
 

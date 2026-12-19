@@ -355,22 +355,13 @@ namespace cg::flow
 								{"candidates", decision.candidates}
 						};
 					},
-					[](const PlayerDecisionView::MonsterLocationDecision& decision) noexcept -> nlohmann::json
+					[](const PlayerDecisionView::FieldLocationDecision& decision) noexcept -> nlohmann::json
 					{
-						auto columns =
-								choices(
-									decision.candidates,
-									[](const auto& value)
-									{
-										return std::to_underlying(value.column);
-									}
-								);
-
 						return
 						{
-								{"kind", "monster_location"},
+								{"kind", "field_location"},
 								{"card", decision.card},
-								{"candidates", std::move(columns)}
+								{"candidates", decision.candidates}
 						};
 					},
 					[](const PlayerDecisionView::MonsterPositionDecision& decision) noexcept -> nlohmann::json

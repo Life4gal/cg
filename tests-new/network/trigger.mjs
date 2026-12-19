@@ -10,12 +10,15 @@ const rat = 97017120;
 const one = 2295440;
 const players = ['first', 'second'];
 const mixedDeck = [stone, one, stone, one, stone, one];
+const pot = 55144522;
+const cyclone = 5318639;
 const scenarios = [
 	{ session: 200, name: 'sage', deck: [stone, sage, stone, sage, stone, sage], steps: 6 },
 	{ session: 201, name: 'pass', deck: Array(10).fill(rat), steps: 13 },
 	{ session: 202, name: 'battle', deck: Array(10).fill(rat), steps: 17 },
-	{ session: 203, name: 'hand', deck: mixedDeck, steps: 8 },
-	{ session: 204, name: 'deck', deck: mixedDeck, steps: 8 },
+	{ session: 203, name: 'hand', deck: mixedDeck, steps: 9 },
+	{ session: 204, name: 'deck', deck: mixedDeck, steps: 9 },
+	{ session: 205, name: 'chain', deck: [...Array(4).fill(pot), ...Array(4).fill(cyclone)], steps: 9 },
 ];
 const rooms = scenarios.map(({ session, name, deck }) => ({
 	session, tickets: [name + '-left', name + '-right'], seed: 42, decks: [deck, Array(10).fill(rat)],
@@ -55,10 +58,11 @@ async function play(port, room, scenario) {
 		}
 	}
 
-	async function act(index, action = 'advance_phase') {
+	async function act(index, action = 'advance_phase', code) {
 		const seat = seats[index];
 		const { options } = await seat.request('expand', { action }, 'options');
-		assert.equal((await seat.request('start', { catalog: options.id, index: 0 })).accepted, true);
+		const candidate = code === undefined ? 0 : options.candidates.findIndex(entry => entry.effect.code === code);
+		assert.equal((await seat.request('start', { catalog: options.id, index: candidate })).accepted, true);
 		await advance();
 	}
 
@@ -98,6 +102,19 @@ async function play(port, room, scenario) {
 		return pending;
 	}
 
+	function placement(index, area, columns = [0, 1, 2, 3, 4]) {
+		const pending = question(index, 'field_location');
+		assert.deepEqual(pending.candidates, columns.map(column => ({ player: players[index], zone: area, column })));
+		return pending;
+	}
+
+	function checkSpells(expected) {
+		for (const { view } of updates) {
+			const spells = view.field.filter(slot => slot.player === 'first' && slot.zone === 'spell_trap' && slot.card);
+			assert.deepEqual(spells.map(slot => [slot.column, slot.card.code]), expected);
+		}
+	}
+
 	function checkMonster(player, column, code, position) {
 		for (const { view } of updates) {
 			const slot = view.field.find(entry => entry.zone === 'monster' && entry.player === player && entry.column === column);
@@ -135,7 +152,7 @@ async function play(port, room, scenario) {
 				const search = question(index, 'card_selection');
 				assert.deepEqual(search.candidates, Array(5 - index).fill({ zone: 'deck', code: rat }));
 				await reply(index, [1]);
-				assert.deepEqual(question(index, 'monster_location').card, { zone: 'deck', code: rat });
+				assert.deepEqual(placement(index, 'monster').card, { zone: 'deck', code: rat });
 				await reconnect(index);
 				const column = index === 0 ? 1 : 3;
 				await reply(index, [column]);
@@ -145,8 +162,37 @@ async function play(port, room, scenario) {
 		assert.equal(updates[0].view.phase, 'battle');
 	}
 
+	async function chain() {
+		await act(0, 'activate', pot);
+		placement(0, 'spell_trap');
+		await reply(0, [2]);
+		checkSpells([[2, pot]]);
+		assert.equal(question(0, 'chain_response').candidates[0].effect.code, cyclone);
+		await reply(0, [0]);
+		placement(0, 'spell_trap', [0, 1, 3, 4]);
+		checkSpells([[2, pot]]);
+		await reconnect(0);
+		await reply(0, [2]);
+		checkSpells([[2, pot], [3, cyclone]]);
+		question(0, 'card_selection');
+		await reply(0, [0]);
+		question(0, 'chain_response');
+		await reply(0, []);
+		checkSpells([]);
+	}
+
 	async function oneForOne(fromDeck) {
 		await act(0, 'activate');
+		const spell = placement(0, 'spell_trap');
+		assert.equal(spell.card.zone, 'hand');
+		assert.equal(spell.card.player, 'first');
+		assert.equal(zone(updates[0].view, 'first', 'hand').cards[spell.card.index].code, one);
+		assert.equal(zone(updates[1].view, 'first', 'hand').count, 5);
+		checkSpells([]);
+		await reconnect(0);
+		await reply(0, [4]);
+		checkSpells([[4, one]]);
+		assert.equal((await seats[0].request('reply', { decision: spell.id, indices: [0] })).accepted, false);
 		assert.deepEqual(question(0, 'card_selection').candidates, [0, 3].map(index => ({ zone: 'hand', player: 'first', index })));
 		await reply(0, [0]);
 		const mixed = question(0, 'card_selection');
@@ -155,9 +201,8 @@ async function play(port, room, scenario) {
 		await reconnect(0);
 		const selected = fromDeck ? 1 : 0;
 		await reply(0, [selected]);
-		const location = question(0, 'monster_location');
+		const location = placement(0, 'monster');
 		assert.deepEqual(location.card, mixed.candidates[selected]);
-		assert.deepEqual(location.candidates, [0, 1, 2, 3, 4]);
 		await reply(0, [2]);
 		const position = question(0, 'monster_position');
 		assert.deepEqual(position.card, location.card);
@@ -176,6 +221,8 @@ async function play(port, room, scenario) {
 	await act(0);
 	if (scenario === 'sage') {
 		await summonSage();
+	} else if (scenario === 'chain') {
+		await chain();
 	} else if (scenario === 'pass' || scenario === 'battle') {
 		await battle(scenario === 'battle');
 	} else {

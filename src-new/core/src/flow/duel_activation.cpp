@@ -9,33 +9,45 @@
 
 namespace cg::flow
 {
-	auto Duel::spell_activation_placement(const state::reference_slot_type card) const noexcept -> std::optional<domain::Placement>
+	auto Duel::place_hand_spell(const state::reference_slot_type card) noexcept -> execution::Task<result_type<>>
 	{
 		const state::Query query{state_};
+		state::Modify modify{state_};
 
-		const auto& resolver = executor_.state_resolver();
-		const auto player = turn_.turn_player();
-
-		// 场地魔法:进场地魔法区(被占用时的顶替规则暂未实现)
-		if (resolver.card_subtypes(card).contains(domain::CardSubtype::FIELD))
+		if (executor_.state_resolver().origin_is_card_subtype(card, domain::CardSubtype::FIELD))
 		{
-			if (query.count_zone_card(player, domain::Zone::FIELD_SPELL) != 0)
+			modify.place(modify.acquire(card), domain::FieldSpellPlacement{.position = domain::Position::FACE_UP_ATTACK});
+			co_return {};
+		}
+
+		const auto player = card.get().controller();
+		const auto candidates = query.collect_spell_trap_empty_zone(player);
+		if (candidates.empty())
+		{
+			co_return fail(domain::RejectReason::ZONE_OCCUPIED, "no zone for spell activation");
+		}
+
+		auto location = candidates.front();
+		if (candidates.size() > 1)
+		{
+			const auto selected = co_await decisions_.ask<execution::SpellTrapLocationDecision>(
+				{
+						.player = player,
+						.card = card,
+						.candidates = candidates,
+				}
+			);
+
+			if (!selected)
 			{
-				return std::nullopt;
+				co_return fail(domain::RejectReason::INVALID_TARGET, "invalid spell/trap location");
 			}
 
-			return domain::Placement{domain::FieldSpellPlacement{.position = domain::Position::FACE_UP_ATTACK}};
+			location = *selected;
 		}
 
-		// 其它魔法:第一个空的魔陷列
-		// 列由引擎挑第一个空位,玩家选列等有卡真的依赖列时再做
-		const auto empty = query.collect_spell_trap_empty_zone(player);
-		if (empty.empty())
-		{
-			return std::nullopt;
-		}
-
-		return domain::Placement{domain::SpellTrapPlacement{.column = empty.front().column, .position = domain::Position::FACE_UP_ATTACK}};
+		modify.place(modify.acquire(card), domain::SpellTrapPlacement{.column = location.column, .position = domain::Position::FACE_UP_ATTACK});
+		co_return {};
 	}
 
 	auto Duel::resolves_to_graveyard(const state::reference_slot_type card) const noexcept -> bool
@@ -241,7 +253,10 @@ namespace cg::flow
 				return fail(domain::RejectReason::WRONG_PHASE, "hand activation requires your own turn");
 			}
 
-			if (!spell_activation_placement(source).has_value())
+			// 场地魔法使用专用区域,暂不处理已有场地的替换
+			const auto field_spell = executor_.state_resolver().origin_is_card_subtype(source, domain::CardSubtype::FIELD);
+			const auto available = query.count_zone_empty_card(actor, field_spell ? domain::Zone::FIELD_SPELL : domain::Zone::SPELL_TRAP);
+			if (available == 0)
 			{
 				return fail(domain::RejectReason::ZONE_OCCUPIED, "no zone for spell activation");
 			}
