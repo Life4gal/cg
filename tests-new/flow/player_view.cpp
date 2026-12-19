@@ -240,6 +240,8 @@ TEST_CASE("flow::PlayerViewBuilder 按双方视角过滤身份并跟踪场上已
 	flow::DuelConfig config{};
 	config.decks[std::to_underlying(domain::Player::FIRST)] = make_deck(10, plain_monster);
 	config.decks[std::to_underlying(domain::Player::SECOND)] = make_deck(10, ignition_monster);
+	config.extra_decks[std::to_underlying(domain::Player::FIRST)] = {plain_monster};
+	config.extra_decks[std::to_underlying(domain::Player::SECOND)] = {ignition_monster};
 	config.seed = 1234;
 	flow::Duel duel{fixture.cards(), execution::DecisionDriver{selector.wait}, config};
 	REQUIRE(duel.initialize().has_value());
@@ -262,6 +264,9 @@ TEST_CASE("flow::PlayerViewBuilder 按双方视角过滤身份并跟踪场上已
 	CHECK(find_zone(first, domain::Player::FIRST, domain::Zone::DECK).count == 5);
 	CHECK(find_zone(first, domain::Player::SECOND, domain::Zone::DECK).count == 5);
 	CHECK(find_zone(first, domain::Player::SECOND, domain::Zone::HAND).count == 5);
+	REQUIRE(find_zone(first, domain::Player::FIRST, domain::Zone::EXTRA_DECK).cards.size() == 1);
+	CHECK(find_zone(first, domain::Player::FIRST, domain::Zone::EXTRA_DECK).cards.front().code == plain_monster);
+	CHECK(find_zone(first, domain::Player::SECOND, domain::Zone::EXTRA_DECK).cards.empty());
 	CHECK(find_zone(first, domain::Player::FIRST, domain::Zone::HAND).cards.front().code == plain_monster);
 
 	const auto opponent_hand = hand_of(duel, domain::Player::SECOND);
@@ -273,6 +278,9 @@ TEST_CASE("flow::PlayerViewBuilder 按双方视角过滤身份并跟踪场上已
 
 	const auto first_after_reveal = first_view.build(duel);
 	const auto second_after_reveal = second_view.build(duel);
+	REQUIRE(find_zone(second_after_reveal, domain::Player::SECOND, domain::Zone::EXTRA_DECK).cards.size() == 1);
+	CHECK(find_zone(second_after_reveal, domain::Player::SECOND, domain::Zone::EXTRA_DECK).cards.front().code == ignition_monster);
+	CHECK(find_zone(second_after_reveal, domain::Player::FIRST, domain::Zone::EXTRA_DECK).cards.empty());
 	const auto& revealed_slot = find_slot(first_after_reveal, domain::Player::SECOND, domain::Zone::MONSTER, domain::FieldColumn::C3);
 	REQUIRE(revealed_slot.card.has_value());
 	CHECK(revealed_slot.card->code == ignition_monster);

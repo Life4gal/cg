@@ -6,7 +6,7 @@ export const actions = {
 const zones = { hand: '手牌', deck: '主卡组', extra_deck: '额外卡组', graveyard: '墓地', banished: '除外',
 	monster: '怪兽', extra_monster: '额外怪兽', spell_trap: '魔陷', field_spell: '场地' };
 const positions = { face_up_attack: '表侧攻击', face_up_defense: '表侧守备', face_down_defense: '里侧守备' };
-const questions = { trigger_order: '选择发动顺序', card_selection: '选择卡片', monster_location: '选择怪兽区',
+const questions = { trigger_order: '选择发动顺序', card_selection: '选择卡片',
 	monster_position: '选择表示形式', chain_response: '连锁响应', attack_replay: '攻击卷回' };
 const events = { normal_summon_success: '召唤成功', battle_destroyed: '战斗破坏', card_drawn: '抽卡',
 	sent_to_graveyard: '送去墓地', phase_end: '结束阶段', special_summon_success: '特殊召唤成功', flip: '反转' };
@@ -60,19 +60,31 @@ function inspect(code) {
 
 function identify(node, code) {
 	if (!code) return;
-	node.onmouseenter = node.onfocus = () => inspect(code);
+	node.dataset.code = code;
 	cardText(code).then(data => node.title = data.name ?? String(code));
 }
 
+document.addEventListener('click', event => {
+	if (preview.contains(event.target)) return;
+	const card = event.target.closest('[data-code]');
+	if (card) inspect(Number(card.dataset.code));
+	else preview.hidden = true;
+}, true);
+
+gallery.addEventListener('close', () => {
+	if (gallery.contains(preview)) {
+		preview.hidden = true;
+		controls.before(preview);
+	}
+});
+
 function showCards(title, cards) {
+	preview.hidden = true;
+	gallery.append(preview);
 	const list = gallery.querySelector('div');
 	if (!gallery.open || gallery.querySelector('h2').textContent !== title) list.replaceChildren();
 	gallery.querySelector('h2').textContent = title;
-	for (const { code } of cards) {
-		const card = face(code);
-		identify(card, code);
-		list.append(card);
-	}
+	list.append(...cards);
 	if (!gallery.open) gallery.showModal();
 }
 
@@ -86,6 +98,7 @@ function findSlot(view, location) {
 
 // 以当前视图的位置匹配操作。相同落点存在多套祭品时，仍须在列表中明确选择。
 const targets = new Map();
+const actionClasses = Object.keys(actions).map(action => 'action-' + action);
 
 function locationKey({ player, zone, column, index }) {
 	return [player, zone, column, index].join('/');
@@ -93,20 +106,24 @@ function locationKey({ player, zone, column, index }) {
 
 function clearTargets() {
 	for (const node of targets.values()) {
-		node.classList.remove('available');
+		node.pile?.classList.remove('available', 'action-available', ...actionClasses);
+		node.classList.remove('available', 'action-available', 'attack-target', 'attacking', ...actionClasses);
 		node.onclick = null;
 	}
 }
 
-function highlight(locations, choose) {
+function highlight(locations, choose, style = 'available') {
 	clearTargets();
-	const keys = locations.map(locationKey);
+	const keys = locations.map(location => location && locationKey(location));
 	keys.forEach((key, index) => {
 		const node = targets.get(key);
 		if (!node || keys.indexOf(key) !== keys.lastIndexOf(key)) return;
-		node.classList.add('available');
+		node.pile?.classList.add('available', style);
+		node.classList.add('available', style);
 		node.onclick = () => {
-			if (!controls.inert) choose(index);
+			if (controls.inert) return;
+			if (gallery.open) gallery.close();
+			choose(index);
 		};
 	});
 }
@@ -134,7 +151,7 @@ function slotNode(slot, previous) {
 		const image = face(down ? undefined : card.code);
 		if (zone.includes('monster') && card.position?.endsWith('defense')) image.classList.add('defense');
 		if (previous && !findSlot(previous, slot)?.card) node.classList.add('arrival');
-		identify(image, card.code);
+		identify(node, card.code);
 		node.append(image);
 	}
 	return node;
@@ -143,11 +160,18 @@ function slotNode(slot, previous) {
 function pile(view, player, name) {
 	const { count, cards } = zone(view, player, name);
 	const node = element('div', 'slot pile ' + name);
-	if (count) node.append(face(cards.at(-1)?.code));
+	if (count) node.append(face(name === 'extra_deck' ? undefined : cards.at(-1)?.code));
 	node.append(element('span', 'count', zones[name] + ' ' + count));
 	if (cards.length) {
-		node.onclick = () => showCards(zones[name], cards);
-		identify(node, cards.at(-1).code);
+		const faces = cards.map(({ code }, index) => {
+			const card = face(code);
+			identify(card, code);
+			card.pile = node;
+			targets.set(locationKey({ player, zone: name, index }), card);
+			return card;
+		});
+		node.classList.add('inspectable');
+		node.onclick = () => showCards(zones[name], faces);
 	}
 	return node;
 }
@@ -186,7 +210,8 @@ function drawField(view, previous) {
 	targets.clear();
 	const opponent = view.viewer === 'first' ? 'second' : 'first';
 	const center = element('div', 'center');
-	const phase = element('div', 'phase');
+	const phase = element('button', 'phase');
+	phase.disabled = true;
 	phase.append(element('small', '', 'TURN ' + view.turn_id), element('strong', '', phases[view.phase]));
 	if (previous?.phase !== view.phase) phase.classList.add('change');
 	center.append(phase);
@@ -197,20 +222,15 @@ function drawField(view, previous) {
 		center.append(node);
 	}
 	field.replaceChildren(half(view, opponent, previous), center, half(view, view.viewer, previous));
-	if (!previous) {
-		const code = zone(view, view.viewer, 'hand').cards[0]?.code;
-		if (code) inspect(code);
-	}
+	return phase;
 }
 
 function choiceButton(view, item, click) {
-	if (typeof item === 'number') return button('第 ' + (item + 1) + ' 列', click);
-	if (typeof item === 'string') return button(positions[item], click);
 	if (item.kind === 'cancel') return button('取消攻击', click);
 	if (item.kind === 'direct') return button('直接攻击', click);
 	const source = item.card ?? item.source ?? item.attacker ?? item.target ?? item;
 	const code = item.effect?.code ?? codeAt(view, source);
-	const parts = [describe(view, source)];
+	const parts = [];
 	if (item.tributes) {
 		for (const tribute of item.tributes) parts.push('解放 ' + describe(view, tribute));
 		parts.push('→ 第 ' + (item.column + 1) + ' 列');
@@ -226,7 +246,9 @@ function choiceButton(view, item, click) {
 		if (item.amount !== undefined) parts.push(String(item.amount));
 	}
 	const node = button('', click, 'choice');
-	const label = element('span', '', parts.join(' · '));
+	const label = element('span', 'label');
+	label.append(element('span', 'source from-' + source.zone, describe(view, source)));
+	if (parts.length) label.append(parts.join(' · '));
 	node.append(face(code), label);
 	if (code) {
 		identify(node, code);
@@ -235,21 +257,65 @@ function choiceButton(view, item, click) {
 	return node;
 }
 
-function prompt(view, question, reply) {
+function monsterZone(view, column) {
+	return { player: view.viewer, zone: 'monster', column };
+}
+
+function choosePosition(view, question, column, reply) {
+	const slot = targets.get(locationKey(monsterZone(view, column)));
+	const code = codeAt(view, question.card);
+	const card = face(code);
+	identify(card, code);
+	const menu = element('div', 'positions');
+	for (const [index, position] of question.candidates.entries()) {
+		menu.append(button(positions[position], () => reply([index]), position));
+	}
+	if (slot && !slot.hasChildNodes()) {
+		const source = targets.get(locationKey(question.card));
+		if (source?.closest('.hand')) source.classList.add('picked');
+		card.classList.add('placing');
+		slot.append(card, menu);
+	} else {
+		// 换到另一标签页恢复时，服务端的表示形式问题只包含卡片和候选表示形式。
+		controls.replaceChildren(element('h2', '', questions.monster_position), card, menu);
+	}
+}
+
+function chooseResponse(view, candidates, list, reply) {
+	let selected;
+	const confirm = button('确认发动', () => reply([selected]), 'primary');
+	confirm.disabled = true;
+	function select(index) {
+		selected = selected === index ? undefined : index;
+		for (const [i, choice] of Array.from(list.children).entries()) {
+			choice.setAttribute('aria-pressed', String(i === selected));
+		}
+		confirm.disabled = selected === undefined;
+	}
+	candidates.forEach((item, index) => list.append(choiceButton(view, item, () => select(index))));
+	highlight(candidates.map(item => item.source), select, 'action-activate');
+	controls.append(confirm, button('放过', () => reply([])));
+}
+
+function prompt(view, question, reply, column) {
 	const { kind, candidates, optional } = question;
+	if (kind === 'monster_location') {
+		highlight(candidates.map(candidate => monsterZone(view, candidate)), index => reply([index]));
+		return;
+	}
+	if (kind === 'monster_position') {
+		choosePosition(view, question, column, reply);
+		return;
+	}
 	const title = element('h2', '', questions[kind]);
 	const list = element('div', 'choices');
 	controls.replaceChildren(title, list);
-	if (question.card) {
-		const code = codeAt(view, question.card);
-		if (code) inspect(code);
-	}
-	if (kind !== 'card_selection' && kind !== 'trigger_order') {
+	if (kind === 'attack_replay') {
 		candidates.forEach((item, index) => list.append(choiceButton(view, item, () => reply([index]))));
-		if (kind === 'monster_location') {
-			highlight(candidates.map(column => ({ player: view.viewer, zone: 'monster', column })), index => reply([index]));
-		}
-		if (kind === 'chain_response') controls.append(button('放过', () => reply([])));
+		return;
+	}
+	if (kind === 'chain_response') {
+		chooseResponse(view, candidates, list, reply);
 		return;
 	}
 	const min = question.min ?? (optional ? 0 : candidates.length);
@@ -274,24 +340,77 @@ function prompt(view, question, reply) {
 		else selected.splice(order, 1);
 		refresh();
 	})));
-	if (kind === 'card_selection') highlight(candidates, index => list.children[index].click());
+	const toggle = index => list.children[index].click();
+	if (kind === 'card_selection') highlight(candidates, toggle);
+	else highlight(candidates.map(item => item.source), toggle, 'action-activate');
 	refresh();
 }
 
+function nextPhase(view) {
+	switch (view.phase) {
+		case 'draw': return phases.standby;
+		case 'standby': return phases.main_1;
+		case 'main_1': return Number(view.turn_id) === 1 ? phases.end : phases.battle;
+		case 'battle': return phases.main_2;
+		case 'main_2': return phases.end;
+		case 'end': return '结束回合';
+	}
+}
+
+function destination(item) {
+	if (item.column !== undefined) return { player: item.card.player, zone: 'monster', column: item.column };
+	if (item.placement) return { player: item.card.player, ...item.placement };
+	return item.target;
+}
+
+function showAttack({ attacker, target }) {
+	const from = targets.get(locationKey(attacker)).getBoundingClientRect();
+	const opponent = target ? targets.get(locationKey(target)) : document.querySelector('#opponent');
+	const to = opponent.getBoundingClientRect();
+	const x = from.left + from.width / 2;
+	const y = from.top + from.height / 2;
+	const dx = to.left + to.width / 2 - x;
+	const dy = to.top + to.height / 2 - y;
+	const arrow = element('div', 'attack-arrow');
+	arrow.style.left = x + 'px';
+	arrow.style.top = y + 'px';
+	arrow.style.width = Math.hypot(dx, dy) + 'px';
+	arrow.style.transform = 'rotate(' + Math.atan2(dy, dx) + 'rad)';
+	document.body.append(arrow);
+	setTimeout(() => arrow.remove(), 850);
+}
+
 export class Arena {
+	constructor() {
+		document.addEventListener('click', event => {
+			if (controls.contains(event.target)) return;
+			if (controls.matches('.action-choices') && event.target.closest('.available')) return;
+			if (controls.matches('.card-menu, .phase-menu, .action-choices')) this.showMenu();
+		}, true);
+	}
+
 	lock(locked) {
-		controls.inert = locked;
+		controls.inert = field.inert = locked;
 	}
 
 	reveal(disclosures) {
-		showCards('展示卡片', disclosures.flatMap(group => group.cards.map(code => ({ code }))));
+		const cards = disclosures.flatMap(group => group.cards.map(code => {
+			const card = face(code);
+			identify(card, code);
+			return card;
+		}));
+		showCards('展示卡片', cards);
 	}
 
-	render(message, reply) {
+	render(message, reply, column) {
 		const { view, pending, pending_error } = message;
-		drawField(view, this.view);
+		if (gallery.open && gallery.querySelector('h2').textContent !== '展示卡片') gallery.close();
+		this.phaseNode = drawField(view, this.view);
 		this.view = view;
-		this.menu = element('div', 'menu');
+		this.sources = new Map();
+		preview.hidden = true;
+		controls.className = '';
+		controls.replaceChildren();
 		if (view.outcome) {
 			const { winner, reason } = view.outcome;
 			const result = !winner ? '平局' : winner === view.viewer ? '胜利' : '败北';
@@ -300,56 +419,89 @@ export class Arena {
 		} else if (pending_error) {
 			controls.textContent = '当前问题无法显示 · ' + pending_error;
 		} else if (pending) {
-			prompt(view, pending, reply);
+			prompt(view, pending, reply, column);
 		} else if (message.status === 'waiting' || view.turn_player !== view.viewer) {
+			controls.className = 'waiting';
 			controls.textContent = '等待对方操作';
-		} else {
-			this.showMenu();
 		}
+	}
+
+	offer(catalogs, start) {
+		for (const { id, candidates } of catalogs) {
+			if (id.action === 'advance_phase') {
+				this.offerPhase(() => start(id, 0));
+				continue;
+			}
+			const entries = candidates.map((item, index) => ({
+				item,
+				submit: () => {
+					if (id.action === 'declare_attack') showAttack(item);
+					start(id, index);
+				},
+			}));
+			const sources = Map.groupBy(entries, ({ item }) => locationKey(item.card ?? item.attacker));
+			for (const [key, group] of sources) {
+				if (!this.sources.has(key)) this.sources.set(key, new Map());
+				this.sources.get(key).set(id.action, group);
+			}
+		}
+		this.showMenu();
+	}
+
+	offerPhase(advance) {
+		this.phaseNode.disabled = false;
+		this.phaseNode.title = actions.advance_phase;
+		this.phaseNode.onclick = () => {
+			this.showMenu();
+			controls.className = 'phase-menu';
+			controls.replaceChildren(button(nextPhase(this.view), advance, 'primary'));
+		};
 	}
 
 	showMenu() {
 		clearTargets();
-		controls.replaceChildren(element('h2', '', '我方行动'), this.menu);
+		controls.className = '';
+		controls.replaceChildren();
+		for (const [key, choices] of this.sources) {
+			const node = targets.get(key);
+			for (const target of [node, node.pile].filter(Boolean)) {
+				target.classList.add('action-available');
+				for (const action of choices.keys()) target.classList.add('action-' + action);
+			}
+			node.onclick = () => {
+				if (gallery.open) gallery.close();
+				this.showActions(node, choices);
+			};
+		}
 	}
 
-	offer(action, candidates, start) {
-		if (action === 'advance_phase') {
-			this.menu.append(button(actions[action], () => start(0), 'primary'));
-			return;
+	showActions(node, choices) {
+		controls.className = 'card-menu';
+		const bounds = (node.pile ?? node).getBoundingClientRect();
+		controls.style.setProperty('--anchor', (bounds.left + bounds.width / 2) + 'px');
+		controls.replaceChildren();
+		for (const [action, entries] of choices) {
+			const attack = action === 'declare_attack';
+			const single = entries.length === 1 && !(attack && entries[0].item.target);
+			const select = single ? entries[0].submit : () => this.showChoices(action, entries);
+			controls.append(button(attack && single ? '直接攻击' : actions[action], select, 'action-' + action));
 		}
-		// 先选来源，再按服务端返回的原始下标提交落点、对象或效果。
-		const sources = new Map();
-		candidates.forEach((item, index) => {
-			const source = item.card ?? item.attacker;
-			const key = locationKey(source);
-			if (!sources.has(key)) sources.set(key, { source, indices: [] });
-			sources.get(key).indices.push(index);
-		});
-		const groups = Array.from(sources.values());
-		const select = ({ source, indices }) => {
-			if (indices.length === 1 && groups.length > 1) return start(indices[0]);
-			const list = element('div', 'choices');
-			const locations = indices.map(index => {
-				const item = candidates[index];
-				list.append(choiceButton(this.view, item, () => start(index)));
-				if (item.column !== undefined) return { player: source.player, zone: 'monster', column: item.column };
-				if (item.placement) return { player: source.player, ...item.placement };
-				return item.target ?? source;
-			});
-			highlight(locations, index => start(indices[index]));
-			controls.replaceChildren(element('h2', '', actions[action]), list, button('返回', groups.length > 1 ? choose : () => this.showMenu()));
-		};
-		const choose = () => {
-			if (groups.length === 1) return select(groups[0]);
-			const list = element('div', 'choices');
-			for (const group of groups) {
-				const choice = group.indices.length === 1 ? candidates[group.indices[0]] : group.source;
-				list.append(choiceButton(this.view, choice, () => select(group)));
-			}
-			highlight(groups.map(group => group.source), index => select(groups[index]));
-			controls.replaceChildren(element('h2', '', actions[action]), list, button('返回', () => this.showMenu()));
-		};
-		this.menu.append(button(actions[action], choose));
+	}
+
+	showChoices(action, entries) {
+		const list = element('div', 'choices');
+		const locations = entries.map(({ item }) => destination(item));
+		// 同一列可能有多套祭品，保留各自的原始候选下标。
+		const unique = locations.every(Boolean) && new Set(locations.map(locationKey)).size === entries.length;
+		if (!unique) {
+			for (const { item, submit } of entries) list.append(choiceButton(this.view, item, submit));
+		}
+		const attack = action === 'declare_attack';
+		highlight(locations, index => entries[index].submit(), attack ? 'attack-target' : 'available');
+		if (attack) targets.get(locationKey(entries[0].item.attacker)).classList.add('attacking');
+		controls.className = 'action-choices';
+		const prompt = attack ? '选择攻击对象' : '选择落点';
+		const title = unique ? prompt : actions[action];
+		controls.replaceChildren(element('h2', '', title), list);
 	}
 }

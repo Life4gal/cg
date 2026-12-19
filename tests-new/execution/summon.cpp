@@ -39,6 +39,36 @@ TEST_CASE("execution::EffectExecutor D1 祭司只在自身召唤成功时回收�
 	CHECK(state::zone_of(tuner) == domain::Zone::HAND);
 }
 
+TEST_CASE("execution::EffectExecutor 青色眼睛的贤士只响应自身通常召唤")
+{
+	constexpr domain::CardCode sage{8240199};
+	constexpr domain::CardCode stone{71039903};
+	constexpr auto player = domain::Player::FIRST;
+	const TestEnvironment environment{std::array{std::filesystem::path{CG_CARDS_NEW_DIR}}};
+	const auto cards = environment.library.build(std::array{sage, stone});
+	REQUIRE(cards.has_value());
+	state::State world{};
+	state::Modify modify{world};
+	TestSelector selector{};
+	execution::EffectExecutor executor{world, g_random, selector.decisions, *cards};
+	auto& first_sage = world.create_card(player, sage);
+	auto& another_monster = world.create_card(player, stone);
+	auto& deck_stone = world.create_card(player, stone);
+	modify.place(first_sage, domain::MonsterPlacement{.column = domain::FieldColumn::C1, .position = domain::Position::FACE_UP_ATTACK});
+	modify.place(another_monster, domain::MonsterPlacement{.column = domain::FieldColumn::C2, .position = domain::Position::FACE_UP_ATTACK});
+	modify.move_to_deck_top(deck_stone, {domain::Reason::RULE});
+
+	const execution::EventWindow other_summon{domain::EventCode::NORMAL_SUMMON_SUCCESS, another_monster};
+	CHECK(executor.collect_triggered(other_summon, player).empty());
+
+	auto& second_sage = world.create_card(player, sage);
+	modify.place(second_sage, domain::MonsterPlacement{.column = domain::FieldColumn::C3, .position = domain::Position::FACE_UP_ATTACK});
+	const execution::EventWindow sage_summon{domain::EventCode::NORMAL_SUMMON_SUCCESS, second_sage};
+	const auto triggered = executor.collect_triggered(sage_summon, player);
+	REQUIRE(triggered.size() == 1);
+	CHECK(triggered.front().instance.card() == second_sage);
+}
+
 namespace
 {
 	class SummonSelector final : public TestSelector

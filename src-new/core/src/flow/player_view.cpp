@@ -47,20 +47,16 @@ namespace cg::flow
 						.cards = {},
 				};
 
-				if ((zone == domain::Zone::HAND && player == viewer_) || zone == domain::Zone::GRAVEYARD || zone == domain::Zone::BANISHED)
+				if (const auto own_zone = player == viewer_ && (zone == domain::Zone::HAND || zone == domain::Zone::EXTRA_DECK);
+					own_zone || zone == domain::Zone::GRAVEYARD || zone == domain::Zone::BANISHED)
 				{
 					for (const auto card: query.collect_zone_card(player, zone))
 					{
 						const auto& instance = card.get();
 						const auto position = domain::position_of(instance.placement());
-						const auto visible =
-								zone != domain::Zone::BANISHED ||
-								(position.has_value() && domain::is_face_up(instance.placement()));
 						const auto identity_visible =
-								zone == domain::Zone::GRAVEYARD ||
-								zone == domain::Zone::HAND ||
-								(zone == domain::Zone::BANISHED && player == viewer_) ||
-								visible;
+								player == viewer_ || zone == domain::Zone::GRAVEYARD ||
+								(position.has_value() && domain::is_face_up(instance.placement()));
 
 						zone_view.cards.emplace_back(
 							PlayerView::Card

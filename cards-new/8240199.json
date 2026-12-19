@@ -16,7 +16,13 @@
 				"mode": "trigger",
 				"source": {"event": "NORMAL_SUMMON_SUCCESS"},
 				"timing": "WHEN",
-				"optional": true
+				"optional": true,
+				"condition": {
+					"eq": [
+						{"call": "event_card"},
+						{"call": "this_card"}
+					]
+				}
 			},
 			"condition": {
 				"call": "exists_matching",

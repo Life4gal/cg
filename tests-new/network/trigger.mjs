@@ -44,7 +44,11 @@ async function play(port, room, scenario) {
 				assert.deepEqual(zone(message.view, player, 'deck').cards, []);
 				const extra = zone(message.view, player, 'extra_deck');
 				assert.equal(extra.count, room.extra_decks[players.indexOf(player)].length);
-				assert.deepEqual(extra.cards, []);
+				if (player === players[index]) {
+					assert.deepEqual(extra.cards.map(card => card.code), room.extra_decks[index]);
+				} else {
+					assert.deepEqual(extra.cards, []);
+				}
 			}
 			assert.deepEqual(zone(message.view, players[1 - index], 'hand').cards, []);
 			seats[index].send('ack', { seq: message.seq });
