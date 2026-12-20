@@ -118,6 +118,74 @@ TEST_CASE("flow::MatchReplay 权威会话只记录已接受的输入,非法动�
 	CHECK(changed.error().reason == flow::MatchReplay::Mismatch::INPUT);
 }
 
+TEST_CASE("flow::MatchReplay 手牌魔法仅剩第三列时等待落点答复,满场时拒绝发动")
+{
+	using Column = domain::FieldColumn;
+	using Location = flow::DecisionRequest::SpellTrapLocationDecision;
+	constexpr auto player = domain::Player::FIRST;
+	constexpr domain::CardCode spell{70500004};
+	const test::TestEnvironment environment{std::array{std::filesystem::path{CG_TEST_CARDS_DIR}}};
+	const auto cards = environment.library.build(std::array{spell}).value();
+	flow::DuelConfig config{};
+	config.hand_size = 6;
+	for (auto& deck: config.decks)
+	{
+		deck.assign(10, spell);
+	}
+
+	flow::MatchRecord record;
+	flow::DuelSession session{50, cards, config, record};
+	REQUIRE(checked_status(session.initialize()) == Status::IDLE);
+	for (int i = 0; i < 2; ++i)
+	{
+		REQUIRE(checked_status(session.start(flow::CatalogActionPayload{flow::AdvancePhaseAction{}})) == Status::IDLE);
+	}
+	const auto hand = session.snapshot()->state.player_boards[0].selection_order;
+	const auto set = [&](const flow::Handle card, const Column column)
+	{
+		const domain::SpellTrapPlacement placement{column, domain::Position::FACE_DOWN_DEFENSE};
+		REQUIRE(checked_status(session.start(flow::SetSpellTrapAction{card, placement})) == Status::IDLE);
+	};
+	set(hand.at(0), Column::C1);
+	set(hand.at(1), Column::C2);
+	set(hand.at(2), Column::C4);
+	set(hand.at(3), Column::C5);
+	const flow::ActivateAction activate{hand.at(5), {.code = spell, .index = 0}};
+	SUBCASE("盖满后手牌没有落点,已盖卡仍在原位发动")
+	{
+		set(hand.at(4), Column::C3);
+		const auto rejected = session.start(activate);
+		REQUIRE_FALSE(rejected.has_value());
+		CHECK(rejected.error().reason == domain::RejectReason::ZONE_OCCUPIED);
+		CHECK_FALSE(session.pending().has_value());
+		REQUIRE(checked_status(session.start(flow::ActivateAction{hand.at(4), activate.effect})) == Status::IDLE);
+		CHECK(record.steps.size() == 9);
+	}
+	SUBCASE("确认前保持手牌,记录候选下标0而非列号")
+	{
+		const flow::MatchReplay::Checkpoint checkpoint{record.steps.size() - 1, session.snapshot().value()};
+		const auto before = session.hash();
+		REQUIRE(checked_status(session.start(activate)) == Status::WAITING);
+		const auto prompt = session.pending().value();
+		const auto& location = std::get<Location>(prompt.payload);
+		CHECK(location.card == activate.card);
+		CHECK(location.candidates == Location::candidates_type{domain::SpellTrapLocation{Column::C3}});
+		CHECK_FALSE(session.reply(player, prompt.id, {}).has_value());
+		CHECK_FALSE(session.reply(player, prompt.id, {2}).has_value());
+		CHECK(session.hash() == before);
+		REQUIRE(record.steps.size() == 8);
+		const auto waiting = flow::MatchReplay::run(51, cards, record).value();
+		CHECK(std::get<Location>(waiting->pending()->payload).candidates == location.candidates);
+		REQUIRE(checked_status(session.reply(player, prompt.id, {0})) == Status::IDLE);
+		REQUIRE(record.steps.size() == 9);
+		const auto& answer = std::get<flow::MatchRecord::Reply>(record.steps.back().input);
+		CHECK(answer.decision == execution::Decision::Kind::SPELL_TRAP_LOCATION);
+		CHECK(answer.indices == flow::DuelSession::indices_type{0});
+		CHECK(flow::MatchReplay::run(52, cards, record, &checkpoint).value()->hash() == session.hash());
+	}
+	CHECK(flow::MatchReplay::run(53, cards, record).value()->hash() == session.hash());
+}
+
 TEST_CASE("flow::MatchReplay 后手从主要阶段1直接进入结束阶段,重放校验所选目的地")
 {
 	constexpr domain::CardCode monster{70500001};
@@ -239,7 +307,7 @@ TEST_CASE("flow::MatchReplay 龙之灵庙记录权威下标,重放后送墓同�
 	const auto replay = flow::MatchReplay::run(32, cards, record).value();
 	CHECK(domain::zone_of(replay->snapshot().value().state.cards.at(selected).placement) == domain::Zone::GRAVEYARD);
 	auto previous = record;
-	previous.version = 2;
+	previous.version = 3;
 	const auto incompatible = flow::MatchReplay::run(34, cards, previous);
 	REQUIRE_FALSE(incompatible.has_value());
 	CHECK(incompatible.error().reason == flow::MatchReplay::Mismatch::VERSION);

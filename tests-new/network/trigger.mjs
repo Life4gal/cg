@@ -28,6 +28,7 @@ const scenarios = [
 	{ session: 207, name: 'torrent', deck: [rush, torrent, rush, torrent, rush, torrent], steps: 11 },
 	{ session: 208, name: 'stone', deck: Array(10).fill(rat), second: timingDeck, steps: 22 },
 	{ session: 209, name: 'end', deck: [rat, cyclone, rat, moon, rat, rat], second: Array(10).fill(cyclone), steps: 17 },
+	{ session: 210, name: 'last-column', deck: [pot, ...Array(7).fill(torrent)], steps: 9 },
 ];
 const rooms = scenarios.map(({ session, name, deck, second }) => ({
 	session, tickets: [name + '-left', name + '-right'], seed: 42, decks: [deck, second ?? Array(10).fill(rat)],
@@ -198,6 +199,23 @@ async function play(port, room, scenario) {
 		checkSpells([]);
 	}
 
+	async function lastColumn() {
+		for (let i = 0; i < 4; i++) await act(0, 'set_spell_trap', torrent);
+		const before = updates;
+		await act(0, 'activate', pot);
+		const pending = placement(0, 'spell_trap', [4]);
+		assert.deepEqual(pending.card, { player: 'first', zone: 'hand', index: 0 });
+		for (const [i, { view }] of updates.entries()) assert.deepEqual(view, before[i].view);
+		await reconnect(0);
+		assert.equal((await seats[0].request('reply', { decision: pending.id, indices: [4] })).accepted, false);
+		await reply(0, [0]);
+		assert.equal((await seats[0].request('reply', { decision: pending.id, indices: [0] })).accepted, false);
+		for (const { view } of updates) {
+			assert.equal(zone(view, 'first', 'hand').count, 2);
+			assert.deepEqual(zone(view, 'first', 'graveyard').cards.map(card => card.code), [pot]);
+		}
+	}
+
 	async function summonResponse(trap) {
 		await act(0, 'set_spell_trap', rush);
 		await act(0, 'set_spell_trap', trap);
@@ -326,6 +344,8 @@ async function play(port, room, scenario) {
 		await summonSage();
 	} else if (scenario === 'chain') {
 		await chain();
+	} else if (scenario === 'last-column') {
+		await lastColumn();
 	} else if (scenario === 'moon' || scenario === 'torrent') {
 		await summonResponse(scenario === 'moon' ? moon : torrent);
 	} else if (scenario === 'stone') {

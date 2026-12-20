@@ -18,8 +18,8 @@ namespace cg::flow
 		friend class MatchReplay;
 
 	public:
-		// v3:从手牌发动魔法时增加魔陷落点答复
-		constexpr static std::uint32_t current_version = 3;
+		// v4:从手牌发动魔法时,仅剩一个魔陷落点也要记录答复
+		constexpr static std::uint32_t current_version = 4;
 
 		class Initialize {};
 

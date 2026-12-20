@@ -27,26 +27,19 @@ namespace cg::flow
 			co_return fail(domain::RejectReason::ZONE_OCCUPIED, "no zone for spell activation");
 		}
 
-		auto location = candidates.front();
-		if (candidates.size() > 1)
-		{
-			const auto selected = co_await decisions_.ask<execution::SpellTrapLocationDecision>(
-				{
-						.player = player,
-						.card = card,
-						.candidates = candidates,
-				}
-			);
-
-			if (!selected)
+		const auto location = co_await decisions_.ask<execution::SpellTrapLocationDecision>(
 			{
-				co_return fail(domain::RejectReason::INVALID_TARGET, "invalid spell/trap location");
+					.player = player,
+					.card = card,
+					.candidates = candidates,
 			}
-
-			location = *selected;
+		);
+		if (!location)
+		{
+			co_return fail(domain::RejectReason::INVALID_TARGET, "invalid spell/trap location");
 		}
 
-		modify.place(modify.acquire(card), domain::SpellTrapPlacement{.column = location.column, .position = domain::Position::FACE_UP_ATTACK});
+		modify.place(modify.acquire(card), domain::SpellTrapPlacement{.column = location->column, .position = domain::Position::FACE_UP_ATTACK});
 		co_return {};
 	}
 

@@ -348,7 +348,7 @@ function prompt(view, question, reply, column) {
 
 function destination(item) {
 	if (item.column !== undefined) return { player: item.card.player, zone: 'monster', column: item.column };
-	if (item.placement) return { player: item.card.player, ...item.placement };
+	if (item.placement?.column !== undefined) return { player: item.card.player, ...item.placement };
 	return item.target;
 }
 
@@ -474,9 +474,9 @@ export class Arena {
 		controls.replaceChildren();
 		for (const [action, entries] of choices) {
 			const attack = action === 'declare_attack';
-			const single = entries.length === 1 && !(attack && entries[0].item.target);
-			const select = single ? entries[0].submit : () => this.showChoices(action, entries);
-			controls.append(button(attack && single ? '直接攻击' : actions[action], select, 'action-' + action));
+			const immediate = entries.length === 1 && !destination(entries[0].item);
+			const select = immediate ? entries[0].submit : () => this.showChoices(action, entries);
+			controls.append(button(attack && immediate ? '直接攻击' : actions[action], select, 'action-' + action));
 		}
 	}
 
