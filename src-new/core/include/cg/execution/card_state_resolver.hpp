@@ -6,6 +6,7 @@
 
 #include <cg/domain/card.hpp>
 #include <cg/domain/effect.hpp>
+#include <cg/domain/summon.hpp>
 
 #include <cg/dsl/identity.hpp>
 #include <cg/dsl/vocabulary.hpp>
@@ -36,6 +37,28 @@ namespace cg::execution
 	class Context;
 	class Interpreter;
 
+	// 一次通常召唤的要求(规则基线 + 效果放宽之后的产物)
+	// - 按原本等级确定基线,合并许可拓宽的来源,每种可用祭品数保留一条
+	class NormalSummonRequirement
+	{
+	public:
+		// dsl::MaterialSpec::size_type
+		using size_type = domain::DeckLocation::size_type;
+
+		// 祭品数(0 = 直接通常召唤/盖放)
+		size_type tributes;
+		// 可用的祭品来源
+		utility::EnumMask<domain::SummonMaterialSource> sources;
+
+		[[nodiscard]] constexpr auto operator==(const NormalSummonRequirement&) const noexcept -> bool = default;
+	};
+
+	class NormalSummonRequirementList : public std::vector<NormalSummonRequirement>
+	{
+	public:
+		using vector::vector;
+	};
+
 	// 有效值:印刷值 + 场上持续效果修正
 	class CardStateResolver
 	{
@@ -48,7 +71,7 @@ namespace cg::execution
 		std::reference_wrapper<const state::State> state_;
 		std::reference_wrapper<const content::CardSet> card_set_;
 
-		// 正在求值 apply_to/condition 的静态效果;递归求值 effective 属性时跳过它们
+		// 正在求值 apply_to/condition 的静态效果和召唤许可,递归查询时跳过它们
 		// 单实例共享的递归守卫(靠 RAII 作用域配对),没有对外输出;
 		// 求值期间再发起一次求值(投影执行/嵌套判定)会共用同一个栈。
 		// 将来若出现并发求值,改成随 Context 传递的栈。
@@ -174,6 +197,9 @@ namespace cg::execution
 
 		// 能否直接攻击(不要求对方场上没有怪兽)
 		[[nodiscard]] auto can_attack_directly(const state::CardInstance& card) const noexcept -> bool;
+
+		// 按召唤玩家求值这张怪兽的召唤许可,包括在对方回合进行的召唤
+		[[nodiscard]] auto normal_summon_requirements(domain::Player player, state::reference_slot_type card) const noexcept -> NormalSummonRequirementList;
 
 		// ================================================================
 		// 印刷值 -- 假定身份已知

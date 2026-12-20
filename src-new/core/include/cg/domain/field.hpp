@@ -527,6 +527,12 @@ namespace cg::domain
 	};
 	constexpr auto total_pendulum_columns = pendulum_columns.size();
 
+	constexpr utility::EnumMask normal_summon_positions
+	{
+			Position::FACE_UP_ATTACK,
+			Position::FACE_DOWN_DEFENSE,
+	};
+
 	constexpr utility::EnumMask face_up_positions
 	{
 			Position::FACE_UP_ATTACK,

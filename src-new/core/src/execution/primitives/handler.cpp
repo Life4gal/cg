@@ -65,6 +65,7 @@ namespace cg::execution::primitives
 			write(dsl::Primitive::CHANGE_POSITION, &change_position);
 
 			write(dsl::Primitive::HAS_FREE_MAIN_MONSTER_ZONE, &has_free_main_monster_zone);
+			write(dsl::Primitive::CAN_NORMAL_SUMMON, &can_normal_summon);
 			write(dsl::Primitive::MEETS_REVIVE_LIMIT, &meets_revive_limit);
 			write(dsl::Primitive::GRANT_NORMAL_SUMMON, &grant_normal_summon);
 			// write(dsl::Primitive::SPECIAL_SUMMON, &special_summon);

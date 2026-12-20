@@ -143,6 +143,7 @@ namespace cg::execution::primitives
 	handler_type change_position;
 
 	handler_type has_free_main_monster_zone;
+	handler_type can_normal_summon;
 	handler_type meets_revive_limit;
 	handler_type grant_normal_summon;
 	interactive_handler_type special_summon;

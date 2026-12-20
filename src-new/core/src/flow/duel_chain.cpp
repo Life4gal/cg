@@ -7,6 +7,7 @@
 #include <cg/utility/scoped_value.hpp>
 #include <cg/state/modify.hpp>
 #include <cg/state/query.hpp>
+#include <cg/flow/normal_summon_procedure.hpp>
 
 #include <libassert/assert.hpp>
 
@@ -40,51 +41,69 @@ namespace cg::flow
 
 			return optional || indices.size() == size;
 		}
+	}
 
-		[[nodiscard]] auto matches_hint(
-			const std::span<const dsl::HintTiming> hints,
-			const execution::EventWindowList& windows,
-			const domain::Player player,
-			const domain::Player turn_player
-		) noexcept -> bool
+	auto Duel::ChainWindow::matches_hint(
+		const std::span<const dsl::HintTiming> hints,
+		const execution::EventWindowList& windows,
+		const domain::Player turn_player
+	) const noexcept -> bool
+	{
+		const auto player = priority.holder_player();
+
+
+		for (const auto& hint: hints)
 		{
-			for (const auto& hint: hints)
+			const auto matches_side = [&](const domain::Player actor) noexcept -> bool
 			{
-				for (const auto& window: windows)
+				return hint.sides.contains(actor == player ? domain::RelativePlayer::SELF : domain::RelativePlayer::OPPONENT);
+			};
+
+			if (
+				chain.get().empty() &&
+				exiting_phase &&
+				hint.source == dsl::TriggerSource{dsl::PeriodRef{*exiting_phase}} &&
+				matches_side(turn_player)
+			)
+			{
+				return true;
+			}
+
+			for (const auto& window: windows)
+			{
+				if (!window.current || window.source != hint.source)
 				{
-					if (!window.current || window.source != hint.source)
+					continue;
+				}
+
+				// 期间归回合玩家,当前支持的事件提示均为召唤成功,取召唤时的控制者
+				auto actor = turn_player;
+				if (std::holds_alternative<domain::EventCode>(window.source))
+				{
+					const auto* card = window.payload.sole_card();
+					if (!card)
 					{
 						continue;
 					}
 
-					// 期间归回合玩家,当前支持的事件提示均为召唤成功,取召唤时的控制者
-					auto actor = turn_player;
-					if (std::holds_alternative<domain::EventCode>(window.source))
-					{
-						const auto* card = window.payload.sole_card();
-						if (!card)
-						{
-							continue;
-						}
-
-						actor = card->summon_record().controller;
-					}
-					if (hint.sides.contains(actor == player ? domain::RelativePlayer::SELF : domain::RelativePlayer::OPPONENT))
-					{
-						return true;
-					}
+					actor = card->summon_record().controller;
+				}
+				if (matches_side(actor))
+				{
+					return true;
 				}
 			}
-
-			return false;
 		}
+
+		return false;
 	}
 
-	auto Duel::chain_candidates(const domain::Player player) const noexcept -> ChainCandidates
+	auto Duel::chain_candidates() const noexcept -> ChainCandidates
 	{
-		const state::Query query{state_};
-
+		const auto& response = *chain_window_;
+		const auto player = response.priority.holder_player();
 		const auto& resolver = executor_.state_resolver();
+		const state::Query query{state_};
 
 		ChainCandidates result{};
 		result.has_hint = std::ranges::any_of(
@@ -133,7 +152,7 @@ namespace cg::flow
 					result.has_hint =
 							result.has_hint ||
 							context.event.has_value() ||
-							matches_hint(activated->hint_timing, current_windows_, player, turn_.turn_player());
+							response.matches_hint(activated->hint_timing, current_windows_, turn_.turn_player());
 				}
 			}
 		};
@@ -199,11 +218,12 @@ namespace cg::flow
 		co_return {};
 	}
 
-	auto Duel::run_chain_window(execution::Chain& chain, const Priority initial) noexcept -> execution::Task<result_type<>>
+	auto Duel::run_chain_window(const ChainWindow window) noexcept -> execution::Task<result_type<>>
 	{
 		LIBASSERT_DEBUG_ASSERT(!chain_window_.has_value());
-		utility::ScopedValue window{chain_window_, std::optional{ChainWindow{.chain = chain, .priority = initial}}};
+		utility::ScopedValue saved{chain_window_, std::optional{window}};
 
+		auto& chain = chain_window_->chain.get();
 		auto& priority = chain_window_->priority;
 
 		result_type<> result{};
@@ -211,7 +231,7 @@ namespace cg::flow
 		{
 			const auto player = priority.holder_player();
 
-			const auto [candidates, has_hint] = chain_candidates(player);
+			const auto [candidates, has_hint] = chain_candidates();
 			// 空链且没有可发动的效果,无需让玩家确认放过
 			if (chain.empty() && candidates.empty())
 			{
@@ -254,12 +274,13 @@ namespace cg::flow
 		co_return result;
 	}
 
-	auto Duel::resolve_chain(execution::Chain& chain, const Priority initial) noexcept -> execution::Task<result_type<>>
+	auto Duel::resolve_chain(const ChainWindow window) noexcept -> execution::Task<result_type<>>
 	{
 		// 连锁窗口 → 结算
 		// 拒绝响应不会撤销已成立的发动
 		// 先结算已有链环,再报告本次响应错误
-		auto response = co_await run_chain_window(chain, initial);
+		auto& chain = window.chain.get();
+		auto response = co_await run_chain_window(window);
 		if (chain.empty())
 		{
 			co_return response;
@@ -282,13 +303,12 @@ namespace cg::flow
 
 	auto Duel::settle_chain(execution::Chain& resolving, execution::EventWindowList& windows, result_type<>& decision) noexcept -> execution::Task<result_type<>>
 	{
-		const state::Query query{state_};
 		state::Modify modify{state_};
 
 		resolving.build();
 
 		// 只暂存连锁 1 已选定、需要等本条连锁结束才进行召唤的怪兽
-		state::reference_slots_type after_chain{};
+		std::vector<NormalSummonChoice> after_chain{};
 
 		// 逆序结算:效果体 → 确认胜负 → 待办动作 → 下一环
 		result_type<> result{};
@@ -371,21 +391,25 @@ namespace cg::flow
 
 		// 连锁 1 引起的召唤在原魔陷送墓、连锁状态清理后才开放无效窗口
 		// 召唤结果并入本次事件,由调用方统一收集诱发
-		for (const auto card: after_chain)
+		for (const auto& summon: after_chain)
 		{
-			const auto zones = query.collect_monster_empty_zone(card.get().controller());
-			if (state::zone_of(card) != domain::Zone::HAND || zones.empty())
+			const auto from = summon.card.get().placement();
+			execution::PendingEventList events{};
+			const auto tributes = co_await place_additional_normal_summon(summon, events);
+			if (!tributes)
 			{
 				continue;
 			}
 
-			const auto from = card.get().placement();
-			if (!co_await place_additional_normal_summon(card, zones))
+			windows.break_effect();
+			windows.append_range(events | std::views::as_rvalue);
+			if (summon.position == domain::Position::FACE_DOWN_DEFENSE)
 			{
 				continue;
 			}
 
-			if (auto summoned = co_await resolve_summon(card, domain::SummonMethod::NORMAL, from, windows, decision, {});
+			const auto method = tributes->empty() ? domain::SummonMethod::NORMAL : domain::SummonMethod::TRIBUTE;
+			if (auto summoned = co_await resolve_summon(summon.card, method, from, windows, decision, *tributes);
 				!summoned || outcome_.has_value())
 			{
 				co_return summoned;
@@ -394,13 +418,42 @@ namespace cg::flow
 		co_return {};
 	}
 
-	auto Duel::perform_pending_actions(execution::Context& context, state::reference_slots_type& after_chain) noexcept -> execution::Task<void>
+	auto Duel::perform_pending_actions(execution::Context& context, std::vector<NormalSummonChoice>& after_chain) noexcept -> execution::Task<void>
 	{
 		for (const auto& action: context.pending_actions)
 		{
 			if (const auto* request = std::get_if<execution::AdditionalNormalSummonRequestAction>(&action))
 			{
-				co_await perform_normal_summon_request(*request, context, after_chain);
+				if (request->consume_turn_limit && (request->player != turn_.turn_player() || turn_state_.normal_summoned))
+				{
+					continue;
+				}
+
+				const NormalSummonProcedure procedure{state_, executor_.state_resolver(), decisions_};
+				const auto choice = co_await procedure.choose(*request);
+				if (!choice)
+				{
+					continue;
+				}
+				if (!context.has_linked_chain())
+				{
+					after_chain.push_back(*choice);
+					continue;
+				}
+
+				// 连锁2以上在前一环处理前完成召唤,成功事件留到整条连锁结束后收集诱发
+				const auto card = choice->card;
+				const auto from = card.get().placement();
+				auto tributes = co_await place_additional_normal_summon(*choice, context.pending_events);
+				if (!tributes || choice->position == domain::Position::FACE_DOWN_DEFENSE)
+				{
+					continue;
+				}
+
+				state::Modify modify{state_};
+				const auto method = tributes->empty() ? domain::SummonMethod::NORMAL : domain::SummonMethod::TRIBUTE;
+				modify.set_summon_record(modify.acquire(card), executor_.state_resolver().card_subtypes(card), choice->player, method, from, std::move(*tributes));
+				context.pending_events.emplace_back(domain::EventCode::NORMAL_SUMMON_SUCCESS, card);
 			}
 			else if (const auto* change = std::get_if<execution::ChangeAttackTargetAction>(&action))
 			{
@@ -526,12 +579,24 @@ namespace cg::flow
 			// 已有诱发入链时,从末环发动者的对方开始响应
 			if (opened && !chain.empty())
 			{
-				opened = co_await run_chain_window(chain, Priority{domain::opponent_of(chain.back().controller())});
+				opened = co_await run_chain_window(
+					{
+							.chain = chain,
+							.priority = Priority{domain::opponent_of(chain.back().controller())},
+							.exiting_phase = std::nullopt
+					}
+				);
 			}
 			else if (opened && allow_free_chain)
 			{
 				const auto holder = mode == FreeChain::OPPONENT ? domain::opponent_of(turn_player) : turn_player;
-				opened = co_await run_chain_window(chain, Priority{holder});
+				opened = co_await run_chain_window(
+					{
+							.chain = chain,
+							.priority = Priority{holder},
+							.exiting_phase = std::nullopt
+					}
+				);
 			}
 			if (!opened && decision)
 			{

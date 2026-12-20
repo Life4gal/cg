@@ -3,46 +3,12 @@
 #include <algorithm>
 
 #include <cg/state/query.hpp>
+#include <cg/execution/normal_summon.hpp>
 
 #include <libassert/assert.hpp>
 
 namespace cg::flow
 {
-	namespace
-	{
-		// 从cards里取k个的全部组合(k很小:上级祭品最多2)
-		[[nodiscard]] auto combinations(const state::reference_slots_type& cards, const std::size_t k) noexcept -> std::vector<state::reference_slots_type>
-		{
-			std::vector<state::reference_slots_type> result{};
-
-			if (k == 0 || cards.size() < k)
-			{
-				return result;
-			}
-
-			std::vector mask(cards.size(), false);
-			std::ranges::fill_n(mask.begin(), static_cast<std::ptrdiff_t>(k), true);
-
-			do
-			{
-				state::reference_slots_type combo{};
-				combo.reserve(k);
-
-				for (std::size_t i = 0; i < mask.size(); ++i)
-				{
-					if (mask[i])
-					{
-						combo.push_back(cards[i]);
-					}
-				}
-
-				result.push_back(std::move(combo));
-			} while (std::ranges::prev_permutation(mask).found);
-
-			return result;
-		}
-	}
-
 	auto Duel::record_check(CatalogEntry& entry, const result_type<>& check) noexcept -> void
 	{
 		entry.available = check.has_value();
@@ -84,13 +50,12 @@ namespace cg::flow
 		return entries;
 	}
 
-	auto Duel::expand_summon_like(const bool setting) const noexcept -> CatalogEntries
+	auto Duel::expand_normal_summon(const domain::NormalSummonType type) const noexcept -> CatalogEntries
 	{
 		const state::Query query{state_};
 
 		const auto& resolver = executor_.state_resolver();
-		const auto own_monsters = query.collect_zones_card(turn_.turn_player(), domain::monster_zones);
-		const auto enemy_monsters = query.collect_zones_card(domain::opponent_of(turn_.turn_player()), domain::monster_zones);
+		const execution::NormalSummonRules rules{state_, resolver, turn_.turn_player()};
 
 		CatalogEntries entries{};
 		for (const auto card: query.collect_zone_card(turn_.turn_player(), domain::Zone::HAND))
@@ -107,117 +72,53 @@ namespace cg::flow
 				continue;
 			}
 
-			// 每种召唤要求给出各自的祭品候选池
-			for (const auto requirement: normal_summon_requirements(card))
+			for (const auto& materials: rules.material_sets(card))
 			{
-				state::reference_slots_type pool{};
+				handles_type tributes{};
+				tributes.reserve(materials.size());
 
-				if (requirement.sources.contains(domain::SummonMaterialSource::FIELD))
+				for (const auto material: materials)
 				{
-					pool.append_range(own_monsters);
+					const auto material_handle = catalog_handle_of(material);
+					if (!material_handle.has_value())
+					{
+						tributes.clear();
+						break;
+					}
+
+					tributes.push_back(*material_handle);
 				}
 
-				if (requirement.sources.contains(domain::SummonMaterialSource::OPPONENT_FIELD))
-				{
-					pool.append_range(enemy_monsters);
-				}
-
-				// 手牌/墓地的祭品暂不枚举(规则少见),需要时再把对应区域加入候选池
-				if (requirement.tributes > pool.size())
+				// 有未登记实例(不该发生):这一组跳过
+				if (tributes.size() != materials.size())
 				{
 					continue;
 				}
 
-				const auto material_sets =
-						requirement.tributes == 0
-							? std::vector<state::reference_slots_type>{state::reference_slots_type{}}
-							: combinations(pool, requirement.tributes);
-
-				for (const auto& materials: material_sets)
+				for (const auto column: domain::field_columns)
 				{
-					handles_type tributes{};
-					tributes.reserve(materials.size());
-
-					for (const auto material: materials)
+					CatalogEntry entry
 					{
-						const auto material_handle = catalog_handle_of(material);
-						if (!material_handle.has_value())
-						{
-							tributes.clear();
-							break;
-						}
+							.action = type == domain::NormalSummonType::SET
+								          ? CatalogActionPayload{SetSummonAction{.card = *handle, .column = column, .tributes = tributes}}
+								          : CatalogActionPayload{NormalSummonAction{.card = *handle, .column = column, .tributes = tributes}},
+							.available = false,
+							.reason = std::nullopt,
+					};
 
-						tributes.push_back(*material_handle);
-					}
+					record_check(
+						entry,
+						materials.empty()
+							? can_normal_summon(card, column)
+							: can_tribute_summon(card, column, materials)
+					);
 
-					// 有未登记实例(不该发生):这一组跳过
-					if (tributes.size() != materials.size())
-					{
-						continue;
-					}
-
-					for (const auto column: domain::field_columns)
-					{
-						// 召唤与盖放共用同一套可用性,只差落点形态
-						const auto duplicated = std::ranges::any_of(
-							entries,
-							[&](const CatalogEntry& existing) noexcept -> bool
-							{
-								return std::visit(
-									[&]<typename Action>(const Action& action) noexcept -> bool //
-									{
-										if constexpr (std::is_same_v<Action, NormalSummonAction> || std::is_same_v<Action, SetSummonAction>)
-										{
-											return action.card == handle && action.column == column && action.tributes == tributes;
-										}
-										else
-										{
-											return false;
-										}
-									},
-									existing.action
-								);
-							}
-						);
-
-						if (duplicated)
-						{
-							continue;
-						}
-
-						CatalogEntry entry
-						{
-								.action = setting
-									          ? CatalogActionPayload{SetSummonAction{.card = *handle, .column = column, .tributes = tributes}}
-									          : CatalogActionPayload{NormalSummonAction{.card = *handle, .column = column, .tributes = tributes}},
-								.available = false,
-								.reason = std::nullopt,
-						};
-
-						record_check(
-							entry,
-							materials.empty()
-								? can_normal_summon(card, column)
-								: can_tribute_summon(card, column, materials)
-						);
-
-						entries.push_back(std::move(entry));
-					}
+					entries.push_back(std::move(entry));
 				}
 			}
 		}
 
 		return entries;
-	}
-
-	auto Duel::expand_normal_summon() const noexcept -> CatalogEntries
-	{
-		return expand_summon_like(false);
-	}
-
-	auto Duel::expand_set_summon() const noexcept -> CatalogEntries
-	{
-		return expand_summon_like(true);
 	}
 
 	auto Duel::expand_declare_attack() const noexcept -> CatalogEntries
@@ -531,11 +432,11 @@ namespace cg::flow
 			}
 			case CatalogAction::NORMAL_SUMMON:
 			{
-				return expand_normal_summon();
+				return expand_normal_summon(domain::NormalSummonType::SUMMON);
 			}
 			case CatalogAction::SET_SUMMON:
 			{
-				return expand_set_summon();
+				return expand_normal_summon(domain::NormalSummonType::SET);
 			}
 			case CatalogAction::DECLARE_ATTACK:
 			{

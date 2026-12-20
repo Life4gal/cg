@@ -66,7 +66,7 @@ namespace cg::flow
 			}
 
 			const auto method = tributes->empty() ? domain::SummonMethod::NORMAL : domain::SummonMethod::TRIBUTE;
-			co_return co_await duel_.place_normal_summon(*card, summon->column, false, method, *tributes);
+			co_return co_await duel_.place_normal_summon(*card, summon->column, domain::NormalSummonType::SUMMON, method, *tributes);
 		}
 
 		if (const auto* summon = std::get_if<SetSummonAction>(&action))
@@ -79,7 +79,7 @@ namespace cg::flow
 			}
 
 			const auto method = tributes->empty() ? domain::SummonMethod::NORMAL : domain::SummonMethod::TRIBUTE;
-			co_return co_await duel_.place_normal_summon(*card, summon->column, true, method, *tributes);
+			co_return co_await duel_.place_normal_summon(*card, summon->column, domain::NormalSummonType::SET, method, *tributes);
 		}
 
 		if (const auto* summon = std::get_if<FlipSummonAction>(&action))

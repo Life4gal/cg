@@ -18,8 +18,8 @@ namespace cg::flow
 		friend class MatchReplay;
 
 	public:
-		// v5:效果追加通常召唤时记录怪兽区落点答复
-		constexpr static std::uint32_t current_version = 5;
+		// v6:效果通常召唤支持表示形式、解放和盖放,上级召唤可使用祭品腾出的列
+		constexpr static std::uint32_t current_version = 6;
 
 		class Initialize {};
 

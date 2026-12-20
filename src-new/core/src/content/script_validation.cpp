@@ -304,6 +304,14 @@ namespace cg::content
 						fail(std::format("{}.args.positions", path), "expected a non-empty set of face-up positions");
 					}
 				}
+				if (!error_ && primitive == Primitive::GRANT_NORMAL_SUMMON && args.size() > 2)
+				{
+					if (const auto* positions = std::get_if<dsl::EnumSetConstant>(&args[2]);
+						positions && (positions->mask == 0 || (positions->mask & domain::normal_summon_positions.value()) != positions->mask))
+					{
+						fail(std::format("{}.args.positions", path), "expected face-up attack or face-down defense");
+					}
+				}
 				return definition->returns;
 			}
 
@@ -555,7 +563,9 @@ namespace cg::content
 						domain::EventCode::SPECIAL_SUMMON_SUCCESS,
 						dsl::PeriodRef{domain::Phase::DRAW},
 						dsl::PeriodRef{domain::Phase::STANDBY},
+						dsl::PeriodRef{domain::Phase::MAIN_1},
 						dsl::PeriodRef{domain::Phase::BATTLE},
+						dsl::PeriodRef{domain::Phase::MAIN_2},
 						dsl::PeriodRef{domain::Phase::END},
 						dsl::PeriodRef{domain::DamageStep::START},
 						dsl::PeriodRef{domain::DamageStep::BEFORE_CALCULATION},

@@ -132,12 +132,13 @@ namespace cg::flow
 					}
 				}
 
+				// 控制者可查看自己的盖卡,重连时也不依赖曾经公开的身份记忆
 				card_view.emplace(
 					PlayerView::Card
 					{
 							.owner = state.owner(),
 							.controller = state.controller(),
-							.code = code,
+							.code = state.controller() == viewer_ ? state.code() : code,
 							.column = column,
 							.position = position,
 					}

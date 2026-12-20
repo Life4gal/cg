@@ -13,15 +13,21 @@
 
 namespace cg::execution
 {
-	auto CardStateResolver::collect_static_modifiers(const state::CardInstance& card) const noexcept -> std::vector<std::reference_wrapper<const dsl::StaticModifier>>
+	namespace
 	{
 		class ActiveEffectGuard
 		{
 		public:
-			ActiveEffectGuard(std::vector<const dsl::Effect*>& stack, const dsl::Effect* effect) noexcept
+			using stack_type = std::vector<const dsl::Effect*>;
+
+		private:
+			std::reference_wrapper<stack_type> stack_;
+
+		public:
+			ActiveEffectGuard(stack_type& stack, const dsl::Effect* effect) noexcept
 				: stack_{stack}
 			{
-				stack_.push_back(effect);
+				stack_.get().push_back(effect);
 			}
 
 			ActiveEffectGuard(const ActiveEffectGuard&) noexcept = delete;
@@ -31,13 +37,13 @@ namespace cg::execution
 
 			~ActiveEffectGuard() noexcept
 			{
-				stack_.pop_back();
+				stack_.get().pop_back();
 			}
-
-		private:
-			std::vector<const dsl::Effect*>& stack_;
 		};
+	}
 
+	auto CardStateResolver::collect_static_modifiers(const state::CardInstance& card) const noexcept -> std::vector<std::reference_wrapper<const dsl::StaticModifier>>
+	{
 		const state::Query query{state_};
 		auto& interpreter = interpreter_.get();
 
@@ -588,6 +594,92 @@ namespace cg::execution
 	auto CardStateResolver::can_attack_directly(const state::CardInstance& card) const noexcept -> bool
 	{
 		return contains_static_modifier(card, dsl::Primitive::CAN_ATTACK_DIRECTLY);
+	}
+
+	auto CardStateResolver::normal_summon_requirements(const domain::Player player, const state::reference_slot_type card) const noexcept -> NormalSummonRequirementList
+	{
+		// 规则基线:原本等级(5-6一只,7以上两只),祭品来自自己场上
+		const auto level = origin_level(card);
+
+		std::size_t baseline = 0;
+		if (level >= 7)
+		{
+			baseline = 2;
+		}
+		else if (level >= 5)
+		{
+			baseline = 1;
+		}
+
+		constexpr utility::EnumMask baseline_sources{domain::SummonMaterialSource::FIELD};
+
+		// 效果放宽:这张卡脚本里的normal_summon_permission
+		// - 给了 tributes = 多一种祭品数;只给 sources = 拓宽所有要求的来源
+		std::vector tributes{baseline};
+		auto sources = baseline_sources;
+
+		const auto collect = [&](const dsl::NormalSummonPermission& permission) noexcept -> void
+		{
+			sources.unite_with(permission.sources);
+
+			if (!permission.tributes.has_value())
+			{
+				return;
+			}
+
+			if (const auto count = static_cast<std::size_t>(*permission.tributes);
+				!std::ranges::contains(tributes, count))
+			{
+				tributes.push_back(count);
+			}
+		};
+
+		const auto code = card.get().code();
+		const auto* script = code.has_value() ? card_set_.get().find_script(*code) : nullptr;
+
+		if (script != nullptr)
+		{
+			for (const auto& effect: script->effects)
+			{
+				const auto* permission = std::get_if<dsl::NormalSummonPermission>(&effect.body);
+				if (permission == nullptr || std::ranges::contains(active_effects_, &effect))
+				{
+					continue;
+				}
+
+				if (permission->condition.has_value())
+				{
+					const ActiveEffectGuard guard{active_effects_, &effect};
+					Context context{player, card};
+
+					const auto value = interpreter_.get().evaluate(*permission->condition, context);
+					if (!value.has_value())
+					{
+						// 求不出来 = 条件不成立(判定侧保守)
+						continue;
+					}
+
+
+					if (const auto* satisfied = std::get_if<Boolean>(&*value);
+						satisfied == nullptr || !*satisfied)
+					{
+						continue;
+					}
+				}
+
+				collect(*permission);
+			}
+		}
+
+		return
+				tributes |
+				std::views::transform(
+					[sources](const std::size_t count) noexcept -> NormalSummonRequirement
+					{
+						return {.tributes = static_cast<NormalSummonRequirement::size_type>(count), .sources = sources};
+					}
+				) |
+				std::ranges::to<NormalSummonRequirementList>();
 	}
 
 	auto CardStateResolver::origin_kind(const state::CardInstance& card) const noexcept -> domain::CardType

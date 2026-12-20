@@ -91,7 +91,13 @@ namespace cg::flow
 				execution::Chain chain{};
 				utility::ScopedValue saved{current_windows_, {window}};
 
-				auto resolved = co_await resolve_chain(chain, Priority{holder});
+				auto resolved = co_await resolve_chain(
+					{
+							.chain = chain,
+							.priority = Priority{holder},
+							.exiting_phase = std::nullopt
+					}
+				);
 				if (!resolved || outcome_.has_value() || chain.empty())
 				{
 					co_return resolved;
@@ -267,11 +273,20 @@ namespace cg::flow
 		// 抽卡、准备和结束阶段已在阶段窗口询问过双方
 		if (domain::is_main_phase(turn_.phase()) || turn_.phase() == domain::Phase::BATTLE)
 		{
-			Priority priority{turn_.turn_player()};
-			priority.pass();
-
 			execution::Chain chain{};
-			if (auto resolved = co_await resolve_chain(chain, priority);
+			ChainWindow window
+			{
+					.chain = chain,
+					.priority = Priority{turn_.turn_player()},
+					.exiting_phase = std::nullopt
+			};
+			window.priority.pass();
+			if (domain::is_main_phase(turn_.phase()))
+			{
+				window.exiting_phase = turn_.phase();
+			}
+
+			if (auto resolved = co_await resolve_chain(window);
 				!resolved || !chain.empty())
 			{
 				co_return resolved;

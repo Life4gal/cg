@@ -29,6 +29,7 @@
 namespace cg::flow
 {
 	class DuelSession;
+	class NormalSummonChoice;
 
 	// 最小决斗驱动:状态 + 回合/阶段/战斗 + 核心动作 + 卡脚本执行
 	// - 引擎内部一律用state::reference_slot_type;Handle只在边界(投影/快照)
@@ -52,14 +53,6 @@ namespace cg::flow
 			NONE,
 		};
 
-		// 只在响应期间借用调用方的链,结算和嵌套响应各自持有自己的链
-		class ChainWindow
-		{
-		public:
-			std::reference_wrapper<execution::Chain> chain;
-			Priority priority;
-		};
-
 		// 一次进行中的攻击(宣言之后、结算之前)
 		// - 生命周期:ATTACK_DECLARED时点 → 响应窗口(可能嵌套) → 卷回 → 结算
 		class PendingAttack
@@ -75,20 +68,23 @@ namespace cg::flow
 			bool negated{false};
 		};
 
-		// 一次通常召唤的要求(规则基线 + 效果放宽之后的产物)
-		// - 规则基线按原本等级;dsl::NormalSummonPermission效果的每个适用项各产出一条
-		class NormalSummonRequirement
+	private:
+		// 只在响应期间借用调用方的链,结算和嵌套响应各自持有自己的链
+		class ChainWindow
 		{
 		public:
-			// 祭品数(0 = 直接通常召唤/盖放)
-			std::uint8_t tributes;
-			// 可用的祭品来源
-			utility::EnumMask<domain::SummonMaterialSource> sources;
+			std::reference_wrapper<execution::Chain> chain;
+			Priority priority;
+			// 仅用于退出请求的空链提示,不产生阶段入口事件
+			std::optional<domain::Phase> exiting_phase;
 
-			[[nodiscard]] constexpr auto operator==(const NormalSummonRequirement&) const noexcept -> bool = default;
+			[[nodiscard]] auto matches_hint(
+				std::span<const dsl::HintTiming> hints,
+				const execution::EventWindowList& windows,
+				domain::Player turn_player
+			) const noexcept -> bool;
 		};
 
-	private:
 		// 宣言时的攻击怪兽和响应期间可变的攻击对象
 		class AttackWindow
 		{
@@ -202,16 +198,14 @@ namespace cg::flow
 		// ---- 召唤辅助 ----
 		// ================================================================
 
-		// 通常召唤/上级召唤共用的判定(不含祭品数量)
-		[[nodiscard]] auto normal_summon_checks(state::reference_slot_type card, domain::FieldColumn column) const noexcept -> result_type<>;
-		// 祭品落在哪个来源类别(自己场上/对方场上/手牌/墓地)
-		[[nodiscard]] auto tribute_source_of(state::reference_slot_type card) const noexcept -> std::optional<domain::SummonMaterialSource>;
+		// 主动召唤额外检查阶段、回合与次数,落点按解放后的局面判断
+		[[nodiscard]] auto normal_summon_checks(state::reference_slot_type card, domain::FieldColumn column, std::span<const state::reference_slot_type> tributes) const noexcept -> result_type<>;
 		// 先按召唤方式检查,通过后再扣除次数和解放祭品
 		// 祭品列表由调用方保留至召唤结果确定
 		auto place_normal_summon(
 			state::reference_slot_type card,
 			domain::FieldColumn column,
-			bool setting,
+			domain::NormalSummonType type,
 			domain::SummonMethod method,
 			std::span<const state::reference_slot_type> tributes = {}
 		) noexcept -> execution::Task<result_type<>>;
@@ -232,6 +226,11 @@ namespace cg::flow
 			execution::EventWindowList windows = {},
 			std::span<const state::reference_slot_type> tributes = {}
 		) noexcept -> execution::Task<result_type<>>;
+		// 放置成功后返回实际解放的祭品,由调用方决定是否开放召唤无效窗口
+		auto place_additional_normal_summon(
+			const NormalSummonChoice& summon,
+			execution::PendingEventList& events
+		) noexcept -> execution::Task<std::optional<state::reference_slots_type>>;
 
 		// ================================================================
 		// ---- 魔陷辅助 ----
@@ -248,13 +247,13 @@ namespace cg::flow
 
 		[[nodiscard]] auto can_start_end_phase_effect() const noexcept -> bool;
 		// 连锁窗口的候选(已按速度与判定过滤)
-		[[nodiscard]] auto chain_candidates(domain::Player player) const noexcept -> ChainCandidates;
+		[[nodiscard]] auto chain_candidates() const noexcept -> ChainCandidates;
 		// 把一环加入连锁(执行 condition → cost → target,不结算)
 		auto append_chain_link(execution::Chain& chain, state::reference_slot_type source, dsl::EffectRef effect) noexcept -> execution::Task<result_type<>>;
 		// 连锁窗口:双方轮流获得优先权,连续放过(或达到环数上限)则关闭
-		auto run_chain_window(execution::Chain& chain, Priority initial) noexcept -> execution::Task<result_type<>>;
+		auto run_chain_window(ChainWindow window) noexcept -> execution::Task<result_type<>>;
 		// 玩家主动发动或请求退出阶段:响应结束后结算已成立的链,处理链后时点
-		auto resolve_chain(execution::Chain& chain, Priority initial) noexcept -> execution::Task<result_type<>>;
+		auto resolve_chain(ChainWindow window) noexcept -> execution::Task<result_type<>>;
 
 		// ================================================================
 		// ---- 结算 ----
@@ -264,14 +263,7 @@ namespace cg::flow
 		// decision保留首次响应错误,返回值只报告结算失败
 		auto settle_chain(execution::Chain& resolving, execution::EventWindowList& windows, result_type<>& decision) noexcept -> execution::Task<result_type<>>;
 		// 处理本环的动作,连锁 1 选出的怪兽留到连锁结束后召唤
-		auto perform_pending_actions(execution::Context& context, state::reference_slots_type& after_chain) noexcept -> execution::Task<void>;
-		auto perform_normal_summon_request(
-			const execution::AdditionalNormalSummonRequestAction& request,
-			execution::Context& context,
-			state::reference_slots_type& after_chain
-		) noexcept -> execution::Task<void>;
-		// 两种链环位置共用选位和放置,由调用方决定是否开放召唤无效窗口
-		auto place_additional_normal_summon(state::reference_slot_type card, std::span<const domain::MonsterLocation> zones) noexcept -> execution::Task<bool>;
+		auto perform_pending_actions(execution::Context& context, std::vector<NormalSummonChoice>& after_chain) noexcept -> execution::Task<void>;
 
 		// ================================================================
 		// ---- 战斗辅助 ----
@@ -343,9 +335,7 @@ namespace cg::flow
 		// ================================================================
 
 		[[nodiscard]] auto expand_advance_phase() const noexcept -> CatalogEntries;
-		[[nodiscard]] auto expand_summon_like(bool setting) const noexcept -> CatalogEntries;
-		[[nodiscard]] auto expand_normal_summon() const noexcept -> CatalogEntries;
-		[[nodiscard]] auto expand_set_summon() const noexcept -> CatalogEntries;
+		[[nodiscard]] auto expand_normal_summon(domain::NormalSummonType type) const noexcept -> CatalogEntries;
 		[[nodiscard]] auto expand_declare_attack() const noexcept -> CatalogEntries;
 		[[nodiscard]] auto expand_activate() const noexcept -> CatalogEntries;
 		[[nodiscard]] auto expand_set_spell_trap() const noexcept -> CatalogEntries;
@@ -408,7 +398,7 @@ namespace cg::flow
 		// 这张卡当前可用的通常召唤要求
 		// - 基线按"原本等级"算(手牌里的怪兽等同里侧,不受静态效果影响)
 		// - 再叠加该卡脚本里 normal_summon_permission 效果给出的要求(条件成立才生效)
-		[[nodiscard]] auto normal_summon_requirements(state::reference_slot_type card) const noexcept -> std::vector<NormalSummonRequirement>;
+		[[nodiscard]] auto normal_summon_requirements(state::reference_slot_type card) const noexcept -> execution::NormalSummonRequirementList;
 
 		// ================================================================
 		// ---- 判定(只读) ----

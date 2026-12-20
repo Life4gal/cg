@@ -435,7 +435,8 @@ TEST_CASE("service::MatchDriver 重连保留双方已知身份,恢复成功才�
 	REQUIRE(match.start(first, advance.id, 0).has_value());
 	const auto restored = match.restore(snapshot).value();
 	CHECK_FALSE(visible(restored.first).has_value());
-	CHECK_FALSE(visible(restored.second).has_value());
+	// 恢复快照会清空历史记忆,控制者仍可查看自己场上的盖卡
+	CHECK(visible(restored.second) == monster);
 }
 
 TEST_CASE("service::MatchDriver 入口拒绝、规则执行失败和选发重连")

@@ -254,6 +254,316 @@ TEST_CASE("flow::MatchReplay C2 追加通常召唤仅剩第五列时等待选位
 	CHECK(flow::MatchReplay::run(56, cards, record).value()->hash() == session.hash());
 }
 
+TEST_CASE("flow::MatchReplay C2 主要阶段2两张魍魉跋扈连锁,后发的陷阱用掉唯一候选")
+{
+	using Request = flow::DecisionRequest;
+	using Column = domain::FieldColumn;
+	constexpr auto player = domain::Player::FIRST;
+	constexpr domain::CardCode trap{75025112}, rat{97017120};
+	const test::TestEnvironment environment{std::array{std::filesystem::path{CG_CARDS_NEW_DIR}}};
+	const auto cards = environment.library.build(std::array{trap, rat}).value();
+	flow::DuelConfig config{};
+	config.hand_size = 3;
+	for (auto& deck: config.decks)
+	{
+		deck.assign(6, rat);
+	}
+	flow::MatchRecord record;
+	flow::DuelSession duel{83, cards, config, record};
+	REQUIRE(checked_status(duel.initialize()) == Status::IDLE);
+	auto setup = duel.snapshot().value();
+	const auto& hand = setup.state.player_boards[0].selection_order;
+	for (const auto [index, column]: std::array{Column::C1, Column::C2} | std::views::enumerate)
+	{
+		auto& card = setup.state.cards.at(hand[index]);
+		card.code = trap;
+		card.placement = domain::SpellTrapPlacement{column, domain::Position::FACE_DOWN_DEFENSE};
+	}
+	const flow::ActivateAction activate{hand[0], {.code = trap, .index = 0}};
+	setup.phase = domain::Phase::BATTLE;
+	REQUIRE(duel.restore(setup).has_value());
+	const auto rejected = duel.start(activate);
+	REQUIRE_FALSE(rejected.has_value());
+	CHECK(rejected.error().reason == domain::RejectReason::WRONG_PHASE);
+
+	setup.phase = domain::Phase::MAIN_2;
+	REQUIRE(duel.restore(setup).has_value());
+	REQUIRE(checked_status(duel.start(activate)) == Status::WAITING);
+	CHECK(std::get<Request::ChainResponseDecision>(duel.pending()->payload).candidates.at(0).source == hand[1]);
+	REQUIRE(checked_status(duel.reply(player, duel.pending()->id, {0})) == Status::WAITING);
+	CHECK(std::get<Request::CardSelectionDecision>(duel.pending()->payload).candidates == flow::handles_type{hand[2]});
+	REQUIRE(checked_status(duel.reply(player, duel.pending()->id, {0})) == Status::WAITING);
+	CHECK(std::holds_alternative<Request::MonsterPositionDecision>(duel.pending()->payload));
+	REQUIRE(checked_status(duel.reply(player, duel.pending()->id, {0})) == Status::WAITING);
+	CHECK(std::holds_alternative<Request::MonsterLocationDecision>(duel.pending()->payload));
+	REQUIRE(checked_status(duel.reply(player, duel.pending()->id, {0})) == Status::IDLE);
+	const auto result = duel.snapshot().value();
+	CHECK(domain::zone_of(result.state.cards.at(hand[2]).placement) == domain::Zone::MONSTER);
+	CHECK(domain::zone_of(result.state.cards.at(hand[0]).placement) == domain::Zone::GRAVEYARD);
+	CHECK(domain::zone_of(result.state.cards.at(hand[1]).placement) == domain::Zone::GRAVEYARD);
+	CHECK(flow::MatchReplay::run(84, cards, record).value()->hash() == duel.hash());
+}
+
+TEST_CASE("flow::DuelSession C2 满场时按解放后的可用列筛选通常召唤手续")
+{
+	using Request = flow::DecisionRequest;
+	using Column = domain::FieldColumn;
+	using Position = domain::Position;
+	constexpr auto first = domain::Player::FIRST;
+	constexpr domain::CardCode trap{75025112}, dragon{89631139}, rat{97017120}, alternative{38517737}, cyber{70095154}, permission{70500009};
+	const test::TestEnvironment environment{std::array{std::filesystem::path{CG_TEST_CARDS_DIR}, std::filesystem::path{CG_CARDS_NEW_DIR}}};
+	const auto cards = environment.library.build(std::array{trap, dragon, rat, alternative, cyber, permission}).value();
+	flow::DuelConfig config{};
+	config.hand_size = 8;
+	for (auto& deck: config.decks)
+	{
+		deck.assign(10, rat);
+	}
+	flow::DuelSession duel{85, cards, config};
+	REQUIRE(checked_status(duel.initialize()) == Status::IDLE);
+	auto setup = duel.snapshot().value();
+	setup.phase = domain::Phase::MAIN_1;
+	const auto& hand = setup.state.player_boards[0].selection_order;
+	const auto summon = hand.at(5);
+	const auto source = hand.at(6);
+	for (const auto [index, column]: domain::field_columns | std::views::enumerate)
+	{
+		setup.state.cards.at(hand.at(index)).placement = domain::MonsterPlacement{column, Position::FACE_UP_ATTACK};
+	}
+	setup.state.cards.at(source).code = trap;
+	setup.state.cards.at(source).placement = domain::SpellTrapPlacement{Column::C1, Position::FACE_DOWN_DEFENSE};
+	const flow::ActivateAction activate{source, {.code = trap, .index = 0}};
+	SUBCASE("满场仅有低星和特殊召唤怪兽时不可发动")
+	{
+		setup.state.cards.at(summon).code = alternative;
+		REQUIRE(duel.restore(setup).has_value());
+		CHECK_FALSE(duel.start(activate).has_value());
+		CHECK_FALSE(duel.pending().has_value());
+	}
+	SUBCASE("主动上级召唤也可复用解放的列,其余占用列仍拒绝")
+	{
+		setup.state.cards.at(summon).code = dragon;
+		REQUIRE(duel.restore(setup).has_value());
+		flow::NormalSummonAction action{summon, Column::C3, {hand[1], hand[4]}};
+		const auto rejected = duel.start(action);
+		REQUIRE_FALSE(rejected.has_value());
+		CHECK(rejected.error().reason == domain::RejectReason::ZONE_OCCUPIED);
+		action.column = Column::C5;
+		// 本次召唤成功后场上已腾出一格,陷阱可以召唤手牌中的老鼠
+		REQUIRE(checked_status(duel.start(action)) == Status::WAITING);
+		REQUIRE(checked_status(duel.reply(first, duel.pending()->id, {})) == Status::IDLE);
+		const auto result = duel.snapshot().value();
+		CHECK(result.normal_summoned);
+		CHECK(result.state.cards.at(summon).summon_record.materials == action.tributes);
+		CHECK(std::get<domain::MonsterPlacement>(result.state.cards.at(summon).placement).column == Column::C5);
+	}
+	SUBCASE("效果召唤只腾出一列也要选位")
+	{
+		const auto& other = setup.state.player_boards[1].selection_order;
+		flow::handles_type released{};
+		SUBCASE("电子龙只需解放一只")
+		{
+			setup.state.cards.at(summon).code = cyber;
+		}
+		SUBCASE("额外许可允许解放对方怪兽,第一只选对方后第二只只能选自己")
+		{
+			setup.state.cards.at(summon).code = permission;
+			setup.state.cards.at(other[0]).placement = domain::MonsterPlacement{Column::C1, Position::FACE_UP_ATTACK};
+			setup.state.cards.at(other[1]).placement = domain::MonsterPlacement{Column::C2, Position::FACE_UP_ATTACK};
+			released.push_back(other[0]);
+		}
+		REQUIRE(duel.restore(setup).has_value());
+		REQUIRE(checked_status(duel.start(activate)) == Status::WAITING);
+		CHECK(std::get<Request::CardSelectionDecision>(duel.pending()->payload).candidates == flow::handles_type{summon});
+		REQUIRE(checked_status(duel.reply(first, duel.pending()->id, {0})) == Status::WAITING);
+		REQUIRE(checked_status(duel.reply(first, duel.pending()->id, {0})) == Status::WAITING);
+		if (!released.empty())
+		{
+			const auto pick = std::get<Request::CardSelectionDecision>(duel.pending()->payload);
+			CHECK(pick.max == 1);
+			REQUIRE(pick.candidates.at(5) == other[0]);
+			CHECK_FALSE(duel.reply(first, duel.pending()->id, {5, 6}).has_value());
+			REQUIRE(checked_status(duel.reply(first, duel.pending()->id, {5})) == Status::WAITING);
+		}
+		const auto pick = std::get<Request::CardSelectionDecision>(duel.pending()->payload);
+		CHECK(pick.min == 1);
+		CHECK(pick.max == 1);
+		REQUIRE(pick.candidates == flow::handles_type(hand.begin(), hand.begin() + 5));
+		released.push_back(hand[3]);
+		REQUIRE(checked_status(duel.reply(first, duel.pending()->id, {3})) == Status::WAITING);
+		const auto location = std::get<Request::MonsterLocationDecision>(duel.pending()->payload);
+		CHECK(location.candidates == Request::MonsterLocationDecision::candidates_type{{Column::C4}});
+		REQUIRE(checked_status(duel.reply(first, duel.pending()->id, {0})) == Status::IDLE);
+		const auto result = duel.snapshot().value();
+		CHECK(result.state.cards.at(summon).summon_record.materials == released);
+	}
+}
+
+TEST_CASE("flow::MatchReplay C2 魍魉跋扈满场上级召唤,逐步重放选卡、表示、解放和选位")
+{
+	using Request = flow::DecisionRequest;
+	using Column = domain::FieldColumn;
+	using Position = domain::Position;
+	constexpr auto first = domain::Player::FIRST;
+	constexpr auto second = domain::Player::SECOND;
+	constexpr domain::CardCode trap{75025112}, dragon{89631139}, rat{97017120}, judgment{41420027}, pot{55144522}, alternative{38517737};
+	const test::TestEnvironment environment{std::array{std::filesystem::path{CG_CARDS_NEW_DIR}}};
+	const auto cards = environment.library.build(std::array{trap, dragon, rat, judgment, pot, alternative}).value();
+	flow::DuelConfig config{};
+	config.hand_size = 9;
+	for (auto& deck: config.decks)
+	{
+		deck.assign(14, rat);
+	}
+	flow::MatchRecord record;
+	flow::DuelSession duel{80, cards, config, record};
+	REQUIRE(checked_status(duel.initialize()) == Status::IDLE);
+	auto setup = duel.snapshot().value();
+	setup.phase = domain::Phase::MAIN_1;
+	const auto& hand = setup.state.player_boards[0].selection_order;
+	const auto& other = setup.state.player_boards[1].selection_order;
+	const auto summon = hand.at(5);
+	const auto source = hand.at(6);
+	for (const auto [index, column]: domain::field_columns | std::views::enumerate)
+	{
+		setup.state.cards.at(hand.at(index)).placement = domain::MonsterPlacement{column, Position::FACE_UP_ATTACK};
+	}
+	setup.state.cards.at(summon).code = dragon;
+	setup.state.cards.at(hand.at(7)).code = alternative;
+	setup.state.cards.at(source).code = trap;
+	setup.state.cards.at(source).placement = domain::SpellTrapPlacement{Column::C1, Position::FACE_DOWN_DEFENSE};
+	const flow::ActivateAction activate{source, {.code = trap, .index = 0}};
+	bool chained = false;
+	bool setting = false;
+	bool negate = false;
+	SUBCASE("已使用通常召唤次数,连锁1表侧召唤")
+	{
+		setup.normal_summoned = true;
+	}
+	SUBCASE("连锁1盖放")
+	{
+		setting = true;
+	}
+	SUBCASE("连锁1神之宣告无效召唤,已解放的两只留在墓地")
+	{
+		negate = true;
+	}
+	SUBCASE("对方回合连锁2表侧召唤")
+	{
+		chained = true;
+	}
+	SUBCASE("对方回合连锁2盖放")
+	{
+		chained = true;
+		setting = true;
+	}
+	setup.turn_player = chained ? second : first;
+	setup.state.cards.at(other[0]).code = judgment;
+	setup.state.cards.at(other[0]).placement = domain::SpellTrapPlacement{Column::C1, Position::FACE_DOWN_DEFENSE};
+	setup.state.cards.at(other[1]).code = pot;
+	REQUIRE(duel.restore(setup).has_value());
+	if (chained)
+	{
+		REQUIRE(checked_status(duel.start(flow::ActivateAction{other[1], {.code = pot, .index = 0}})) == Status::WAITING);
+		REQUIRE(checked_status(test::place_hand_spell(duel)) == Status::WAITING);
+		REQUIRE(duel.pending()->player == first);
+		REQUIRE(checked_status(duel.reply(first, duel.pending()->id, {0})) == Status::WAITING);
+	}
+	else
+	{
+		REQUIRE(checked_status(duel.start(activate)) == Status::WAITING);
+	}
+	// 放过陷阱卡的发动,只在允许的场景无效召唤
+	const auto response = duel.pending().value();
+	REQUIRE(response.player == second);
+	CHECK(std::get<Request::ChainResponseDecision>(response.payload).candidates.at(0).effect.index == 1);
+	REQUIRE(checked_status(duel.reply(second, response.id, {})) == Status::WAITING);
+
+	const auto answer = [&](const flow::DuelSession::indices_type& indices) -> Status
+	{
+		const auto pending = duel.pending().value();
+		REQUIRE(pending.player == first);
+		CHECK_FALSE(duel.reply(first, pending.id, {}).has_value());
+		CHECK_FALSE(duel.reply(second, pending.id, indices).has_value());
+		const auto replay = flow::MatchReplay::run(81, cards, record).value();
+		const auto restored = replay->pending().value();
+		CHECK(restored.payload.index() == pending.payload.index());
+		CHECK_FALSE(replay->reply(first, pending.id, indices).has_value());
+		const auto status = checked_status(duel.reply(first, pending.id, indices));
+		CHECK(checked_status(replay->reply(first, restored.id, indices)) == status);
+		CHECK(replay->hash() == duel.hash());
+		return status;
+	};
+	const auto pick = std::get<Request::CardSelectionDecision>(duel.pending()->payload);
+	CHECK(pick.min == 1);
+	CHECK(pick.max == 1);
+	CHECK(pick.candidates == flow::handles_type{summon});
+	REQUIRE(answer({0}) == Status::WAITING);
+	const auto position = std::get<Request::MonsterPositionDecision>(duel.pending()->payload);
+	CHECK(position.card == summon);
+	CHECK(position.candidates == std::vector{Position::FACE_UP_ATTACK, Position::FACE_DOWN_DEFENSE});
+	REQUIRE(answer({setting ? 1uz : 0uz}) == Status::WAITING);
+	// 连锁 1 清理完原链才选祭品,连锁 2 处理期间原魔陷仍在场
+	flow::PlayerSession observer{duel, second};
+	const auto field = observer.view().value().field;
+	CHECK(std::ranges::any_of(field, [trap](const auto& slot) { return slot.card && slot.card->code == trap; }) == chained);
+	const auto materials = std::get<Request::CardSelectionDecision>(duel.pending()->payload);
+	CHECK(materials.min == 2);
+	CHECK(materials.max == 2);
+	REQUIRE(materials.candidates == flow::handles_type(hand.begin(), hand.begin() + 5));
+	CHECK_FALSE(duel.reply(first, duel.pending()->id, {1, 1}).has_value());
+	REQUIRE(answer({1, 4}) == Status::WAITING);
+	const auto location = std::get<Request::MonsterLocationDecision>(duel.pending()->payload);
+	CHECK(location.card == summon);
+	CHECK(location.candidates == Request::MonsterLocationDecision::candidates_type{{Column::C2}, {Column::C5}});
+	const auto declaration = !chained && !setting;
+	REQUIRE(answer({1}) == (declaration ? Status::WAITING : Status::IDLE));
+	if (declaration)
+	{
+		const auto prompt = duel.pending().value();
+		REQUIRE(prompt.player == second);
+		CHECK(std::get<Request::ChainResponseDecision>(prompt.payload).candidates.at(0).effect.index == 0);
+		flow::DuelSession::indices_type reply{};
+		if (negate)
+		{
+			reply.push_back(0);
+		}
+		REQUIRE(checked_status(duel.reply(second, prompt.id, reply)) == Status::IDLE);
+	}
+	const auto result = duel.snapshot().value();
+	CHECK(result.normal_summoned == setup.normal_summoned);
+	CHECK(result.state.player_boards[1].life_points == (negate ? 4000 : 8000));
+	CHECK(result.state.player_boards[1].deck_zones.size() == (chained ? 3 : 5));
+	for (const auto material: {hand[1], hand[4]})
+	{
+		const auto& released = result.state.cards.at(material);
+		CHECK(domain::zone_of(released.placement) == domain::Zone::GRAVEYARD);
+		CHECK(released.move_provenance.reason.contains(domain::Reason::RELEASE));
+	}
+	const auto& monster = result.state.cards.at(summon);
+	if (negate)
+	{
+		CHECK(domain::zone_of(monster.placement) == domain::Zone::GRAVEYARD);
+	}
+	else
+	{
+		const auto placed = std::get<domain::MonsterPlacement>(monster.placement);
+		CHECK(placed.column == Column::C5);
+		CHECK(placed.position == (setting ? Position::FACE_DOWN_DEFENSE : Position::FACE_UP_ATTACK));
+	}
+	if (!negate && !setting)
+	{
+		CHECK(monster.summon_record.method == domain::SummonMethod::TRIBUTE);
+		CHECK(monster.summon_record.controller == first);
+		CHECK(monster.summon_record.materials == flow::handles_type{hand[1], hand[4]});
+	}
+	else
+	{
+		CHECK(monster.summon_record.materials.empty());
+	}
+	CHECK(flow::MatchReplay::run(82, cards, record).value()->hash() == duel.hash());
+}
+
 TEST_CASE("flow::MatchReplay 后手从主要阶段1直接进入结束阶段,重放校验所选目的地")
 {
 	constexpr domain::CardCode monster{70500001};

@@ -33,6 +33,8 @@ namespace cg::dsl
 	public:
 		// 事件型发动时点(可选);空 = 开放状态/连锁响应
 		std::optional<TriggerSpec> timing;
+		// 发动时所处阶段,空集合表示不另作限制
+		utility::EnumMask<domain::Phase> phases;
 
 		[[nodiscard]] auto operator==(const CardActivation&) const -> bool = default;
 	};

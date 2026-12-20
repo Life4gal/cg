@@ -173,10 +173,44 @@ namespace cg::content
 
 		if (mode == "activation")
 		{
-			if (!json::only_specified_keys(activation.value(), {"mode", "source", "condition", "timing"}))
+			if (!json::only_specified_keys(activation.value(), {"mode", "source", "condition", "timing", "phases"}))
 			{
-				fail(path, "activation allows only `mode` / `source` / `condition` / `timing`");
+				fail(path, "activation allows only `mode` / `source` / `condition` / `timing` / `phases`");
 				return std::nullopt;
+			}
+
+			dsl::CardActivation card{};
+			if (const auto phases_it = activation.value().find("phases");
+				phases_it != activation.value().end())
+			{
+				auto phases_path = std::format("{}.phases", path);
+
+				if (!phases_it.value().is_array() || phases_it.value().empty())
+				{
+					fail(std::move(phases_path), "expected a non-empty array of phases");
+					return std::nullopt;
+				}
+
+				for (const auto [index, item]: *phases_it | std::views::enumerate)
+				{
+					auto item_path = std::format("{}[{}]", phases_path, index);
+
+					if (!item.is_string())
+					{
+						fail(std::move(item_path), "must be a string");
+						return std::nullopt;
+					}
+
+					const auto& text = item.get_ref<const nlohmann::json::string_t&>();
+					const auto phase = utility::from_string<domain::Phase>(text);
+					if (!phase.has_value() || card.phases.contains(*phase))
+					{
+						fail(std::move(item_path), "unknown or duplicate phase");
+						return std::nullopt;
+					}
+
+					card.phases.add_with(*phase);
+				}
 			}
 
 			if (const auto it = activation.value().find("source");
@@ -188,7 +222,8 @@ namespace cg::content
 					return std::nullopt;
 				}
 
-				return dsl::ActivationKind{dsl::CardActivation{.timing = std::move(spec)}};
+				card.timing = std::move(spec);
+				return dsl::ActivationKind{std::move(card)};
 			}
 
 			if (activation.value().contains("condition") || activation.value().contains("timing"))
@@ -197,7 +232,7 @@ namespace cg::content
 				return std::nullopt;
 			}
 
-			return dsl::ActivationKind{dsl::CardActivation{.timing = std::nullopt}};
+			return dsl::ActivationKind{std::move(card)};
 		}
 
 		if (mode == "ignition")

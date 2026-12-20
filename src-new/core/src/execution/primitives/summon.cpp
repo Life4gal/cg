@@ -10,6 +10,7 @@
 #include <cg/execution/context.hpp>
 #include <cg/execution/decision.hpp>
 #include <cg/execution/interpreter.hpp>
+#include <cg/execution/normal_summon.hpp>
 
 #include <libassert/assert.hpp>
 
@@ -43,6 +44,19 @@ namespace cg::execution::primitives
 		};
 	}
 
+	// ReSharper disable once CppParameterMayBeConstPtrOrRef
+	auto can_normal_summon(const Call& call, Context& context) noexcept -> std::optional<Value>
+	{
+		const auto* card = call.argument<Card>(0);
+		if (card == nullptr)
+		{
+			return std::nullopt;
+		}
+
+		const NormalSummonRules rules{call.state, call.card_state_resolver, context.controller};
+		return Boolean{!rules.legal_material_sets(card->value()).empty()};
+	}
+
 	auto meets_revive_limit(const Call& call, Context&) noexcept -> std::optional<Value>
 	{
 		const auto* card = call.argument<Card>(0);
@@ -57,29 +71,36 @@ namespace cg::execution::primitives
 	auto grant_normal_summon(const Call& call, Context& context) noexcept -> std::optional<Value>
 	{
 		const auto* cards = call.argument<Group>(0);
-		if (cards == nullptr || cards->empty())
+		if (cards == nullptr)
 		{
 			return std::nullopt;
 		}
 
-		auto consume_turn_limit = false;
-		if (const auto* value = call.argument<Boolean>(1);
-			value != nullptr)
+		utility::EnumMask positions{domain::Position::FACE_UP_ATTACK};
+		if (const auto* allowed = call.argument<EnumMask>(2))
 		{
-			consume_turn_limit = static_cast<bool>(*value);
+			positions = to_enum_mask<domain::Position>(*allowed);
+			if (positions.empty() || !positions.subtract(domain::normal_summon_positions).empty())
+			{
+				return std::nullopt;
+			}
 		}
 
-		// 干跑:只确认候选成立,不真的授予
-		if (context.mode == InvokeMode::DRY_RUN)
+		// 发动后候选可能全部离开手牌,此时正常结束本次处理
+		if (context.mode == InvokeMode::DRY_RUN || cards->empty())
 		{
 			return Void{};
 		}
 
+		const auto* consume = call.argument<Boolean>(1);
+		const auto* optional = call.argument<Boolean>(3);
 		context.pending_actions.emplace_back(
 			AdditionalNormalSummonRequestAction
 			{
 					.player = context.controller,
-					.consume_turn_limit = consume_turn_limit,
+					.consume_turn_limit = consume && *consume,
+					.optional = !optional || *optional,
+					.positions = positions,
 					.candidates = *cards,
 			}
 		);

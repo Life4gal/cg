@@ -85,7 +85,13 @@ namespace cg::flow
 			co_return opened;
 		}
 
-		co_return co_await resolve_chain(chain, Priority{domain::opponent_of(chain.back().controller())});
+		co_return co_await resolve_chain(
+			{
+					.chain = chain,
+					.priority = Priority{domain::opponent_of(chain.back().controller())},
+					.exiting_phase = std::nullopt
+			}
+		);
 	}
 
 	auto Duel::set_spell_trap_task(const state::reference_slot_type card, const domain::Placement placement) noexcept -> execution::Task<result_type<>>
@@ -222,6 +228,10 @@ namespace cg::flow
 
 		// 盖放的魔陷必须先发动卡片,已表侧的魔陷只能发动效果
 		const auto* card_activation = std::get_if<dsl::CardActivation>(&activated->activation);
+		if (card_activation && !card_activation->phases.empty() && !card_activation->phases.contains(turn_.phase()))
+		{
+			return fail(domain::RejectReason::WRONG_PHASE, "card activation outside allowed phases");
+		}
 		if (domain::backrow_zones.contains(zone) && state::is_face_down(source) != (card_activation != nullptr))
 		{
 			return fail(domain::RejectReason::CANNOT_ACTIVATE, "activation mode does not match card position");

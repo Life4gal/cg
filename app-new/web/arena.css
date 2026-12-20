@@ -216,6 +216,7 @@ p { font-size: 13px; white-space: pre-line; line-height: 1.7; color: #b5c8d4; ma
 }
 .positions button { display: grid; justify-items: center; gap: 6px; white-space: nowrap; }
 .positions button::before { content: ''; width: 15px; height: 22px; border: 2px solid var(--gold); background: #ecb66340; }
+.positions .face_down_defense::before { transform: rotate(90deg); border-color: #dba370; background: #482618; }
 .positions .face_up_defense::before { transform: rotate(90deg); border-color: var(--jade); background: #53fdd540; }
 #controls[inert] { opacity: .6; }
 .choices { display: grid; gap: 6px; overflow-y: auto; scrollbar-width: thin; }

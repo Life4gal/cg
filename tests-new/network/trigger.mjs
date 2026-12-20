@@ -16,6 +16,8 @@ const rush = 70046172;
 const moon = 14087893;
 const torrent = 53582587;
 const blue = 89631139;
+const summonTrap = 75025112;
+const summonDeck = [summonTrap, rat, rat, rat, rat];
 const timingDeck = [sage, stone, one, rush, pot, blue, 83764718, 33508719, rush, sage, stone, one, blue, rush, stone, sage];
 const scenarios = [
 	{ session: 200, name: 'sage', deck: [stone, sage, stone, sage, stone, sage], steps: 6 },
@@ -29,6 +31,8 @@ const scenarios = [
 	{ session: 208, name: 'stone', deck: Array(10).fill(rat), second: timingDeck, steps: 22 },
 	{ session: 209, name: 'end', deck: [rat, cyclone, rat, moon, rat, rat], second: Array(10).fill(cyclone), steps: 17 },
 	{ session: 210, name: 'last-column', deck: [pot, ...Array(7).fill(torrent)], steps: 9 },
+	{ session: 211, name: 'summon-set', deck: summonDeck, steps: 13 },
+	{ session: 212, name: 'summon-chain', deck: summonDeck, second: Array(10).fill(pot), steps: 14 },
 ];
 const rooms = scenarios.map(({ session, name, deck, second }) => ({
 	session, tickets: [name + '-left', name + '-right'], seed: 42, decks: [deck, second ?? Array(10).fill(rat)],
@@ -233,6 +237,51 @@ async function play(port, room, scenario) {
 		assert.equal((await seats[0].request('reply', { decision: response.id, indices: [] })).accepted, false);
 	}
 
+	async function additionalSummon(setting) {
+		await act(0, 'set_spell_trap', summonTrap);
+		await act(0);
+		await act(0);
+		await act(1);
+		await act(1);
+		if (setting) {
+			// 对方请求退出主要阶段,Auto 应提示该陷阱
+			await act(1, 'advance_phase', 'end');
+		} else {
+			await act(1, 'activate', pot);
+			placement(1, 'spell_trap');
+			await reply(1, [2]);
+		}
+		const response = question(0, 'chain_response');
+		assert.equal(response.length, setting ? 0 : 1);
+		assert.equal(response.has_hint, setting);
+		assert.deepEqual(response.candidates.map(item => item.effect.code), [summonTrap]);
+		await reply(0, [0]);
+		const pick = question(0, 'card_selection');
+		assert.equal(pick.min, 1);
+		assert.equal(pick.max, 1);
+		assert.equal(pick.candidates.length, 4);
+		await reconnect(0);
+		await reply(0, [2]);
+		const position = question(0, 'monster_position');
+		assert.deepEqual(position.card, pick.candidates[2]);
+		assert.deepEqual(position.candidates, ['face_up_attack', 'face_down_defense']);
+		checkSpells([[0, summonTrap]]);
+		await reconnect(0);
+		await reply(0, [setting ? 1 : 0]);
+		assert.deepEqual(placement(0, 'monster').card, position.card);
+		checkSpells(setting ? [] : [[0, summonTrap]]);
+		await reconnect(0);
+		await reply(0, [3]);
+		checkSpells([]);
+		for (const [index, { view }] of updates.entries()) {
+			const slot = view.field.find(item => item.zone === 'monster' && item.player === 'first' && item.column === 3);
+			assert.equal(slot.card.position, setting ? 'face_down_defense' : 'face_up_attack');
+			assert.equal(slot.card.code, setting && index === 1 ? undefined : rat);
+			assert.equal(view.phase, 'main_1');
+			assert.equal(zone(view, 'second', 'hand').count, setting ? 6 : 7);
+		}
+	}
+
 	async function endTiming() {
 		await act(0, 'set_spell_trap', cyclone);
 		await act(0, 'set_spell_trap', moon);
@@ -348,6 +397,8 @@ async function play(port, room, scenario) {
 		await lastColumn();
 	} else if (scenario === 'moon' || scenario === 'torrent') {
 		await summonResponse(scenario === 'moon' ? moon : torrent);
+	} else if (scenario === 'summon-set' || scenario === 'summon-chain') {
+		await additionalSummon(scenario === 'summon-set');
 	} else if (scenario === 'stone') {
 		await stoneTiming();
 	} else if (scenario === 'end') {

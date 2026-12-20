@@ -154,6 +154,46 @@ TEST_CASE("execution::DecisionDriver 可选选卡区分主动放过和非法答�
 	}
 }
 
+TEST_CASE("execution::DSL C2 效果通常召唤的发动阶段和表示集合")
+{
+	constexpr domain::CardCode code{70100006};
+	auto json = nlohmann::json::parse(R"({
+		"identity":{"trap":{"tags":["NORMAL"]}},
+		"effects":[{"type":"activated","activation":{"mode":"activation","phases":["MAIN_1","MAIN_2"]},
+			"effect":[{"call":"grant_normal_summon","args":{
+				"cards":{"call":"find_cards","args":{"players":["SELF"],"zones":["HAND"]}},
+				"consume_turn_limit":false,"positions":["FACE_DOWN_DEFENSE"],"optional":false
+			}}]}]
+	})");
+	auto& effect = json["effects"][0];
+	auto& phases = effect["activation"]["phases"];
+	auto& positions = effect["effect"][0]["args"]["positions"];
+	auto script = read_inline_script(code, json.dump());
+	REQUIRE(script.has_value());
+	auto& activated = std::get<dsl::ActivatedEffect>(script->effects.front().body);
+	CHECK(std::get<dsl::CardActivation>(activated.activation).phases == utility::EnumMask{domain::Phase::MAIN_1, domain::Phase::MAIN_2});
+	SUBCASE("没有合法表示")
+	{
+		positions = nlohmann::json::array();
+	}
+	SUBCASE("不允许通常召唤为表侧守备")
+	{
+		positions = {"FACE_UP_ATTACK", "FACE_UP_DEFENSE"};
+		auto& args = std::get<dsl::ActionCall>(activated.effect.front()).args;
+		std::get<dsl::EnumSetConstant>(args.at(2)).mask = domain::face_up_positions.value();
+		CHECK(content::validate_script(inline_environment.vocabulary, *script, "<direct>").has_value());
+	}
+	SUBCASE("空阶段列表")
+	{
+		phases = nlohmann::json::array();
+	}
+	SUBCASE("重复阶段")
+	{
+		phases = {"MAIN_1", "MAIN_1"};
+	}
+	CHECK_FALSE(read_inline_script(code, json.dump()).has_value());
+}
+
 TEST_CASE("execution::DSL 自由响应提示按来源和方向校验,双方提示只展开方向集合")
 {
 	constexpr domain::CardCode code{70100006};

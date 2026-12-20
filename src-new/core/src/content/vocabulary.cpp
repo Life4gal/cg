@@ -246,6 +246,16 @@ namespace cg::content
 			"效果控制者是否有空的主怪兽区"
 		);
 		do_register(
+			"can_normal_summon",
+			dsl::PrimitiveKind::PREDICATE,
+			all_phases,
+			{
+					{.name = "card", .kind = dsl::ParamDefinition::Value{.type = type_id("card")}, .required = true},
+			},
+			type_id("bool"),
+			"效果控制者能否以手牌怪兽进行不占次数的通常召唤或盖放,含上级手续"
+		);
+		do_register(
 			"meets_revive_limit",
 			dsl::PrimitiveKind::PREDICATE,
 			all_phases,
@@ -850,9 +860,11 @@ namespace cg::content
 			{
 					{.name = "cards", .kind = dsl::ParamDefinition::Value{.type = type_id("group")}, .required = true},
 					{.name = "consume_turn_limit", .kind = dsl::ParamDefinition::Value{.type = type_id("bool")}, .required = false},
+					{.name = "positions", .kind = dsl::ParamDefinition::Value{.type = type_id("positions")}, .required = false},
+					{.name = "optional", .kind = dsl::ParamDefinition::Value{.type = type_id("bool")}, .required = false},
 			},
 			type_id("void"),
-			"结算后授予一次通常召唤(候选已由调用方筛好)"
+			"本环处理后进行一次通常召唤,默认不占次数、表侧攻击、可以放过"
 		);
 		do_register(
 			"effect_damage",

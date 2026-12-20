@@ -106,6 +106,16 @@ namespace cg::state
 		// 如果是额外怪兽区,则要求控制者为指定玩家
 		[[nodiscard]] auto is_zones_empty(domain::Player player, utility::EnumMask<domain::Zone> zones) const noexcept -> bool;
 
+		// 指定区域是否为满
+		[[nodiscard]] auto is_zone_full(domain::Zone zone) const noexcept -> bool;
+		// 指定玩家的指定区域是否为满
+		[[nodiscard]] auto is_zone_full(domain::Player player, domain::Zone zone) const noexcept -> bool;
+
+		// 指定区域是否为满
+		[[nodiscard]] auto is_zones_full(utility::EnumMask<domain::Zone> zones) const noexcept -> bool;
+		// 指定玩家的指定区域是否为满
+		[[nodiscard]] auto is_zones_full(domain::Player player, utility::EnumMask<domain::Zone> zones) const noexcept -> bool;
+
 		// 获取指定玩家指定区域的空位数量 -- 仅对怪兽区/额外怪兽区/魔陷区/场地魔法区有意义,其他区域一律返回0
 		[[nodiscard]] auto count_zone_empty_card(domain::Player player, domain::Zone zone) const noexcept -> Field::size_type;
 		// 获取指定玩家指定区域的空位数量 -- 仅对怪兽区/额外怪兽区/魔陷区/场地魔法区有意义,其他区域一律返回0

@@ -1,0 +1,38 @@
+{
+	"identity": {
+		"trap": {"tags": ["NORMAL"]}
+	},
+	"effects": [
+		{
+			"type": "activated",
+			"activation": {"mode": "activation", "phases": ["MAIN_1", "MAIN_2"]},
+			"hint_timing": [
+				{"event": "NORMAL_SUMMON_SUCCESS", "side": "OPPONENT"},
+				{"event": "FLIP_SUMMON_SUCCESS", "side": "OPPONENT"},
+				{"event": "SPECIAL_SUMMON_SUCCESS", "side": "OPPONENT"},
+				{"phase": "MAIN_1", "side": "OPPONENT"},
+				{"phase": "MAIN_2", "side": "OPPONENT"}
+			],
+			"condition": {
+				"call": "exists_matching",
+				"args": {
+					"players": ["SELF"],
+					"zones": ["HAND"],
+					"min": 1,
+					"filter": {"call": "can_normal_summon", "args": {"card": {"call": "$"}}}
+				}
+			},
+			"effect": [
+				{
+					"call": "grant_normal_summon",
+					"args": {
+						"cards": {"call": "find_cards", "args": {"players": ["SELF"], "zones": ["HAND"]}},
+						"consume_turn_limit": false,
+						"positions": ["FACE_UP_ATTACK", "FACE_DOWN_DEFENSE"],
+						"optional": false
+					}
+				}
+			]
+		}
+	]
+}

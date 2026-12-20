@@ -368,6 +368,26 @@ namespace cg::state
 		return count_zones_card(zones) == 0;
 	}
 
+	auto Query::is_zone_full(const domain::Player player, const domain::Zone zone) const noexcept -> bool
+	{
+		return count_zone_empty_card(player, zone) == 0;
+	}
+
+	auto Query::is_zone_full(const domain::Zone zone) const noexcept -> bool
+	{
+		return is_zone_full(domain::Player::FIRST, zone) && is_zone_full(domain::Player::SECOND, zone);
+	}
+
+	auto Query::is_zones_full(const domain::Player player, const utility::EnumMask<domain::Zone> zones) const noexcept -> bool
+	{
+		return count_zones_empty_card(player, zones) == 0;
+	}
+
+	auto Query::is_zones_full(const utility::EnumMask<domain::Zone> zones) const noexcept -> bool
+	{
+		return count_zones_empty_card(domain::Player::FIRST, zones) == 0 && count_zones_empty_card(domain::Player::SECOND, zones) == 0;
+	}
+
 	auto Query::count_zone_empty_card(const domain::Player player, const domain::Zone zone) const noexcept -> Field::size_type
 	{
 		const auto data = get_data();

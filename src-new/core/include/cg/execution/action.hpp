@@ -3,6 +3,7 @@
 #include <variant>
 #include <vector>
 
+#include <cg/domain/field.hpp>
 #include <cg/domain/player.hpp>
 
 #include <cg/state/slot.hpp>
@@ -30,6 +31,10 @@ namespace cg::execution
 		domain::Player player;
 		// 是否占用本回合的通常召唤权
 		bool consume_turn_limit;
+		// 是否是可选的
+		bool optional;
+		// 可选的表示形式
+		utility::EnumMask<domain::Position> positions;
 		// 候选卡(效果已按自己的条件筛好)
 		Group candidates;
 	};

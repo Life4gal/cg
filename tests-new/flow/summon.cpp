@@ -273,8 +273,8 @@ TEST_CASE("flow::Duel 召唤形式:原本等级与脚本例外")
 	{
 		const auto modes = duel.normal_summon_requirements(hand.front());
 		REQUIRE(modes.size() == 2);
-		CHECK(std::ranges::any_of(modes, [](const flow::Duel::NormalSummonRequirement& mode) noexcept -> bool { return mode.tributes == 2; }));
-		CHECK(std::ranges::any_of(modes, [](const flow::Duel::NormalSummonRequirement& mode) noexcept -> bool { return mode.tributes == 0; }));
+		CHECK(std::ranges::contains(modes, 2, &execution::NormalSummonRequirement::tributes));
+		CHECK(std::ranges::contains(modes, 0, &execution::NormalSummonRequirement::tributes));
 
 		REQUIRE(duel.can_normal_summon(hand.front(), main_phase_column()).has_value());
 	}
@@ -778,6 +778,63 @@ TEST_CASE("flow::Duel C1 反转召唤之际:对方可以无效反转召唤")
 	CHECK(state::zone_of(monster.get()) == domain::Zone::GRAVEYARD);
 	CHECK(zone_count(duel, domain::Player::FIRST, domain::Zone::MONSTER) == 0);
 	CHECK(state::zone_of(trap->get()) == domain::Zone::GRAVEYARD);
+}
+
+TEST_CASE("flow::Duel C2 主要阶段退出提示只在本次退出请求的空链窗口有效")
+{
+	constexpr domain::CardCode trap{75025112}, rat{97017120};
+	const TestEnvironment environment{std::array{std::filesystem::path{CG_CARDS_NEW_DIR}}};
+	const auto cards = environment.library.build(std::array{trap, rat}).value();
+	class HintSelector final : public TestSelector
+	{
+	public:
+		std::vector<bool> hints;
+
+		auto choose_chain(const execution::ChainResponseDecision& decision) noexcept -> std::optional<std::size_t> override
+		{
+			if (!decision.candidates.empty())
+			{
+				hints.push_back(decision.has_hint);
+			}
+			return TestSelector::choose_chain(decision);
+		}
+	};
+	HintSelector selector{};
+	flow::DuelConfig config{};
+	config.decks[0] = make_deck(8, rat);
+	config.decks[1] = make_deck(8, rat);
+	flow::Duel duel{cards, execution::DecisionDriver{selector.wait}, config};
+	REQUIRE(duel.initialize().has_value());
+	auto setup = duel.snapshot();
+	setup.turn_id = domain::TurnId{3};
+	SUBCASE("主要阶段1")
+	{
+		setup.phase = domain::Phase::MAIN_1;
+	}
+	SUBCASE("主要阶段2")
+	{
+		setup.phase = domain::Phase::MAIN_2;
+	}
+	const auto& other = setup.state.player_boards[1].selection_order;
+	for (const auto [index, column]: std::array{domain::FieldColumn::C1, domain::FieldColumn::C2} | std::views::enumerate)
+	{
+		auto& card = setup.state.cards.at(other[index]);
+		card.code = trap;
+		card.placement = domain::SpellTrapPlacement{column, domain::Position::FACE_DOWN_DEFENSE};
+	}
+	REQUIRE(duel.restore(setup).has_value());
+	const auto monster = hand_of(duel, config.first).front();
+	REQUIRE(duel.normal_summon(monster, main_phase_column(), true).has_value());
+	CHECK(selector.hints == std::vector<bool>{false});
+
+	// 对方发动第一张。第二张可以连锁,也能在己方召唤成功后响应,两次均不继承退出提示
+	selector.chain_accepts = 1;
+	REQUIRE(duel.advance_phase(domain::Phase::END).has_value());
+	CHECK(duel.turn().phase() == setup.phase);
+	CHECK(selector.hints == std::vector<bool>{false, true, false, false});
+	REQUIRE(duel.advance_phase(domain::Phase::END).has_value());
+	CHECK(selector.hints == std::vector<bool>{false, true, false, false, true});
+	CHECK(duel.turn().phase() == domain::Phase::END);
 }
 
 TEST_CASE("flow::Duel C2 追加召唤按产生请求的链环决定响应,成功诱发等到链后")
