@@ -270,6 +270,8 @@ namespace cg::flow
 			execution::Context& context,
 			state::reference_slots_type& after_chain
 		) noexcept -> execution::Task<void>;
+		// 两种链环位置共用选位和放置,由调用方决定是否开放召唤无效窗口
+		auto place_additional_normal_summon(state::reference_slot_type card, std::span<const domain::MonsterLocation> zones) noexcept -> execution::Task<bool>;
 
 		// ================================================================
 		// ---- 战斗辅助 ----

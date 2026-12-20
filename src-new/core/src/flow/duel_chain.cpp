@@ -380,7 +380,10 @@ namespace cg::flow
 			}
 
 			const auto from = card.get().placement();
-			modify.place(modify.acquire(card), domain::MonsterPlacement{.column = zones.front().column, .position = domain::Position::FACE_UP_ATTACK});
+			if (!co_await place_additional_normal_summon(card, zones))
+			{
+				continue;
+			}
 
 			if (auto summoned = co_await resolve_summon(card, domain::SummonMethod::NORMAL, from, windows, decision, {});
 				!summoned || outcome_.has_value())

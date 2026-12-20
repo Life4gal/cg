@@ -331,12 +331,33 @@ namespace cg::flow
 
 		// 还有前一环待处理:召唤立即成立,成功事件留到整条连锁结束再收集诱发
 		const auto from = card.get().placement();
-
-		modify.place(modify.acquire(card), domain::MonsterPlacement{.column = zones.front().column, .position = domain::Position::FACE_UP_ATTACK});
+		if (!co_await place_additional_normal_summon(card, zones))
+		{
+			co_return;
+		}
 		modify.set_summon_record(modify.acquire(card), resolver.card_subtypes(card), request.player, domain::SummonMethod::NORMAL, from, {});
 
 		context.pending_events.break_effect(context.pending_events.size());
 		context.pending_events.emplace_back(domain::EventCode::NORMAL_SUMMON_SUCCESS, card);
+	}
+
+	auto Duel::place_additional_normal_summon(const state::reference_slot_type card, const std::span<const domain::MonsterLocation> zones) noexcept -> execution::Task<bool>
+	{
+		const auto location = co_await decisions_.ask<execution::MonsterLocationDecision>(
+			{
+					.player = card.get().controller(),
+					.card = execution::Card{card},
+					.candidates = zones,
+			}
+		);
+		if (!location)
+		{
+			co_return false;
+		}
+
+		state::Modify modify{state_};
+		modify.place(modify.acquire(card), domain::MonsterPlacement{.column = location->column, .position = domain::Position::FACE_UP_ATTACK});
+		co_return true;
 	}
 
 	auto Duel::change_position_task(const state::reference_slot_type card, const domain::Position position) noexcept -> execution::Task<result_type<>>

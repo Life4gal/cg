@@ -186,6 +186,74 @@ TEST_CASE("flow::MatchReplay 手牌魔法仅剩第三列时等待落点答复,�
 	CHECK(flow::MatchReplay::run(53, cards, record).value()->hash() == session.hash());
 }
 
+TEST_CASE("flow::MatchReplay C2 追加通常召唤仅剩第五列时等待选位,满场时跳过选卡和选位")
+{
+	using Column = domain::FieldColumn;
+	using Selection = flow::DecisionRequest::CardSelectionDecision;
+	using Location = flow::DecisionRequest::MonsterLocationDecision;
+	constexpr auto player = domain::Player::FIRST;
+	constexpr domain::CardCode spell{70500013};
+	constexpr domain::CardCode monster{70500001};
+	const test::TestEnvironment environment{std::array{std::filesystem::path{CG_TEST_CARDS_DIR}}};
+	const auto cards = environment.library.build(std::array{spell, monster}).value();
+	flow::DuelConfig config{};
+	config.hand_size = 7;
+	for (auto& deck: config.decks)
+	{
+		deck.assign(10, monster);
+	}
+
+	flow::MatchRecord record;
+	flow::DuelSession session{54, cards, config, record};
+	REQUIRE(checked_status(session.initialize()) == Status::IDLE);
+	auto setup = session.snapshot().value();
+	setup.phase = domain::Phase::MAIN_1;
+	const auto& hand = setup.state.player_boards[0].selection_order;
+	REQUIRE(hand.size() == 7);
+	setup.state.cards.at(hand.back()).code = spell;
+	bool full = false;
+	SUBCASE("仅剩第五列") {}
+	SUBCASE("满场但仍有可供脚本筛选的手牌怪兽")
+	{
+		full = true;
+	}
+	for (std::size_t index = 0; index < (full ? 5uz : 4uz); ++index)
+	{
+		setup.state.cards.at(hand[index]).placement = domain::MonsterPlacement{domain::field_columns[index], domain::Position::FACE_UP_ATTACK};
+	}
+	REQUIRE(session.restore(setup).has_value());
+	REQUIRE(checked_status(session.start(flow::ActivateAction{hand.back(), {.code = spell, .index = 0}})) == Status::WAITING);
+	REQUIRE(checked_status(test::place_hand_spell(session)) == (full ? Status::IDLE : Status::WAITING));
+	if (!full)
+	{
+		const auto pick = session.pending().value();
+		const auto& candidates = std::get<Selection>(pick.payload).candidates;
+		REQUIRE(candidates.size() == 2);
+		REQUIRE(checked_status(session.reply(player, pick.id, {1})) == Status::WAITING);
+		const auto prompt = session.pending().value();
+		const auto& location = std::get<Location>(prompt.payload);
+		CHECK(location.card == candidates.back());
+		CHECK(location.candidates == Location::candidates_type{domain::MonsterLocation{Column::C5}});
+		const auto steps = record.steps.size();
+		CHECK_FALSE(session.reply(player, pick.id, {0}).has_value());
+		CHECK_FALSE(session.reply(player, prompt.id, {}).has_value());
+		CHECK_FALSE(session.reply(player, prompt.id, {4}).has_value());
+		CHECK(record.steps.size() == steps);
+		const auto waiting = flow::MatchReplay::run(55, cards, record).value();
+		const auto restored = waiting->pending().value();
+		CHECK(std::get<Location>(restored.payload).card == location.card);
+		CHECK(std::get<Location>(restored.payload).candidates == location.candidates);
+		REQUIRE(checked_status(session.reply(player, prompt.id, {0})) == Status::IDLE);
+		CHECK_FALSE(session.reply(player, prompt.id, {0}).has_value());
+		const auto& answer = std::get<flow::MatchRecord::Reply>(record.steps.back().input);
+		CHECK(answer.decision == execution::Decision::Kind::MONSTER_LOCATION);
+		CHECK(answer.indices == flow::DuelSession::indices_type{0});
+		const auto snapshot = session.snapshot().value();
+		CHECK(std::get<domain::MonsterPlacement>(snapshot.state.cards.at(location.card).placement).column == Column::C5);
+	}
+	CHECK(flow::MatchReplay::run(56, cards, record).value()->hash() == session.hash());
+}
+
 TEST_CASE("flow::MatchReplay 后手从主要阶段1直接进入结束阶段,重放校验所选目的地")
 {
 	constexpr domain::CardCode monster{70500001};
@@ -307,7 +375,7 @@ TEST_CASE("flow::MatchReplay 龙之灵庙记录权威下标,重放后送墓同�
 	const auto replay = flow::MatchReplay::run(32, cards, record).value();
 	CHECK(domain::zone_of(replay->snapshot().value().state.cards.at(selected).placement) == domain::Zone::GRAVEYARD);
 	auto previous = record;
-	previous.version = 3;
+	previous.version = flow::MatchRecord::current_version - 1;
 	const auto incompatible = flow::MatchReplay::run(34, cards, previous);
 	REQUIRE_FALSE(incompatible.has_value());
 	CHECK(incompatible.error().reason == flow::MatchReplay::Mismatch::VERSION);

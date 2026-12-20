@@ -18,8 +18,8 @@ namespace cg::flow
 		friend class MatchReplay;
 
 	public:
-		// v4:从手牌发动魔法时,仅剩一个魔陷落点也要记录答复
-		constexpr static std::uint32_t current_version = 4;
+		// v5:效果追加通常召唤时记录怪兽区落点答复
+		constexpr static std::uint32_t current_version = 5;
 
 		class Initialize {};
 

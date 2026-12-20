@@ -798,6 +798,17 @@ TEST_CASE("flow::Duel C2 追加召唤按产生请求的链环决定响应,成功
 		std::size_t declarations{};
 		bool triggered{};
 		std::size_t activations{};
+		std::size_t location_calls{};
+		std::size_t graveyard_at_location{};
+
+		[[nodiscard]] auto select_monster_location(const execution::MonsterLocationDecision& decision) noexcept -> std::optional<domain::MonsterLocation> override
+		{
+			++location_calls;
+			CHECK(decision.player == domain::Player::FIRST);
+			CHECK(decision.candidates.size() == domain::total_field_columns);
+			graveyard_at_location = zone_count(*duel, decision.player, domain::Zone::GRAVEYARD);
+			return domain::MonsterLocation{.column = domain::FieldColumn::C5};
+		}
 
 		[[nodiscard]] auto choose_chain(const execution::ChainResponseDecision& decision) noexcept -> std::optional<std::size_t> override
 		{
@@ -913,6 +924,15 @@ TEST_CASE("flow::Duel C2 追加召唤按产生请求的链环决定响应,成功
 	CHECK(selector.triggered == remains);
 	CHECK(state::zone_of(monster) == (remains ? domain::Zone::MONSTER : domain::Zone::GRAVEYARD));
 	CHECK(monster.get().properly_summoned() == !negated);
+	CHECK(selector.location_calls == 1);
+	// 连锁 1 等两张魔陷送墓后才选位,连锁 2 选位时两张魔陷都还在场上
+	CHECK(selector.graveyard_at_location == (first == grant ? 2 : 0));
+	if (remains)
+	{
+		const auto field = domain::field_info_of(monster.get().placement());
+		REQUIRE(field.has_value());
+		CHECK(field->column == domain::FieldColumn::C5);
+	}
 	if (first == hole)
 	{
 		CHECK(monster.get().move_provenance().reason.contains(domain::Reason::DESTROY));
