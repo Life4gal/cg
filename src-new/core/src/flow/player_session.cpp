@@ -307,7 +307,7 @@ namespace cg::flow
 						},
 						[&](const execution::ChainResponseDecision& question) noexcept -> std::optional<PlayerDecisionView::Payload>
 						{
-							PlayerDecisionView::ChainResponseDecision result{.length = question.length, .speed = question.speed, .candidates = {}};
+							PlayerDecisionView::ChainResponseDecision result{.length = question.length, .speed = question.speed, .has_hint = question.has_hint, .candidates = {}};
 							result.candidates.reserve(question.candidates.size());
 
 							for (const auto& choice: question.candidates)

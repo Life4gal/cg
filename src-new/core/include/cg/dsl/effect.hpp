@@ -7,6 +7,7 @@
 #include <cg/domain/card.hpp>
 #include <cg/domain/effect.hpp>
 #include <cg/domain/field.hpp>
+#include <cg/domain/player.hpp>
 #include <cg/domain/summon.hpp>
 
 #include <cg/dsl/effect_ref.hpp>
@@ -132,6 +133,23 @@ namespace cg::dsl
 	// 发动类效果
 	// ===========================================
 
+	// 自由响应的额外提示
+	// 方向相对效果控制者,省略时双方都匹配
+	class HintTiming
+	{
+	public:
+		TriggerSource source;
+		utility::EnumMask<domain::RelativePlayer> sides;
+
+		[[nodiscard]] auto operator==(const HintTiming&) const -> bool = default;
+	};
+
+	class HintTimingList : public std::vector<HintTiming>
+	{
+	public:
+		using vector::vector;
+	};
+
 	class ActivatedEffect
 	{
 	public:
@@ -147,6 +165,8 @@ namespace cg::dsl
 		StatementList target;
 		// 效果处理(结算时)
 		StatementList effect;
+		// 任一项命中即提示,不参与发动判定
+		HintTimingList hint_timing;
 
 		[[nodiscard]] auto operator==(const ActivatedEffect&) const -> bool = default;
 

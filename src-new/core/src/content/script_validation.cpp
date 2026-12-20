@@ -529,6 +529,61 @@ namespace cg::content
 				);
 			}
 
+			auto hint_timing(const dsl::ActivatedEffect& activated, const std::string& path) noexcept -> void
+			{
+				const auto& identity = script_.get().identity;
+				const auto* card = std::get_if<dsl::CardActivation>(&activated.activation);
+				const auto free_card =
+						card &&
+						!card->timing.has_value() &&
+						(
+							std::holds_alternative<dsl::CardIdentity::Trap>(identity.kind) ||
+							identity.subtypes.contains(domain::CardSubtype::QUICK_PLAY)
+						);
+
+				if (!free_card && !std::holds_alternative<dsl::Quick>(activated.activation))
+				{
+					fail(path, "hint timing requires a free chain activation or quick effect");
+					return;
+				}
+
+				// 只开放已有自由响应窗口且能够确定事发玩家的来源
+				constexpr dsl::TriggerSource sources[]
+				{
+						domain::EventCode::NORMAL_SUMMON_SUCCESS,
+						domain::EventCode::FLIP_SUMMON_SUCCESS,
+						domain::EventCode::SPECIAL_SUMMON_SUCCESS,
+						dsl::PeriodRef{domain::Phase::DRAW},
+						dsl::PeriodRef{domain::Phase::STANDBY},
+						dsl::PeriodRef{domain::Phase::BATTLE},
+						dsl::PeriodRef{domain::Phase::END},
+						dsl::PeriodRef{domain::DamageStep::START},
+						dsl::PeriodRef{domain::DamageStep::BEFORE_CALCULATION},
+						dsl::PeriodRef{domain::DamageStep::PERFORM_CALCULATION},
+						dsl::PeriodRef{domain::DamageStep::AFTER_CALCULATION},
+						dsl::PeriodRef{domain::DamageStep::END},
+				};
+
+				for (const auto [index, hint]: activated.hint_timing | std::views::enumerate)
+				{
+					const auto item = std::format("{}[{}]", path, index);
+					if (hint.sides.empty() || !std::ranges::contains(sources, hint.source))
+					{
+						fail(item, "invalid hint sides or unsupported hint source");
+						return;
+					}
+
+					for (const auto& previous: activated.hint_timing | std::views::take(index))
+					{
+						if (previous.source == hint.source && !previous.sides.intersect(hint.sides).empty())
+						{
+							fail(item, "duplicate hint timing for the same side");
+							return;
+						}
+					}
+				}
+			}
+
 			auto effect(const dsl::EffectBody& body, const std::string& path) noexcept -> void
 			{
 				bindings_.clear();
@@ -559,7 +614,10 @@ namespace cg::content
 					{
 						check(*spec->condition, type_boolean_, path + ".activation.condition");
 					}
-
+					if (!activated->hint_timing.empty())
+					{
+						hint_timing(*activated, path + ".hint_timing");
+					}
 					statements(activated->cost, Phase::COST, path + ".cost");
 					statements(activated->target, Phase::TARGET, path + ".target");
 					statements(activated->effect, Phase::RESOLVE, path + ".effect");

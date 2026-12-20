@@ -15,7 +15,7 @@ namespace cg::flow
 	namespace
 	{
 		// 决策是否合法:索引在范围内、不重复;必发组必须全选
-		[[nodiscard]] auto valid_selection(const std::vector<std::size_t>& indices, const std::size_t size, const bool optional) noexcept -> bool
+		[[nodiscard]] auto valid_selection(const execution::DecisionWait::indices_type& indices, const std::size_t size, const bool optional) noexcept -> bool
 		{
 			std::vector sorted{indices};
 			std::ranges::sort(sorted);
@@ -29,7 +29,7 @@ namespace cg::flow
 
 			if (std::ranges::any_of(
 				indices,
-				[size](const std::size_t index) noexcept
+				[size](const std::size_t index) noexcept -> bool
 				{
 					return index >= size;
 				}
@@ -40,15 +40,60 @@ namespace cg::flow
 
 			return optional || indices.size() == size;
 		}
+
+		[[nodiscard]] auto matches_hint(
+			const std::span<const dsl::HintTiming> hints,
+			const execution::EventWindowList& windows,
+			const domain::Player player,
+			const domain::Player turn_player
+		) noexcept -> bool
+		{
+			for (const auto& hint: hints)
+			{
+				for (const auto& window: windows)
+				{
+					if (!window.current || window.source != hint.source)
+					{
+						continue;
+					}
+
+					// 期间归回合玩家,当前支持的事件提示均为召唤成功,取召唤时的控制者
+					auto actor = turn_player;
+					if (std::holds_alternative<domain::EventCode>(window.source))
+					{
+						const auto* card = window.payload.sole_card();
+						if (!card)
+						{
+							continue;
+						}
+
+						actor = card->summon_record().controller;
+					}
+					if (hint.sides.contains(actor == player ? domain::RelativePlayer::SELF : domain::RelativePlayer::OPPONENT))
+					{
+						return true;
+					}
+				}
+			}
+
+			return false;
+		}
 	}
 
-	auto Duel::chain_candidates(const domain::Player player) const noexcept -> std::vector<execution::ChainResponseChoice>
+	auto Duel::chain_candidates(const domain::Player player) const noexcept -> ChainCandidates
 	{
 		const state::Query query{state_};
 
 		const auto& resolver = executor_.state_resolver();
 
-		std::vector<execution::ChainResponseChoice> choices{};
+		ChainCandidates result{};
+		result.has_hint = std::ranges::any_of(
+			current_windows_,
+			[](const execution::EventWindow& window) noexcept -> bool
+			{
+				return window.current && window.source == dsl::TriggerSource{domain::EventCode::ATTACK_DECLARED};
+			}
+		);
 		const auto end_phase = can_start_end_phase_effect();
 
 		const auto append = [&](const state::reference_slot_type card) noexcept -> void
@@ -83,7 +128,12 @@ namespace cg::flow
 
 				if (const auto speed = check_activation(context, ref))
 				{
-					choices.push_back({.source = card, .effect = ref, .speed = *speed});
+					result.choices.push_back({.source = card, .effect = ref, .speed = *speed});
+					// 试判成功后,指定事件响应和阶段选发已绑定各自的事件
+					result.has_hint =
+							result.has_hint ||
+							context.event.has_value() ||
+							matches_hint(activated->hint_timing, current_windows_, player, turn_.turn_player());
 				}
 			}
 		};
@@ -110,7 +160,7 @@ namespace cg::flow
 			}
 		}
 
-		return choices;
+		return result;
 	}
 
 	auto Duel::append_chain_link(execution::Chain& chain, const state::reference_slot_type source, const dsl::EffectRef effect) noexcept -> execution::Task<result_type<>>
@@ -161,7 +211,7 @@ namespace cg::flow
 		{
 			const auto player = priority.holder_player();
 
-			const auto candidates = chain_candidates(player);
+			const auto [candidates, has_hint] = chain_candidates(player);
 			// 空链且没有可发动的效果,无需让玩家确认放过
 			if (chain.empty() && candidates.empty())
 			{
@@ -174,6 +224,7 @@ namespace cg::flow
 						.player = player,
 						.length = static_cast<execution::ChainResponseDecision::size_type>(chain.size()),
 						.speed = chain.empty() ? domain::EffectSpeed::NONE : chain.back().speed(),
+						.has_hint = has_hint,
 						.candidates = candidates,
 				}
 			);

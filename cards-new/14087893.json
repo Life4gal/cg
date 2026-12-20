@@ -6,6 +6,11 @@
 		{
 			"type": "activated",
 			"activation": {"mode": "activation"},
+			"hint_timing": [
+				{"event": "NORMAL_SUMMON_SUCCESS", "side": "OPPONENT"},
+				{"event": "FLIP_SUMMON_SUCCESS", "side": "OPPONENT"},
+				{"event": "SPECIAL_SUMMON_SUCCESS", "side": "OPPONENT"}
+			],
 			"condition": {
 				"call": "exists_matching",
 				"args": {

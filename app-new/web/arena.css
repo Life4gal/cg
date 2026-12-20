@@ -200,8 +200,9 @@ p { font-size: 13px; white-space: pre-line; line-height: 1.7; color: #b5c8d4; ma
 }
 #controls.card-menu button[class^=action-] { border-left: 3px solid var(--glow, var(--jade)); }
 #controls.phase-menu { left: 50%; top: 48%; }
-#timing { position: absolute; right: 2%; bottom: 4%; min-width: 7em; border-radius: 2em; }
-#timing[aria-pressed=true] { color: var(--jade); }
+#timing { position: absolute; right: 2%; bottom: 4%; min-width: 7em; border-radius: 2em; color: var(--jade); background-color: #102434; }
+#timing:has(option[value=off]:checked) { color: #ced8df; }
+#timing:focus-visible { outline: 2px solid var(--jade); }
 #controls.waiting { width: auto; pointer-events: none; bottom: 4%; top: auto; right: calc(2% + 112px); transform: none; }
 #controls:empty { display: none; }
 #controls h2 { margin: 0; }
@@ -218,7 +219,7 @@ p { font-size: 13px; white-space: pre-line; line-height: 1.7; color: #b5c8d4; ma
 .positions .face_up_defense::before { transform: rotate(90deg); border-color: var(--jade); background: #53fdd540; }
 #controls[inert] { opacity: .6; }
 .choices { display: grid; gap: 6px; overflow-y: auto; scrollbar-width: thin; }
-button {
+button, select {
 	padding: 10px; color: inherit; font: inherit; font-size: 14px; cursor: pointer;
 	border: 1px solid #3e6270; background: linear-gradient(100deg, #123846, #102434);
 }
@@ -270,7 +271,7 @@ dialog .card { height: min(32vh, 25vw); }
 	header { display: flex; flex-direction: column; }
 	#timing { top: 1%; right: 50%; transform: translateX(50%); bottom: auto; }
 	#controls.waiting { right: 2%; }
-	button { padding: 6px; font-size: 12px; }
+	button, select { padding: 6px; font-size: 12px; }
 	.count, small { font-size: 9px; padding: 1px; }
 }
 @media (prefers-reduced-motion: reduce) {

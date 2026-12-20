@@ -16,9 +16,9 @@ namespace cg::content
 		LIBASSERT_DEBUG_ASSERT(json.contains("type") && json.at("type").is_string() && json.at("type").get_ref<const nlohmann::json::string_t&>() == "activated");
 		LIBASSERT_DEBUG_ASSERT(types_.get().contains("bool"));
 
-		if (!json::only_specified_keys(json, {"type", "activation", "zones", "condition", "cost", "target", "effect", "usage", "mutex", "properties"}))
+		if (!json::only_specified_keys(json, {"type", "activation", "zones", "condition", "cost", "target", "effect", "usage", "mutex", "properties", "hint_timing"}))
 		{
-			fail(path, "activated effect allows only `type` / `activation` / `zones` / `condition` / `cost` / `target` / `effect` / `usage` / `mutex` / `properties`");
+			fail(path, "activated effect allows only `type` / `activation` / `zones` / `condition` / `cost` / `target` / `effect` / `usage` / `mutex` / `properties` / `hint_timing`");
 			return std::nullopt;
 		}
 
@@ -122,6 +122,21 @@ namespace cg::content
 			return std::nullopt;
 		}
 
+		dsl::HintTimingList hints{};
+		if (const auto it = json.find("hint_timing");
+			it != json.end())
+		{
+			const auto hint_timing_path = std::format("{}.hint_timing", path);
+
+			auto parsed = read_activated_hint_timing_list(*it, hint_timing_path);
+			if (!parsed)
+			{
+				return std::nullopt;
+			}
+
+			hints = *std::move(parsed);
+		}
+
 		return dsl::ActivatedEffect
 		{
 				.activation = *std::move(activation),
@@ -130,6 +145,7 @@ namespace cg::content
 				.cost = std::move(cost),
 				.target = std::move(target),
 				.effect = std::move(effect),
+				.hint_timing = std::move(hints),
 		};
 	}
 
@@ -250,69 +266,6 @@ namespace cg::content
 		return std::nullopt;
 	}
 
-	auto CardReaderJson::read_activated_effect_activation_trigger_spec(const nlohmann::json& json, const std::string_view path) noexcept -> std::optional<dsl::TriggerSpec>
-	{
-		LIBASSERT_DEBUG_ASSERT(json.is_object());
-		LIBASSERT_DEBUG_ASSERT(types_.get().contains("bool"));
-
-		auto source_path = std::format("{}.source", path);
-
-		const auto source_it = json.find("source");
-		if (source_it == json.end())
-		{
-			fail(std::move(source_path), "missing");
-			return std::nullopt;
-		}
-		auto sources = read_activated_effect_activation_trigger_source_list(source_it.value(), source_path);
-		if (!sources.has_value())
-		{
-			return std::nullopt;
-		}
-
-		std::optional<dsl::Expression> condition;
-		if (const auto it = json.find("condition");
-			it != json.end())
-		{
-			const auto condition_path = std::format("{}.condition", path);
-
-			condition = read_expression(it.value(), types_.get().find("bool")->id, condition_path);
-			if (!condition.has_value())
-			{
-				return std::nullopt;
-			}
-		}
-
-		auto timing = dsl::TriggerTiming::WHEN;
-		if (const auto it = json.find("timing");
-			it != json.end())
-		{
-			auto timing_path = std::format("{}.timing", path);
-
-			if (!it.value().is_string())
-			{
-				fail(std::move(timing_path), "must be a string");
-				return std::nullopt;
-			}
-
-			const auto& text = it.value().get_ref<const nlohmann::json::string_t&>();
-			const auto e = utility::from_string<dsl::TriggerTiming>(text);
-			if (!e.has_value())
-			{
-				fail(std::move(timing_path), std::format("unknown trigger timing `{}`", text));
-				return std::nullopt;
-			}
-
-			timing = *e;
-		}
-
-		return dsl::TriggerSpec
-		{
-				.sources = *std::move(sources),
-				.condition = std::move(condition),
-				.timing = timing,
-		};
-	}
-
 	auto CardReaderJson::read_activated_effect_activation_trigger_source_list(const nlohmann::json& json, const std::string_view path) noexcept -> std::optional<dsl::TriggerSourceList>
 	{
 		// [{"event":…}, {"phase":…}]
@@ -426,5 +379,130 @@ namespace cg::content
 
 		fail(path, "trigger source requires one of `event` / `phase` / `battle_step` / `damage_step`");
 		return std::nullopt;
+	}
+
+	auto CardReaderJson::read_activated_effect_activation_trigger_spec(const nlohmann::json& json, const std::string_view path) noexcept -> std::optional<dsl::TriggerSpec>
+	{
+		LIBASSERT_DEBUG_ASSERT(json.is_object());
+		LIBASSERT_DEBUG_ASSERT(types_.get().contains("bool"));
+
+		auto source_path = std::format("{}.source", path);
+
+		const auto source_it = json.find("source");
+		if (source_it == json.end())
+		{
+			fail(std::move(source_path), "missing");
+			return std::nullopt;
+		}
+		auto sources = read_activated_effect_activation_trigger_source_list(source_it.value(), source_path);
+		if (!sources.has_value())
+		{
+			return std::nullopt;
+		}
+
+		std::optional<dsl::Expression> condition;
+		if (const auto it = json.find("condition");
+			it != json.end())
+		{
+			const auto condition_path = std::format("{}.condition", path);
+
+			condition = read_expression(it.value(), types_.get().find("bool")->id, condition_path);
+			if (!condition.has_value())
+			{
+				return std::nullopt;
+			}
+		}
+
+		auto timing = dsl::TriggerTiming::WHEN;
+		if (const auto it = json.find("timing");
+			it != json.end())
+		{
+			auto timing_path = std::format("{}.timing", path);
+
+			if (!it.value().is_string())
+			{
+				fail(std::move(timing_path), "must be a string");
+				return std::nullopt;
+			}
+
+			const auto& text = it.value().get_ref<const nlohmann::json::string_t&>();
+			const auto e = utility::from_string<dsl::TriggerTiming>(text);
+			if (!e.has_value())
+			{
+				fail(std::move(timing_path), std::format("unknown trigger timing `{}`", text));
+				return std::nullopt;
+			}
+
+			timing = *e;
+		}
+
+		return dsl::TriggerSpec
+		{
+				.sources = *std::move(sources),
+				.condition = std::move(condition),
+				.timing = timing,
+		};
+	}
+
+	auto CardReaderJson::read_activated_hint_timing_list(const nlohmann::json& json, const std::string_view path) noexcept -> std::optional<dsl::HintTimingList>
+	{
+		if (!json.is_array() || json.empty())
+		{
+			fail(path, "expected a non-empty array of hint timings");
+			return std::nullopt;
+		}
+
+		dsl::HintTimingList hints{};
+		hints.reserve(json.size());
+
+		for (const auto [index, item]: json | std::views::enumerate)
+		{
+			const auto item_path = std::format("{}[{}]", path, index);
+
+			const auto side_it = item.find("side");
+			if (!item.is_object() || item.size() != (side_it != item.end() ? 2u : 1u))
+			{
+				fail(item_path, "expected one hint source and optional `side`");
+				return std::nullopt;
+			}
+
+			auto source_json = item;
+			source_json.erase("side");
+			const auto source = read_activated_effect_activation_trigger_source(source_json, item_path);
+			if (!source)
+			{
+				return std::nullopt;
+			}
+
+			dsl::HintTiming hint{.source = *source, .sides = {domain::RelativePlayer::SELF, domain::RelativePlayer::OPPONENT}};
+			if (side_it != item.end())
+			{
+				auto side_path = std::format("{}.side", item_path);
+
+				if (!side_it.value().is_string())
+				{
+					fail(std::move(side_path), "must be a string");
+					return std::nullopt;
+				}
+
+				const auto& text = side_it.value().get_ref<const nlohmann::json::string_t&>();
+				if (text != "BOTH")
+				{
+					const auto player = utility::from_string<domain::RelativePlayer>(text);
+
+					if (!player.has_value())
+					{
+						fail(std::move(side_path), "expected SELF, OPPONENT or BOTH");
+						return std::nullopt;
+					}
+
+					hint.sides = {*player};
+				}
+			}
+
+			hints.push_back(hint);
+		}
+
+		return hints;
 	}
 }

@@ -6,6 +6,7 @@
 		{
 			"type": "activated",
 			"activation": {"mode": "activation"},
+			"hint_timing": [{"phase": "END", "side": "OPPONENT"}],
 			"condition": {
 				"call": "exists_matching",
 				"args": {

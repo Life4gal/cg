@@ -1,6 +1,6 @@
 import { Arena, actions } from './arena.mjs';
 
-const version = 3;
+const version = 4;
 const params = new URLSearchParams(location.hash.slice(1));
 const port = Number(params.get('port'));
 const session = params.get('session');
@@ -13,7 +13,7 @@ const timing = document.querySelector('#timing');
 let socket;
 let requestId = 0;
 let submission;
-let passTiming;
+let currentDecision;
 let catchingUp = false;
 const queries = new Set();
 const catalogs = [];
@@ -44,10 +44,14 @@ function start(catalog, index) {
 	submit('start', { catalog, index });
 }
 
-function setTiming(enabled) {
-	timing.ariaPressed = String(enabled);
-	timing.textContent = enabled ? '全时点' : '关闭时点';
-	timing.title = enabled ? '询问可选发动，点击关闭' : '自动放过可选发动，点击开启';
+function shouldPass(pending) {
+	if (pending?.kind === 'trigger_order') return pending.optional && timing.value === 'off';
+	if (pending?.kind !== 'chain_response') return false;
+	return timing.value === 'off' || (timing.value === 'auto' && pending.length === 0 && pending.has_hint === false);
+}
+
+function pass() {
+	submit('reply', { decision: currentDecision.id, indices: [] });
 }
 
 function offerActions() {
@@ -68,11 +72,8 @@ function present(message) {
 	const { pending } = message;
 
 	// 只有连锁响应和选发诱发可以自动放过。必发排序与效果处理中的选择仍需手动答复。
-	passTiming = undefined;
-	if (pending?.kind === 'chain_response' || (pending?.kind === 'trigger_order' && pending.optional)) {
-		passTiming = () => submit('reply', { decision: pending.id, indices: [] });
-	}
-	const autoPass = passTiming && timing.ariaPressed === 'false';
+	currentDecision = message.pending_error ? undefined : pending;
+	const autoPass = shouldPass(currentDecision);
 
 	// 同一标签页刷新时，仍能把表示形式选项放在刚选中的格子旁
 	const placement = JSON.parse(sessionStorage.getItem(placementKey));
@@ -88,7 +89,7 @@ function present(message) {
 	};
 	arena.render(message, autoPass ? undefined : reply, showPlacement ? placement.column : undefined);
 	if (message.type === 'update') send('ack', { seq: message.seq });
-	if (autoPass) return passTiming();
+	if (autoPass) return pass();
 	if (message.status === 'idle' && !pending && !message.pending_error && message.view.turn_player === message.view.viewer) {
 		for (const action of Object.keys(actions)) {
 			const request_id = String(++requestId);
@@ -162,7 +163,7 @@ function connect() {
 		socket.onclose = socket.onmessage = null;
 		socket.close();
 	}
-	passTiming = undefined;
+	currentDecision = undefined;
 	status('连接中…');
 	socket = new WebSocket('ws://127.0.0.1:' + port + '/duel');
 	socket.onopen = () => send('bind', { session, ticket });
@@ -173,12 +174,11 @@ function connect() {
 	};
 }
 
-setTiming(sessionStorage.getItem(timingKey) !== 'off');
-timing.onclick = () => {
-	const enabled = timing.ariaPressed !== 'true';
-	sessionStorage.setItem(timingKey, enabled ? 'on' : 'off');
-	setTiming(enabled);
-	if (!enabled) passTiming?.();
+const savedTiming = sessionStorage.getItem(timingKey);
+timing.value = ['on', 'off'].includes(savedTiming) ? savedTiming : 'auto';
+timing.onchange = () => {
+	sessionStorage.setItem(timingKey, timing.value);
+	if (shouldPass(currentDecision)) pass();
 };
 
 if (Number.isInteger(port) && port > 0 && port <= 65535 && ticket && session) connect();

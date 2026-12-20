@@ -6,6 +6,7 @@
 		{
 			"type": "activated",
 			"activation": {"mode": "activation"},
+			"hint_timing": [{"damage_step": "BEFORE_CALCULATION"}],
 			"properties": ["ATK_DEF_CHANGE"],
 			"target": [
 				{

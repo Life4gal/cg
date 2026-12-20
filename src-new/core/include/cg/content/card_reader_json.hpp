@@ -156,6 +156,7 @@ namespace cg::content
 		[[nodiscard]] auto read_activated_effect_activation_trigger_source_list(const nlohmann::json& json, std::string_view path) noexcept -> std::optional<dsl::TriggerSourceList>;
 		[[nodiscard]] auto read_activated_effect_activation_trigger_source(const nlohmann::json& json, std::string_view path) noexcept -> std::optional<dsl::TriggerSource>;
 		[[nodiscard]] auto read_activated_effect_activation_trigger_spec(const nlohmann::json& json, std::string_view path) noexcept -> std::optional<dsl::TriggerSpec>;
+		[[nodiscard]] auto read_activated_hint_timing_list(const nlohmann::json& json, std::string_view path) noexcept -> std::optional<dsl::HintTimingList>;
 
 		[[nodiscard]] auto read_static_effect_body(const nlohmann::json& json, std::string_view path) noexcept -> std::optional<dsl::StaticEffect>;
 		[[nodiscard]] auto read_static_effect_modifier(const nlohmann::json& json, std::string_view path) noexcept -> std::optional<dsl::StaticModifier>;

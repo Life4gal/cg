@@ -332,6 +332,7 @@ namespace cg::flow
 						{
 								{"kind", "chain_response"},
 								{"length", decision.length},
+								{"has_hint", decision.has_hint},
 								{"speed", std::to_underlying(decision.speed)},
 								{"candidates", decision.candidates}
 						};

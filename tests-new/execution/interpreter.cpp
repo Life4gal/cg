@@ -154,6 +154,69 @@ TEST_CASE("execution::DecisionDriver 可选选卡区分主动放过和非法答�
 	}
 }
 
+TEST_CASE("execution::DSL 自由响应提示按来源和方向校验,双方提示只展开方向集合")
+{
+	constexpr domain::CardCode code{70100006};
+	auto json = nlohmann::json::parse(R"({
+		"identity":{"spell":{"tags":["QUICK_PLAY"]}},
+		"effects":[{"type":"activated","activation":{"mode":"activation"},"hint_timing":[
+			{"phase":"END","side":"OPPONENT"},
+			{"damage_step":"BEFORE_CALCULATION"},
+			{"event":"NORMAL_SUMMON_SUCCESS","side":"SELF"}
+		]}]
+	})");
+	auto& effect = json["effects"][0];
+	auto& timings = effect["hint_timing"];
+	auto script = read_inline_script(code, json.dump());
+	REQUIRE(script.has_value());
+	auto& hints = std::get<dsl::ActivatedEffect>(script->effects.front().body).hint_timing;
+	REQUIRE(hints.size() == 3);
+	CHECK(hints[0].sides == utility::EnumMask{domain::RelativePlayer::OPPONENT});
+	CHECK(hints[1].sides.size() == 2);
+	CHECK(hints[2].sides == utility::EnumMask{domain::RelativePlayer::SELF});
+	SUBCASE("显式双方与省略方向等价")
+	{
+		timings[1]["side"] = "BOTH";
+		const auto both = read_inline_script(code, json.dump());
+		REQUIRE(both.has_value());
+		CHECK(std::get<dsl::ActivatedEffect>(both->effects.front().body).hint_timing == hints);
+		return;
+	}
+	SUBCASE("共享校验拒绝重叠方向")
+	{
+		hints.push_back({.source = hints.front().source});
+		CHECK(content::validate_script(inline_environment.vocabulary, *script, "<direct>").has_value());
+		timings.push_back({{"phase", "END"}});
+	}
+	SUBCASE("空方向集合")
+	{
+		hints.front().sides = {};
+		CHECK(content::validate_script(inline_environment.vocabulary, *script, "<direct>").has_value());
+		timings[0]["side"] = "EVENT_PLAYER";
+	}
+	SUBCASE("空列表")
+	{
+		timings = nlohmann::json::array();
+	}
+	SUBCASE("多个来源")
+	{
+		timings[0]["event"] = "NORMAL_SUMMON_SUCCESS";
+	}
+	SUBCASE("尚无窗口")
+	{
+		timings[2]["event"] = "EQUIPPED";
+	}
+	SUBCASE("指定事件响应")
+	{
+		effect["activation"]["source"] = {{"event", "NORMAL_SUMMON_SUCCESS"}};
+	}
+	SUBCASE("普通魔法")
+	{
+		json["identity"]["spell"]["tags"] = {"NORMAL"};
+	}
+	CHECK_FALSE(read_inline_script(code, json.dump()).has_value());
+}
+
 TEST_CASE("execution::DSL 直接构造与 JSON 读取的程序按相同规则校验和执行")
 {
 	constexpr domain::CardCode code{70100006};

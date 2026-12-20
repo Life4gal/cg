@@ -74,6 +74,7 @@ namespace cg::flow
 
 			execution::ChainResponseDecision::size_type length;
 			domain::EffectSpeed speed;
+			bool has_hint;
 			candidates_type candidates;
 		};
 

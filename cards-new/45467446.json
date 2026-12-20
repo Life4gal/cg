@@ -34,6 +34,7 @@
 		{
 			"type": "activated",
 			"activation": {"mode": "quick"},
+			"hint_timing": [{"phase": "END", "side": "OPPONENT"}],
 			"zones": ["MONSTER", "EXTRA_MONSTER"],
 			"condition": {
 				"and": [

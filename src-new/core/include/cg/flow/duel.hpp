@@ -111,6 +111,13 @@ namespace cg::flow
 			std::vector<state::reference_slot_type> attacked_monsters;
 		};
 
+		class ChainCandidates
+		{
+		public:
+			std::vector<execution::ChainResponseChoice> choices;
+			bool has_hint;
+		};
+
 		// 时点回流的实现保险丝(不是规则上限)
 		constexpr static std::size_t max_timing_rounds = 32;
 		// 规则:结束阶段,回合玩家手牌超过 6 张的部分自选弃掉
@@ -241,7 +248,7 @@ namespace cg::flow
 
 		[[nodiscard]] auto can_start_end_phase_effect() const noexcept -> bool;
 		// 连锁窗口的候选(已按速度与判定过滤)
-		[[nodiscard]] auto chain_candidates(domain::Player player) const noexcept -> std::vector<execution::ChainResponseChoice>;
+		[[nodiscard]] auto chain_candidates(domain::Player player) const noexcept -> ChainCandidates;
 		// 把一环加入连锁(执行 condition → cost → target,不结算)
 		auto append_chain_link(execution::Chain& chain, state::reference_slot_type source, dsl::EffectRef effect) noexcept -> execution::Task<result_type<>>;
 		// 连锁窗口:双方轮流获得优先权,连续放过(或达到环数上限)则关闭

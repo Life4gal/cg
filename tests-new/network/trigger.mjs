@@ -12,6 +12,11 @@ const players = ['first', 'second'];
 const mixedDeck = [stone, one, stone, one, stone, one];
 const pot = 55144522;
 const cyclone = 5318639;
+const rush = 70046172;
+const moon = 14087893;
+const torrent = 53582587;
+const blue = 89631139;
+const timingDeck = [sage, stone, one, rush, pot, blue, 83764718, 33508719, rush, sage, stone, one, blue, rush, stone, sage];
 const scenarios = [
 	{ session: 200, name: 'sage', deck: [stone, sage, stone, sage, stone, sage], steps: 6 },
 	{ session: 201, name: 'pass', deck: Array(10).fill(rat), steps: 13 },
@@ -19,9 +24,13 @@ const scenarios = [
 	{ session: 203, name: 'hand', deck: mixedDeck, steps: 9 },
 	{ session: 204, name: 'deck', deck: mixedDeck, steps: 9 },
 	{ session: 205, name: 'chain', deck: [...Array(4).fill(pot), ...Array(4).fill(cyclone)], steps: 9 },
+	{ session: 206, name: 'moon', deck: [rush, moon, rush, moon, rush, moon], steps: 11 },
+	{ session: 207, name: 'torrent', deck: [rush, torrent, rush, torrent, rush, torrent], steps: 11 },
+	{ session: 208, name: 'stone', deck: Array(10).fill(rat), second: timingDeck, steps: 22 },
+	{ session: 209, name: 'end', deck: [rat, cyclone, rat, moon, rat, rat], second: Array(10).fill(cyclone), steps: 17 },
 ];
-const rooms = scenarios.map(({ session, name, deck }) => ({
-	session, tickets: [name + '-left', name + '-right'], seed: 42, decks: [deck, Array(10).fill(rat)],
+const rooms = scenarios.map(({ session, name, deck, second }) => ({
+	session, tickets: [name + '-left', name + '-right'], seed: 42, decks: [deck, second ?? Array(10).fill(rat)],
 	extra_decks: [[23995346], [23995346, 23995346]],
 }));
 
@@ -58,10 +67,15 @@ async function play(port, room, scenario) {
 		}
 	}
 
-	async function act(index, action = 'advance_phase', code) {
+	async function act(index, action = 'advance_phase', choice) {
 		const seat = seats[index];
 		const { options } = await seat.request('expand', { action }, 'options');
-		const candidate = code === undefined ? 0 : options.candidates.findIndex(entry => entry.effect.code === code);
+		const hand = zone(updates[index].view, players[index], 'hand').cards;
+		const candidate = choice === undefined ? 0 : options.candidates.findIndex(entry => {
+			if (action === 'advance_phase') return entry.destination === choice;
+			return hand[entry.card.index].code === choice;
+		});
+		assert.ok(candidate >= 0);
 		assert.equal((await seat.request('start', { catalog: options.id, index: candidate })).accepted, true);
 		await advance();
 	}
@@ -167,7 +181,10 @@ async function play(port, room, scenario) {
 		placement(0, 'spell_trap');
 		await reply(0, [2]);
 		checkSpells([[2, pot]]);
-		assert.equal(question(0, 'chain_response').candidates[0].effect.code, cyclone);
+		const response = question(0, 'chain_response');
+		assert.equal(response.length, 1);
+		assert.equal(response.has_hint, false);
+		assert.equal(response.candidates[0].effect.code, cyclone);
 		await reply(0, [0]);
 		placement(0, 'spell_trap', [0, 1, 3, 4]);
 		checkSpells([[2, pot]]);
@@ -179,6 +196,92 @@ async function play(port, room, scenario) {
 		question(0, 'chain_response');
 		await reply(0, []);
 		checkSpells([]);
+	}
+
+	async function summonResponse(trap) {
+		await act(0, 'set_spell_trap', rush);
+		await act(0, 'set_spell_trap', trap);
+		await act(0);
+		await act(0);
+		await act(1);
+		await act(1);
+		await act(1, 'normal_summon');
+		const response = question(0, 'chain_response');
+		assert.equal(response.length, 0);
+		assert.equal(response.has_hint, true);
+		assert.deepEqual(response.candidates.map(item => item.effect.code), [rush, trap]);
+		await reconnect(0);
+		await reply(0, []);
+		assert.equal((await seats[0].request('reply', { decision: response.id, indices: [] })).accepted, false);
+	}
+
+	async function endTiming() {
+		await act(0, 'set_spell_trap', cyclone);
+		await act(0, 'set_spell_trap', moon);
+		await act(0);
+		await act(0);
+		async function passCyclone(index, phase, hint) {
+			const response = question(index, 'chain_response');
+			assert.equal(updates[index].view.phase, phase);
+			assert.equal(response.length, 0);
+			assert.equal(response.has_hint, hint);
+			assert.ok(response.candidates.length > 0);
+			assert.ok(response.candidates.every(item => item.effect.code === cyclone));
+			await reply(index, []);
+		}
+		for (const phase of ['draw', 'standby']) {
+			await passCyclone(1, phase, false);
+			await passCyclone(0, phase, false);
+			await act(1);
+		}
+		await act(1, 'advance_phase', 'end');
+		await passCyclone(0, 'main_1', false);
+		await passCyclone(1, 'end', false);
+		await passCyclone(0, 'end', true);
+	}
+
+	async function stoneTiming() {
+		await act(0);
+		await act(0);
+		await act(1);
+		await act(1);
+		await act(1, 'activate', one);
+		placement(1, 'spell_trap');
+		await reply(1, [4]);
+		const hand = zone(updates[1].view, 'second', 'hand').cards;
+		const cost = question(1, 'card_selection').candidates.findIndex(item => hand[item.index].code === stone);
+		assert.ok(cost >= 0);
+		await reply(1, [cost]);
+		const target = question(1, 'card_selection').candidates.findIndex(item => item.code === sage);
+		assert.ok(target >= 0);
+		await reply(1, [target]);
+		placement(1, 'monster');
+		await reply(1, [0]);
+		question(1, 'monster_position');
+		await reply(1, [0]);
+
+		async function passRush(length) {
+			const response = question(1, 'chain_response');
+			assert.equal(response.length, length);
+			assert.equal(response.has_hint, false);
+			assert.deepEqual(response.candidates.map(item => item.effect.code), [rush, rush]);
+			await reply(1, []);
+		}
+		await passRush(0);
+		await act(1, 'advance_phase', 'end');
+		const response = question(1, 'chain_response');
+		assert.equal(response.has_hint, true);
+		assert.equal(response.length, 0);
+		assert.deepEqual(response.candidates.map(item => item.effect.code), [rush, rush, stone]);
+		await reconnect(1);
+		await reply(1, [2]);
+		await passRush(1);
+		for (const kind of ['card_selection', 'field_location', 'monster_position']) {
+			question(1, kind);
+			await reply(1, [0]);
+		}
+		await passRush(0); // 链后快速窗口
+		await passRush(0); // 重开的结束阶段窗口
 	}
 
 	async function oneForOne(fromDeck) {
@@ -223,6 +326,12 @@ async function play(port, room, scenario) {
 		await summonSage();
 	} else if (scenario === 'chain') {
 		await chain();
+	} else if (scenario === 'moon' || scenario === 'torrent') {
+		await summonResponse(scenario === 'moon' ? moon : torrent);
+	} else if (scenario === 'stone') {
+		await stoneTiming();
+	} else if (scenario === 'end') {
+		await endTiming();
 	} else if (scenario === 'pass' || scenario === 'battle') {
 		await battle(scenario === 'battle');
 	} else {

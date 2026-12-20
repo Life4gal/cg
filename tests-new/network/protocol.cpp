@@ -13,9 +13,9 @@ namespace
 	constexpr auto second = domain::Player::SECOND;
 }
 
-TEST_CASE("network::protocol v3 精确解析编号,拒绝额外字段和越界输入")
+TEST_CASE("network::protocol v4 精确解析编号,拒绝额外字段和越界输入")
 {
-	const auto answer = decode(R"({"version":3,"type":"reply","request_id":"18446744073709551615","decision":{"session":"9007199254740993","sequence":"1"},"indices":[2,0]})");
+	const auto answer = decode(R"({"version":4,"type":"reply","request_id":"18446744073709551615","decision":{"session":"9007199254740993","sequence":"1"},"indices":[2,0]})");
 	REQUIRE(answer.has_value());
 	const auto& request = std::get<Request>(*answer);
 	CHECK(request.id == UINT64_MAX);
@@ -28,19 +28,19 @@ TEST_CASE("network::protocol v3 精确解析编号,拒绝额外字段和越界�
 	for (const auto text:
 	     {
 			     R"({"v":1,"type":"ack","seq":"1"})",
-			     R"({"version":2,"type":"ack","seq":"1"})",
-			     R"({"version":3,"type":"ack","seq":"1","player":"first"})",
-			     R"({"version":3,"type":"ack","seq":"1","seq":"2"})",
-			     R"({"version":3,"type":"ack","seq":"18446744073709551616"})",
-			     R"({"version":3,"type":"ack","seq":1})",
-			     R"({"version":3,"type":"expand","request_id":"2","action":"unknown"})",
-			     R"({"version":3,"type":"start","request_id":"1","catalog":{"session":"1","revision":"01","action":"activate"},"index":0})",
-			     R"({"version":3,"type":"start","request_id":"1","catalog":{"session":"1","revision":"1","action":"activate","extra":0},"index":0})",
-			     R"({"version":3,"type":"reply","request_id":"1","decision":{"session":"3","sequence":2},"indices":[]})",
-			     R"({"version":3,"type":"reply","request_id":"1","decision":{"session":"3","sequence":"2","extra":0},"indices":[]})",
-			     R"({"version":3,"type":"reply","request_id":"1","decision":{"session":"3","sequence":"2"},"indices":[-1]})",
-			     R"({"version":3,"type":"reply","request_id":"1","decision":{"session":"3","sequence":"2"},"indices":[1.5]})",
-			     R"({"version":3,"type":"bind","session":"1","ticket":""})",
+			     R"({"version":3,"type":"ack","seq":"1"})",
+			     R"({"version":4,"type":"ack","seq":"1","player":"first"})",
+			     R"({"version":4,"type":"ack","seq":"1","seq":"2"})",
+			     R"({"version":4,"type":"ack","seq":"18446744073709551616"})",
+			     R"({"version":4,"type":"ack","seq":1})",
+			     R"({"version":4,"type":"expand","request_id":"2","action":"unknown"})",
+			     R"({"version":4,"type":"start","request_id":"1","catalog":{"session":"1","revision":"01","action":"activate"},"index":0})",
+			     R"({"version":4,"type":"start","request_id":"1","catalog":{"session":"1","revision":"1","action":"activate","extra":0},"index":0})",
+			     R"({"version":4,"type":"reply","request_id":"1","decision":{"session":"3","sequence":2},"indices":[]})",
+			     R"({"version":4,"type":"reply","request_id":"1","decision":{"session":"3","sequence":"2","extra":0},"indices":[]})",
+			     R"({"version":4,"type":"reply","request_id":"1","decision":{"session":"3","sequence":"2"},"indices":[-1]})",
+			     R"({"version":4,"type":"reply","request_id":"1","decision":{"session":"3","sequence":"2"},"indices":[1.5]})",
+			     R"({"version":4,"type":"bind","session":"1","ticket":""})",
 			     "[[[[]]]]",
 			     "{}",
 			     "{",
@@ -75,10 +75,10 @@ TEST_CASE("network::protocol 主动候选按名称提交,决策按玩家顺序�
 	{
 		const flow::PlayerActionView view{.id = {.session = 91, .revision = 4, .action = actions[i].action}, .player = first, .candidates = {candidates[i]}};
 		const auto response = nlohmann::json::parse(options(1, view));
-		CHECK(response.at("version") == 3);
+		CHECK(response.at("version") == 4);
 		const auto& encoded = response.at("options");
 		CHECK(encoded.at("candidates").size() == 1);
-		const nlohmann::json input{{"version", 3}, {"type", "start"}, {"request_id", "1"}, {"catalog", encoded.at("id")}, {"index", 0}};
+		const nlohmann::json input{{"version", 4}, {"type", "start"}, {"request_id", "1"}, {"catalog", encoded.at("id")}, {"index", 0}};
 		const auto decoded = decode(input.dump());
 		REQUIRE(decoded.has_value());
 		CHECK(std::get<Start>(std::get<Request>(*decoded).payload).catalog == view.id);
@@ -97,7 +97,7 @@ TEST_CASE("network::protocol 主动候选按名称提交,决策按玩家顺序�
 	};
 	const std::array<flow::PlayerDecisionView::Payload, 6> decisions
 	{
-			flow::PlayerDecisionView::ChainResponseDecision{.length = 1, .speed = speed, .candidates = {{.source = hand, .effect = effect, .speed = speed}}},
+			flow::PlayerDecisionView::ChainResponseDecision{.length = 0, .speed = speed, .has_hint = true, .candidates = {{.source = hand, .effect = effect, .speed = speed}}},
 			flow::PlayerDecisionView::AttackReplayDecision{.attacker = field, .candidates = {execution::CancelAttack{}, execution::DirectAttack{}, field}},
 			flow::PlayerDecisionView::CardSelectionDecision{.min = 1, .max = 1, .candidates = {hand, flow::PlayerDecisionView::DeckCard{effect.code}}},
 			flow::PlayerDecisionView::FieldLocationDecision{.card = hand, .candidates = {field}},
@@ -111,6 +111,14 @@ TEST_CASE("network::protocol 主动候选按名称提交,决策按玩家顺序�
 		CHECK(encoded.at("kind") == kinds[i]);
 		CHECK(encoded.at("id").at("sequence") == "2");
 		CHECK_FALSE(encoded.at("candidates").empty());
+		if (std::holds_alternative<flow::PlayerDecisionView::ChainResponseDecision>(decisions[i]))
+		{
+			CHECK(encoded.at("has_hint") == true);
+		}
+		else
+		{
+			CHECK_FALSE(encoded.contains("has_hint"));
+		}
 		if (std::holds_alternative<flow::PlayerDecisionView::CardSelectionDecision>(decisions[i]))
 		{
 			const nlohmann::json expected = nlohmann::json::array({{{"zone", "hand"}, {"player", "first"}, {"index", 0}}, {{"zone", "deck"}, {"code", 123}}});

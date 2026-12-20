@@ -85,6 +85,8 @@ namespace cg::execution
 		size_type length;
 		// 新环必须达到的速度下限(已有环时为最后一环的速度;否则NONE)
 		domain::EffectSpeed speed;
+		// 当前时点或合法候选命中提示,已有连锁可直接由length判断
+		bool has_hint;
 		// 候选;驱动返回的下标指向此列表,返回空 = 放过
 		candidates_type candidates;
 	};

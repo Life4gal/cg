@@ -559,7 +559,18 @@ TEST_CASE("flow::Duel B3 手牌突进在伤害步骤开始至伤害计算前发�
 	const TestEnvironment environment{std::array{std::filesystem::path{CG_TEST_CARDS_DIR}, std::filesystem::path{CG_CARDS_NEW_DIR}}};
 	const auto cards = environment.library.build(std::array{rush, judgment, plain_monster, moon});
 	REQUIRE(cards.has_value());
-	TestSelector selector{};
+	class HintSelector final : public TestSelector
+	{
+	public:
+		std::vector<bool> hints;
+
+		auto choose_chain(const execution::ChainResponseDecision& decision) noexcept -> std::optional<std::size_t> override
+		{
+			hints.push_back(decision.has_hint);
+			return TestSelector::choose_chain(decision);
+		}
+	};
+	HintSelector selector{};
 	flow::DuelConfig config{};
 	config.hand_size = 2;
 	config.decks[0] = make_deck(3, judgment);
@@ -574,14 +585,19 @@ TEST_CASE("flow::Duel B3 手牌突进在伤害步骤开始至伤害计算前发�
 	REQUIRE(duel.advance_phase().has_value());
 	advance_to(duel, domain::Phase::MAIN_1);
 	const auto hand = hand_of(duel, domain::Player::SECOND);
-	const auto monster = std::ranges::find_if(hand,
-	                                          [](const auto card) noexcept -> bool
-	                                          {
-		                                          return card.get().code() == plain_monster;
-	                                          });
+	const auto monster = std::ranges::find_if(
+		hand,
+		[](const auto card) noexcept -> bool
+		{
+			return card.get().code() == plain_monster;
+		}
+	);
 	REQUIRE(monster != hand.end());
 	REQUIRE(duel.normal_summon(*monster, main_phase_column(), false).has_value());
 	advance_to(duel, domain::Phase::BATTLE);
+	// 神之宣告响应召唤之际。自己召唤成功和战斗阶段入口均有可选项,月之书只提示对方召唤
+	REQUIRE(selector.hints == std::vector<bool>{true, false, false});
+	selector.hints.clear();
 	selector.chain_windows.clear();
 	// 攻击宣言时月之书和突进都可选,进入伤害步骤后只有突进符合条件
 	selector.chain_passes = 1;
@@ -607,6 +623,7 @@ TEST_CASE("flow::Duel B3 手牌突进在伤害步骤开始至伤害计算前发�
 	CHECK(selector.chain_windows[1].front().effect.code == rush);
 	if (passed)
 	{
+		CHECK(selector.hints == std::vector<bool>{true, false, true});
 		REQUIRE(selector.chain_windows.size() == 3);
 		REQUIRE(selector.chain_windows.back().size() == 1);
 		CHECK(selector.chain_windows.back().front().effect.code == rush);

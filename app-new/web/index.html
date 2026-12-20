@@ -15,7 +15,11 @@
 		<header id="opponent" class="rival"></header>
 		<section id="field" aria-label="决斗场地"></section>
 		<header id="self"></header>
-		<button id="timing" type="button" aria-label="询问可选发动"></button>
+		<select id="timing" aria-label="发动时点">
+			<option value="auto">自动时点</option>
+			<option value="on">全时点</option>
+			<option value="off">关闭时点</option>
+		</select>
 		<aside id="preview" hidden></aside>
 		<section id="controls" aria-live="polite"></section>
 		<section id="notice" role="status">连接中…</section>

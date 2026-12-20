@@ -79,7 +79,7 @@ namespace cg::execution
 				return driver.get().suspend(question, continuation);
 			}
 
-			[[nodiscard]] auto await_resume() const noexcept
+			[[nodiscard]] auto await_resume() const noexcept -> auto
 			{
 				return driver.get().answer(question);
 			}
