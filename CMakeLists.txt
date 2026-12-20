@@ -71,14 +71,9 @@ find_package(doctest CONFIG REQUIRED)
 # ===================================================================================================
 # LIBRARY
 
-add_subdirectory(src-new)
+add_subdirectory(src)
 
 # ===================================================================================================
 # TEST
 
-add_subdirectory(tests-new)
-
-# ===================================================================================================
-# EXECUTABLE
-
-add_subdirectory(app-new)
+add_subdirectory(tests)

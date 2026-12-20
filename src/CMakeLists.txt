@@ -1,0 +1,5 @@
+add_subdirectory(core)
+add_subdirectory(service)
+add_subdirectory(network)
+add_subdirectory(server)
+add_subdirectory(render)

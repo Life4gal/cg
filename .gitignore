@@ -10,4 +10,4 @@ build
 *.pdb
 
 # 本机演练卡图硬链接
-/tests-new/assets/pics/
+/tests/assets/pics/
