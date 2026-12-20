@@ -58,12 +58,8 @@ find_package(nlohmann_json CONFIG REQUIRED)
 # PRIVATE
 # =================
 
-# spdlog
-find_package(spdlog CONFIG REQUIRED)
 # libassert
 find_package(libassert CONFIG REQUIRED)
-# ixwebsocket
-find_package(ixwebsocket CONFIG REQUIRED)
 
 # =================
 # TEST
@@ -75,36 +71,14 @@ find_package(doctest CONFIG REQUIRED)
 # ===================================================================================================
 # LIBRARY
 
-# 内容转移到src --- 待删除
-add_subdirectory(modules)
-
-# 核心库
-add_subdirectory(src)
-
-# 新架构：状态层（见 docs-new/08-状态层重设计提案.md）
 add_subdirectory(src-new)
 
 # ===================================================================================================
 # TEST
 
-add_subdirectory(tests)
-
-# 新架构测试
 add_subdirectory(tests-new)
 
 # ===================================================================================================
 # EXECUTABLE
 
-# APP
 add_subdirectory(app-new)
-
-# ===================================================================================================
-# SCRIPTS
-
-add_custom_target(
-	COPY_SCRIPTS
-	ALL
-	COMMAND ${CMAKE_COMMAND} -E copy_directory_if_different ${CMAKE_SOURCE_DIR}/scripts scripts
-)
-
-add_dependencies(cg-tests COPY_SCRIPTS)
