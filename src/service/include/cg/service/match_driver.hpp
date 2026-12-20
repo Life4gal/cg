@@ -6,20 +6,10 @@
 
 #include <cg/flow/player_session.hpp>
 
+#include <cg/service/player_update.hpp>
+
 namespace cg::service
 {
-	// 单个接收者的自有数据
-	// 待答视图无法表达时保留挂起状态与错误原因
-	class PlayerUpdate
-	{
-	public:
-		using pending_type = std::expected<std::optional<flow::PlayerDecisionView>, domain::RejectReason>;
-
-		flow::DuelSession::Status status;
-		flow::PlayerView view;
-		pending_type pending;
-	};
-
 	// 仅供权威端分发
 	// 规则执行中途失败时,双方仍需同步已经发生的变化
 	class MatchUpdate

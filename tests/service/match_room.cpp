@@ -13,7 +13,7 @@ namespace
 	using namespace cg;
 	using Room = service::MatchRoom;
 	using Connection = Room::Connection;
-	using Status = flow::DuelSession::Status;
+	using Status = flow::SessionStatus;
 	using Action = flow::CatalogAction;
 
 	constexpr auto first = domain::Player::FIRST;
@@ -112,7 +112,7 @@ TEST_CASE("service::MatchRoom 双端对局在等待中换线,终局关闭后由�
 
 	const auto previous = left;
 	left = room.connect(first).value();
-	CHECK(std::holds_alternative<Connection::Disconnected>(previous.reply(prompt.id, {2}).error()));
+	CHECK(std::holds_alternative<service::Disconnected>(previous.reply(prompt.id, {2}).error()));
 	CHECK_FALSE(previous.disconnect().has_value());
 	CHECK_FALSE(previous.next().has_value());
 	CHECK_FALSE(previous.expand(Action::ADVANCE_PHASE).has_value());
@@ -270,7 +270,7 @@ TEST_CASE("service::MatchRoom 入口拒绝只返回原因,执行失败同步双�
 		CHECK(room.take_errors().empty());
 		return left;
 	}();
-	CHECK(std::holds_alternative<Connection::Disconnected>(expired.next().error()));
+	CHECK(std::holds_alternative<service::Disconnected>(expired.next().error()));
 }
 
 TEST_CASE("service::MatchRoom 换线重提未确认展示,拒绝跳号和旧连接确认")

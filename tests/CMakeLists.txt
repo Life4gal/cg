@@ -65,7 +65,7 @@ target_link_libraries(
 	${PROJECT_NAME}
 	PRIVATE
 
-	cg-core
+	cg-engine
 	cg-service
 	doctest::doctest
 )

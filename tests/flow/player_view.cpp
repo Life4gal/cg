@@ -7,7 +7,7 @@ using namespace cg::test::flow_tests;
 
 TEST_CASE("flow::DuelSession 在选择等待期间提供有序展示记录")
 {
-	using Status = flow::DuelSession::Status;
+	using Status = flow::SessionStatus;
 	constexpr auto first = domain::Player::FIRST;
 	constexpr auto second = domain::Player::SECOND;
 	Fixture fixture{};
@@ -98,7 +98,7 @@ TEST_CASE("flow::DuelSession 在选择等待期间提供有序展示记录")
 
 TEST_CASE("flow::DuelSession 旋风选择对方两张盖卡,只公开结算破坏的那一张")
 {
-	using Status = flow::DuelSession::Status;
+	using Status = flow::SessionStatus;
 	constexpr domain::CardCode cyclone{5318639}, raigeki{12580477}, dark_hole{53129443}, dragon{89631139};
 	constexpr auto first = domain::Player::FIRST;
 	constexpr auto second = domain::Player::SECOND;
@@ -185,7 +185,7 @@ TEST_CASE("flow::DuelSession 旋风选择对方两张盖卡,只公开结算破�
 
 TEST_CASE("flow::DuelSession 月之书盖回后重连沿用视角记忆,恢复快照后显式重置")
 {
-	using Status = flow::DuelSession::Status;
+	using Status = flow::SessionStatus;
 	constexpr domain::CardCode moon{14087893};
 	constexpr auto first = domain::Player::FIRST;
 	constexpr auto second = domain::Player::SECOND;

@@ -6,6 +6,8 @@
 #include <stop_token>
 #include <string>
 
+#include <cg/protocol/message.hpp>
+
 #include <cg/service/match_room.hpp>
 
 namespace cg::network
@@ -46,11 +48,11 @@ namespace cg::network
 	public:
 		using port_type = ServerConfig::port_type;
 		using session_type = service::MatchRoom::session_type;
-		using ticket_type = std::string;
+		using ticket_type = protocol::ticket_type;
 		using tickets_type = std::array<ticket_type, 2>;
 		using errors_type = service::MatchRoom::errors_type;
 
-		constexpr static ticket_type::size_type max_ticket_bytes = 256;
+		constexpr static ticket_type::size_type max_ticket_bytes = protocol::max_ticket_bytes;
 
 		enum class Error : std::uint8_t
 		{

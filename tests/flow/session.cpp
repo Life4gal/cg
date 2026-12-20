@@ -7,7 +7,7 @@ using namespace cg::test::flow_tests;
 
 TEST_CASE("flow::DuelSession D6 连锁、付费选对象、卷回可分别等待并只恢复一次")
 {
-	using Status = flow::DuelSession::Status;
+	using Status = flow::SessionStatus;
 	using Request = flow::DecisionRequest;
 	constexpr auto defender = domain::Player::FIRST;
 	constexpr auto attacker = domain::Player::SECOND;
@@ -253,7 +253,7 @@ TEST_CASE("flow::DuelSession D6 连锁、付费选对象、卷回可分别等待
 
 TEST_CASE("flow::DuelSession 初始化、查询目录并提交通用动作")
 {
-	using Status = flow::DuelSession::Status;
+	using Status = flow::SessionStatus;
 	Fixture fixture{};
 	flow::DuelConfig config{};
 	config.seed = 42;
@@ -301,7 +301,7 @@ TEST_CASE("flow::DuelSession 初始化、查询目录并提交通用动作")
 
 TEST_CASE("flow::DuelSession 选发允许放过,一对一仅剩牌组候选时仍按混合区域答复")
 {
-	using Status = flow::DuelSession::Status;
+	using Status = flow::SessionStatus;
 	constexpr domain::CardCode optional{70500060}, one_for_one{2295440}, stone{71039903};
 	constexpr auto first = domain::Player::FIRST;
 	const TestEnvironment environment{std::array{std::filesystem::path{CG_TEST_CARDS_DIR}, std::filesystem::path{CG_CARDS_DIR}}};
@@ -389,7 +389,7 @@ TEST_CASE("flow::DuelSession 选发允许放过,一对一仅剩牌组候选时�
 
 TEST_CASE("flow::DuelSession 同一效果按抽卡批次选发,无法区分时保留原请求")
 {
-	using Status = flow::DuelSession::Status;
+	using Status = flow::SessionStatus;
 	using Order = flow::PlayerDecisionView::TriggerOrderDecision;
 	constexpr auto first = domain::Player::FIRST;
 	constexpr auto second = domain::Player::SECOND;
@@ -474,7 +474,7 @@ TEST_CASE("flow::DuelSession 同一效果按抽卡批次选发,无法区分时�
 
 TEST_CASE("flow::DuelSession 银龙的轰咆在响应、选对象、落点和表示形式之间恢复")
 {
-	using Status = flow::DuelSession::Status;
+	using Status = flow::SessionStatus;
 	using Request = flow::PlayerDecisionView;
 	constexpr domain::CardCode cry{87025064}, dragon{89631139};
 	constexpr auto defender = domain::Player::FIRST;

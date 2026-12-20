@@ -141,7 +141,7 @@ namespace cg::network
 			return;
 		}
 
-		if (message->update.status == flow::DuelSession::Status::FINISHED && !terminal_)
+		if (message->update.status == flow::SessionStatus::FINISHED && !terminal_)
 		{
 			retain_terminal();
 		}

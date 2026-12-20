@@ -11,7 +11,7 @@
 #include <cg/state/query.hpp>
 #include <cg/content/card_library.hpp>
 #include <cg/flow/duel.hpp>
-#include <cg/flow/player_view.hpp>
+#include <cg/flow/player_view_builder.hpp>
 
 #include "../support.hpp"
 

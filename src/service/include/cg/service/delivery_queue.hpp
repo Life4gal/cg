@@ -2,6 +2,7 @@
 
 #include <deque>
 
+#include <cg/service/delivery_limits.hpp>
 #include <cg/service/player_message.hpp>
 
 namespace cg::service

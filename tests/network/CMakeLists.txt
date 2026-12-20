@@ -8,13 +8,6 @@ add_executable(
 	server.cpp
 )
 
-# 访问私有头文件
-target_include_directories(
-	${PROJECT_NAME}
-	PRIVATE
-	$<TARGET_PROPERTY:cg-network,INCLUDE_DIRECTORIES>
-)
-
 target_compile_options(
 	${PROJECT_NAME}
 
@@ -33,6 +26,7 @@ target_link_libraries(
 	${PROJECT_NAME}
 	PRIVATE
 	cg-network
+	cg-protocol
 	doctest::doctest
 	nlohmann_json::nlohmann_json
 )

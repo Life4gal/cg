@@ -14,8 +14,8 @@
 namespace
 {
 	using namespace cg;
-	using cg::test::checked_status;
-	using Status = flow::DuelSession::Status;
+	using test::checked_status;
+	using Status = flow::SessionStatus;
 	using Action = flow::CatalogAction;
 	using View = flow::PlayerActionView;
 }

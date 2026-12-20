@@ -1,7 +1,6 @@
 #pragma once
 
 #include <cg/network/server.hpp>
-#include <cg/network/protocol/message.hpp>
 
 #include <boost/asio/io_context.hpp>
 #include <boost/asio/steady_timer.hpp>

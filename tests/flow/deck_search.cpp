@@ -37,7 +37,7 @@ namespace
 
 TEST_CASE("flow::DuelSession 龙之灵庙的玩家检索顺序独立于牌序,答复对应同一实例")
 {
-	using Status = flow::DuelSession::Status;
+	using Status = flow::SessionStatus;
 	using Selection = flow::DecisionRequest::CardSelectionDecision;
 	using Search = flow::PlayerDecisionView::CardSelectionDecision;
 	constexpr domain::CardCode shrine{41620959}, dragon{89631139}, alternative{38517737};
@@ -225,7 +225,7 @@ TEST_CASE("flow::DuelSession 龙之灵庙的玩家检索顺序独立于牌序,�
 
 TEST_CASE("flow::DuelSession 龙觉醒旋律允许选择两张同名卡,拒绝重复选择同一实例")
 {
-	using Status = flow::DuelSession::Status;
+	using Status = flow::SessionStatus;
 	constexpr domain::CardCode melody{48800175}, dragon{89631139}, alternative{38517737};
 	constexpr auto first = domain::Player::FIRST;
 	const TestEnvironment environment{std::array{std::filesystem::path{CG_CARDS_DIR}}};
@@ -273,7 +273,7 @@ TEST_CASE("flow::DuelSession 龙觉醒旋律允许选择两张同名卡,拒绝�
 
 TEST_CASE("flow::DuelSession 限定检索在弃牌前检查候选,仅向对手展示实际入手的卡")
 {
-	using Status = flow::DuelSession::Status;
+	using Status = flow::SessionStatus;
 	constexpr domain::CardCode search_spell{70500073}, dragon{89631139}, alternative{38517737};
 	constexpr auto first = domain::Player::FIRST;
 	const TestEnvironment environment{std::array{std::filesystem::path{CG_TEST_CARDS_DIR}, std::filesystem::path{CG_CARDS_DIR}}};
@@ -374,7 +374,7 @@ TEST_CASE("flow::DuelSession 限定检索在弃牌前检查候选,仅向对手�
 
 TEST_CASE("flow::DuelSession 一对一按手牌位置与牌组卡密混选,重放后继续选择同一实例的落点")
 {
-	using Status = flow::DuelSession::Status;
+	using Status = flow::SessionStatus;
 	using Request = flow::PlayerDecisionView;
 	using Reply = flow::MatchRecord::Reply;
 	constexpr domain::CardCode spell{2295440}, stone{71039903}, sage{8240199}, dragon{89631139};
@@ -492,7 +492,7 @@ TEST_CASE("flow::DuelSession 一对一按手牌位置与牌组卡密混选,重�
 
 TEST_CASE("flow::DuelSession 检索不能授权另一张牌组卡的特召询问")
 {
-	using Status = flow::DuelSession::Status;
+	using Status = flow::SessionStatus;
 	constexpr domain::CardCode spell{70500075};
 	constexpr auto first = domain::Player::FIRST;
 	const TestEnvironment environment{std::array{std::filesystem::path{CG_TEST_CARDS_DIR}}};
@@ -541,7 +541,7 @@ TEST_CASE("flow::DuelSession 检索不能授权另一张牌组卡的特召询问
 
 TEST_CASE("flow::PlayerSession 牌组多选穿插手牌操作后,按选择顺序逐只特召")
 {
-	using Status = flow::DuelSession::Status;
+	using Status = flow::SessionStatus;
 	using Request = flow::PlayerDecisionView;
 	constexpr domain::CardCode spell{70500076};
 	const TestEnvironment environment{std::array{std::filesystem::path{CG_TEST_CARDS_DIR}}};

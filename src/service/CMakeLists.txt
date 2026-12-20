@@ -14,9 +14,9 @@ target_sources(
 	BASE_DIRS include
 	FILES
 
+	include/cg/service/delivery_limits.hpp
 	include/cg/service/delivery_queue.hpp
 	include/cg/service/match_driver.hpp
-	include/cg/service/player_message.hpp
 	include/cg/service/match_room.hpp
 )
 
@@ -44,5 +44,5 @@ target_link_libraries(
 	${PROJECT_NAME} 
 	
 	PUBLIC 
-	cg-core
+	cg-engine
 )

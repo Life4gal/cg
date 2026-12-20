@@ -10,7 +10,7 @@ namespace cg::service
 	{
 		[[nodiscard]] auto make_player_update(
 			flow::PlayerSession& player,
-			const flow::DuelSession::Status status,
+			const flow::SessionStatus status,
 			const std::span<const execution::Disclosure> disclosures
 		) noexcept -> PlayerUpdate
 		{

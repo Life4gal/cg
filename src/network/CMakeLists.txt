@@ -8,10 +8,6 @@ add_library(
 	src/server.cpp
 	src/room_runtime.cpp
 	src/websocket_connection.cpp
-	src/protocol/decode.cpp
-	src/protocol/encode.cpp
-	src/protocol/player_view.cpp
-	src/protocol/player_options.cpp
 )
 
 target_sources(
@@ -32,8 +28,6 @@ target_sources(
 
 	include-private/cg/network/room_runtime.hpp
 	include-private/cg/network/websocket_connection.hpp
-	include-private/cg/network/protocol/message.hpp
-	include-private/cg/network/protocol/fields.hpp
 )
 
 target_include_directories(
@@ -66,9 +60,9 @@ target_link_libraries(
 
 	PUBLIC
 	cg-service
+	cg-protocol
 
 	PRIVATE
 	Boost::asio
 	Boost::beast
-	nlohmann_json::nlohmann_json
 )

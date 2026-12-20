@@ -3,10 +3,12 @@
 #include <expected>
 #include <memory>
 #include <optional>
-#include <variant>
 #include <vector>
 
 #include <cg/flow/match_record.hpp>
+
+#include <cg/service/match_driver.hpp>
+#include <cg/service/delivery_limits.hpp>
 #include <cg/service/player_message.hpp>
 
 namespace cg::service
@@ -29,17 +31,13 @@ namespace cg::service
 			friend class MatchRoom;
 
 		public:
-			class Disconnected {};
-
 			using message_type = PlayerMessage::pointer_type;
 			using sequence_type = PlayerMessage::sequence_type;
 			using indices_type = MatchDriver::indices_type;
 			using index_type = MatchDriver::index_type;
 
-			using error_type = std::variant<Disconnected, DeliveryError, domain::RejectReason>;
-
 			template<typename T = void>
-			using result_type = std::expected<T, error_type>;
+			using result_type = std::expected<T, PlayerError>;
 
 		private:
 			std::weak_ptr<State> state_;
