@@ -65,6 +65,7 @@ add_library(
 	src/flow/turn.cpp
 	src/flow/duel.cpp
 	src/flow/normal_summon_procedure.cpp
+	src/flow/special_summon_procedure.cpp
 	src/flow/duel_summon.cpp
 	src/flow/duel_activation.cpp
 	src/flow/duel_chain.cpp
@@ -167,6 +168,7 @@ target_sources(
 	include/cg/flow/observation.hpp
 	include/cg/flow/duel_config.hpp
 	include/cg/flow/normal_summon_procedure.hpp
+	include/cg/flow/special_summon_procedure.hpp
 	include/cg/flow/duel.hpp
 	include/cg/flow/decision_request.hpp
 	include/cg/flow/duel_session.hpp

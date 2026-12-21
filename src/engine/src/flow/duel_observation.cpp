@@ -142,6 +142,14 @@ namespace cg::flow
 		mix(static_cast<std::uint64_t>(turn_.turn_player()));
 		mix(static_cast<std::uint64_t>(turn_.phase()));
 		mix(turn_state_.normal_summoned ? 1ull : 0ull);
+		for (const auto& codes: turn_state_.limited_special_summons)
+		{
+			mix(codes.size());
+			for (const auto code: codes)
+			{
+				mix(static_cast<std::uint64_t>(code));
+			}
+		}
 
 		// ---- 战斗步骤 ----
 		mix(static_cast<std::uint64_t>(battle_.battle_step()));

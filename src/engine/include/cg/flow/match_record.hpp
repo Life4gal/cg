@@ -18,8 +18,8 @@ namespace cg::flow
 		friend class MatchReplay;
 
 	public:
-		// v6:效果通常召唤支持表示形式、解放和盖放,上级召唤可使用祭品腾出的列
-		constexpr static std::uint32_t current_version = 6;
+		// v7:记录主动特召的完整路线、输入组与落点,指纹包含本回合限次手续
+		constexpr static std::uint32_t current_version = 7;
 
 		class Initialize {};
 
@@ -34,7 +34,13 @@ namespace cg::flow
 		// 显式恢复也属于时间线输入,快照单独分配以保持普通步骤紧凑
 		using restore_type = std::shared_ptr<const Snapshot>;
 
-		using input_type = std::variant<Initialize, CatalogActionPayload, Reply, restore_type>;
+		using input_type = std::variant<
+			Initialize,
+			CatalogActionPayload,
+			SpecialSummonAction,
+			Reply,
+			restore_type
+		>;
 
 		class Check
 		{

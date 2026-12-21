@@ -57,6 +57,8 @@ namespace cg::flow
 			const handles_type& tributes
 		) noexcept -> result_type<action_task_type>;
 		[[nodiscard]] auto prepare(const CatalogActionPayload& action) noexcept -> result_type<action_task_type>;
+		template<typename Action>
+		[[nodiscard]] auto start_prepared(action_task_type task, Action&& action) noexcept -> progress_result_type;
 		[[nodiscard]] auto start_mapped(CatalogActionPayload action) noexcept -> progress_result_type;
 
 	public:
@@ -82,6 +84,7 @@ namespace cg::flow
 
 		[[nodiscard]] auto initialize() noexcept -> progress_result_type;
 		[[nodiscard]] auto start(CatalogActionPayload action) noexcept -> progress_result_type;
+		[[nodiscard]] auto start(SpecialSummonAction action) noexcept -> progress_result_type;
 		[[nodiscard]] auto start(DeclareAttackAction action) noexcept -> progress_result_type;
 		[[nodiscard]] auto pending() const noexcept -> std::optional<DecisionRequest>;
 		// 取出自上次读取以来执行产生的展示信息,同一批记录供双方视图复用

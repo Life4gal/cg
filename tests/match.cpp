@@ -428,6 +428,348 @@ TEST_CASE("flow::DuelSession 主动召唤与盖放逐项校验,拒绝后保留�
 	CHECK(mismatch.error().step == 2);
 }
 
+TEST_CASE("flow::SpecialSummon 主动特召校验、宣言与成功记账")
+{
+	using Column = domain::FieldColumn;
+	using Position = domain::Position;
+	using Reason = domain::RejectReason;
+	using Request = flow::DecisionRequest;
+	constexpr auto first = domain::Player::FIRST;
+	constexpr auto second = domain::Player::SECOND;
+	constexpr domain::CardCode alternative{38517737}, white{89631139}, cyber{70095154}, judgment{41420027}, torrential{53582587}, reborn{83764718};
+	const test::TestEnvironment environment{std::array{std::filesystem::path{CG_CARDS_DIR}}};
+	const auto cards = environment.library.build(std::array{alternative, white, cyber, judgment, torrential, reborn}).value();
+	flow::DuelConfig config{};
+	for (auto& deck: config.decks)
+	{
+		deck.assign(12, white);
+	}
+	config.hand_size = 5;
+	flow::MatchRecord record;
+	flow::DuelSession session{101, cards, config, record};
+	REQUIRE(checked_status(session.initialize()) == Status::IDLE);
+	auto setup = session.snapshot().value();
+	setup.phase = domain::Phase::MAIN_1;
+	const auto& hand = setup.state.player_boards[0].selection_order;
+	const auto& other = setup.state.player_boards[1].selection_order;
+	setup.state.cards.at(hand[0]).code = alternative;
+	setup.state.cards.at(hand[1]).code = alternative;
+	setup.state.cards.at(hand[4]).code = reborn;
+	const domain::MonsterPlacement placement{Column::C3, Position::FACE_UP_DEFENSE};
+	flow::SpecialSummonAction action{hand[0], dsl::SummonProcedureRef{alternative, 0}, {{hand[3]}}, domain::RelativePlayer::SELF, placement};
+	const auto reject = [&](const flow::SpecialSummonAction& invalid, const Reason expected = Reason::INVALID_TARGET)
+	{
+		const auto before = session.hash();
+		const auto steps = record.steps.size();
+		const auto result = session.start(invalid);
+		REQUIRE_FALSE(result.has_value());
+		CHECK(result.error().reason == expected);
+		CHECK(record.steps.size() == steps);
+		CHECK(session.hash() == before);
+		CHECK(session.take_disclosures().empty());
+	};
+	const auto reveal = [&]
+	{
+		const auto shown = session.take_disclosures();
+		REQUIRE(shown.size() == 1);
+		CHECK(shown.front().viewers == utility::EnumMask{second});
+		CHECK(shown.front().cards == std::vector{white});
+	};
+
+	SUBCASE("拒绝错误来源、路线、输入与落点,可以在同一轮次更正")
+	{
+		reject(action, Reason::WRONG_PHASE);
+		setup.normal_summoned = true;
+		setup.state.cards.at(hand[2]).placement = domain::MonsterPlacement{Column::C2, Position::FACE_UP_ATTACK};
+		REQUIRE(session.restore(setup).has_value());
+		auto bad = action;
+		bad.card = {};
+		reject(bad);
+		bad.card = other[0];
+		reject(bad, Reason::NOT_YOUR_TURN);
+		bad = action;
+		bad.route = dsl::EffectRef{alternative, 0};
+		reject(bad);
+		bad = action;
+		bad.inputs = {};
+		reject(bad);
+		bad.inputs = {{hand[3]}, {hand[3]}};
+		reject(bad);
+		for (const auto handle: {flow::Handle{}, hand[1], hand[2], other[0]})
+		{
+			bad.inputs = {{handle}};
+			reject(bad);
+		}
+		bad = action;
+		bad.player = domain::RelativePlayer::OPPONENT;
+		reject(bad);
+		bad = action;
+		bad.placement = domain::ExtraMonsterPlacement{Column::EX1, Position::FACE_UP_ATTACK};
+		reject(bad);
+		bad.placement = domain::MonsterPlacement{static_cast<Column>(99), Position::FACE_UP_ATTACK};
+		reject(bad);
+		bad.placement = domain::MonsterPlacement{Column::C1, Position::FACE_DOWN_DEFENSE};
+		reject(bad, Reason::WRONG_POSITION);
+		bad.placement = domain::MonsterPlacement{Column::C2, Position::FACE_UP_ATTACK};
+		reject(bad, Reason::ZONE_OCCUPIED);
+		REQUIRE(checked_status(session.start(action)) == Status::IDLE);
+		reveal();
+		CHECK(std::get<flow::SpecialSummonAction>(record.steps.back().input) == action);
+		const auto result = session.snapshot().value();
+		CHECK(result.normal_summoned);
+		const auto& summoned = result.state.cards.at(hand[0]);
+		CHECK(summoned.placement == domain::Placement{placement});
+		CHECK(summoned.summon_record.method == domain::SummonMethod::RULE_SPECIAL);
+		CHECK(summoned.summon_record.materials.empty());
+		CHECK(domain::zone_of(summoned.summon_record.from) == domain::Zone::HAND);
+		CHECK(summoned.permanent_flags.contains(state::PermanentFlag::PROPERLY_SUMMONED));
+		CHECK(domain::zone_of(result.state.cards.at(hand[3]).placement) == domain::Zone::HAND);
+	}
+	SUBCASE("满场时拒绝展示")
+	{
+		auto& deck = setup.state.player_boards[0].deck_zones;
+		for (const auto column: domain::field_columns)
+		{
+			setup.state.cards.at(deck.back()).placement = domain::MonsterPlacement{column, Position::FACE_UP_ATTACK};
+			deck.pop_back();
+		}
+		REQUIRE(session.restore(setup).has_value());
+		reject(action, Reason::ZONE_OCCUPIED);
+	}
+	SUBCASE("亚白龙展示后神宣无效,同回合可再次展示并特召另一张")
+	{
+		setup.state.cards.at(other[0]).code = judgment;
+		setup.state.cards.at(other[0]).placement = domain::SpellTrapPlacement{Column::C1, Position::FACE_DOWN_DEFENSE};
+		REQUIRE(session.restore(setup).has_value());
+		REQUIRE(checked_status(session.start(action)) == Status::WAITING);
+		reveal();
+		const auto pending = session.pending().value();
+		REQUIRE(pending.player == second);
+		const auto response = std::get<Request::ChainResponseDecision>(pending.payload);
+		REQUIRE(response.candidates.size() == 1);
+		CHECK(response.candidates.front().effect == dsl::EffectRef{judgment, 0});
+		CHECK_FALSE(session.start(action).has_value());
+		CHECK_FALSE(session.snapshot().has_value());
+		const auto replay = flow::MatchReplay::run(102, cards, record).value();
+		REQUIRE(replay->pending().has_value());
+		CHECK(replay->take_disclosures().empty());
+		REQUIRE(checked_status(session.reply(second, pending.id, {0})) == Status::IDLE);
+		REQUIRE(checked_status(replay->reply(second, replay->pending()->id, {0})) == Status::IDLE);
+		CHECK(replay->hash() == session.hash());
+		const auto failed = session.snapshot().value();
+		CHECK(failed.limited_special_summons[0].empty());
+		const auto& negated = failed.state.cards.at(hand[0]);
+		CHECK(domain::zone_of(negated.placement) == domain::Zone::GRAVEYARD);
+		CHECK(negated.move_provenance.reason.contains(domain::Reason::DESTROY));
+		CHECK_FALSE(negated.permanent_flags.contains(state::PermanentFlag::PROPERLY_SUMMONED));
+		CHECK_FALSE(session.start(flow::ActivateAction{hand[4], {reborn, 0}}).has_value());
+		action.card = hand[1];
+		REQUIRE(checked_status(session.start(action)) == Status::IDLE);
+		reveal();
+		CHECK(session.snapshot()->limited_special_summons[0] == std::vector{alternative});
+	}
+	SUBCASE("特召成功后激流葬立即破坏,同名次数保留且可苏生")
+	{
+		setup.state.cards.at(other[0]).code = torrential;
+		setup.state.cards.at(other[0]).placement = domain::SpellTrapPlacement{Column::C1, Position::FACE_DOWN_DEFENSE};
+		REQUIRE(session.restore(setup).has_value());
+		REQUIRE(checked_status(session.start(action)) == Status::WAITING);
+		reveal();
+		const auto pending = session.pending().value();
+		CHECK(std::get<Request::ChainResponseDecision>(pending.payload).candidates.at(0).effect.code == torrential);
+		REQUIRE(checked_status(session.reply(second, pending.id, {0})) == Status::IDLE);
+		const flow::MatchReplay::Checkpoint checkpoint{record.steps.size() - 1, session.snapshot().value()};
+		const auto& departed = checkpoint.snapshot.state.cards.at(hand[0]);
+		CHECK(domain::zone_of(departed.placement) == domain::Zone::GRAVEYARD);
+		CHECK(departed.permanent_flags.contains(state::PermanentFlag::PROPERLY_SUMMONED));
+		action.card = hand[1];
+		reject(action, Reason::ALREADY_PERFORMED);
+		auto invalid = checkpoint.snapshot;
+		invalid.limited_special_summons[0].push_back(alternative);
+		CHECK_FALSE(session.restore(invalid).has_value());
+		REQUIRE(session.restore(checkpoint.snapshot).has_value());
+		reject(action, Reason::ALREADY_PERFORMED);
+		REQUIRE(checked_status(session.start(flow::ActivateAction{hand[4], {reborn, 0}})) == Status::WAITING);
+		REQUIRE(checked_status(test::place_hand_spell(session)) == Status::WAITING);
+		CHECK(std::get<Request::CardSelectionDecision>(session.pending()->payload).candidates == flow::handles_type{hand[0]});
+		REQUIRE(checked_status(session.reply(first, session.pending()->id, {0})) == Status::WAITING);
+		REQUIRE(checked_status(session.reply(first, session.pending()->id, {0})) == Status::WAITING);
+		REQUIRE(checked_status(session.reply(first, session.pending()->id, {0})) == Status::IDLE);
+		CHECK(session.snapshot()->state.cards.at(hand[0]).summon_record.method == domain::SummonMethod::EFFECT_SPECIAL);
+		CHECK(flow::MatchReplay::run(103, cards, record, &checkpoint).value()->hash() == session.hash());
+		auto tampered = checkpoint;
+		tampered.snapshot.limited_special_summons[0].clear();
+		const auto mismatch = flow::MatchReplay::run(104, cards, record, &tampered);
+		REQUIRE_FALSE(mismatch.has_value());
+		CHECK(mismatch.error().reason == flow::MatchReplay::Mismatch::STATE);
+	}
+	SUBCASE("对方有怪兽时亚白龙②由玩家主动发动,回合切换后重置限次")
+	{
+		setup.state.cards.at(other[0]).placement = domain::MonsterPlacement{Column::C1, Position::FACE_UP_ATTACK};
+		REQUIRE(session.restore(setup).has_value());
+		REQUIRE(checked_status(session.start(action)) == Status::IDLE);
+		reveal();
+		REQUIRE(checked_status(session.start(flow::ActivateAction{hand[0], {alternative, 1}})) == Status::WAITING);
+		CHECK(std::get<Request::CardSelectionDecision>(session.pending()->payload).candidates == flow::handles_type{other[0]});
+		REQUIRE(checked_status(session.reply(first, session.pending()->id, {0})) == Status::IDLE);
+		CHECK(domain::zone_of(session.snapshot()->state.cards.at(other[0]).placement) == domain::Zone::GRAVEYARD);
+		CHECK_FALSE(session.snapshot()->normal_summoned);
+		REQUIRE(checked_status(session.start(flow::AdvancePhaseAction{domain::Phase::END})) == Status::IDLE);
+		REQUIRE(checked_status(session.start(flow::AdvancePhaseAction{})) == Status::IDLE);
+		CHECK(session.snapshot()->turn_player == second);
+		CHECK(session.snapshot()->limited_special_summons[0].empty());
+	}
+	SUBCASE("电子龙在主要阶段二按未分类效果主动出场,召唤无效后可再试")
+	{
+		setup.phase = domain::Phase::MAIN_2;
+		setup.state.cards.at(hand[0]).code = cyber;
+		setup.state.cards.at(hand[1]).code = cyber;
+		action.route = dsl::EffectRef{cyber, 0};
+		action.inputs.clear();
+		REQUIRE(session.restore(setup).has_value());
+		reject(action);
+		setup.state.cards.at(other[0]).placement = domain::MonsterPlacement{Column::C1, Position::FACE_UP_ATTACK};
+		setup.state.cards.at(other[1]).code = judgment;
+		setup.state.cards.at(other[1]).placement = domain::SpellTrapPlacement{Column::C1, Position::FACE_DOWN_DEFENSE};
+		REQUIRE(session.restore(setup).has_value());
+		REQUIRE(checked_status(session.start(action)) == Status::WAITING);
+		CHECK(session.take_disclosures().empty());
+		REQUIRE(checked_status(session.reply(second, session.pending()->id, {0})) == Status::IDLE);
+		action.card = hand[1];
+		REQUIRE(checked_status(session.start(action)) == Status::IDLE);
+		const auto result = session.snapshot().value();
+		CHECK(result.state.cards.at(hand[1]).summon_record.method == domain::SummonMethod::EFFECT_SPECIAL);
+		CHECK(result.limited_special_summons[0].empty());
+		CHECK_FALSE(result.normal_summoned);
+	}
+	CHECK(flow::MatchReplay::run(105, cards, record).value()->hash() == session.hash());
+}
+
+TEST_CASE("flow::SpecialSummon 两条无输入路线按定义重放,成功限次按卡名共享")
+{
+	// 只复现宵暗的使者选择属性后除外该属性全部怪兽的分派,用两条限次手续验证共享计数
+	constexpr domain::CardCode code{70500081}, white{89631139};
+	const test::TempDirectory directory{"cg-match-special-summon-routes"};
+	test::write_script(directory.path(),
+	                   "70500081.json",
+	                   R"({
+		"identity":{"monster":{"tags":["SPECIAL_SUMMON"],"attribute":"DARK","race":"WARRIOR","level":8,"attack":3000,"defense":2500}},
+		"summons":[
+			{"method":"special","source_zones":["HAND"],"once_per_turn":true,"cost":[
+				{"call":"banish","args":{"face_down":false,"cards":{"call":"find_cards","args":{
+					"players":["SELF"],"zones":["GRAVEYARD"],"filter":{"call":"is_attribute","args":{"card":{"call":"$"},"attribute":"LIGHT"}}
+				}}}}
+			]},
+			{"method":"special","source_zones":["HAND"],"once_per_turn":true,"cost":[
+				{"call":"banish","args":{"face_down":false,"cards":{"call":"find_cards","args":{
+					"players":["SELF"],"zones":["GRAVEYARD"],"filter":{"call":"is_attribute","args":{"card":{"call":"$"},"attribute":"DARK"}}
+				}}}}
+			]}
+		]
+	})");
+	const test::TestEnvironment environment{std::array{directory.path(), std::filesystem::path{CG_CARDS_DIR}}};
+	const auto cards = environment.library.build(std::array{code, white}).value();
+	flow::DuelConfig config{};
+	for (auto& deck: config.decks)
+	{
+		deck.assign(8, code);
+	}
+	flow::MatchRecord record;
+	flow::DuelSession session{110, cards, config, record};
+	REQUIRE(checked_status(session.initialize()) == Status::IDLE);
+	auto setup = session.snapshot().value();
+	setup.phase = domain::Phase::MAIN_1;
+	const auto& hand = setup.state.player_boards[0].selection_order;
+	setup.state.cards.at(hand.at(2)).code = white;
+	setup.state.cards.at(hand.at(2)).placement = domain::GraveyardPlacement{};
+	setup.state.cards.at(hand.at(3)).placement = domain::GraveyardPlacement{};
+	REQUIRE(session.restore(setup).has_value());
+
+	std::array menu{dsl::SummonProcedureRef{code, 1}, dsl::SummonProcedureRef{code, 0}};
+	const flow::SpecialSummonAction action{
+			.card = hand[0], .route = menu.front(), .inputs = {}, .player = domain::RelativePlayer::SELF,
+			.placement = domain::MonsterPlacement{domain::FieldColumn::C1, domain::Position::FACE_UP_ATTACK}
+	};
+	REQUIRE(checked_status(session.start(action)) == Status::IDLE);
+	const auto result = session.snapshot().value();
+	CHECK(domain::zone_of(result.state.cards.at(hand[2]).placement) == domain::Zone::GRAVEYARD);
+	CHECK(domain::zone_of(result.state.cards.at(hand[3]).placement) == domain::Zone::BANISHED);
+	CHECK(result.state.cards.at(hand[3]).move_provenance.reason.contains(domain::Reason::COST));
+	CHECK(result.state.cards.at(hand[0]).summon_record.materials.empty());
+	std::ranges::reverse(menu);
+	auto other = action;
+	other.card = hand[1];
+	other.route = menu.front();
+	other.placement = domain::MonsterPlacement{domain::FieldColumn::C2, domain::Position::FACE_UP_ATTACK};
+	const auto rejected = session.start(other);
+	REQUIRE_FALSE(rejected.has_value());
+	CHECK(rejected.error().reason == domain::RejectReason::ALREADY_PERFORMED);
+	CHECK(flow::MatchReplay::run(111, cards, record).value()->hash() == session.hash());
+	auto& saved = std::get<flow::SpecialSummonAction>(record.steps.back().input);
+	CHECK(saved == action);
+	saved.route = menu.front();
+	const auto changed = flow::MatchReplay::run(112, cards, record);
+	REQUIRE_FALSE(changed.has_value());
+	CHECK(changed.error().reason == flow::MatchReplay::Mismatch::STATE);
+	saved.route = dsl::SummonProcedureRef{code, 2};
+	const auto invalid = flow::MatchReplay::run(113, cards, record);
+	REQUIRE_FALSE(invalid.has_value());
+	CHECK(invalid.error().reason == flow::MatchReplay::Mismatch::INPUT);
+}
+
+TEST_CASE("flow::SpecialSummon 未分类效果按支付后的来源记录出场,按效果限制同名实例")
+{
+	// 复现机甲要塞将自身作为支付的一部分送墓,另用限次声明检查未分类效果的记账路径
+	constexpr domain::CardCode code{70500082};
+	const test::TempDirectory directory{"cg-match-special-summon-payment"};
+	test::write_script(directory.path(),
+	                   "70500082.json",
+	                   R"({
+		"identity":{"monster":{"tags":["EFFECT"],"attribute":"EARTH","race":"MACHINE","level":7,"attack":2500,"defense":1600}},
+		"effects":[{"type":"unclassified_special_summon","source_zones":["HAND","GRAVEYARD"],
+			"usage":{"kind":"TURN_PER_NAME","count":1,"verb":"APPLY"},
+			"inputs":[{"type":"cards","bind":"selected","players":["SELF"],"zones":["HAND"],"min":2,"max":2}],
+			"cost":[{"call":"discard","args":{"cards":{"var":"selected"}}}]
+		}]
+	})");
+	const test::TestEnvironment environment{std::array{directory.path()}};
+	const auto cards = environment.library.build(std::array{code}).value();
+	flow::DuelConfig config{};
+	for (auto& deck: config.decks)
+	{
+		deck.assign(8, code);
+	}
+	flow::MatchRecord record;
+	flow::DuelSession session{121, cards, config, record};
+	REQUIRE(checked_status(session.initialize()) == Status::IDLE);
+	auto setup = session.snapshot().value();
+	setup.phase = domain::Phase::MAIN_1;
+	const auto& hand = setup.state.player_boards[0].selection_order;
+	REQUIRE(session.restore(setup).has_value());
+	flow::SpecialSummonAction action{
+			.card = hand[0], .route = dsl::EffectRef{code, 0}, .inputs = {{hand[0], hand[1]}}, .player = domain::RelativePlayer::SELF,
+			.placement = domain::MonsterPlacement{domain::FieldColumn::C1, domain::Position::FACE_UP_ATTACK}
+	};
+	REQUIRE(checked_status(session.start(action)) == Status::IDLE);
+	const auto result = session.snapshot().value();
+	const auto& summoned = result.state.cards.at(hand[0]);
+	CHECK(domain::zone_of(summoned.summon_record.from) == domain::Zone::GRAVEYARD);
+	CHECK(summoned.summon_record.materials.empty());
+	CHECK(summoned.move_provenance.reason.contains(domain::Reason::SUMMON));
+	CHECK(result.state.cards.at(hand[1]).move_provenance.reason.contains(domain::Reason::DISCARD));
+	CHECK(result.limited_special_summons[0].empty());
+	REQUIRE(summoned.effect_uses.size() == 1);
+	CHECK(summoned.effect_uses.front().count == 1);
+	REQUIRE(session.restore(result).has_value());
+	action.card = hand[2];
+	action.inputs = {{hand[2], hand[3]}};
+	action.placement = domain::MonsterPlacement{domain::FieldColumn::C2, domain::Position::FACE_UP_ATTACK};
+	const auto rejected = session.start(action);
+	REQUIRE_FALSE(rejected.has_value());
+	CHECK(rejected.error().reason == domain::RejectReason::ALREADY_PERFORMED);
+	CHECK(flow::MatchReplay::run(122, cards, record).value()->hash() == session.hash());
+}
+
 TEST_CASE("flow::DuelSession C2 满场时按解放后的可用列筛选通常召唤手续")
 {
 	using Request = flow::DecisionRequest;

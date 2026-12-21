@@ -136,6 +136,10 @@ namespace cg::flow
 			{
 				result = replay->start(*action);
 			}
+			else if (const auto* summon = std::get_if<SpecialSummonAction>(&input))
+			{
+				result = replay->start(*summon);
+			}
 			else if (const auto* answer = std::get_if<MatchRecord::Reply>(&input))
 			{
 				const auto& question = replay->wait_.question();

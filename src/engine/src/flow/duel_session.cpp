@@ -7,6 +7,7 @@
 #include <cg/execution/normal_summon.hpp>
 #include <cg/flow/detail/session.hpp>
 #include <cg/flow/match_record.hpp>
+#include <cg/flow/special_summon_procedure.hpp>
 
 namespace cg::flow
 {
@@ -158,6 +159,28 @@ namespace cg::flow
 		std::unreachable();
 	}
 
+	template<typename Action>
+	auto DuelSession::start_prepared(action_task_type task, Action&& action) noexcept -> progress_result_type
+	{
+		// 进入规则执行即结束这一轮空闲期,包括挂起或结算中途失败的动作
+		catalog_revision_ += 1;
+		action_.emplace(std::move(task));
+		action_->start();
+
+		auto result = progress();
+		if (record_)
+		{
+			record_->steps.push_back(
+				{
+						.input = std::forward<Action>(action),
+						.check = MatchRecord::capture(*this, result)
+				}
+			);
+		}
+
+		return result;
+	}
+
 	auto DuelSession::start_mapped(CatalogActionPayload action) noexcept -> progress_result_type
 	{
 		// 解析实例和校验均在启动根任务前完成,拒绝时仍可在同一轮次提交
@@ -167,23 +190,7 @@ namespace cg::flow
 			return std::unexpected{std::move(task.error())};
 		}
 
-		// 进入规则执行即结束这一轮空闲期,包括挂起或结算中途失败的动作
-		catalog_revision_ += 1;
-		action_.emplace(*std::move(task));
-		action_->start();
-
-		auto result = progress();
-		if (record_)
-		{
-			record_->steps.push_back(
-				{
-						.input = std::move(action),
-						.check = MatchRecord::capture(*this, result)
-				}
-			);
-		}
-
-		return result;
+		return start_prepared(*std::move(task), std::move(action));
 	}
 
 	DuelSession::DuelSession(const session_type session, content::CardSet cards, DuelConfig config) noexcept
@@ -344,6 +351,22 @@ namespace cg::flow
 		}
 
 		return start_mapped(std::move(action));
+	}
+
+	auto DuelSession::start(SpecialSummonAction action) noexcept -> progress_result_type
+	{
+		if (action_)
+		{
+			return detail::busy();
+		}
+
+		auto procedure = duel_.prepare_special_summon(action);
+		if (!procedure)
+		{
+			return std::unexpected{std::move(procedure.error())};
+		}
+
+		return start_prepared(duel_.place_special_summon(*std::move(procedure)), std::move(action));
 	}
 
 	auto DuelSession::start(const DeclareAttackAction action) noexcept -> progress_result_type

@@ -395,7 +395,7 @@ namespace cg::flow
 		{
 			const auto from = summon.card.get().placement();
 			execution::PendingEventList events{};
-			const auto tributes = co_await place_additional_normal_summon(summon, events);
+			auto tributes = co_await place_additional_normal_summon(summon, events);
 			if (!tributes)
 			{
 				continue;
@@ -409,7 +409,8 @@ namespace cg::flow
 			}
 
 			const auto method = tributes->empty() ? domain::SummonMethod::NORMAL : domain::SummonMethod::TRIBUTE;
-			if (auto summoned = co_await resolve_summon(summon.card, method, from, windows, decision, *tributes);
+			SummonAttempt attempt{.card = summon.card, .method = method, .from = from, .materials = *std::move(tributes)};
+			if (auto summoned = co_await resolve_summon(std::move(attempt), windows, decision);
 				!summoned || outcome_.has_value())
 			{
 				co_return summoned;

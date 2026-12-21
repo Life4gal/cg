@@ -8,9 +8,11 @@
 
 #include <cg/domain/field.hpp>
 #include <cg/domain/phase.hpp>
+#include <cg/domain/player.hpp>
 #include <cg/domain/reject_reason.hpp>
 
 #include <cg/dsl/effect_ref.hpp>
+#include <cg/dsl/special_summon_route.hpp>
 
 #include <cg/flow/catalog_action.hpp>
 #include <cg/flow/handle.hpp>
@@ -70,6 +72,20 @@ namespace cg::flow
 		Handle card;
 
 		[[nodiscard]] constexpr auto operator==(const FlipSummonAction&) const noexcept -> bool = default;
+	};
+
+	// 玩家确认的完整手续,输入组按定义顺序排列
+	// 直接提交,无需展开目录组合
+	class SpecialSummonAction
+	{
+	public:
+		Handle card;
+		dsl::SpecialSummonRoute route;
+		std::vector<handles_type> inputs;
+		domain::RelativePlayer player;
+		domain::AnyMonsterPlacement placement;
+
+		[[nodiscard]] auto operator==(const SpecialSummonAction&) const noexcept -> bool = default;
 	};
 
 	// ================================================================

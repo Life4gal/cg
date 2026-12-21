@@ -126,6 +126,7 @@ namespace cg::flow
 				.battle_step = battle_.battle_step(),
 				.damage_step = battle_.is_in_damage_step() ? battle_.damage_step() : domain::DamageStep::START,
 				.normal_summoned = turn_state_.normal_summoned,
+				.limited_special_summons = turn_state_.limited_special_summons,
 				.outcome = outcome_,
 				.state =
 				{
@@ -259,6 +260,29 @@ namespace cg::flow
 			return valid;
 		}
 
+		for (const auto& codes: snapshot.limited_special_summons)
+		{
+			std::set<domain::CardCode> seen;
+			for (const auto code: codes)
+			{
+				if (const auto* script = executor_.card_set().find_script(code);
+					!script ||
+					!seen.insert(code).second ||
+					!std::ranges::any_of(
+						script->summons,
+						[](const dsl::SummonProcedure& procedure) noexcept -> bool
+						{
+							const auto* rule = std::get_if<dsl::RuleSpecialProcedure>(&procedure);
+							return rule && rule->once_per_turn;
+						}
+					)
+				)
+				{
+					return fail(domain::RejectReason::INVALID_TARGET, "invalid special summon limit in snapshot");
+				}
+			}
+		}
+
 		// 随机源解析失败时保留原状态线
 		std::mt19937_64 random; // NOLINT(cert-msc51-cpp)
 		try
@@ -292,11 +316,12 @@ namespace cg::flow
 		battle_ = {snapshot.battle_step, snapshot.damage_step};
 
 		// ========================
-		// Snapshot::normal_summoned ==> TurnState
+		// Snapshot::normal_summoned + Snapshot::limited_special_summons ==> TurnState
 		// ========================
 
 		turn_state_ = {};
 		turn_state_.normal_summoned = snapshot.normal_summoned;
+		turn_state_.limited_special_summons = snapshot.limited_special_summons;
 
 		// ========================
 		// Snapshot::outcome ==> Outcome

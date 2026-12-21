@@ -1,5 +1,6 @@
 #pragma once
 
+#include <array>
 #include <optional>
 #include <random>
 #include <span>
@@ -31,6 +32,7 @@ namespace cg::flow
 {
 	class DuelSession;
 	class NormalSummonChoice;
+	class SpecialSummonProcedure;
 
 	// 最小决斗驱动:状态 + 回合/阶段/战斗 + 核心动作 + 卡脚本执行
 	// - 引擎内部一律用state::reference_slot_type;Handle只在边界(投影/快照)
@@ -104,8 +106,21 @@ namespace cg::flow
 			bool normal_summoned = false;
 			// 本回合是否已进入过战斗阶段
 			bool entered_battle_phase = false;
+			// 仅保存效果外手续的卡名限次,未分类效果沿用实例的效果使用记录
+			std::array<std::vector<domain::CardCode>, 2> limited_special_summons;
 			// 本回合已攻击过的怪兽
 			std::vector<state::reference_slot_type> attacked_monsters;
+		};
+
+		// 从宣言到结果确定期间保留出场前的位置、素材和成功后才登记的限次
+		class SummonAttempt
+		{
+		public:
+			state::reference_slot_type card;
+			domain::SummonMethod method;
+			domain::Placement from;
+			state::reference_slots_type materials;
+			std::optional<dsl::SpecialSummonRoute> limit;
 		};
 
 		class ChainCandidates
@@ -199,6 +214,7 @@ namespace cg::flow
 		// ---- 召唤辅助 ----
 		// ================================================================
 
+		[[nodiscard]] auto check_summon_phase() const noexcept -> result_type<>;
 		// 主动召唤额外检查阶段、回合与次数,落点按解放后的局面判断
 		[[nodiscard]] auto normal_summon_checks(state::reference_slot_type card, domain::FieldColumn column, std::span<const state::reference_slot_type> tributes) const noexcept -> result_type<>;
 		// 只执行已经校验的主动召唤,祭品引用由协程保留至召唤结果确定
@@ -208,23 +224,12 @@ namespace cg::flow
 			domain::NormalSummonType type,
 			state::reference_slots_type tributes
 		) noexcept -> execution::Task<result_type<>>;
+		[[nodiscard]] auto prepare_special_summon(const SpecialSummonAction& action) const noexcept -> result_type<SpecialSummonProcedure>;
+		auto place_special_summon(SpecialSummonProcedure procedure) noexcept -> execution::Task<result_type<>>;
 		// 召唤宣言响应和结果处理,成功或无效事件交给调用方统一开时点
-		auto resolve_summon(
-			state::reference_slot_type card,
-			domain::SummonMethod method,
-			const domain::Placement& from,
-			execution::EventWindowList& windows,
-			result_type<>& decision,
-			std::span<const state::reference_slot_type> tributes
-		) noexcept -> execution::Task<result_type<>>;
-		// 玩家直接进行的通常/上级/反转召唤,结果确定后立即开时点
-		auto finish_summon(
-			state::reference_slot_type card,
-			domain::SummonMethod method,
-			const domain::Placement& from,
-			execution::EventWindowList windows = {},
-			std::span<const state::reference_slot_type> tributes = {}
-		) noexcept -> execution::Task<result_type<>>;
+		auto resolve_summon(SummonAttempt attempt, execution::EventWindowList& windows, result_type<>& decision) noexcept -> execution::Task<result_type<>>;
+		// 玩家直接进行的召唤,结果确定后立即开时点
+		auto finish_summon(SummonAttempt attempt, execution::EventWindowList windows = {}) noexcept -> execution::Task<result_type<>>;
 		// 放置成功后返回实际解放的祭品,由调用方决定是否开放召唤无效窗口
 		auto place_additional_normal_summon(
 			const NormalSummonChoice& summon,

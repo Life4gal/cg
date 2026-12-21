@@ -9,14 +9,38 @@
 #include <cg/state/query.hpp>
 #include <cg/execution/normal_summon.hpp>
 #include <cg/flow/normal_summon_procedure.hpp>
+#include <cg/flow/special_summon_procedure.hpp>
 
 namespace cg::flow
 {
-	auto Duel::normal_summon_checks(
-		const state::reference_slot_type card,
-		const domain::FieldColumn column,
-		const std::span<const state::reference_slot_type> tributes
-	) const noexcept -> result_type<>
+	namespace
+	{
+		class SummonEvents
+		{
+		public:
+			domain::EventCode declared;
+			domain::EventCode success;
+		};
+
+		[[nodiscard]] constexpr auto summon_events(const domain::SummonMethod method) noexcept -> SummonEvents
+		{
+			using enum domain::EventCode;
+
+			if (method == domain::SummonMethod::NORMAL || method == domain::SummonMethod::TRIBUTE)
+			{
+				return {.declared = NORMAL_SUMMON_DECLARED, .success = NORMAL_SUMMON_SUCCESS};
+			}
+
+			if (method == domain::SummonMethod::FLIP)
+			{
+				return {.declared = FLIP_SUMMON_DECLARED, .success = FLIP_SUMMON_SUCCESS};
+			}
+
+			return {.declared = SPECIAL_SUMMON_DECLARED, .success = SPECIAL_SUMMON_SUCCESS};
+		}
+	}
+
+	auto Duel::check_summon_phase() const noexcept -> result_type<>
 	{
 		if (!initialized_)
 		{
@@ -31,6 +55,21 @@ namespace cg::flow
 		if (!domain::is_main_phase(turn_.phase()))
 		{
 			return fail(domain::RejectReason::WRONG_PHASE, "summon requires main phase");
+		}
+
+		return {};
+	}
+
+	auto Duel::normal_summon_checks(
+		const state::reference_slot_type card,
+		const domain::FieldColumn column,
+		const std::span<const state::reference_slot_type> tributes
+	) const noexcept -> result_type<>
+	{
+		if (auto check = check_summon_phase();
+			!check)
+		{
+			return check;
 		}
 
 		if (!normal_summon_remaining())
@@ -91,23 +130,56 @@ namespace cg::flow
 		}
 
 		const auto method = tributes.empty() ? domain::SummonMethod::NORMAL : domain::SummonMethod::TRIBUTE;
-		co_return co_await finish_summon(card, method, from, std::move(windows), tributes);
+		SummonAttempt attempt
+		{
+				.card = card,
+				.method = method,
+				.from = from,
+				.materials = std::move(tributes),
+				.limit = std::nullopt
+		};
+		co_return co_await finish_summon(std::move(attempt), std::move(windows));
 	}
 
-	auto Duel::resolve_summon(
-		const state::reference_slot_type card,
-		const domain::SummonMethod method,
-		const domain::Placement& from,
-		execution::EventWindowList& windows,
-		result_type<>& decision,
-		const std::span<const state::reference_slot_type> tributes
-	) noexcept -> execution::Task<result_type<>>
+	auto Duel::prepare_special_summon(const SpecialSummonAction& action) const noexcept -> result_type<SpecialSummonProcedure>
+	{
+		if (auto check = check_summon_phase();
+			!check)
+		{
+			return std::unexpected{std::move(check.error())};
+		}
+
+		const auto player = turn_.turn_player();
+		return SpecialSummonProcedure::prepare(action, player, handles_, state_, executor_, turn_state_.limited_special_summons[std::to_underlying(player)]);
+	}
+
+	auto Duel::place_special_summon(SpecialSummonProcedure procedure) noexcept -> execution::Task<result_type<>>
+	{
+		execution::EventWindowList windows{};
+		auto from = procedure.place(state_, executor_, windows);
+		if (!from)
+		{
+			co_return std::unexpected{std::move(from.error())};
+		}
+
+		SummonAttempt attempt
+		{
+				.card = procedure.card,
+				.method = procedure.method,
+				.from = *from,
+				.materials = {},
+				.limit = procedure.limit
+		};
+		co_return co_await finish_summon(std::move(attempt), std::move(windows));
+	}
+
+	auto Duel::resolve_summon(SummonAttempt attempt, execution::EventWindowList& windows, result_type<>& decision) noexcept -> execution::Task<result_type<>>
 	{
 		// 解放或原链处理仍能引发诱发,召唤宣言已越过它们的即时响应时点
 		windows.break_effect();
 
-		const auto flip = method == domain::SummonMethod::FLIP;
-		const auto declared = flip ? domain::EventCode::FLIP_SUMMON_DECLARED : domain::EventCode::NORMAL_SUMMON_DECLARED;
+		const auto card = attempt.card;
+		const auto events = summon_events(attempt.method);
 		const state::CardRelation relation{card};
 
 		// 召唤之际只建立一条响应链
@@ -117,7 +189,7 @@ namespace cg::flow
 		domain::EventCode negated;
 		{
 			utility::ScopedValue saved{current_windows_, execution::EventWindowList{}};
-			const auto& declaration = current_windows_.emplace_back(declared, card);
+			const auto& declaration = current_windows_.emplace_back(events.declared, card);
 			negated = *summon_negated_event(declaration);
 
 			if (auto opened = co_await run_chain_window(
@@ -170,30 +242,39 @@ namespace cg::flow
 				modify.acquire(card),
 				executor_.state_resolver().card_subtypes(card),
 				card.get().controller(),
-				method,
-				from,
-				state::reference_slots_type{tributes.begin(), tributes.end()}
+				attempt.method,
+				attempt.from,
+				std::move(attempt.materials)
 			);
+			if (attempt.limit)
+			{
+				const auto player = turn_.turn_player();
+				if (const auto* rule = std::get_if<dsl::SummonProcedureRef>(&*attempt.limit))
+				{
+					turn_state_.limited_special_summons[std::to_underlying(player)].push_back(rule->code);
+				}
+				else
+				{
+					const auto& effect = *executor_.card_set().find_effect(std::get<dsl::EffectRef>(*attempt.limit));
+					modify.record_use(relation, player, effect);
+					modify.finish_use(modify.acquire(card), player, effect, false);
+				}
+			}
+			const auto flip = attempt.method == domain::SummonMethod::FLIP;
 			if (flip)
 			{
 				windows.emplace_back(domain::EventCode::FLIP, card);
 			}
-			windows.emplace_back(flip ? domain::EventCode::FLIP_SUMMON_SUCCESS : domain::EventCode::NORMAL_SUMMON_SUCCESS, card).same_batch = flip;
+			windows.emplace_back(events.success, card).same_batch = flip;
 		}
 
 		co_return {};
 	}
 
-	auto Duel::finish_summon(
-		const state::reference_slot_type card,
-		const domain::SummonMethod method,
-		const domain::Placement& from,
-		execution::EventWindowList windows,
-		const std::span<const state::reference_slot_type> tributes
-	) noexcept -> execution::Task<result_type<>>
+	auto Duel::finish_summon(SummonAttempt attempt, execution::EventWindowList windows) noexcept -> execution::Task<result_type<>>
 	{
 		result_type<> decision{};
-		if (auto summoned = co_await resolve_summon(card, method, from, windows, decision, tributes);
+		if (auto summoned = co_await resolve_summon(std::move(attempt), windows, decision);
 			!summoned)
 		{
 			co_return summoned;
@@ -266,7 +347,16 @@ namespace cg::flow
 
 		const auto from = card.get().placement();
 		modify.flip_summon(modify.acquire(card));
-		co_return co_await finish_summon(card, domain::SummonMethod::FLIP, from);
+		SummonAttempt attempt
+		{
+				.card = card,
+				.method = domain::SummonMethod::FLIP,
+				.from = from,
+				.materials = {},
+				.limit = std::nullopt
+		};
+
+		co_return co_await finish_summon(std::move(attempt));
 	}
 
 	auto Duel::normal_summon_remaining() const noexcept -> bool
@@ -356,19 +446,10 @@ namespace cg::flow
 
 	auto Duel::can_flip_summon(const state::reference_slot_type card) const noexcept -> result_type<>
 	{
-		if (!initialized_)
+		if (auto check = check_summon_phase();
+			!check)
 		{
-			return fail(domain::RejectReason::NOT_INITIALIZED, "duel not initialized");
-		}
-
-		if (outcome_.has_value())
-		{
-			return fail(domain::RejectReason::DUEL_FINISHED, "duel already finished");
-		}
-
-		if (!domain::is_main_phase(turn_.phase()))
-		{
-			return fail(domain::RejectReason::WRONG_PHASE, "flip summon requires main phase");
+			return check;
 		}
 
 		if (card.get().controller() != turn_.turn_player())
