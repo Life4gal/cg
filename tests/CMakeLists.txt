@@ -35,9 +35,12 @@ add_executable(
 	${CMAKE_CURRENT_SOURCE_DIR}/flow/player_view.cpp
 	${CMAKE_CURRENT_SOURCE_DIR}/flow/deck_search.cpp
 
-	${CMAKE_CURRENT_SOURCE_DIR}/match.cpp
 	${CMAKE_CURRENT_SOURCE_DIR}/service/match_driver.cpp
 	${CMAKE_CURRENT_SOURCE_DIR}/service/match_room.cpp
+
+	${CMAKE_CURRENT_SOURCE_DIR}/client/session.cpp
+
+	${CMAKE_CURRENT_SOURCE_DIR}/match.cpp
 )
 
 target_compile_definitions(
@@ -67,6 +70,7 @@ target_link_libraries(
 
 	cg-engine
 	cg-service
+	cg-client
 	doctest::doctest
 )
 

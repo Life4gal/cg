@@ -22,7 +22,13 @@ namespace cg::service
 				}
 			);
 
-			return {.status = status, .view = std::move(view), .pending = std::move(pending)};
+			return
+			{
+					.status = status,
+					.view = std::move(view),
+					.pending = std::move(pending),
+					.actions = player.action_context(),
+			};
 		}
 	}
 

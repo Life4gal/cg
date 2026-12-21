@@ -17,7 +17,7 @@ namespace cg::service
 
 		[[nodiscard]] auto storage(const PlayerMessage& message) noexcept -> size_type
 		{
-			const auto& [status, view, pending] = message.update;
+			const auto& [status, view, pending, actions] = message.update;
 			auto bytes = sizeof(message) + storage(view.field) + storage(view.zones) + storage(view.disclosures);
 
 			bytes += std::ranges::fold_left(
@@ -45,6 +45,19 @@ namespace cg::service
 						return storage(decision.candidates);
 					},
 					(*pending)->payload
+				);
+			}
+
+			if (actions)
+			{
+				bytes += storage(actions->normal_summons);
+				bytes += std::ranges::fold_left(
+					actions->normal_summons,
+					size_type{0},
+					[](const size_type total, const execution::NormalSummonRequirementList& requirements) noexcept -> size_type
+					{
+						return total + storage(requirements);
+					}
 				);
 			}
 

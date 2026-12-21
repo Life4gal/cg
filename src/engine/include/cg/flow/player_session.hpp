@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cg/flow/action_context.hpp>
 #include <cg/flow/duel_session.hpp>
 #include <cg/flow/player_options.hpp>
 #include <cg/flow/player_view_builder.hpp>
@@ -28,6 +29,8 @@ namespace cg::flow
 		// 恢复快照后清除身份记忆,同局重连沿用原视角
 		auto reset() noexcept -> void;
 
+		// 本席主动操作所需的事实,仅在本席有主动权时提供
+		[[nodiscard]] auto action_context() const noexcept -> std::optional<ActionContext>;
 		// 只展开本席此刻可用的动作,下标仅在该局本轮目录内有效
 		[[nodiscard]] auto expand(CatalogAction action) const noexcept -> result_type<std::optional<PlayerActionView>>;
 		[[nodiscard]] auto start(const CatalogId& id, index_type index) noexcept -> progress_result_type;

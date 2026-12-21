@@ -5,6 +5,7 @@
 
 #include <cg/domain/reject_reason.hpp>
 
+#include <cg/flow/action_context.hpp>
 #include <cg/flow/player_options.hpp>
 #include <cg/flow/player_view.hpp>
 #include <cg/flow/session_status.hpp>
@@ -21,5 +22,6 @@ namespace cg::service
 		flow::SessionStatus status;
 		flow::PlayerView view;
 		pending_type pending;
+		std::optional<flow::ActionContext> actions;
 	};
 }

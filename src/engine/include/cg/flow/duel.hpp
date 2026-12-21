@@ -14,6 +14,7 @@
 
 #include <cg/execution/decision_driver.hpp>
 #include <cg/execution/effect_executor.hpp>
+#include <cg/execution/normal_summon.hpp>
 
 #include <cg/flow/outcome.hpp>
 #include <cg/flow/rejection.hpp>
@@ -392,6 +393,10 @@ namespace cg::flow
 
 		// 效果的咒文速度(依据卡类型/子类型与发动方式)
 		[[nodiscard]] auto effect_speed(state::reference_slot_type source, dsl::EffectRef effect) const noexcept -> domain::EffectSpeed;
+
+		// 回合玩家的剩余通召权与召唤手续
+		[[nodiscard]] auto normal_summon_remaining() const noexcept -> bool;
+		[[nodiscard]] auto normal_summon_rules() const noexcept -> execution::NormalSummonRules;
 
 		// 这张卡当前可用的通常召唤要求
 		// - 基线按"原本等级"算(手牌里的怪兽等同里侧,不受静态效果影响)

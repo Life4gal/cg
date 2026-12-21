@@ -77,6 +77,7 @@ TEST_CASE("service::MatchRoom 双端对局在等待中换线,终局关闭后由�
 		for (const auto* update: {&a, &b})
 		{
 			CHECK(update->view.disclosures.empty());
+			CHECK(update->actions.has_value() == (status == Status::IDLE && update->view.turn_player == update->view.viewer));
 			if (status == Status::FINISHED)
 			{
 				CHECK(update->view.outcome.value().winner == second);
@@ -119,6 +120,7 @@ TEST_CASE("service::MatchRoom 双端对局在等待中换线,终局关闭后由�
 	CHECK(left.next().value() == nullptr);
 	const auto current = left.synchronize().value().current.value();
 	CHECK(current.status == Status::WAITING);
+	CHECK_FALSE(current.actions.has_value());
 	CHECK(current.view.disclosures.empty());
 	CHECK(current.pending.value().value().id == prompt.id);
 	REQUIRE(left.reply(prompt.id, {2}).has_value());
@@ -131,6 +133,11 @@ TEST_CASE("service::MatchRoom 双端对局在等待中换线,终局关闭后由�
 		play(*actor, Action::ADVANCE_PHASE);
 		synchronized();
 	}
+	const auto before = right.synchronize().value().current.value();
+	REQUIRE(before.actions.has_value());
+	CHECK(before.actions->normal_summon_remaining);
+	CHECK(before.actions->normal_summons.size() == 6);
+	CHECK(before.actions->revision == right.expand(Action::NORMAL_SUMMON).value()->id.revision);
 	play(right, Action::NORMAL_SUMMON, 2);
 	synchronized();
 	play(right, Action::ADVANCE_PHASE);

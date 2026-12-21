@@ -489,6 +489,42 @@ namespace cg::flow
 		builder_.reset();
 	}
 
+	auto PlayerSession::action_context() const noexcept -> std::optional<ActionContext>
+	{
+		const auto& session = session_.get();
+		const auto& duel = session.duel_;
+		const auto player = builder_.viewer();
+
+		if (session.current_status() != SessionStatus::IDLE || duel.turn().turn_player() != player)
+		{
+			return std::nullopt;
+		}
+
+		ActionContext context
+		{
+				.session = session.id_.session,
+				.revision = session.catalog_revision_,
+				.normal_summon_remaining = duel.normal_summon_remaining(),
+				.normal_summons = {},
+		};
+		if (!context.normal_summon_remaining || !domain::is_main_phase(duel.turn().phase()))
+		{
+			return context;
+		}
+
+		// 与PlayerViewBuilder按同一顺序读取手牌,只求有效要求,不枚举祭品和落点
+		const auto hand = state::Query{duel.state()}.collect_zone_card(player, domain::Zone::HAND);
+		const auto rules = duel.normal_summon_rules();
+
+		context.normal_summons.reserve(hand.size());
+		for (const auto card: hand)
+		{
+			context.normal_summons.push_back(rules.eligible(card) ? duel.normal_summon_requirements(card) : execution::NormalSummonRequirementList{});
+		}
+
+		return context;
+	}
+
 	auto PlayerSession::expand(const CatalogAction action) const noexcept -> result_type<std::optional<PlayerActionView>>
 	{
 		const auto& session = session_.get();

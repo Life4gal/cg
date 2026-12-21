@@ -55,7 +55,7 @@ namespace cg::flow
 		const state::Query query{state_};
 
 		const auto& resolver = executor_.state_resolver();
-		const execution::NormalSummonRules rules{state_, resolver, turn_.turn_player()};
+		const auto rules = normal_summon_rules();
 
 		CatalogEntries entries{};
 		for (const auto card: query.collect_zone_card(turn_.turn_player(), domain::Zone::HAND))

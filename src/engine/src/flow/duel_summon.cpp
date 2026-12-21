@@ -33,7 +33,7 @@ namespace cg::flow
 			return fail(domain::RejectReason::WRONG_PHASE, "summon requires main phase");
 		}
 
-		if (turn_state_.normal_summoned)
+		if (!normal_summon_remaining())
 		{
 			return fail(domain::RejectReason::ALREADY_PERFORMED, "already normal summoned this turn");
 		}
@@ -43,7 +43,7 @@ namespace cg::flow
 			return fail(domain::RejectReason::NOT_YOUR_TURN, "not your card");
 		}
 
-		const execution::NormalSummonRules rules{state_, executor_.state_resolver(), turn_.turn_player()};
+		const auto rules = normal_summon_rules();
 
 		if (!handles_.handle_of(card).has_value() || !rules.eligible(card))
 		{
@@ -267,6 +267,16 @@ namespace cg::flow
 		const auto from = card.get().placement();
 		modify.flip_summon(modify.acquire(card));
 		co_return co_await finish_summon(card, domain::SummonMethod::FLIP, from);
+	}
+
+	auto Duel::normal_summon_remaining() const noexcept -> bool
+	{
+		return !turn_state_.normal_summoned;
+	}
+
+	auto Duel::normal_summon_rules() const noexcept -> execution::NormalSummonRules
+	{
+		return {state_, executor_.state_resolver(), turn_.turn_player()};
 	}
 
 	auto Duel::normal_summon_requirements(const state::reference_slot_type card) const noexcept -> execution::NormalSummonRequirementList
