@@ -1,8 +1,30 @@
 #include "fixture.hpp"
 
+#include <cg/execution/normal_summon_requirement.hpp>
+
 using namespace cg;
 using namespace cg::test;
 using namespace cg::test::flow_tests;
+
+TEST_CASE("execution::NormalSummonRequirement 只按本次手续支持的怪兽区和控制者匹配整组祭品")
+{
+	using Source = domain::SummonMaterialSource;
+	using Side = domain::RelativePlayer;
+	using Zone = domain::Zone;
+	using Column = domain::FieldColumn;
+	using Tribute = execution::NormalSummonTribute;
+	constexpr execution::NormalSummonRequirement requirement{2, {Source::FIELD, Source::HAND, Source::GRAVEYARD}};
+	constexpr Tribute own{Side::SELF, Zone::MONSTER, Column::C2};
+	constexpr Tribute extra{Side::SELF, Zone::EXTRA_MONSTER, Column::EX1};
+	CHECK(requirement.accepts(std::array{own, extra}));
+	CHECK_FALSE(requirement.accepts(std::array{own, own}));
+	CHECK_FALSE(requirement.accepts(std::array{own, Tribute{Side::OPPONENT, Zone::MONSTER, Column::C2}}));
+	CHECK_FALSE(requirement.accepts(std::array{own, Tribute{Side::SELF, Zone::EXTRA_MONSTER, Column::C3}}));
+	for (const auto zone: {Zone::HAND, Zone::GRAVEYARD})
+	{
+		CHECK_FALSE(requirement.accepts(std::array{own, Tribute{Side::SELF, zone, std::nullopt}}));
+	}
+}
 
 TEST_CASE("flow::Duel 通常召唤")
 {
@@ -162,6 +184,16 @@ TEST_CASE("flow::Duel C1 上级召唤:祭品数量与解放")
 	CHECK(duel.can_tribute_summon(high, free_placement, one_tribute).error().reason == domain::RejectReason::INVALID_TARGET);
 	CHECK(duel.can_tribute_summon(high, free_placement, duplicated).error().reason == domain::RejectReason::INVALID_TARGET);
 	REQUIRE(duel.can_tribute_summon(high, free_placement, std::span{tributes}).has_value());
+
+	// 同一快照恢复出的另一局有相同格位和句柄,实例不能混用
+	{
+		TestSelector other_selector{};
+		flow::Duel other{fixture.cards(), execution::DecisionDriver{other_selector.wait}, config};
+		REQUIRE(other.restore(duel.snapshot()).has_value());
+		const auto foreign = other.handles().resolve(duel.handles().handle_of(lows[0]).value()).value();
+		CHECK_FALSE(duel.can_tribute_summon(high, place_c1, std::array{foreign, lows[1]}).has_value());
+		CHECK_FALSE(other.can_tribute_summon(high, place_c1, field_of(other, domain::Player::FIRST)).has_value());
+	}
 
 	// 目录:7星只给出"两只祭品"的组合,且每条都与判定一致
 	{

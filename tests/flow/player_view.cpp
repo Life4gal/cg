@@ -277,10 +277,17 @@ TEST_CASE("flow::PlayerViewBuilder 按双方视角过滤身份并跟踪场上已
 	REQUIRE(field_handle.has_value());
 	auto snapshot = duel.snapshot();
 	snapshot.state.cards.at(*field_handle).placement = domain::MonsterPlacement{.column = domain::FieldColumn::C3, .position = domain::Position::FACE_UP_ATTACK};
+	const auto extra = duel.handles().handle_of(opponent_hand.at(1)).value();
+	snapshot.state.cards.at(extra).placement = domain::ExtraMonsterPlacement{domain::FieldColumn::EX1, domain::Position::FACE_DOWN_DEFENSE};
 	REQUIRE(duel.restore(snapshot).has_value());
 
 	const auto first_after_reveal = first_view.build(duel);
 	const auto second_after_reveal = second_view.build(duel);
+	const auto& shared = find_slot(first_after_reveal, std::nullopt, domain::Zone::EXTRA_MONSTER, domain::FieldColumn::EX1);
+	REQUIRE(shared.card.has_value());
+	CHECK(shared.card->controller == domain::Player::SECOND);
+	CHECK_FALSE(shared.card->code.has_value());
+	CHECK(find_slot(second_after_reveal, std::nullopt, domain::Zone::EXTRA_MONSTER, domain::FieldColumn::EX1).card.value().code == ignition_monster);
 	REQUIRE(find_zone(second_after_reveal, domain::Player::SECOND, domain::Zone::EXTRA_DECK).cards.size() == 1);
 	CHECK(find_zone(second_after_reveal, domain::Player::SECOND, domain::Zone::EXTRA_DECK).cards.front().code == ignition_monster);
 	CHECK(find_zone(second_after_reveal, domain::Player::FIRST, domain::Zone::EXTRA_DECK).cards.empty());

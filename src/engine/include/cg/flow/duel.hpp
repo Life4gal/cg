@@ -200,14 +200,12 @@ namespace cg::flow
 
 		// 主动召唤额外检查阶段、回合与次数,落点按解放后的局面判断
 		[[nodiscard]] auto normal_summon_checks(state::reference_slot_type card, domain::FieldColumn column, std::span<const state::reference_slot_type> tributes) const noexcept -> result_type<>;
-		// 先按召唤方式检查,通过后再扣除次数和解放祭品
-		// 祭品列表由调用方保留至召唤结果确定
+		// 只执行已经校验的主动召唤,祭品引用由协程保留至召唤结果确定
 		auto place_normal_summon(
 			state::reference_slot_type card,
 			domain::FieldColumn column,
 			domain::NormalSummonType type,
-			domain::SummonMethod method,
-			std::span<const state::reference_slot_type> tributes = {}
+			state::reference_slots_type tributes
 		) noexcept -> execution::Task<result_type<>>;
 		// 召唤宣言响应和结果处理,成功或无效事件交给调用方统一开时点
 		auto resolve_summon(

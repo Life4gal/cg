@@ -1,6 +1,7 @@
 #include <cg/execution/normal_summon.hpp>
 
 #include <algorithm>
+#include <array>
 #include <ranges>
 #include <utility>
 
@@ -57,29 +58,14 @@ namespace cg::execution
 		}
 	}
 
-	auto NormalSummonRules::tribute_source_of(const state::reference_slot_type card) const noexcept -> std::optional<domain::SummonMaterialSource>
+	auto normal_summon_tribute(const domain::Player player, const state::reference_slot_type card) noexcept -> NormalSummonTribute
 	{
-		const auto zone = state::zone_of(card);
-		const auto controller = card.get().controller();
-
-		if (zone == domain::Zone::MONSTER || zone == domain::Zone::EXTRA_MONSTER)
+		return
 		{
-			return controller == player_
-				       ? domain::SummonMaterialSource::FIELD
-				       : domain::SummonMaterialSource::OPPONENT_FIELD;
-		}
-
-		if (zone == domain::Zone::HAND)
-		{
-			return domain::SummonMaterialSource::HAND;
-		}
-
-		if (zone == domain::Zone::GRAVEYARD)
-		{
-			return domain::SummonMaterialSource::GRAVEYARD;
-		}
-
-		return std::nullopt;
+				.controller = card.get().controller() == player ? domain::RelativePlayer::SELF : domain::RelativePlayer::OPPONENT,
+				.zone = state::zone_of(card),
+				.column = domain::column_of(card.get().placement()),
+		};
 	}
 
 	NormalSummonRules::NormalSummonRules(const state::State& state, const CardStateResolver& resolver, const domain::Player player) noexcept
@@ -96,39 +82,49 @@ namespace cg::execution
 				!resolver_.get().contains_card_subtypes(card, special_summon_only_subtypes);
 	}
 
-	auto NormalSummonRules::can_place(const domain::FieldColumn column, const std::span<const state::reference_slot_type> tributes) const noexcept -> bool
+	auto NormalSummonRules::check_placement(
+		const state::reference_slot_type card,
+		const domain::FieldColumn column,
+		const std::span<const state::reference_slot_type> tributes
+	) const noexcept -> result_type
 	{
-		if (!std::ranges::contains(domain::field_columns, column))
+		if (!std::ranges::contains(domain::field_columns, column) || tributes.size() > NormalSummonTribute::max_count)
 		{
-			return false;
+			return std::unexpected{domain::RejectReason::INVALID_TARGET};
 		}
 
 		const state::Query query{state_};
-		const auto* occupant = query.select_location_card(player_, domain::MonsterLocation{.column = column});
-		return occupant == nullptr || std::ranges::contains(tributes, std::cref(*occupant));
-	}
 
-	auto NormalSummonRules::accepts_tributes(const state::reference_slot_type card, const std::span<const state::reference_slot_type> tributes) const noexcept -> bool
-	{
-		utility::EnumMask<domain::SummonMaterialSource> sources{};
+		std::array<NormalSummonTribute, NormalSummonTribute::max_count> positions{};
+		const auto selected = std::span{positions}.first(tributes.size());
 		for (const auto [index, tribute]: tributes | std::views::enumerate)
 		{
-			const auto source = tribute_source_of(tribute);
-			if (!source || tribute == card || std::ranges::contains(tributes.first(index), tribute))
+			// 格位只描述位置,先确保该实例确实占据本局对应的怪兽区
+			if (const auto& instance = tribute.get();
+				!state::is_monster_zone(instance) || query.select_location_card(instance.controller(), domain::location_of(instance.placement())) != &instance)
 			{
-				return false;
+				return std::unexpected{domain::RejectReason::INVALID_TARGET};
 			}
 
-			sources.add_with(*source);
+			selected[index] = normal_summon_tribute(player_, tribute);
 		}
 
-		return std::ranges::any_of(
-			resolver_.get().normal_summon_requirements(player_, card),
-			[&](const NormalSummonRequirement& requirement) noexcept -> bool
+		if (const auto accepts = [selected](const NormalSummonRequirement& requirement) noexcept -> bool
 			{
-				return requirement.tributes == tributes.size() && sources.subtract(requirement.sources).empty();
-			}
-		);
+				return requirement.accepts(selected);
+			};
+			std::ranges::none_of(resolver_.get().normal_summon_requirements(player_, card), accepts))
+		{
+			return std::unexpected{domain::RejectReason::INVALID_TARGET};
+		}
+
+		if (const auto occupied = !query.is_location_empty(player_, domain::MonsterLocation{column});
+			!can_place_normal_summon(column, occupied, selected))
+		{
+			return std::unexpected{domain::RejectReason::ZONE_OCCUPIED};
+		}
+
+		return {};
 	}
 
 	auto NormalSummonRules::material_sets(const state::reference_slot_type card) const noexcept -> material_sets_type
@@ -172,17 +168,16 @@ namespace cg::execution
 		if (query.is_zone_full(player_, domain::Zone::MONSTER))
 		{
 			// 满场时至少要解放一只占用自己主怪兽区的怪兽
+			const auto frees_column = [this](const state::reference_slot_type tribute) noexcept -> bool
+			{
+				return normal_summon_tribute(player_, tribute).released_column().has_value();
+			};
+
 			std::erase_if(
 				sets,
 				[&](const auto& tributes) noexcept
 				{
-					return std::ranges::none_of(
-						domain::field_columns,
-						[&](const auto column) noexcept
-						{
-							return this->can_place(column, tributes);
-						}
-					);
+					return std::ranges::none_of(tributes, frees_column);
 				}
 			);
 		}

@@ -45,17 +45,14 @@ namespace cg::flow
 
 		const execution::NormalSummonRules rules{state_, executor_.state_resolver(), turn_.turn_player()};
 
-		if (!rules.eligible(card))
+		if (!handles_.handle_of(card).has_value() || !rules.eligible(card))
 		{
 			return fail(domain::RejectReason::INVALID_TARGET, "monster cannot be normal summoned");
 		}
-		if (!rules.can_place(column, tributes))
+		if (const auto check = rules.check_placement(card, column, tributes);
+			!check)
 		{
-			return fail(domain::RejectReason::ZONE_OCCUPIED, "monster zone occupied");
-		}
-		if (!rules.accepts_tributes(card, tributes))
-		{
-			return fail(domain::RejectReason::INVALID_TARGET, "no summon procedure accepts these tributes");
+			return fail(check.error(), "invalid summon placement or tributes");
 		}
 
 		return {};
@@ -65,16 +62,9 @@ namespace cg::flow
 		const state::reference_slot_type card,
 		const domain::FieldColumn column,
 		const domain::NormalSummonType type,
-		const domain::SummonMethod method,
-		const std::span<const state::reference_slot_type> tributes
+		state::reference_slots_type tributes
 	) noexcept -> execution::Task<result_type<>>
 	{
-		const auto check = method == domain::SummonMethod::TRIBUTE ? can_tribute_summon(card, column, tributes) : can_normal_summon(card, column);
-		if (!check)
-		{
-			co_return check;
-		}
-
 		turn_state_.normal_summoned = true;
 
 		const auto from = card.get().placement();
@@ -100,6 +90,7 @@ namespace cg::flow
 			co_return co_await open_timing(windows, FreeChain::TURN_PLAYER);
 		}
 
+		const auto method = tributes.empty() ? domain::SummonMethod::NORMAL : domain::SummonMethod::TRIBUTE;
 		co_return co_await finish_summon(card, method, from, std::move(windows), tributes);
 	}
 
@@ -391,8 +382,14 @@ namespace cg::flow
 
 	auto Duel::normal_summon(const state::reference_slot_type card, const domain::FieldColumn column, const bool setting) noexcept -> result_type<>
 	{
+		if (auto check = can_normal_summon(card, column);
+			!check)
+		{
+			return check;
+		}
+
 		const auto type = setting ? domain::NormalSummonType::SET : domain::NormalSummonType::SUMMON;
-		return decisions_.run(place_normal_summon(card, column, type, domain::SummonMethod::NORMAL));
+		return decisions_.run(place_normal_summon(card, column, type, {}));
 	}
 
 	auto Duel::tribute_summon(
@@ -402,8 +399,14 @@ namespace cg::flow
 		const std::span<const state::reference_slot_type> tributes
 	) noexcept -> result_type<>
 	{
+		if (auto check = can_tribute_summon(card, column, tributes);
+			!check)
+		{
+			return check;
+		}
+
 		const auto type = setting ? domain::NormalSummonType::SET : domain::NormalSummonType::SUMMON;
-		return decisions_.run(place_normal_summon(card, column, type, domain::SummonMethod::TRIBUTE, tributes));
+		return decisions_.run(place_normal_summon(card, column, type, {tributes.begin(), tributes.end()}));
 	}
 
 	auto Duel::change_position(const state::reference_slot_type card, const domain::Position position) noexcept -> result_type<>

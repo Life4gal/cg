@@ -4,6 +4,7 @@
 #include <ranges>
 
 #include <cg/utility/functional.hpp>
+#include <cg/execution/normal_summon.hpp>
 #include <cg/flow/detail/session.hpp>
 #include <cg/flow/match_record.hpp>
 
@@ -28,124 +29,147 @@ namespace cg::flow
 		};
 	}
 
-	auto DuelSession::execute(const CatalogActionPayload action) noexcept -> execution::Task<result_type<>>
+	auto DuelSession::prepare_summon(
+		const Handle card,
+		const domain::FieldColumn column,
+		const domain::NormalSummonType type,
+		const handles_type& tributes
+	) noexcept -> result_type<action_task_type>
 	{
-		const auto to_instance = [this](const Handle handle) noexcept -> std::optional<state::reference_slot_type>
+		const auto& handles = duel_.handles();
+		const auto monster = handles.resolve(card);
+		if (!monster)
 		{
-			return duel_.handles().resolve(handle);
-		};
-		const auto to_instances = [&](const handles_type& handles) noexcept -> std::optional<state::reference_slots_type>
-		{
-			state::reference_slots_type instances;
-			instances.reserve(handles.size());
+			return fail(domain::RejectReason::INVALID_TARGET, "unknown summon handle");
+		}
 
-			for (const auto handle: handles)
+		if (tributes.size() > execution::NormalSummonTribute::max_count)
+		{
+			return fail(domain::RejectReason::INVALID_TARGET, "too many tributes");
+		}
+
+		state::reference_slots_type materials{};
+		materials.reserve(tributes.size());
+		for (const auto handle: tributes)
+		{
+			const auto tribute = handles.resolve(handle);
+			if (!tribute)
 			{
-				const auto instance = to_instance(handle);
-				if (!instance)
-				{
-					return std::nullopt;
-				}
-				instances.push_back(*instance);
+				return fail(domain::RejectReason::INVALID_TARGET, "unknown tribute handle");
 			}
-			return instances;
-		};
+
+			materials.push_back(*tribute);
+		}
+
+		// 权威记录沿用目录顺序:己方在前,每方按主怪兽区、额外怪兽区及列排列
+		if (const auto position = [player = duel_.turn().turn_player()](const state::reference_slot_type tribute) noexcept -> execution::NormalSummonTribute
+			{
+				return execution::normal_summon_tribute(player, tribute);
+			};
+			!std::ranges::is_sorted(materials, {}, position))
+		{
+			return fail(domain::RejectReason::INVALID_TARGET, "invalid tribute order");
+		}
+
+		if (auto check = duel_.normal_summon_checks(*monster, column, materials);
+			!check)
+		{
+			return std::unexpected{std::move(check.error())};
+		}
+
+		return duel_.place_normal_summon(*monster, column, type, std::move(materials));
+	}
+
+	auto DuelSession::prepare(const CatalogActionPayload& action) noexcept -> result_type<action_task_type>
+	{
+		const auto& handles = duel_.handles();
 
 		if (const auto* advance = std::get_if<AdvancePhaseAction>(&action))
 		{
-			co_return co_await duel_.advance_phase_task(advance->destination);
+			return duel_.advance_phase_task(advance->destination);
 		}
 
 		if (const auto* summon = std::get_if<NormalSummonAction>(&action))
 		{
-			const auto card = to_instance(summon->card);
-			auto tributes = to_instances(summon->tributes);
-			if (!card || !tributes)
-			{
-				co_return fail(domain::RejectReason::INVALID_TARGET, "unknown summon handle");
-			}
-
-			const auto method = tributes->empty() ? domain::SummonMethod::NORMAL : domain::SummonMethod::TRIBUTE;
-			co_return co_await duel_.place_normal_summon(*card, summon->column, domain::NormalSummonType::SUMMON, method, *tributes);
+			return prepare_summon(summon->card, summon->column, domain::NormalSummonType::SUMMON, summon->tributes);
 		}
 
 		if (const auto* summon = std::get_if<SetSummonAction>(&action))
 		{
-			const auto card = to_instance(summon->card);
-			auto tributes = to_instances(summon->tributes);
-			if (!card || !tributes)
-			{
-				co_return fail(domain::RejectReason::INVALID_TARGET, "unknown summon handle");
-			}
-
-			const auto method = tributes->empty() ? domain::SummonMethod::NORMAL : domain::SummonMethod::TRIBUTE;
-			co_return co_await duel_.place_normal_summon(*card, summon->column, domain::NormalSummonType::SET, method, *tributes);
+			return prepare_summon(summon->card, summon->column, domain::NormalSummonType::SET, summon->tributes);
 		}
 
 		if (const auto* summon = std::get_if<FlipSummonAction>(&action))
 		{
-			const auto card = to_instance(summon->card);
+			const auto card = handles.resolve(summon->card);
 			if (!card)
 			{
-				co_return fail(domain::RejectReason::INVALID_TARGET, "unknown monster handle");
+				return fail(domain::RejectReason::INVALID_TARGET, "unknown monster handle");
 			}
 
-			co_return co_await duel_.flip_summon_task(*card);
+			return duel_.flip_summon_task(*card);
 		}
 
 		if (const auto* change = std::get_if<ChangePositionAction>(&action))
 		{
-			const auto card = to_instance(change->card);
+			const auto card = handles.resolve(change->card);
 			if (!card)
 			{
-				co_return fail(domain::RejectReason::INVALID_TARGET, "unknown monster handle");
+				return fail(domain::RejectReason::INVALID_TARGET, "unknown monster handle");
 			}
 
-			co_return co_await duel_.change_position_task(*card, change->position);
+			return duel_.change_position_task(*card, change->position);
 		}
 
 		if (const auto* attack = std::get_if<DeclareAttackAction>(&action))
 		{
-			const auto attacker = to_instance(attack->attacker);
-			const auto target = attack->target ? to_instance(*attack->target) : std::nullopt;
+			const auto attacker = handles.resolve(attack->attacker);
+			const auto target = attack->target ? handles.resolve(*attack->target) : std::nullopt;
 			if (!attacker || (attack->target && !target))
 			{
-				co_return fail(domain::RejectReason::INVALID_TARGET, "unknown attack handle");
+				return fail(domain::RejectReason::INVALID_TARGET, "unknown attack handle");
 			}
 
-			co_return co_await duel_.resolve_attack(*attacker, target);
+			return duel_.resolve_attack(*attacker, target);
 		}
 
 		if (const auto* activate = std::get_if<ActivateAction>(&action))
 		{
-			const auto source = to_instance(activate->card);
+			const auto source = handles.resolve(activate->card);
 			if (!source)
 			{
-				co_return fail(domain::RejectReason::INVALID_TARGET, "unknown activation handle");
+				return fail(domain::RejectReason::INVALID_TARGET, "unknown activation handle");
 			}
 
-			co_return co_await duel_.activate_task(*source, activate->effect);
+			return duel_.activate_task(*source, activate->effect);
 		}
 
 		if (const auto* set = std::get_if<SetSpellTrapAction>(&action))
 		{
-			const auto card = to_instance(set->card);
+			const auto card = handles.resolve(set->card);
 			if (!card)
 			{
-				co_return fail(domain::RejectReason::INVALID_TARGET, "unknown spell/trap handle");
+				return fail(domain::RejectReason::INVALID_TARGET, "unknown spell/trap handle");
 			}
 
-			co_return co_await duel_.set_spell_trap_task(*card, set->placement);
+			return duel_.set_spell_trap_task(*card, set->placement);
 		}
 
 		std::unreachable();
 	}
 
-	auto DuelSession::start_resolved(CatalogActionPayload action) noexcept -> Progress
+	auto DuelSession::start_mapped(CatalogActionPayload action) noexcept -> progress_result_type
 	{
+		// 解析实例和校验均在启动根任务前完成,拒绝时仍可在同一轮次提交
+		auto task = prepare(action);
+		if (!task)
+		{
+			return std::unexpected{std::move(task.error())};
+		}
+
 		// 进入规则执行即结束这一轮空闲期,包括挂起或结算中途失败的动作
 		catalog_revision_ += 1;
-		action_.emplace(execute(record_ ? action : std::move(action)));
+		action_.emplace(*std::move(task));
 		action_->start();
 
 		auto result = progress();
@@ -153,7 +177,7 @@ namespace cg::flow
 		{
 			record_->steps.push_back(
 				{
-						.input = std::move(action), // NOLINT(bugprone-use-after-move)
+						.input = std::move(action),
 						.check = MatchRecord::capture(*this, result)
 				}
 			);
@@ -303,19 +327,23 @@ namespace cg::flow
 			advance->destination = duel_.turn().next_phase();
 		}
 
-		// 权威提交与重放共用完整候选校验。玩家入口已在映射时选出合法候选
-		const auto entries = duel_.expand(catalog_action_of(action));
-		const auto entry = std::ranges::find(entries, action, &CatalogEntry::action);
-		if (entry == entries.end())
+		// 主动召唤与盖放在prepare_summon中单项校验,其他门类暂按目录比对
+		if (const auto kind = catalog_action_of(action);
+			kind != CatalogAction::NORMAL_SUMMON && kind != CatalogAction::SET_SUMMON)
 		{
-			return fail(domain::RejectReason::INVALID_TARGET, "unknown catalog action");
-		}
-		if (!entry->available)
-		{
-			return fail(entry->reason.value_or(domain::RejectReason::INVALID_TARGET), "unavailable catalog action");
+			const auto entries = duel_.expand(kind);
+			const auto entry = std::ranges::find(entries, action, &CatalogEntry::action);
+			if (entry == entries.end())
+			{
+				return fail(domain::RejectReason::INVALID_TARGET, "unknown catalog action");
+			}
+			if (!entry->available)
+			{
+				return fail(entry->reason.value_or(domain::RejectReason::INVALID_TARGET), "unavailable catalog action");
+			}
 		}
 
-		return start_resolved(std::move(action));
+		return start_mapped(std::move(action));
 	}
 
 	auto DuelSession::start(const DeclareAttackAction action) noexcept -> progress_result_type

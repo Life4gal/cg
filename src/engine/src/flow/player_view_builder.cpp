@@ -160,18 +160,10 @@ namespace cg::flow
 			append_slot(player, domain::Zone::FIELD_SPELL, std::nullopt, query.select_location_card(player, domain::FieldSpellLocation{}));
 		}
 
-		const auto extra_monsters = query.collect_zone_card(domain::Player::FIRST, domain::Zone::EXTRA_MONSTER);
-		for (const auto column: {domain::FieldColumn::EX1, domain::FieldColumn::EX2})
+		// 共享格位按列读取,区域收集接口会按控制者过滤
+		for (const auto column: domain::extra_columns)
 		{
-			const auto found = std::ranges::find_if(
-				extra_monsters,
-				[column](const state::reference_slot_type card) noexcept -> bool
-				{
-					return domain::column_of(card.get().placement()) == column;
-				}
-			);
-
-			append_slot(std::nullopt, domain::Zone::EXTRA_MONSTER, column, found == extra_monsters.end() ? nullptr : &found->get());
+			append_slot(std::nullopt, domain::Zone::EXTRA_MONSTER, column, query.select_location_card(viewer_, domain::ExtraMonsterLocation{column}));
 		}
 
 		std::erase_if(

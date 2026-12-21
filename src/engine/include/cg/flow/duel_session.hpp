@@ -36,20 +36,28 @@ namespace cg::flow
 		using progress_result_type = result_type<Progress>;
 
 	private:
+		using action_task_type = execution::Task<result_type<>>;
+
 		DecisionId id_;
 		revision_type catalog_revision_;
 		execution::DecisionWait wait_;
 		Duel duel_;
 		MatchRecord* record_;
 		// 最后构造,关闭时先释放所有借用对局和等待点的帧
-		std::optional<execution::Task<result_type<>>> action_;
+		std::optional<action_task_type> action_;
 
 		[[nodiscard]] auto random_hash() const noexcept -> std::uint64_t;
 		// 规则指纹按卡密汇总列表区域,重放还需区分同名实例和候选顺序
 		[[nodiscard]] auto order_hash() const noexcept -> std::uint64_t;
 		[[nodiscard]] auto progress() noexcept -> Progress;
-		[[nodiscard]] auto execute(CatalogActionPayload action) noexcept -> execution::Task<result_type<>>;
-		[[nodiscard]] auto start_resolved(CatalogActionPayload action) noexcept -> Progress;
+		[[nodiscard]] auto prepare_summon(
+			Handle card,
+			domain::FieldColumn column,
+			domain::NormalSummonType type,
+			const handles_type& tributes
+		) noexcept -> result_type<action_task_type>;
+		[[nodiscard]] auto prepare(const CatalogActionPayload& action) noexcept -> result_type<action_task_type>;
+		[[nodiscard]] auto start_mapped(CatalogActionPayload action) noexcept -> progress_result_type;
 
 	public:
 		DuelSession(session_type session, content::CardSet cards, DuelConfig config) noexcept;

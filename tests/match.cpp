@@ -304,6 +304,130 @@ TEST_CASE("flow::MatchReplay C2 主要阶段2两张魍魉跋扈连锁,后发的�
 	CHECK(flow::MatchReplay::run(84, cards, record).value()->hash() == duel.hash());
 }
 
+TEST_CASE("flow::DuelSession 主动召唤与盖放逐项校验,拒绝后保留操作轮次和权威记录")
+{
+	using Column = domain::FieldColumn;
+	using Position = domain::Position;
+	using Reason = domain::RejectReason;
+	constexpr auto player = domain::Player::SECOND;
+	constexpr domain::CardCode low{70500001}, high{70500006}, permission{70500009}, spell{70500004}, alternative{38517737};
+	const test::TestEnvironment environment{std::array{std::filesystem::path{CG_TEST_CARDS_DIR}, std::filesystem::path{CG_CARDS_DIR}}};
+	const auto cards = environment.library.build(std::array{low, high, permission, spell, alternative}).value();
+	flow::DuelConfig config{};
+	config.first = player;
+	config.hand_size = 9;
+	for (auto& deck: config.decks)
+	{
+		deck.assign(12, low);
+	}
+	flow::MatchRecord record;
+	flow::DuelSession session{90, cards, config, record};
+	flow::PlayerSession viewer{session, player};
+	REQUIRE(checked_status(session.initialize()) == Status::IDLE);
+	auto setup = session.snapshot().value();
+	const auto& hand = setup.state.player_boards[1].selection_order;
+	const auto& other = setup.state.player_boards[0].selection_order;
+	const auto phase = session.start(flow::NormalSummonAction{hand[5], Column::C3, {}});
+	REQUIRE_FALSE(phase.has_value());
+	CHECK(phase.error().reason == Reason::WRONG_PHASE);
+	setup.phase = domain::Phase::MAIN_2;
+	auto& instances = setup.state.cards;
+	instances.at(hand[0]).placement = domain::MonsterPlacement{Column::C1, Position::FACE_UP_ATTACK};
+	instances.at(hand[1]).placement = domain::MonsterPlacement{Column::C2, Position::FACE_DOWN_DEFENSE};
+	instances.at(hand[1]).owner = domain::Player::FIRST;
+	instances.at(hand[2]).placement = domain::ExtraMonsterPlacement{Column::EX1, Position::FACE_UP_ATTACK};
+	instances.at(hand[3]).code = high;
+	instances.at(hand[4]).code = permission;
+	instances.at(hand[6]).placement = domain::GraveyardPlacement{};
+	instances.at(hand[7]).code = spell;
+	instances.at(hand[8]).code = alternative;
+	instances.at(other[0]).owner = player;
+	instances.at(other[0]).placement = domain::MonsterPlacement{Column::C1, Position::FACE_UP_ATTACK};
+	REQUIRE(session.restore(setup).has_value());
+
+	SUBCASE("两种表示的全部目录项与单项入口一致")
+	{
+		for (const auto kind: {Action::NORMAL_SUMMON, Action::SET_SUMMON})
+		{
+			const auto entries = session.expand(kind).value();
+			REQUIRE(entries.size() == (1 + 3 + 6 + 3) * domain::total_field_columns);
+			// 低星3个空位,普通上级5+4+4,放宽来源后再多4+4+3,特召怪兽无合法项
+			CHECK(std::ranges::count(entries, true, &flow::CatalogEntry::available) == 3 + 13 + 24);
+			flow::DuelSession trial{91, cards, config};
+			for (const auto& entry: entries)
+			{
+				REQUIRE(trial.restore(setup).has_value());
+				const auto result = trial.start(entry.action);
+				REQUIRE(result.has_value() == entry.available);
+				if (result)
+				{
+					CHECK(checked_status(result) == Status::IDLE);
+				}
+				else
+				{
+					CHECK(result.error().reason == entry.reason);
+				}
+			}
+		}
+		return;
+	}
+
+	const auto options = viewer.expand(Action::SET_SUMMON).value().value();
+	const auto before = session.hash();
+	const auto reject = [&](const flow::CatalogActionPayload& action, const Reason reason = Reason::INVALID_TARGET)
+	{
+		const auto result = session.start(action);
+		REQUIRE_FALSE(result.has_value());
+		CHECK(result.error().reason == reason);
+	};
+	reject(flow::NormalSummonAction{{}, Column::C3, {}});
+	reject(flow::NormalSummonAction{other[1], Column::C3, {}}, Reason::NOT_YOUR_TURN);
+	reject(flow::SetSummonAction{hand[0], Column::C3, {}});
+	reject(flow::SetSummonAction{hand[7], Column::C3, {}});
+	reject(flow::NormalSummonAction{hand[5], static_cast<Column>(5), {}});
+	reject(flow::NormalSummonAction{hand[5], Column::C3, {hand[0]}});
+	reject(flow::SetSummonAction{hand[3], Column::C3, {hand[0]}});
+	reject(flow::SetSummonAction{hand[3], Column::C3, {hand[1], hand[0]}});
+	for (const auto invalid: {flow::Handle{}, hand[0], hand[3], hand[5], hand[6], other[0], other[1]})
+	{
+		reject(flow::NormalSummonAction{hand[3], Column::C3, {hand[0], invalid}});
+	}
+	// 对方第1列及共享额外怪兽区均不能腾出己方同列
+	for (const auto column: {Column::C1, Column::C2})
+	{
+		reject(flow::SetSummonAction{hand[4], column, {hand[2], other[0]}}, Reason::ZONE_OCCUPIED);
+	}
+	CHECK(session.hash() == before);
+	CHECK(viewer.expand(Action::SET_SUMMON).value().value() == options);
+	REQUIRE(record.steps.size() == 2);
+
+	SUBCASE("原轮次可继续按本席下标提交,恢复后旧下标失效")
+	{
+		REQUIRE(checked_status(viewer.start(options.id, 0)) == Status::IDLE);
+		CHECK_FALSE(viewer.start(options.id, 0).has_value());
+		REQUIRE(session.restore(setup).has_value());
+		CHECK_FALSE(viewer.start(options.id, 0).has_value());
+		CHECK(session.hash() == before);
+	}
+	SUBCASE("直接提交混合祭品,重复输入被拒绝")
+	{
+		const flow::NormalSummonAction action{hand[4], Column::C2, {hand[1], other[0]}};
+		REQUIRE(checked_status(session.start(action)) == Status::IDLE);
+		reject(action, Reason::ALREADY_PERFORMED);
+		const auto result = session.snapshot().value();
+		CHECK(result.state.cards.at(hand[4]).summon_record.materials == action.tributes);
+		CHECK(result.state.cards.at(hand[4]).placement == domain::Placement{domain::MonsterPlacement{Column::C2, Position::FACE_UP_ATTACK}});
+	}
+	const flow::MatchReplay::Checkpoint checkpoint{.step = 1, .snapshot = setup};
+	CHECK(flow::MatchReplay::run(92, cards, record).value()->hash() == session.hash());
+	CHECK(flow::MatchReplay::run(93, cards, record, &checkpoint).value()->hash() == session.hash());
+	record.steps.at(2).input = flow::CatalogActionPayload{flow::SetSummonAction{hand[3], Column::C1, {hand[0], hand[0]}}};
+	const auto mismatch = flow::MatchReplay::run(94, cards, record);
+	REQUIRE_FALSE(mismatch.has_value());
+	CHECK(mismatch.error().reason == flow::MatchReplay::Mismatch::INPUT);
+	CHECK(mismatch.error().step == 2);
+}
+
 TEST_CASE("flow::DuelSession C2 满场时按解放后的可用列筛选通常召唤手续")
 {
 	using Request = flow::DecisionRequest;

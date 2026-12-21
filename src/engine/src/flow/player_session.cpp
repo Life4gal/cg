@@ -543,7 +543,7 @@ namespace cg::flow
 			return unsupported_view();
 		}
 
-		return session.start_resolved(std::move(action));
+		return session.start_mapped(std::move(action));
 	}
 
 	auto PlayerSession::pending() const noexcept -> result_type<std::optional<PlayerDecisionView>>

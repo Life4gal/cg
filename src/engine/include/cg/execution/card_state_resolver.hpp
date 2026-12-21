@@ -6,12 +6,12 @@
 
 #include <cg/domain/card.hpp>
 #include <cg/domain/effect.hpp>
-#include <cg/domain/summon.hpp>
 
 #include <cg/dsl/identity.hpp>
 #include <cg/dsl/vocabulary.hpp>
 
 #include <cg/execution/value.hpp>
+#include <cg/execution/normal_summon_requirement.hpp>
 
 #include <cg/utility/enum.hpp>
 
@@ -36,28 +36,6 @@ namespace cg::execution
 {
 	class Context;
 	class Interpreter;
-
-	// 一次通常召唤的要求(规则基线 + 效果放宽之后的产物)
-	// - 按原本等级确定基线,合并许可拓宽的来源,每种可用祭品数保留一条
-	class NormalSummonRequirement
-	{
-	public:
-		// dsl::MaterialSpec::size_type
-		using size_type = domain::DeckLocation::size_type;
-
-		// 祭品数(0 = 直接通常召唤/盖放)
-		size_type tributes;
-		// 可用的祭品来源
-		utility::EnumMask<domain::SummonMaterialSource> sources;
-
-		[[nodiscard]] constexpr auto operator==(const NormalSummonRequirement&) const noexcept -> bool = default;
-	};
-
-	class NormalSummonRequirementList : public std::vector<NormalSummonRequirement>
-	{
-	public:
-		using vector::vector;
-	};
 
 	// 有效值:印刷值 + 场上持续效果修正
 	class CardStateResolver
