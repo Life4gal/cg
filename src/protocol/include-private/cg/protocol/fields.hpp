@@ -118,10 +118,12 @@ namespace cg::flow
 	auto to_json(nlohmann::json& result, const PlayerView::FieldSlot& slot) noexcept -> void;
 	auto to_json(nlohmann::json& result, const PlayerView& view) noexcept -> void;
 
+	auto to_json(nlohmann::json& result, const ActionContext& context) noexcept -> void;
 	auto to_json(nlohmann::json& result, const CatalogId& id) noexcept -> void;
 	auto to_json(nlohmann::json& result, const DecisionId& id) noexcept -> void;
 	auto to_json(nlohmann::json& result, const CardLocation& location) noexcept -> void;
 	auto to_json(nlohmann::json& result, const PlayerDecisionView::SelectionCard& selection) noexcept -> void;
+	auto to_json(nlohmann::json& result, const PlayerActionView::Summon& summon) noexcept -> void;
 	auto to_json(nlohmann::json& result, const PlayerActionView::Candidate& candidate) noexcept -> void;
 	auto to_json(nlohmann::json& result, const PlayerDecisionView::TriggerOrderDecision::Choice& choice) noexcept -> void;
 	auto to_json(nlohmann::json& result, const PlayerDecisionView::ChainResponseDecision::Choice& choice) noexcept -> void;

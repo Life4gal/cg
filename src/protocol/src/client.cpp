@@ -47,15 +47,27 @@ namespace cg::protocol
 			}
 			if (const auto* start = std::get_if<Start>(&request.payload))
 			{
-				require(std::in_range<std::uint32_t>(start->index));
 				require(magic_enum::enum_contains(start->catalog.action));
-				return
+
+				nlohmann::json message
 				{
 						{"type", "start"},
 						{"request_id", id},
-						{"catalog", start->catalog},
-						{"index", start->index}
+						{"catalog", start->catalog}
 				};
+				if (const auto* summon = std::get_if<flow::PlayerActionView::Summon>(&start->input))
+				{
+					require(flow::is_normal_summon(start->catalog.action) && summon->valid_locations());
+					message["summon"] = *summon;
+				}
+				else
+				{
+					const auto index = std::get<index_type>(start->input);
+					require(!flow::is_normal_summon(start->catalog.action) && std::in_range<std::uint32_t>(index));
+					message["index"] = index;
+				}
+
+				return message;
 			}
 
 			const auto& reply = std::get<Reply>(request.payload);
@@ -79,23 +91,37 @@ namespace cg::protocol
 					.status = named<flow::SessionStatus>(value.at("status")),
 					.view = read_view(value.at("view")),
 					.pending = {},
+					.actions = std::nullopt
 			};
 			const auto& pending = value.at("pending");
 
 			if (value.contains("pending_error"))
 			{
-				require(value.size() == 8 && pending.is_null());
+				require(value.size() == 9 && pending.is_null());
+
 				current.pending = std::unexpected{named<domain::RejectReason>(value.at("pending_error"))};
 			}
 			else
 			{
-				require(value.size() == 7);
+				require(value.size() == 8);
+
 				if (!pending.is_null())
 				{
 					auto decision = read_decision(pending);
 					require(decision.id.session == session && decision.player == current.view.viewer);
 					current.pending->emplace(std::move(decision));
 				}
+			}
+
+			const auto& context = value.at("actions");
+			if (current.status == flow::SessionStatus::IDLE && current.view.viewer == current.view.turn_player)
+			{
+				require(!current.view.outcome && current.pending && !*current.pending);
+				current.actions = read_actions(context, session, current.view);
+			}
+			else
+			{
+				require(context.is_null());
 			}
 
 			return

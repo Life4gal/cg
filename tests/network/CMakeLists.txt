@@ -27,6 +27,7 @@ target_link_libraries(
 	PRIVATE
 	cg-network
 	cg-protocol
+	cg-client
 	doctest::doctest
 	nlohmann_json::nlohmann_json
 )

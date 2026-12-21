@@ -218,7 +218,7 @@ namespace cg::network
 		connection_type::result_type<> result;
 		if (const auto* start = std::get_if<protocol::Start>(&request.payload))
 		{
-			result = client.start(start->catalog, start->index);
+			result = client.start(start->catalog, start->input);
 		}
 		else
 		{

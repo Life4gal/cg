@@ -122,7 +122,7 @@ TEST_CASE("service::MatchDriver 从初始化经目录和玩家答复推进到终
 			CHECK(attack.attacker.player == second);
 			CHECK_FALSE(attack.target.has_value());
 		}
-		current = live.start(actor, view.id, 0).value();
+		current = live.start(actor, view.id, std::size_t{0}).value();
 		REQUIRE(current.first.status == expected);
 		const auto entries = replay.expand(kind).value();
 		const auto entry = std::ranges::find(entries, true, &flow::CatalogEntry::available);
@@ -320,7 +320,7 @@ TEST_CASE("service::MatchDriver 连续等待逐次转交应答权,重连保持�
 	setup.state.cards.at(other.at(0)).placement = domain::MonsterPlacement{domain::FieldColumn::C1, domain::Position::FACE_UP_ATTACK};
 	REQUIRE(match.restore(setup).has_value());
 	const auto attack = match.expand(attacker, Action::DECLARE_ATTACK).value().value();
-	auto current = match.start(attacker, attack.id, 0).value();
+	auto current = match.start(attacker, attack.id, std::size_t{0}).value();
 	std::optional<flow::DecisionId> previous;
 	const auto answer = [&]<typename Question>(const domain::Player player)
 	{
@@ -386,11 +386,13 @@ TEST_CASE("service::MatchDriver 重连保留双方已知身份,恢复成功才�
 	service::MatchDriver match{7, cards, config};
 	const auto visible = [](const service::PlayerUpdate& update) -> std::optional<domain::CardCode>
 	{
-		const auto slot = std::ranges::find_if(update.view.field,
-		                                       [](const flow::PlayerView::FieldSlot& entry) noexcept -> bool
-		                                       {
-			                                       return entry.player == second && entry.zone == domain::Zone::MONSTER && entry.column == domain::FieldColumn::C3;
-		                                       });
+		const auto slot = std::ranges::find_if(
+			update.view.field,
+			[](const flow::PlayerView::FieldSlot& entry) noexcept -> bool
+			{
+				return entry.player == second && entry.zone == domain::Zone::MONSTER && entry.column == domain::FieldColumn::C3;
+			}
+		);
 		REQUIRE(slot != update.view.field.end());
 		return slot->card.value().code;
 	};
@@ -398,7 +400,7 @@ TEST_CASE("service::MatchDriver 重连保留双方已知身份,恢复成功才�
 	CHECK(visible(initial.first) == monster);
 	CHECK(visible(initial.second) == monster);
 	const auto activate = match.expand(first, Action::ACTIVATE).value().value();
-	const auto placement = match.start(first, activate.id, 0).value();
+	const auto placement = match.start(first, activate.id, std::size_t{0}).value();
 	const auto waiting = match.reply(first, placement.first.pending.value().value().id, {0}).value();
 	const auto covered = match.reply(first, waiting.first.pending.value().value().id, {0}).value();
 	REQUIRE(covered.first.status == Status::IDLE);
@@ -432,7 +434,7 @@ TEST_CASE("service::MatchDriver 重连保留双方已知身份,恢复成功才�
 	CHECK(match.expand(first, Action::ADVANCE_PHASE).value().value() == advance);
 	CHECK(visible(match.reconnect(first).value()) == monster);
 	CHECK(visible(match.reconnect(second).value()) == monster);
-	REQUIRE(match.start(first, advance.id, 0).has_value());
+	REQUIRE(match.start(first, advance.id, std::size_t{0}).has_value());
 	const auto restored = match.restore(snapshot).value();
 	CHECK_FALSE(visible(restored.first).has_value());
 	// 恢复快照会清空历史记忆,控制者仍可查看自己场上的盖卡
@@ -460,12 +462,12 @@ TEST_CASE("service::MatchDriver 入口拒绝、规则执行失败和选发重连
 		REQUIRE(match.restore(setup).has_value());
 		const auto activate = match.expand(player, Action::ACTIVATE).value().value();
 		CHECK_FALSE(match.start(player, activate.id, activate.candidates.size()).has_value());
-		const auto placement = match.start(player, activate.id, 0).value();
+		const auto placement = match.start(player, activate.id, std::size_t{0}).value();
 		const auto failed = match.reply(player, placement.first.pending.value().value().id, {0}).value();
 		CHECK(failed.execution_error.value().reason == domain::RejectReason::RESOLUTION_FAILED);
 		CHECK(failed.first.status == Status::IDLE);
 		CHECK(failed.second.status == Status::IDLE);
-		CHECK_FALSE(match.start(player, activate.id, 0).has_value());
+		CHECK_FALSE(match.start(player, activate.id, std::size_t{0}).has_value());
 		CHECK(match.snapshot().has_value());
 		REQUIRE(record.steps.size() == 4);
 		CHECK(record.steps.back().check.error == domain::RejectReason::RESOLUTION_FAILED);
@@ -490,7 +492,7 @@ TEST_CASE("service::MatchDriver 入口拒绝、规则执行失败和选发重连
 		}
 		REQUIRE(match.restore(setup).has_value());
 		const auto activate = match.expand(player, Action::ACTIVATE).value().value();
-		const auto placement = match.start(player, activate.id, 0).value();
+		const auto placement = match.start(player, activate.id, std::size_t{0}).value();
 		const auto update = match.reply(player, placement.first.pending.value().value().id, {0}).value();
 		CHECK_FALSE(update.execution_error.has_value());
 		REQUIRE(update.first.status == Status::WAITING);

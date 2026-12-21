@@ -89,9 +89,9 @@ TEST_CASE("service::MatchRoom 双端对局在等待中换线,终局关闭后由�
 	synchronized();
 	const auto original = left.expand(Action::ADVANCE_PHASE).value().value();
 	CHECK_FALSE(right.expand(Action::ADVANCE_PHASE).value().has_value());
-	CHECK_FALSE(right.start(original.id, 0).has_value());
-	REQUIRE(left.start(original.id, 0).has_value());
-	CHECK_FALSE(left.start(original.id, 0).has_value());
+	CHECK_FALSE(right.start(original.id, std::size_t{0}).has_value());
+	REQUIRE(left.start(original.id, std::size_t{0}).has_value());
+	CHECK_FALSE(left.start(original.id, std::size_t{0}).has_value());
 	synchronized();
 	play(left, Action::ADVANCE_PHASE);
 	synchronized();
@@ -179,13 +179,13 @@ TEST_CASE("service::MatchRoom 并行两局隔离编号和消息,同一轮次仅�
 	}
 	const auto id_a = left_a.expand(Action::ADVANCE_PHASE).value().value().id;
 	const auto id_b = left_b.expand(Action::ADVANCE_PHASE).value().value().id;
-	CHECK_FALSE(left_a.start(id_b, 0).has_value());
-	CHECK_FALSE(left_b.start(id_a, 0).has_value());
+	CHECK_FALSE(left_a.start(id_b, std::size_t{0}).has_value());
+	CHECK_FALSE(left_b.start(id_a, std::size_t{0}).has_value());
 	std::barrier gate{3};
 	const auto advance = [&](const Connection client, const flow::CatalogId id) -> bool
 	{
 		gate.arrive_and_wait();
-		return client.start(id, 0).has_value();
+		return client.start(id, std::size_t{0}).has_value();
 	};
 	auto one = std::async(std::launch::async, advance, left_a, id_a);
 	auto duplicate = std::async(std::launch::async, advance, left_a, id_a);
@@ -265,7 +265,7 @@ TEST_CASE("service::MatchRoom 入口拒绝只返回原因,执行失败同步双�
 		CHECK(left.next().value() == nullptr);
 		CHECK(right.next().value() == nullptr);
 		CHECK(room.take_errors().empty());
-		REQUIRE(left.start(options.id, 0).has_value());
+		REQUIRE(left.start(options.id, std::size_t{0}).has_value());
 		const auto placement = receive(left, first, Status::WAITING);
 		CHECK_FALSE(receive(right, second, Status::WAITING).pending.value().has_value());
 		REQUIRE(left.reply(placement.pending.value()->id, {0}).has_value());
@@ -356,10 +356,10 @@ TEST_CASE("service::MatchRoom 单席积压阻止推进,清理后仍可使用原�
 	{
 		std::ignore = receive(left, first);
 		const auto id = left.expand(action).value().value().id;
-		CHECK(std::get<service::DeliveryError>(left.start(id, 0).error()) == service::DeliveryError::QUEUE_FULL);
+		CHECK(std::get<service::DeliveryError>(left.start(id, std::size_t{0}).error()) == service::DeliveryError::QUEUE_FULL);
 		CHECK(left.next().value() == nullptr);
 		std::ignore = receive(right, second);
-		REQUIRE(left.start(id, 0).has_value());
+		REQUIRE(left.start(id, std::size_t{0}).has_value());
 	}
 	for (const auto count: {0u, 2u})
 	{

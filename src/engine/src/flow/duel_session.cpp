@@ -329,7 +329,7 @@ namespace cg::flow
 
 		// 主动召唤与盖放在prepare_summon中单项校验,其他门类暂按目录比对
 		if (const auto kind = catalog_action_of(action);
-			kind != CatalogAction::NORMAL_SUMMON && kind != CatalogAction::SET_SUMMON)
+			!is_normal_summon(kind))
 		{
 			const auto entries = duel_.expand(kind);
 			const auto entry = std::ranges::find(entries, action, &CatalogEntry::action);

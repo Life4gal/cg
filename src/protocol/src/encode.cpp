@@ -66,6 +66,7 @@ namespace cg::protocol
 					{"status", name(value.status)},
 					{"view", value.view},
 					{"pending", nullptr},
+					{"actions", value.actions ? nlohmann::json(*value.actions) : nlohmann::json(nullptr)},
 			};
 
 			if (!value.pending)

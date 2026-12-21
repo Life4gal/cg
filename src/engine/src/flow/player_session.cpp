@@ -436,7 +436,7 @@ namespace cg::flow
 		}
 	}
 
-	// 展开与提交使用同一轮目录和过滤顺序,只接受本席的可用动作
+	// 展开与下标提交使用同一轮目录和过滤顺序,只接受本席的可用动作
 	auto PlayerSession::available_actions(const CatalogId& id) const noexcept -> result_type<CatalogEntries>
 	{
 		const auto& session = session_.get();
@@ -466,6 +466,82 @@ namespace cg::flow
 		);
 
 		return entries;
+	}
+
+	auto PlayerSession::start_summon(const CatalogId& id, const PlayerActionView::Summon& summon) noexcept -> progress_result_type
+	{
+		auto& session = session_.get();
+		const auto& duel = session.duel_;
+		const auto player = builder_.viewer();
+
+		if (session.action_)
+		{
+			return detail::busy();
+		}
+		if (!duel.initialized())
+		{
+			return fail(domain::RejectReason::NOT_INITIALIZED, "duel not initialized");
+		}
+		if (id.session != session.id_.session || id.revision != session.catalog_revision_ || !is_normal_summon(id.action) ||
+		    player != duel.turn().turn_player() || summon.card.player != player || !summon.valid_locations())
+		{
+			return fail(domain::RejectReason::INVALID_TARGET, "invalid summon request");
+		}
+
+		const state::Query query{duel.state()};
+
+		const auto hand = query.collect_zone_card(player, domain::Zone::HAND);
+		const auto index = *summon.card.index;
+		const auto card = index < hand.size() ? duel.handles().handle_of(hand[index]) : std::nullopt;
+		if (!card)
+		{
+			return fail(domain::RejectReason::INVALID_TARGET, "invalid hand position");
+		}
+
+		// 共享格位按实际控制者排序,玩家提交的先后顺序不进入权威记录
+		state::reference_slots_type materials;
+		materials.reserve(summon.tributes.size());
+		for (const auto& location: summon.tributes)
+		{
+			const auto tribute =
+					location.zone == domain::Zone::MONSTER
+						? query.select_location_card(*location.player, domain::MonsterLocation{*location.column})
+						: query.select_location_card(player, domain::ExtraMonsterLocation{*location.column});
+			if (!tribute)
+			{
+				return fail(domain::RejectReason::INVALID_TARGET, "invalid tribute position");
+			}
+
+			materials.emplace_back(*tribute);
+		}
+
+		std::ranges::sort(
+			materials,
+			{},
+			[player](const state::reference_slot_type tribute) noexcept -> execution::NormalSummonTribute
+			{
+				return execution::normal_summon_tribute(player, tribute);
+			}
+		);
+
+		handles_type tributes;
+		tributes.reserve(materials.size());
+		for (const auto material: materials)
+		{
+			const auto handle = duel.handles().handle_of(material);
+			if (!handle)
+			{
+				return fail(domain::RejectReason::INVALID_TARGET, "invalid tribute handle");
+			}
+			tributes.push_back(*handle);
+		}
+
+		if (id.action == CatalogAction::NORMAL_SUMMON)
+		{
+			return session.start_mapped(NormalSummonAction{.card = *card, .column = summon.column, .tributes = std::move(tributes)});
+		}
+
+		return session.start_mapped(SetSummonAction{.card = *card, .column = summon.column, .tributes = std::move(tributes)});
 	}
 
 	PlayerSession::PlayerSession(DuelSession& session, const domain::Player player) noexcept
@@ -519,7 +595,21 @@ namespace cg::flow
 		context.normal_summons.reserve(hand.size());
 		for (const auto card: hand)
 		{
-			context.normal_summons.push_back(rules.eligible(card) ? duel.normal_summon_requirements(card) : execution::NormalSummonRequirementList{});
+			auto& requirements = context.normal_summons.emplace_back();
+			if (!rules.eligible(card))
+			{
+				continue;
+			}
+
+			// 当前通常召唤只能使用场上的怪兽,仅投影实际支持的来源
+			requirements = duel.normal_summon_requirements(card);
+			std::ranges::for_each(
+				requirements,
+				[](execution::NormalSummonRequirement& requirement) noexcept -> void
+				{
+					requirement.sources.intersect_with({domain::SummonMaterialSource::FIELD, domain::SummonMaterialSource::OPPONENT_FIELD});
+				}
+			);
 		}
 
 		return context;
@@ -559,8 +649,14 @@ namespace cg::flow
 	}
 
 	// ReSharper disable once CppMemberFunctionMayBeConst
-	auto PlayerSession::start(const CatalogId& id, const index_type index) noexcept -> progress_result_type
+	auto PlayerSession::start(const CatalogId& id, const PlayerActionInput& input) noexcept -> progress_result_type
 	{
+		if (const auto* summon = std::get_if<PlayerActionView::Summon>(&input))
+		{
+			return start_summon(id, *summon);
+		}
+
+		const auto index = std::get<index_type>(input);
 		auto& session = session_.get();
 
 		auto entries = available_actions(id);

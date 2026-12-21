@@ -6,6 +6,37 @@ namespace cg::protocol
 {
 	namespace
 	{
+		[[nodiscard]] auto read_requirements(const nlohmann::json& value) noexcept(false) -> execution::NormalSummonRequirementList
+		{
+			using requirement_type = execution::NormalSummonRequirement;
+			using source_type = domain::SummonMaterialSource;
+
+			require(value.is_array());
+
+			execution::NormalSummonRequirementList entries;
+			for (const auto& entry: value)
+			{
+				const auto count = number<requirement_type::size_type>(entry.at("tributes"));
+				require(entry.size() == 2 && !std::ranges::contains(entries, count, &requirement_type::tributes));
+
+				const auto& sources = entry.at("sources");
+				require(sources.is_array() && !sources.empty());
+
+				requirement_type requirement{.tributes = count, .sources = {}};
+				for (const auto& source: sources)
+				{
+					require(source == "field" || source == "opponent_field");
+					const auto kind = source == "field" ? source_type::FIELD : source_type::OPPONENT_FIELD;
+					require(!requirement.sources.contains(kind));
+					requirement.sources.add_with(kind);
+				}
+
+				entries.push_back(requirement);
+			}
+
+			return entries;
+		}
+
 		[[nodiscard]] auto read_location(const nlohmann::json& value) noexcept(false) -> flow::CardLocation
 		{
 			const flow::CardLocation location
@@ -76,14 +107,7 @@ namespace cg::protocol
 				case NORMAL_SUMMON:
 				case SET_SUMMON:
 				{
-					require(value.size() == 3);
-
-					return flow::PlayerActionView::Summon
-					{
-							.card = read_location(value.at("card")),
-							.column = column_of(value.at("column")),
-							.tributes = array_of(value.at("tributes"), read_location),
-					};
+					return read_summon(value);
 				}
 				case FLIP_SUMMON:
 				{
@@ -255,23 +279,71 @@ namespace cg::protocol
 		}
 	}
 
+	auto read_actions(const nlohmann::json& value, const session_type session, const flow::PlayerView& view) noexcept(false) -> flow::ActionContext
+	{
+		require(value.size() == 3);
+
+		flow::ActionContext context
+		{
+				.session = session,
+				.revision = identifier(value.at("revision")),
+				.normal_summon_remaining = value.at("normal_summon_remaining").get<bool>(),
+				.normal_summons = {},
+		};
+		const auto& cards = value.at("normal_summons");
+
+		require(cards.is_array());
+		if (!context.normal_summon_remaining || !domain::is_main_phase(view.phase))
+		{
+			require(cards.empty());
+			return context;
+		}
+
+		const auto own_hand = [&](const flow::PlayerView::Zone& zone) noexcept -> bool
+		{
+			return zone.player == view.viewer && zone.zone == domain::Zone::HAND;
+		};
+		const auto hand = std::ranges::find_if(view.zones, own_hand);
+
+		require(hand != view.zones.end() && hand->count == hand->cards.size() && cards.size() == hand->count);
+		context.normal_summons = array_of(cards, read_requirements);
+
+		return context;
+	}
+
+	auto read_summon(const nlohmann::json& value) noexcept(false) -> flow::PlayerActionView::Summon
+	{
+		require(value.size() == 3 && value.at("tributes").size() <= execution::NormalSummonTribute::max_count);
+
+		flow::PlayerActionView::Summon summon
+		{
+				.card = read_location(value.at("card")),
+				.column = column_of(value.at("column")),
+				.tributes = array_of(value.at("tributes"), read_location),
+		};
+		require(summon.valid_locations());
+
+		return summon;
+	}
+
 	auto read_options(const nlohmann::json& value) noexcept(false) -> flow::PlayerActionView
 	{
 		require(value.size() == 3);
 
 		const auto id = value.at("id").get<flow::CatalogId>();
-		return
+		const auto player = named<domain::Player>(value.at("player"));
+		const auto read_candidate = [&](const nlohmann::json& item) noexcept(false) -> flow::PlayerActionView::Candidate
 		{
-				.id = id,
-				.player = named<domain::Player>(value.at("player")),
-				.candidates = array_of(
-					value.at("candidates"),
-					[id](const nlohmann::json& candidate) noexcept -> flow::PlayerActionView::Candidate
-					{
-						return read_action(id.action, candidate);
-					}
-				),
+			auto candidate = read_action(id.action, item);
+			if (const auto* summon = std::get_if<flow::PlayerActionView::Summon>(&candidate))
+			{
+				require(summon->card.player == player);
+			}
+
+			return candidate;
 		};
+
+		return {.id = id, .player = player, .candidates = array_of(value.at("candidates"), read_candidate)};
 	}
 
 	auto read_decision(const nlohmann::json& value) noexcept(false) -> flow::PlayerDecisionView

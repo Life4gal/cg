@@ -184,7 +184,7 @@ namespace cg::service
 		);
 	}
 
-	auto MatchRoom::Connection::start(const flow::CatalogId& id, const index_type index) const noexcept -> result_type<>
+	auto MatchRoom::Connection::start(const flow::CatalogId& id, const flow::PlayerActionInput& input) const noexcept -> result_type<>
 	{
 		return access<void>(
 			[&](State& state, const State::Seat& seat) noexcept -> result_type<>
@@ -193,7 +193,7 @@ namespace cg::service
 					seat,
 					[&] noexcept -> flow::result_type<MatchUpdate>
 					{
-						return state.driver->start(player_, id, index);
+						return state.driver->start(player_, id, input);
 					}
 				);
 			}

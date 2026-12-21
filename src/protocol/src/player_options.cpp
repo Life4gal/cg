@@ -37,6 +37,34 @@ namespace cg::flow
 		}
 	}
 
+	auto to_json(nlohmann::json& result, const ActionContext& context) noexcept -> void
+	{
+		const auto requirement = [](const execution::NormalSummonRequirement& entry) noexcept -> nlohmann::json
+		{
+			auto sources = nlohmann::json::array();
+			if (entry.sources.contains(domain::SummonMaterialSource::FIELD))
+			{
+				sources.push_back("field");
+			}
+			if (entry.sources.contains(domain::SummonMaterialSource::OPPONENT_FIELD))
+			{
+				sources.push_back("opponent_field");
+			}
+			return {{"tributes", entry.tributes}, {"sources", std::move(sources)}};
+		};
+		const auto hand_card = [&](const execution::NormalSummonRequirementList& entries) noexcept -> nlohmann::json
+		{
+			return choices(entries, requirement);
+		};
+
+		result =
+		{
+				{"revision", std::to_string(context.revision)},
+				{"normal_summon_remaining", context.normal_summon_remaining},
+				{"normal_summons", choices(context.normal_summons, hand_card)}
+		};
+	}
+
 	auto to_json(nlohmann::json& result, const CatalogId& id) noexcept -> void
 	{
 		const auto action = std::ranges::find(protocol::actions, id.action, &protocol::ActionName::action);
@@ -95,6 +123,16 @@ namespace cg::flow
 		result = std::get<CardLocation>(selection);
 	}
 
+	auto to_json(nlohmann::json& result, const PlayerActionView::Summon& summon) noexcept -> void
+	{
+		result =
+		{
+				{"card", summon.card},
+				{"column", std::to_underlying(summon.column)},
+				{"tributes", summon.tributes}
+		};
+	}
+
 	auto to_json(nlohmann::json& result, const PlayerActionView::Candidate& candidate) noexcept -> void
 	{
 		result = std::visit<nlohmann::json>(
@@ -109,12 +147,7 @@ namespace cg::flow
 					},
 					[](const PlayerActionView::Summon& summon) noexcept -> nlohmann::json
 					{
-						return
-						{
-								{"card", summon.card},
-								{"column", std::to_underlying(summon.column)},
-								{"tributes", summon.tributes}
-						};
+						return summon;
 					},
 					[](const PlayerActionView::FlipSummon& summon) noexcept -> nlohmann::json
 					{

@@ -1,6 +1,6 @@
 import { Arena, actions } from './arena.mjs';
 
-const version = 4;
+const version = 5;
 const params = new URLSearchParams(location.hash.slice(1));
 const port = Number(params.get('port'));
 const session = params.get('session');
@@ -40,8 +40,12 @@ function submit(type, fields) {
 	send(type, { request_id: submission, ...fields });
 }
 
-function start(catalog, index) {
-	submit('start', { catalog, index });
+function start({ id: catalog, candidates }, index) {
+	if (catalog.action === 'normal_summon' || catalog.action === 'set_summon') {
+		submit('start', { catalog, summon: candidates[index] });
+	} else {
+		submit('start', { catalog, index });
+	}
 }
 
 function shouldPass(pending) {
@@ -58,7 +62,7 @@ function offerActions() {
 	// 当前席位已处理完阶段待答。仅有一个合法推进动作时，按通常提交路径推进。
 	if (['draw', 'standby', 'end'].includes(arena.view.phase) && catalogs.length === 1) {
 		const [{ id, candidates }] = catalogs;
-		if (id.action === 'advance_phase' && candidates.length === 1) return start(id, 0);
+		if (id.action === 'advance_phase' && candidates.length === 1) return start(catalogs[0], 0);
 	}
 	arena.offer(catalogs, start);
 }
@@ -90,7 +94,7 @@ function present(message) {
 	arena.render(message, autoPass ? undefined : reply, showPlacement ? placement.column : undefined);
 	if (message.type === 'update') send('ack', { seq: message.seq });
 	if (autoPass) return pass();
-	if (message.status === 'idle' && !pending && !message.pending_error && message.view.turn_player === message.view.viewer) {
+	if (message.actions) {
 		for (const action of Object.keys(actions)) {
 			const request_id = String(++requestId);
 			queries.add(request_id);

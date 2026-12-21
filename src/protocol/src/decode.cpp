@@ -45,7 +45,7 @@ namespace cg::protocol
 	{
 		try
 		{
-			const auto message = parse<2, 5>(text);
+			const auto message = parse<4, 5>(text);
 
 			if (!message.at("version").is_number_unsigned() || message.at("version") != version)
 			{
@@ -79,7 +79,14 @@ namespace cg::protocol
 			if (type == "start")
 			{
 				require(message.size() == 5);
-				return Request{.id = request, .payload = Start{.catalog = message.at("catalog").get<flow::CatalogId>(), .index = index_of(message.at("index"))}};
+
+				const auto catalog = message.at("catalog").get<flow::CatalogId>();
+				if (flow::is_normal_summon(catalog.action))
+				{
+					return Request{.id = request, .payload = Start{.catalog = catalog, .input = read_summon(message.at("summon"))}};
+				}
+
+				return Request{.id = request, .payload = Start{.catalog = catalog, .input = index_of(message.at("index"))}};
 			}
 
 			if (type == "reply")

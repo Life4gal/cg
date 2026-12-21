@@ -416,16 +416,17 @@ export class Arena {
 	}
 
 	offer(catalogs, start) {
-		for (const { id, candidates } of catalogs) {
+		for (const catalog of catalogs) {
+			const { id, candidates } = catalog;
 			if (id.action === 'advance_phase') {
-				this.offerPhase(candidates, index => start(id, index));
+				this.offerPhase(candidates, index => start(catalog, index));
 				continue;
 			}
 			const entries = candidates.map((item, index) => ({
 				item,
 				submit: () => {
 					if (id.action === 'declare_attack') showAttack(item);
-					start(id, index);
+					start(catalog, index);
 				},
 			}));
 			const sources = Map.groupBy(entries, ({ item }) => locationKey(item.card ?? item.attacker));
@@ -483,7 +484,7 @@ export class Arena {
 	showChoices(action, entries) {
 		const list = element('div', 'choices');
 		const locations = entries.map(({ item }) => destination(item));
-		// 同一列可能有多套祭品，保留各自的原始候选下标。
+		// 同一列可能有多套祭品，按完整组合分别展示。
 		const unique = locations.every(Boolean) && new Set(locations.map(locationKey)).size === entries.length;
 		if (!unique) {
 			for (const { item, submit } of entries) list.append(choiceButton(this.view, item, submit));

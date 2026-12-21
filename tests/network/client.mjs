@@ -43,7 +43,10 @@ async function act(message) {
 	assert.equal(options.id.session, session);
 	const index = { activate: 1, normal_summon: 2 }[action] ?? 0;
 	assert.ok(index < options.candidates.length);
-	const start = { catalog: options.id, index };
+	assert.equal(options.id.revision, message.actions.revision);
+	const start = action === 'normal_summon'
+		? { catalog: options.id, summon: options.candidates[index] }
+		: { catalog: options.id, index };
 	if (applied === 1) {
 		const wrong = { ...options.id, session: session === '100' ? '101' : '100' };
 		assert.equal((await client.request('start', { catalog: wrong, index })).accepted, false);

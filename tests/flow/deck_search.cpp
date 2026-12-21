@@ -563,7 +563,7 @@ TEST_CASE("flow::PlayerSession 牌组多选穿插手牌操作后,按选择顺序
 	flow::PlayerSession owner{session, domain::Player::FIRST};
 	flow::PlayerSession opponent{session, domain::Player::SECOND};
 	const auto action = owner.expand(flow::CatalogAction::ACTIVATE).value().value();
-	REQUIRE(checked_status(owner.start(action.id, 0)) == Status::WAITING);
+	REQUIRE(checked_status(owner.start(action.id, std::size_t{0})) == Status::WAITING);
 	REQUIRE(checked_status(place_hand_spell(session)) == Status::WAITING);
 	const auto search = owner.pending().value().value();
 	const auto& choices = std::get<Request::CardSelectionDecision>(search.payload).candidates;

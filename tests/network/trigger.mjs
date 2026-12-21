@@ -33,6 +33,7 @@ const scenarios = [
 	{ session: 210, name: 'last-column', deck: [pot, ...Array(7).fill(torrent)], steps: 9 },
 	{ session: 211, name: 'summon-set', deck: summonDeck, steps: 13 },
 	{ session: 212, name: 'summon-chain', deck: summonDeck, second: Array(10).fill(pot), steps: 14 },
+	{ session: 213, name: 'direct-set', deck: Array(10).fill(rat), steps: 4 },
 ];
 const rooms = scenarios.map(({ session, name, deck, second }) => ({
 	session, tickets: [name + '-left', name + '-right'], seed: 42, decks: [deck, second ?? Array(10).fill(rat)],
@@ -56,6 +57,11 @@ async function play(port, room, scenario) {
 		for (const [index, message] of updates.entries()) {
 			assert.equal(message.seq, String(sequence));
 			assert.equal(message.pending_error, undefined);
+			if (message.status === 'idle' && message.view.turn_player === players[index]) {
+				assert.equal(typeof message.actions.revision, 'string');
+			} else {
+				assert.equal(message.actions, null);
+			}
 			assert.deepEqual(message.view.disclosures, []);
 			for (const player of players) {
 				assert.deepEqual(zone(message.view, player, 'deck').cards, []);
@@ -81,7 +87,10 @@ async function play(port, room, scenario) {
 			return hand[entry.card.index].code === choice;
 		});
 		assert.ok(candidate >= 0);
-		assert.equal((await seat.request('start', { catalog: options.id, index: candidate })).accepted, true);
+		const input = action === 'normal_summon'
+			? { catalog: options.id, summon: options.candidates[candidate] }
+			: { catalog: options.id, index: candidate };
+		assert.equal((await seat.request('start', input)).accepted, true);
 		await advance();
 	}
 
@@ -96,14 +105,17 @@ async function play(port, room, scenario) {
 	async function reconnect(index) {
 		const previous = seats[index];
 		const { pending } = updates[index];
-		// 同一连接先收到拒绝,确保之前的确认已经生效,非法答复也保留原问题
-		const invalid = { decision: pending.id, indices: [0, 0] };
-		assert.equal((await previous.request('reply', invalid)).accepted, false);
+		if (pending) {
+			// 同一连接先收到拒绝,确保之前的确认已经生效,非法答复也保留原问题
+			const invalid = { decision: pending.id, indices: [0, 0] };
+			assert.equal((await previous.request('reply', invalid)).accepted, false);
+		}
 		seats[index] = await connect(port, session, room.tickets[index]);
 		assert.equal((await seats[index].receive('bound')).acknowledged, String(sequence));
 		await previous.closed;
 		const sync = await seats[index].receive('sync');
 		assert.deepEqual(sync.pending, pending);
+		assert.deepEqual(sync.actions, updates[index].actions);
 		assert.deepEqual(sync.view, updates[index].view);
 	}
 
@@ -389,7 +401,27 @@ async function play(port, room, scenario) {
 	await advance();
 	await act(0);
 	await act(0);
-	if (scenario === 'sage') {
+	if (scenario === 'direct-set') {
+		// 从单席更新直接构造盖放,同轮被拒后换线重试,全程无召唤目录查询
+		const { actions } = updates[0];
+		assert.deepEqual(actions.normal_summons, Array(5).fill([{ tributes: 0, sources: ['field'] }]));
+		const catalog = { session, revision: actions.revision, action: 'set_summon' };
+		const summon = { card: { player: 'first', zone: 'hand', index: 4 }, column: 3, tributes: [] };
+		assert.equal((await seats[1].request('start', { catalog, summon })).accepted, false);
+		const invalid = { ...summon, card: { ...summon.card, index: 5 } };
+		assert.equal((await seats[0].request('start', { catalog, summon: invalid })).reason, 'invalid_target');
+		await reconnect(0);
+		assert.equal((await seats[0].request('start', { catalog, summon })).accepted, true);
+		await advance();
+		assert.equal((await seats[0].request('start', { catalog, summon })).accepted, false);
+		assert.equal(updates[0].actions.normal_summon_remaining, false);
+		assert.deepEqual(updates[0].actions.normal_summons, []);
+		for (const [index, { view }] of updates.entries()) {
+			const slot = view.field.find(item => item.player === 'first' && item.zone === 'monster' && item.column === 3);
+			assert.equal(slot.card.position, 'face_down_defense');
+			assert.equal(slot.card.code, index === 0 ? rat : undefined);
+		}
+	} else if (scenario === 'sage') {
 		await summonSage();
 	} else if (scenario === 'chain') {
 		await chain();

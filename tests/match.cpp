@@ -403,10 +403,10 @@ TEST_CASE("flow::DuelSession 主动召唤与盖放逐项校验,拒绝后保留�
 
 	SUBCASE("原轮次可继续按本席下标提交,恢复后旧下标失效")
 	{
-		REQUIRE(checked_status(viewer.start(options.id, 0)) == Status::IDLE);
-		CHECK_FALSE(viewer.start(options.id, 0).has_value());
+		REQUIRE(checked_status(viewer.start(options.id, std::size_t{0})) == Status::IDLE);
+		CHECK_FALSE(viewer.start(options.id, std::size_t{0}).has_value());
 		REQUIRE(session.restore(setup).has_value());
-		CHECK_FALSE(viewer.start(options.id, 0).has_value());
+		CHECK_FALSE(viewer.start(options.id, std::size_t{0}).has_value());
 		CHECK(session.hash() == before);
 	}
 	SUBCASE("直接提交混合祭品,重复输入被拒绝")
@@ -715,13 +715,13 @@ TEST_CASE("flow::MatchReplay 后手从主要阶段1直接进入结束阶段,重�
 
 	const flow::CatalogActionPayload invalid{flow::AdvancePhaseAction{domain::Phase::MAIN_2}};
 	CHECK_FALSE(session.start(invalid).has_value());
-	CHECK_FALSE(viewer.start(options.id, 2).has_value());
+	CHECK_FALSE(viewer.start(options.id, std::size_t{2}).has_value());
 	CHECK(viewer.expand(Action::ADVANCE_PHASE).value().value() == options);
 	CHECK(record.steps.size() == 7);
 
-	REQUIRE(checked_status(viewer.start(options.id, 1)) == Status::IDLE);
+	REQUIRE(checked_status(viewer.start(options.id, std::size_t{1})) == Status::IDLE);
 	CHECK(viewer.view().value().phase == domain::Phase::END);
-	CHECK_FALSE(viewer.start(options.id, 0).has_value());
+	CHECK_FALSE(viewer.start(options.id, std::size_t{0}).has_value());
 	REQUIRE(record.steps.size() == 8);
 	auto& input = std::get<flow::CatalogActionPayload>(record.steps.back().input);
 	CHECK(std::get<flow::AdvancePhaseAction>(input).destination == domain::Phase::END);
@@ -796,7 +796,7 @@ TEST_CASE("flow::MatchReplay 龙之灵庙记录权威下标,重放后送墓同�
 		REQUIRE(match.restore(setup).has_value());
 		flow::PlayerSession participant{match, player};
 		const auto activate = participant.expand(Action::ACTIVATE).value().value();
-		REQUIRE(checked_status(participant.start(activate.id, 0)) == Status::WAITING);
+		REQUIRE(checked_status(participant.start(activate.id, std::size_t{0})) == Status::WAITING);
 		REQUIRE(checked_status(test::place_hand_spell(match)) == Status::WAITING);
 		const auto prompt = participant.pending().value().value();
 		const auto& selection = std::get<flow::PlayerDecisionView::CardSelectionDecision>(prompt.payload);
@@ -949,9 +949,9 @@ TEST_CASE("flow::Match 主动操作按局与空闲轮次校验,拒绝非法输�
 	const auto advance = owner.expand(Action::ADVANCE_PHASE).value().value();
 	CHECK_FALSE(owner.expand(Action::ACTIVATE).value().has_value());
 	REQUIRE(checked_status(session.start(flow::CatalogActionPayload{flow::AdvancePhaseAction{}})) == Status::IDLE);
-	CHECK_FALSE(owner.start(advance.id, 0).has_value());
+	CHECK_FALSE(owner.start(advance.id, std::size_t{0}).has_value());
 	const auto next = owner.expand(Action::ADVANCE_PHASE).value().value();
-	REQUIRE(checked_status(owner.start(next.id, 0)) == Status::IDLE);
+	REQUIRE(checked_status(owner.start(next.id, std::size_t{0})) == Status::IDLE);
 	const auto snapshot = session.snapshot().value();
 	const auto before = owner.expand(Action::ACTIVATE).value().value();
 	REQUIRE(session.restore(snapshot).has_value());
@@ -962,20 +962,20 @@ TEST_CASE("flow::Match 主动操作按局与空闲轮次校验,拒绝非法输�
 	const auto hash = session.hash();
 	auto foreign = current.id;
 	++foreign.session;
-	CHECK_FALSE(owner.start(foreign, 0).has_value());
-	CHECK_FALSE(owner.start(before.id, 0).has_value());
-	CHECK_FALSE(opponent.start(current.id, 0).has_value());
+	CHECK_FALSE(owner.start(foreign, std::size_t{0}).has_value());
+	CHECK_FALSE(owner.start(before.id, std::size_t{0}).has_value());
+	CHECK_FALSE(opponent.start(current.id, std::size_t{0}).has_value());
 	CHECK_FALSE(owner.start(current.id, current.candidates.size()).has_value());
 	CHECK(session.hash() == hash);
 	CHECK(owner.expand(Action::ACTIVATE).value().value() == current);
-	REQUIRE(checked_status(owner.start(current.id, 0)) == Status::WAITING);
+	REQUIRE(checked_status(owner.start(current.id, std::size_t{0})) == Status::WAITING);
 	REQUIRE(checked_status(test::place_hand_spell(session)) == Status::WAITING);
 	const auto prompt = owner.pending().value().value();
 	CHECK_FALSE(owner.expand(Action::ADVANCE_PHASE).has_value());
-	CHECK_FALSE(owner.start(current.id, 0).has_value());
+	CHECK_FALSE(owner.start(current.id, std::size_t{0}).has_value());
 	CHECK(owner.pending().value().value().id == prompt.id);
 	REQUIRE(checked_status(owner.reply(prompt.id, {0})) == Status::IDLE);
-	CHECK_FALSE(owner.start(current.id, 0).has_value());
+	CHECK_FALSE(owner.start(current.id, std::size_t{0}).has_value());
 	CHECK(owner.expand(Action::ACTIVATE).value().value().id != current.id);
 }
 
@@ -1071,7 +1071,7 @@ TEST_CASE("flow::Match 玩家主动候选按手牌与场上位置提交,隐藏�
 		CHECK(choice.position == Position::FACE_UP_DEFENSE);
 		const auto changed = submit(change, 0);
 		CHECK(std::get<domain::MonsterPlacement>(changed.state.cards.at(hand[0]).placement).position == choice.position);
-		CHECK_FALSE(participant.start(flip.id, 0).has_value());
+		CHECK_FALSE(participant.start(flip.id, std::size_t{0}).has_value());
 		const auto flipped = submit(participant.expand(Action::FLIP_SUMMON).value().value(), 0);
 		CHECK(std::get<domain::MonsterPlacement>(flipped.state.cards.at(hand[1]).placement).position == Position::FACE_UP_ATTACK);
 	}

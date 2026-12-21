@@ -20,6 +20,7 @@ namespace cg::flow
 		PlayerViewBuilder builder_;
 
 		[[nodiscard]] auto available_actions(const CatalogId& id) const noexcept -> result_type<CatalogEntries>;
+		[[nodiscard]] auto start_summon(const CatalogId& id, const PlayerActionView::Summon& summon) noexcept -> progress_result_type;
 
 	public:
 		PlayerSession(DuelSession& session, domain::Player player) noexcept;
@@ -33,7 +34,7 @@ namespace cg::flow
 		[[nodiscard]] auto action_context() const noexcept -> std::optional<ActionContext>;
 		// 只展开本席此刻可用的动作,下标仅在该局本轮目录内有效
 		[[nodiscard]] auto expand(CatalogAction action) const noexcept -> result_type<std::optional<PlayerActionView>>;
-		[[nodiscard]] auto start(const CatalogId& id, index_type index) noexcept -> progress_result_type;
+		[[nodiscard]] auto start(const CatalogId& id, const PlayerActionInput& input) noexcept -> progress_result_type;
 
 		// 空闲或他人应答时返回空,无法完整表示时返回UNSUPPORTED_DECISION_VIEW
 		[[nodiscard]] auto pending() const noexcept -> result_type<std::optional<PlayerDecisionView>>;

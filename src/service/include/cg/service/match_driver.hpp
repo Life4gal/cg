@@ -42,7 +42,7 @@ namespace cg::service
 
 		[[nodiscard]] auto initialize() noexcept -> flow::result_type<MatchUpdate>;
 		[[nodiscard]] auto expand(domain::Player player, flow::CatalogAction action) const noexcept -> flow::result_type<std::optional<flow::PlayerActionView>>;
-		[[nodiscard]] auto start(domain::Player player, const flow::CatalogId& id, index_type index) noexcept -> flow::result_type<MatchUpdate>;
+		[[nodiscard]] auto start(domain::Player player, const flow::CatalogId& id, const flow::PlayerActionInput& input) noexcept -> flow::result_type<MatchUpdate>;
 		[[nodiscard]] auto reply(domain::Player player, const flow::DecisionId& id, indices_type indices) noexcept -> flow::result_type<MatchUpdate>;
 		// 同局重连沿用该玩家的身份记忆,临时展示仅随推进交付
 		[[nodiscard]] auto reconnect(domain::Player player) noexcept -> flow::result_type<PlayerUpdate>;

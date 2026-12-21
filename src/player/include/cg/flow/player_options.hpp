@@ -1,5 +1,6 @@
 #pragma once
 
+#include <algorithm>
 #include <optional>
 #include <variant>
 #include <vector>
@@ -14,6 +15,7 @@
 #include <cg/dsl/trigger_source.hpp>
 
 #include <cg/execution/attack_choice.hpp>
+#include <cg/execution/normal_summon_requirement.hpp>
 
 #include <cg/flow/input_id.hpp>
 
@@ -189,6 +191,45 @@ namespace cg::flow
 			domain::FieldColumn column;
 			std::vector<CardLocation> tributes;
 
+			// 仅检查位置的表示,具体席位、占位和祭品组合由权威会话核对
+			[[nodiscard]] constexpr auto valid_locations() const noexcept -> bool
+			{
+				const auto valid_player = [](const std::optional<domain::Player> player) noexcept -> bool
+				{
+					return player == domain::Player::FIRST || player == domain::Player::SECOND;
+				};
+
+				if (card.zone != domain::Zone::HAND || !valid_player(card.player) || card.column || !card.index ||
+				    !std::in_range<domain::HandLocation::size_type>(*card.index) || !std::ranges::contains(domain::field_columns, column) ||
+				    tributes.size() > execution::NormalSummonTribute::max_count)
+				{
+					return false;
+				}
+
+				for (const auto& tribute: tributes)
+				{
+					if (tribute.index || !tribute.column)
+					{
+						return false;
+					}
+
+					const auto main =
+							tribute.zone == domain::Zone::MONSTER &&
+							valid_player(tribute.player) &&
+							std::ranges::contains(domain::field_columns, *tribute.column);
+					const auto extra =
+							tribute.zone == domain::Zone::EXTRA_MONSTER &&
+							!tribute.player &&
+							std::ranges::contains(domain::extra_columns, *tribute.column);
+					if (!main && !extra)
+					{
+						return false;
+					}
+				}
+
+				return true;
+			}
+
 			[[nodiscard]] constexpr auto operator==(const Summon&) const noexcept -> bool = default;
 		};
 
@@ -257,5 +298,12 @@ namespace cg::flow
 		std::vector<Candidate> candidates;
 
 		[[nodiscard]] constexpr auto operator==(const PlayerActionView&) const noexcept -> bool = default;
+	};
+
+	// 逐类迁移主动操作,完整参数与目录下标互斥
+	class PlayerActionInput : public std::variant<std::size_t, PlayerActionView::Summon>
+	{
+	public:
+		using variant::variant;
 	};
 }

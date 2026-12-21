@@ -97,7 +97,9 @@ TEST_CASE("client::Session 本席手牌按实例选择,确认前可撤销取消,
 	CHECK_FALSE(client.select_column(Column::C1));
 	CHECK(client.apply(driver.reconnect(second).value()));
 	CHECK(client.submitting());
-	const auto rejected = std::unexpected{service::PlayerError{domain::RejectReason::INVALID_TARGET}};
+	const auto invalid = driver.start(second, request.catalog, Summon{hand(5), Column::C3, {}});
+	REQUIRE_FALSE(invalid.has_value());
+	const auto rejected = std::unexpected{service::PlayerError{invalid.error().reason}};
 	CHECK_FALSE(client.resolve(request.request + 1, rejected));
 	REQUIRE(client.resolve(request.request, rejected));
 	CHECK_FALSE(client.submitting());
@@ -108,12 +110,13 @@ TEST_CASE("client::Session 本席手牌按实例选择,确认前可撤销取消,
 	CHECK_FALSE(client.resolve(request.request, rejected));
 	CHECK(client.submitting());
 
-	// 以v4目录对照本地生成的完整动作,仅提交最终选择
-	const auto catalog = driver.expand(second, Action::SET_SUMMON).value().value();
-	REQUIRE(retry.catalog == catalog.id);
-	const auto found = std::ranges::find(catalog.candidates, flow::PlayerActionView::Candidate{retry.summon});
-	REQUIRE(found != catalog.candidates.end());
-	const auto result = driver.start(second, retry.catalog, static_cast<std::size_t>(found - catalog.candidates.begin())).value();
+	CHECK_FALSE(driver.start(first, retry.catalog, retry.summon).has_value());
+	CHECK_FALSE(driver.start(second, {11, actions.revision, Action::SET_SUMMON}, retry.summon).has_value());
+	CHECK_FALSE(driver.start(second, {10, actions.revision, Action::FLIP_SUMMON}, retry.summon).has_value());
+	CHECK(driver.reconnect(second).value().actions == actions);
+	CHECK(record.steps.size() == 2);
+	const auto result = driver.start(second, retry.catalog, retry.summon).value();
+	CHECK_FALSE(driver.start(second, retry.catalog, retry.summon).has_value());
 	REQUIRE(client.resolve(retry.request, {}));
 	CHECK_FALSE(client.resolve(retry.request, rejected));
 	CHECK_FALSE(client.begin_summon(hand(0), Type::SET));
@@ -142,7 +145,8 @@ TEST_CASE("client::Session 满场上级召唤按已选祭品筛选下一步,隐�
 	{
 		deck.assign(16, low);
 	}
-	service::MatchDriver driver{20, cards, config};
+	flow::MatchRecord record;
+	service::MatchDriver driver{20, cards, config, record};
 	REQUIRE(driver.initialize().has_value());
 	auto setup = driver.snapshot().value();
 	setup.phase = domain::Phase::MAIN_2;
@@ -215,13 +219,39 @@ TEST_CASE("client::Session 满场上级召唤按已选祭品筛选下一步,隐�
 	REQUIRE(client.toggle_tribute(enemy));
 	REQUIRE(client.toggle_tribute(own2));
 	REQUIRE(client.select_column(Column::C2));
-	CHECK(client.confirm().value().summon == submission.summon);
+	const auto retry = client.confirm().value();
+	CHECK(retry.summon == submission.summon);
+	CHECK_FALSE(driver.start(second, submission.catalog, submission.summon).has_value());
+	const auto reject = [&](const Summon& summon)
+	{
+		CHECK_FALSE(driver.start(second, retry.catalog, summon).has_value());
+	};
+	const flow::CardLocation other_extra{std::nullopt, domain::Zone::EXTRA_MONSTER, Column::EX2, std::nullopt};
+	reject({hand(0), Column::C2, {own2, own2}});
+	reject({hand(0), Column::C2, {own2, hand(1)}});
+	reject({hand(0), Column::C2, {own2, monster(first, Column::C3)}});
+	reject({hand(0), Column::C2, {extra, enemy}});
+	reject({hand(1), Column::C2, {own2, other_extra}});
+	reject({hand(0), static_cast<Column>(99), {own2, enemy}});
+	reject({hand(0), Column::C2, {own2, {first, domain::Zone::EXTRA_MONSTER, Column::EX2, {}}}});
+	reject({{first, domain::Zone::HAND, {}, 0}, Column::C2, {own2, enemy}});
+	CHECK(record.steps.size() == 3);
+	CHECK(driver.reconnect(second).value().actions == changed.second.actions);
+	REQUIRE(driver.start(second, retry.catalog, retry.summon).has_value());
+	CHECK(flow::MatchReplay::run(21, cards, record).value()->hash() == driver.hash());
 	REQUIRE(client.apply(driver.restore(setup).value().second));
 	REQUIRE(client.begin_summon(hand(1), Type::SET));
 	REQUIRE(client.toggle_tribute(extra));
 	REQUIRE(client.apply(driver.restore(setup).value().second));
 	CHECK_FALSE(client.draft().has_value());
 	CHECK_FALSE(client.confirm().has_value());
+
+	// 共享格位没有席位字段,按实际控制者和列规范化后记录
+	const auto catalog = flow::CatalogId{20, client.current()->actions->revision, Action::SET_SUMMON};
+	REQUIRE(driver.start(second, catalog, Summon{hand(0), Column::C2, {other_extra, own2}}).has_value());
+	const auto& action = std::get<flow::CatalogActionPayload>(record.steps.back().input);
+	CHECK(std::get<flow::SetSummonAction>(action).tributes == flow::handles_type{own[1], other[1]});
+	CHECK(flow::MatchReplay::run(22, cards, record).value()->hash() == driver.hash());
 }
 
 TEST_CASE("client::Session 召唤进入真实待答时双方失去主动操作,迟到的提交结果不能恢复旧轮次")
@@ -249,8 +279,9 @@ TEST_CASE("client::Session 召唤进入真实待答时双方失去主动操作,�
 	REQUIRE(left.begin_summon(left.summonable().at(0), Type::SUMMON));
 	REQUIRE(left.select_column(Column::C1));
 	const auto request = left.confirm().value();
-	const auto waiting = driver.start(first, request.catalog, 0).value();
+	const auto waiting = driver.start(first, request.catalog, request.summon).value();
 	REQUIRE(waiting.first.status == flow::SessionStatus::WAITING);
+	CHECK_FALSE(driver.start(first, request.catalog, request.summon).has_value());
 	CHECK_FALSE(waiting.first.actions.has_value());
 	CHECK_FALSE(waiting.second.actions.has_value());
 	REQUIRE(left.apply(waiting.first));

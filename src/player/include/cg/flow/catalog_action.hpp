@@ -34,4 +34,9 @@ namespace cg::flow
 		// 盖放魔法/陷阱
 		SET_SPELL_TRAP,
 	};
+
+	[[nodiscard]] constexpr auto is_normal_summon(const CatalogAction action) noexcept -> bool
+	{
+		return action == CatalogAction::NORMAL_SUMMON || action == CatalogAction::SET_SUMMON;
+	}
 }

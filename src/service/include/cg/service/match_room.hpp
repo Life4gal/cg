@@ -58,7 +58,7 @@ namespace cg::service
 			[[nodiscard]] auto synchronize() const noexcept -> result_type<PlayerSynchronization>;
 
 			[[nodiscard]] auto expand(flow::CatalogAction action) const noexcept -> result_type<std::optional<flow::PlayerActionView>>;
-			[[nodiscard]] auto start(const flow::CatalogId& id, index_type index) const noexcept -> result_type<>;
+			[[nodiscard]] auto start(const flow::CatalogId& id, const flow::PlayerActionInput& input) const noexcept -> result_type<>;
 			[[nodiscard]] auto reply(const flow::DecisionId& id, indices_type indices) const noexcept -> result_type<>;
 			[[nodiscard]] auto disconnect() const noexcept -> result_type<>;
 		};
