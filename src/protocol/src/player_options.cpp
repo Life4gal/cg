@@ -6,6 +6,16 @@
 
 #include <libassert/assert.hpp>
 
+namespace cg::protocol
+{
+	[[nodiscard]] auto name(const flow::CatalogAction action) noexcept -> std::string_view
+	{
+		const auto entry = std::ranges::find(actions, action, &ActionName::action);
+		LIBASSERT_DEBUG_ASSERT(entry != actions.end());
+		return entry->name;
+	}
+}
+
 namespace cg::flow
 {
 	namespace
@@ -67,14 +77,11 @@ namespace cg::flow
 
 	auto to_json(nlohmann::json& result, const CatalogId& id) noexcept -> void
 	{
-		const auto action = std::ranges::find(protocol::actions, id.action, &protocol::ActionName::action);
-		LIBASSERT_DEBUG_ASSERT(action != protocol::actions.end());
-
 		result =
 		{
 				{"session", std::to_string(id.session)},
 				{"revision", std::to_string(id.revision)},
-				{"action", action->name}
+				{"action", name(id.action)}
 		};
 	}
 

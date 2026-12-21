@@ -1,0 +1,246 @@
+#include "host.hpp"
+
+#include <algorithm>
+#include <array>
+
+#include <cg/protocol/player_json.hpp>
+
+#include <nlohmann/json.hpp>
+
+namespace cg::host
+{
+	namespace
+	{
+		constexpr std::array<std::string_view, 3> timings{"auto", "on", "off"};
+	}
+
+	auto Host::locked() const noexcept -> bool
+	{
+		return link_ != Link::READY || !session_.current() || showing_ || !queries_.empty() || submission_.has_value();
+	}
+
+	auto Host::publish() noexcept -> void
+	{
+		if (!page_)
+		{
+			return;
+		}
+
+		nlohmann::json state
+		{
+				{"type", "state"}, {"frame", std::to_string(++frame_)}, {"locked", locked()},
+				{"timing", timings[std::to_underlying(timing_)]}, {"notice", notice_},
+				{"view", nullptr},
+				{"pending", nullptr},
+				{"draft", nullptr},
+				{"options", nlohmann::json::array()},
+		};
+		if (const auto& current = session_.current())
+		{
+			state["view"] = current->view;
+			state["status"] = protocol::name(current->status);
+			if (showing_)
+			{
+				state["display"] = std::to_string(sequence_);
+			}
+			else
+			{
+				state["view"].erase("disclosures");
+			}
+			if (!current->pending)
+			{
+				state["pending_error"] = protocol::name(current->pending.error());
+			}
+		}
+		if (!locked())
+		{
+			if (const auto* question = session_.pending())
+			{
+				auto& prompt = state["pending"];
+				prompt = *question;
+				prompt.erase("id");
+				if (placement_)
+				{
+					state["placement"] = std::to_underlying(*placement_);
+				}
+			}
+			for (const auto& view: catalogs_)
+			{
+				state["options"].push_back({{"action", protocol::name(view.id.action)}, {"candidates", view.candidates}});
+			}
+			state["summonable"] = session_.summonable();
+			if (const auto& draft = session_.draft())
+			{
+				state["draft"] =
+				{
+						{"card", draft->card}, {"tributes", draft->tributes},
+						{"candidates", draft->candidates}, {"columns", draft->columns},
+						{"action", draft->type == domain::NormalSummonType::SUMMON ? "normal_summon" : "set_summon"}
+				};
+			}
+		}
+
+		display(state.dump());
+	}
+
+	auto Host::authenticate(const std::string_view text) const noexcept -> bool
+	{
+		const auto message = nlohmann::json::parse(text, nullptr, false);
+		return
+				message.is_object() &&
+				message.size() == 2 &&
+				message.contains("type") &&
+				message.at("type") == "attach" &&
+				message.contains("token") &&
+				message.at("token") == config_.token;
+	}
+
+	auto Host::interact(const std::string_view text) noexcept -> void
+	{
+		try
+		{
+			const auto message = nlohmann::json::parse(text);
+			if (message.at("type") == "shown")
+			{
+				if (showing_ && message.at("display") == std::to_string(sequence_))
+				{
+					showing_ = false;
+					acknowledge();
+				}
+				return;
+			}
+
+			if (message.at("type") == "intent" && message.at("frame") == std::to_string(frame_) && !locked())
+			{
+				notice_.clear();
+				if (intent(message))
+				{
+					respond();
+					return;
+				}
+
+				notice_ = "无效的操作";
+			}
+		}
+		catch (const nlohmann::json::exception&)
+		{
+			notice_ = "无效的操作";
+		}
+
+		publish();
+	}
+
+	auto Host::reply(const nlohmann::json& indices, const flow::PlayerDecisionView& question) noexcept(false) -> bool
+	{
+		if (!indices.is_array())
+		{
+			return false;
+		}
+
+		const auto size = std::visit(
+			[](const auto& decision)
+			{
+				return decision.candidates.size();
+			},
+			question.payload
+		);
+
+		protocol::indices_type result;
+		for (const auto& index: indices)
+		{
+			if (!index.is_number_unsigned() || index >= size)
+			{
+				return false;
+			}
+
+			result.push_back(index.get<protocol::index_type>());
+		}
+
+		if (const auto* location = std::get_if<flow::PlayerDecisionView::FieldLocationDecision>(&question.payload);
+			location && result.size() == 1 && location->candidates[result.front()].zone == domain::Zone::MONSTER)
+		{
+			placement_ = location->candidates[result.front()].column;
+		}
+
+		submit(protocol::Reply{.decision = question.id, .indices = std::move(result)});
+		return true;
+	}
+
+	auto Host::intent(const nlohmann::json& message) noexcept(false) -> bool
+	{
+		const auto& kind = message.at("kind");
+		if (kind == "timing")
+		{
+			const auto mode = std::ranges::find(timings, message.at("mode").get<std::string>());
+			if (mode == timings.end())
+			{
+				return false;
+			}
+
+			timing_ = static_cast<client::Timing>(mode - timings.begin());
+			return true;
+		}
+
+		if (const auto* question = session_.pending())
+		{
+			return kind == "reply" && reply(message.at("indices"), *question);
+		}
+
+		if (kind == "cancel")
+		{
+			return session_.cancel();
+		}
+
+		if (kind == "undo")
+		{
+			return session_.undo();
+		}
+
+		const auto& value = message.at("index");
+		if (!value.is_number_unsigned())
+		{
+			return false;
+		}
+
+		const auto index = value.get<protocol::index_type>();
+		if (const auto& draft = session_.draft())
+		{
+			if (kind == "toggle_tribute")
+			{
+				const auto& choices = message.at("selected").get<bool>() ? draft->tributes : draft->candidates;
+				return index < choices.size() && session_.toggle_tribute(choices[index]);
+			}
+
+			if (kind == "select_column" && index < draft->columns.size() && session_.select_column(draft->columns[index]))
+			{
+				auto request = session_.confirm().value();
+				summon_request_ = request.request;
+				submit(protocol::Start{.catalog = request.catalog, .input = std::move(request.summon)});
+				return true;
+			}
+
+			return false;
+		}
+
+		const auto& action = message.at("action").get_ref<const std::string&>();
+		if (kind == "begin_summon" && index < session_.summonable().size() && (action == "normal_summon" || action == "set_summon"))
+		{
+			const auto type = action == "normal_summon" ? domain::NormalSummonType::SUMMON : domain::NormalSummonType::SET;
+			return session_.begin_summon(session_.summonable()[index], type);
+		}
+
+		if (kind == "choose")
+		{
+			for (const auto& view: catalogs_)
+			{
+				if (action == protocol::name(view.id.action) && index < view.candidates.size())
+				{
+					submit(protocol::Start{.catalog = view.id, .input = index});
+					return true;
+				}
+			}
+		}
+
+		return false;
+	}
+}

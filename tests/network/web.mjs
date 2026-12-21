@@ -3,7 +3,7 @@ import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { createConnection } from 'node:net';
 import { createInterface } from 'node:readline';
-import { connect } from './socket.mjs';
+import { attach } from './seat.mjs';
 
 // 从 Visual Studio 使用的入口启动,只凭控制台提供的两个地址进入同一局。
 const launcher = spawn(process.argv[2], ['--no-browser'], { windowsHide: true, stdio: ['pipe', 'pipe', 'inherit'] });
@@ -16,48 +16,64 @@ async function readSeat(label) {
 	assert.ok(value?.startsWith(label + ' http://127.0.0.1:'));
 	const url = new URL(value.slice(label.length + 1));
 	const params = new URLSearchParams(url.hash.slice(1));
-	return { origin: url.origin, port: params.get('port'), session: params.get('session'), ticket: params.get('ticket') };
+	assert.deepEqual([...params.keys()], ['port', 'token']);
+	return { origin: url.origin, port: params.get('port'), token: params.get('token') };
 }
 
 try {
 	const first = await readSeat('先手');
 	const second = await readSeat('后手');
 	assert.equal(first.origin, second.origin);
-	assert.equal(first.port, second.port);
-	assert.equal(first.session, second.session);
-	assert.notEqual(first.ticket, second.ticket);
+	assert.notEqual(first.port, second.port);
+	assert.notEqual(first.token, second.token);
 	for (const path of ['/', '/client.mjs', '/arena.mjs', '/arena.css', '/cards/8240199.json']) {
 		const response = await fetch(first.origin + path);
 		assert.equal(response.status, 200, path);
 		assert.ok((await response.text()).length > 2);
 	}
 
-	const seats = await Promise.all([first, second].map(seat => connect(seat.port, seat.session, seat.ticket)));
-	await Promise.all(seats.map(seat => seat.receive('bound')));
-	async function checkPhase(phase) {
-		const updates = await Promise.all(seats.map(seat => seat.receive('update')));
-		assert.deepEqual(updates.map(update => update.view.viewer), ['first', 'second']);
-		for (const [index, update] of updates.entries()) {
-			assert.equal(update.view.phase, phase);
-			seats[index].send('ack', { seq: update.seq });
-		}
-	}
+	const [left, right] = await Promise.all([first, second].map(attach));
+	const opening = await left.receive();
+	assert.equal(opening.view.viewer, 'first');
+	assert.equal(opening.view.phase, 'main_1');
+	assert.equal(opening.timing, 'auto');
+	assert.ok(opening.options.every(item => !['normal_summon', 'set_summon'].includes(item.action)));
+	const wrong = await attach({ ...first, token: second.token });
+	await wrong.closed;
+	await assert.rejects(attach({ ...first, origin: 'http://127.0.0.1:1' }));
 
-	async function advance(seat, phase, destinations, index = 0) {
-		await checkPhase(phase);
-		const { options } = await seat.request('expand', { action: 'advance_phase' }, 'options');
-		assert.deepEqual(options.candidates.map(item => item.destination), destinations);
-		assert.ok((await seat.request('start', { catalog: options.id, index })).accepted);
-	}
-
-	await advance(seats[0], 'draw', ['standby']);
-	await advance(seats[0], 'standby', ['main_1']);
-	await advance(seats[0], 'main_1', ['end']);
-	await advance(seats[0], 'end', ['end_turn']);
-	await advance(seats[1], 'draw', ['standby']);
-	await advance(seats[1], 'standby', ['main_1']);
-	await advance(seats[1], 'main_1', ['battle', 'end'], 1);
-	await checkPhase('end');
+	const begin = { action: 'normal_summon', index: 0 };
+	left.intent(opening, 'begin_summon', begin);
+	const draft = await left.receive();
+	assert.deepEqual(draft.draft.columns, [0, 1, 2, 3, 4]);
+	left.intent(opening, 'select_column', { index: 2 });
+	assert.deepEqual((await left.receive()).draft, draft.draft);
+	const refreshed = await attach(first);
+	await left.closed;
+	let current = await refreshed.receive();
+	assert.equal(current.draft, null);
+	refreshed.intent(current, 'begin_summon', begin);
+	refreshed.intent(await refreshed.receive(), 'cancel');
+	current = await refreshed.receive();
+	assert.equal(current.draft, null);
+	assert.deepEqual(current.view, opening.view);
+	const phase = state => state.options.find(item => item.action === 'advance_phase').candidates;
+	assert.deepEqual(phase(current), [{ destination: 'end' }]);
+	refreshed.intent(current, 'choose', { action: 'advance_phase', index: 0 });
+	const next = await right.receive(state => !state.locked && state.view.turn_player === 'second' && state.view.phase === 'main_1');
+	assert.equal(next.view.viewer, 'second');
+	assert.deepEqual(phase(next), [{ destination: 'battle' }, { destination: 'end' }]);
+	right.intent(next, 'begin_summon', { action: 'set_summon', index: 0 });
+	const set = await right.receive();
+	right.intent(set, 'select_column', { index: 2 });
+	right.intent(set, 'select_column', { index: 2 });
+	const after = await right.receive();
+	assert.deepEqual(after.summonable, []);
+	const monster = view => view.field.find(item => item.player === 'second' && item.zone === 'monster' && item.column === 2).card;
+	assert.ok(monster(after.view).code);
+	const opponent = await refreshed.receive(state => !state.locked && monster(state.view));
+	assert.equal(monster(opponent.view).code, undefined);
+	assert.equal(monster(opponent.view).position, 'face_down_defense');
 
 	// 浏览器保留预连接时也能正常停止
 	const { hostname, port } = new URL(first.origin);
@@ -72,7 +88,7 @@ try {
 		}
 	}
 	assert.equal((await stopped)[0], 0);
-	await closed;
+	await Promise.all([closed, right.closed, refreshed.closed]);
 	assert.deepEqual(replay, { session: 1, steps: 8, errors: 0 });
 	await assert.rejects(fetch(first.origin));
 } finally {

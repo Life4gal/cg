@@ -55,6 +55,10 @@ TEST_CASE("client::Session 本席手牌按实例选择,确认前可撤销取消,
 	CHECK_FALSE(client.apply(initial.first));
 	REQUIRE(client.apply(initial.second));
 	CHECK(client.summonable().empty());
+	const auto advance = driver.expand(second, Action::ADVANCE_PHASE).value().value();
+	CHECK(client.should_advance(std::array{advance}));
+	CHECK_FALSE(client.should_advance({}));
+	CHECK_FALSE(client.should_advance(std::array{advance, advance}));
 
 	auto setup = driver.snapshot().value();
 	setup.phase = domain::Phase::MAIN_1;
@@ -71,6 +75,7 @@ TEST_CASE("client::Session 本席手牌按实例选择,确认前可撤销取消,
 	CHECK(driver.reconnect(second).value().actions == update.second.actions);
 	CHECK_FALSE(driver.reconnect(first).value().actions.has_value());
 	REQUIRE(client.apply(update.second));
+	CHECK_FALSE(client.should_advance(std::array{advance}));
 	CHECK(client.summonable() == std::vector{hand(0), hand(3), hand(4)});
 	CHECK_FALSE(client.begin_summon(hand(1), Type::SUMMON));
 	CHECK_FALSE(client.begin_summon(hand(2), Type::SET));
@@ -295,4 +300,33 @@ TEST_CASE("client::Session 召唤进入真实待答时双方失去主动操作,�
 	const auto after = driver.reply(second, question.id, {}).value();
 	REQUIRE(left.apply(after.first));
 	CHECK_FALSE(left.current()->actions.value().normal_summon_remaining);
+}
+
+TEST_CASE("client::Session 自动时点只放过零连锁无提示的响应,关闭时点保留必要待答")
+{
+	using Decision = flow::PlayerDecisionView;
+	using Timing = client::Timing;
+	client::Session session{40, first};
+	CHECK_FALSE(session.should_pass(Timing::OFF));
+	service::PlayerUpdate update{};
+	update.status = flow::SessionStatus::WAITING;
+	update.view.initialized = true;
+	update.view.viewer = first;
+	const auto check = [&](Decision::Payload question, const bool automatic, const bool off)
+	{
+		update.pending = Decision{{40, 1}, first, std::move(question)};
+		REQUIRE(session.apply(update));
+		CHECK_FALSE(session.should_pass(Timing::ON));
+		CHECK(session.should_pass(Timing::AUTO) == automatic);
+		CHECK(session.should_pass(Timing::OFF) == off);
+	};
+	check(Decision::ChainResponseDecision{0, domain::EffectSpeed::QUICK, false, {}}, true, true);
+	check(Decision::ChainResponseDecision{0, domain::EffectSpeed::QUICK, true, {}}, false, true);
+	check(Decision::ChainResponseDecision{1, domain::EffectSpeed::QUICK, false, {}}, false, true);
+	check(Decision::TriggerOrderDecision{true, {}}, false, true);
+	check(Decision::TriggerOrderDecision{false, {}}, false, false);
+	check(Decision::CardSelectionDecision{0, 1, {}}, false, false);
+	check(Decision::AttackReplayDecision{}, false, false);
+	check(Decision::FieldLocationDecision{}, false, false);
+	check(Decision::MonsterPositionDecision{}, false, false);
 }

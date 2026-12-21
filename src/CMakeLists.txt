@@ -12,7 +12,9 @@ add_subdirectory(service)
 add_subdirectory(network)
 # 服务端可执行程序
 add_subdirectory(server)
-# 客户端
+# 单席客户端
 add_subdirectory(client)
+# 单席本机宿主
+add_subdirectory(client-host)
 # 客户端-渲染端
 add_subdirectory(render)

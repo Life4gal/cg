@@ -1,5 +1,5 @@
 const phases = { draw: '抽卡阶段', standby: '准备阶段', main_1: '主要阶段 1', battle: '战斗阶段', main_2: '主要阶段 2', end: '结束阶段' };
-export const actions = {
+const actions = {
 	normal_summon: '通常召唤', set_summon: '盖放怪兽', flip_summon: '反转召唤', change_position: '变更表示',
 	activate: '发动', set_spell_trap: '盖放魔陷', declare_attack: '攻击宣言', advance_phase: '推进阶段',
 };
@@ -96,7 +96,7 @@ function findSlot(view, location) {
 	return view?.field.find(slot => slot.zone === location.zone && slot.player === location.player && slot.column === location.column);
 }
 
-// 以当前视图的位置匹配操作。相同落点存在多套祭品时，仍须在列表中明确选择。
+// 以当前视图的位置匹配操作。
 const targets = new Map();
 const actionClasses = Object.keys(actions).map(action => 'action-' + action);
 
@@ -231,10 +231,6 @@ function choiceButton(view, item, click) {
 	const source = item.card ?? item.source ?? item.attacker ?? item.target ?? item;
 	const code = item.effect?.code ?? codeAt(view, source);
 	const parts = [];
-	if (item.tributes) {
-		for (const tribute of item.tributes) parts.push('解放 ' + describe(view, tribute));
-		parts.push('→ 第 ' + (item.column + 1) + ' 列');
-	}
 	if (item.placement) parts.push('→ ' + describe(view, item.placement));
 	if (item.attacker) parts.push(item.target ? '→ ' + describe(view, item.target) : '直接攻击');
 	if (item.position) parts.push(positions[item.position]);
@@ -347,7 +343,6 @@ function prompt(view, question, reply, column) {
 }
 
 function destination(item) {
-	if (item.column !== undefined) return { player: item.card.player, zone: 'monster', column: item.column };
 	if (item.placement?.column !== undefined) return { player: item.card.player, ...item.placement };
 	return item.target;
 }
@@ -372,7 +367,11 @@ function showAttack({ attacker, target }) {
 export class Arena {
 	constructor() {
 		document.addEventListener('click', event => {
-			if (controls.contains(event.target)) return;
+			if (controls.contains(event.target) || event.target.closest('#timing, #gallery, #preview')) return;
+			if (controls.matches('.summon-draft') && !event.target.closest('.available')) {
+				this.intent('cancel');
+				return;
+			}
 			if (controls.matches('.action-choices') && event.target.closest('.available')) return;
 			if (controls.matches('.card-menu, .phase-menu, .action-choices')) this.showMenu();
 		}, true);
@@ -391,8 +390,9 @@ export class Arena {
 		showCards('展示卡片', cards);
 	}
 
-	render(message, reply, column) {
-		const { view, pending, pending_error } = message;
+	render(message, intent) {
+		this.intent = intent;
+		const { view, pending, pending_error, placement, draft, options, summonable } = message;
 		if (gallery.open && gallery.querySelector('h2').textContent !== '展示卡片') gallery.close();
 		this.phaseNode = drawField(view, this.view);
 		this.view = view;
@@ -408,31 +408,65 @@ export class Arena {
 		} else if (pending_error) {
 			controls.textContent = '当前问题无法显示 · ' + pending_error;
 		} else if (pending) {
-			if (reply) prompt(view, pending, reply, column);
+			prompt(view, pending, indices => intent('reply', { indices }), placement);
+		} else if (draft) {
+			this.showSummon(draft);
+		} else if (options.length || summonable?.length) {
+			this.offer(options, summonable);
 		} else if (message.status === 'waiting' || view.turn_player !== view.viewer) {
 			controls.className = 'waiting';
 			controls.textContent = '等待对方操作';
 		}
 	}
 
-	offer(catalogs, start) {
-		for (const catalog of catalogs) {
-			const { id, candidates } = catalog;
-			if (id.action === 'advance_phase') {
-				this.offerPhase(candidates, index => start(catalog, index));
+	showSummon({ card, action, candidates, tributes, columns }) {
+		controls.className = 'summon-draft';
+		const title = candidates.length ? '选择祭品' : '选择落点';
+		controls.append(element('h2', '', actions[action]), element('span', '',
+			candidates.length && columns.length ? '选择祭品或落点' : title));
+		targets.get(locationKey(card)).classList.add('summoning');
+		const toggle = (index, selected) => this.intent('toggle_tribute', { index, selected });
+		highlight(candidates, index => toggle(index, false), 'tribute');
+		for (const [index, location] of tributes.entries()) {
+			const slot = targets.get(locationKey(location));
+			slot.classList.add('available', 'released');
+			slot.onclick = () => toggle(index, true);
+			controls.append(button('撤回 · ' + describe(this.view, location), () => toggle(index, true)));
+		}
+		// 解放腾出的格位可以直接选为落点,撤回操作仍可在右侧进行
+		for (const [index, column] of columns.entries()) {
+			const slot = targets.get(locationKey(monsterZone(this.view, column)));
+			slot.classList.add('available', 'destination');
+			slot.onclick = () => this.intent('select_column', { index });
+		}
+		controls.append(button('上一步', () => this.intent('undo')), button('取消', () => this.intent('cancel')));
+	}
+
+	offer(catalogs, summonable) {
+		for (const [index, card] of summonable.entries()) {
+			const choices = new Map();
+			for (const action of ['normal_summon', 'set_summon']) {
+				choices.set(action, [{ item: { card }, submit: () => this.intent('begin_summon', { action, index }) }]);
+			}
+			this.sources.set(locationKey(card), choices);
+		}
+		for (const { action, candidates } of catalogs) {
+			const choose = index => this.intent('choose', { action, index });
+			if (action === 'advance_phase') {
+				this.offerPhase(candidates, choose);
 				continue;
 			}
 			const entries = candidates.map((item, index) => ({
 				item,
 				submit: () => {
-					if (id.action === 'declare_attack') showAttack(item);
-					start(catalog, index);
+					if (action === 'declare_attack') showAttack(item);
+					choose(index);
 				},
 			}));
 			const sources = Map.groupBy(entries, ({ item }) => locationKey(item.card ?? item.attacker));
 			for (const [key, group] of sources) {
 				if (!this.sources.has(key)) this.sources.set(key, new Map());
-				this.sources.get(key).set(id.action, group);
+				this.sources.get(key).set(action, group);
 			}
 		}
 		this.showMenu();
@@ -484,7 +518,6 @@ export class Arena {
 	showChoices(action, entries) {
 		const list = element('div', 'choices');
 		const locations = entries.map(({ item }) => destination(item));
-		// 同一列可能有多套祭品，按完整组合分别展示。
 		const unique = locations.every(Boolean) && new Set(locations.map(locationKey)).size === entries.length;
 		if (!unique) {
 			for (const { item, submit } of entries) list.append(choiceButton(this.view, item, submit));

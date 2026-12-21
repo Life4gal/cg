@@ -19,6 +19,7 @@ target_sources(
 	FILES
 
 	include/cg/protocol/message.hpp
+	include/cg/protocol/player_json.hpp
 )
 
 target_sources(

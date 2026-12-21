@@ -6,13 +6,6 @@ namespace cg::protocol
 {
 	namespace
 	{
-		[[nodiscard]] auto action_name(const flow::CatalogAction action) noexcept(false) -> std::string_view
-		{
-			const auto entry = std::ranges::find(actions, action, &ActionName::action);
-			require(entry != actions.end());
-			return entry->name;
-		}
-
 		[[nodiscard]] auto request_fields(const Input& input) noexcept(false) -> nlohmann::json
 		{
 			if (const auto* bind = std::get_if<Bind>(&input))
@@ -38,11 +31,13 @@ namespace cg::protocol
 			const auto id = std::to_string(request.id);
 			if (const auto* expand = std::get_if<Expand>(&request.payload))
 			{
+				require(magic_enum::enum_contains(expand->action));
+
 				return
 				{
 						{"type", "expand"},
 						{"request_id", id},
-						{"action", action_name(expand->action)}
+						{"action", name(expand->action)}
 				};
 			}
 			if (const auto* start = std::get_if<Start>(&request.payload))

@@ -147,6 +147,13 @@ main::before {
 	outline-color: var(--glow, var(--jade));
 	box-shadow: 0 0 13px color-mix(in srgb, var(--glow, var(--jade)) 65%, transparent);
 }
+.hand .summoning, .slot.tribute { outline: 2px solid var(--gold); }
+.slot.released .card { opacity: .4; }
+.slot.released::after {
+	content: '已选'; position: absolute; padding: .25em .5em; border-radius: .4em;
+	color: var(--gold); background: #101c29e6; pointer-events: none;
+}
+.slot.released.destination::after { content: '可落点'; color: var(--jade); }
 .available:hover { outline-color: var(--gold); filter: brightness(1.35); }
 .slot.action-declare_attack > .card, .attacking > .card, .attack-target > .card {
 	outline: 2px solid #ffac79;

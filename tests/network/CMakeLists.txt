@@ -42,7 +42,11 @@ if(CG_NODE_EXECUTABLE)
 	execute_process(COMMAND "${CG_NODE_EXECUTABLE}" -p "typeof WebSocket" OUTPUT_VARIABLE CG_NODE_WEBSOCKET OUTPUT_STRIP_TRAILING_WHITESPACE)
 endif()
 if(CG_NODE_WEBSOCKET STREQUAL "function")
-	add_dependencies(cg-network-tests cg-server)
+	add_dependencies(cg-network-tests cg-server cg-client-host)
+	add_test(
+		NAME client_host
+		COMMAND "${CG_NODE_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/host.mjs" $<TARGET_FILE:cg-server> $<TARGET_FILE:cg-client-host> "${CMAKE_SOURCE_DIR}/tests/cards"
+	)
 	add_test(
 		NAME websocket_match
 		COMMAND "${CG_NODE_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/match.mjs" $<TARGET_FILE:cg-server> "${CMAKE_SOURCE_DIR}/tests/cards"
@@ -51,7 +55,7 @@ if(CG_NODE_WEBSOCKET STREQUAL "function")
 		NAME websocket_trigger
 		COMMAND "${CG_NODE_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/trigger.mjs" $<TARGET_FILE:cg-server> "${CMAKE_SOURCE_DIR}/cards"
 	)
-	set_tests_properties(websocket_match websocket_trigger PROPERTIES TIMEOUT 30)
+	set_tests_properties(client_host websocket_match websocket_trigger PROPERTIES TIMEOUT 30)
 	if(WIN32)
 		add_dependencies(cg-network-tests cg-web)
 		add_test(

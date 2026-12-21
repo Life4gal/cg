@@ -85,9 +85,76 @@ namespace cg::client
 		return current_;
 	}
 
+	auto Session::pending() const noexcept -> const flow::PlayerDecisionView*
+	{
+		if (!current_.has_value())
+		{
+			return nullptr;
+		}
+
+		if (!current_->pending.has_value())
+		{
+			return nullptr;
+		}
+
+		const auto& pending = *current_->pending;
+		if (!pending.has_value())
+		{
+			return nullptr;
+		}
+
+		return &*pending;
+	}
+
 	auto Session::submitting() const noexcept -> bool
 	{
 		return submitting_.has_value();
+	}
+
+	auto Session::should_pass(const Timing timing) const noexcept -> bool
+	{
+		const auto* decision = pending();
+		if (timing == Timing::ON || !decision)
+		{
+			return false;
+		}
+
+		const auto& question = decision->payload;
+		if (const auto* response = std::get_if<flow::PlayerDecisionView::ChainResponseDecision>(&question))
+		{
+			return timing == Timing::OFF || (response->length == 0 && !response->has_hint);
+		}
+
+		const auto* order = std::get_if<flow::PlayerDecisionView::TriggerOrderDecision>(&question);
+		return timing == Timing::OFF && order && order->optional;
+	}
+
+	auto Session::should_advance(const std::span<const flow::PlayerActionView> available) const noexcept -> bool
+	{
+		if (
+			!current_.has_value() ||
+			!current_->actions.has_value() ||
+			available.size() != 1 ||
+			!summonable_.empty() ||
+			submitting()
+		)
+		{
+			return false;
+		}
+
+		const auto phase = current_->view.phase;
+		const auto& choice = available.front();
+
+		return
+				(
+
+					phase == domain::Phase::DRAW ||
+					phase == domain::Phase::STANDBY ||
+					phase == domain::Phase::END
+				) &&
+				choice.player == player_ &&
+				choice.candidates.size() == 1 &&
+				choice.id == flow::CatalogId{.session = session_, .revision = current_->actions->revision, .action = flow::CatalogAction::ADVANCE_PHASE};
 	}
 
 	auto Session::summonable() const noexcept -> const cards_type&

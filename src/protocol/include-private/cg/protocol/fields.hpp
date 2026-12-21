@@ -4,6 +4,7 @@
 #include <string_view>
 
 #include <cg/protocol/message.hpp>
+#include <cg/protocol/player_json.hpp>
 
 #include <magic_enum/magic_enum.hpp>
 #include <nlohmann/json.hpp>
@@ -101,14 +102,11 @@ namespace cg::protocol
 		magic_enum::enum_count<domain::DamageStep>()
 	);
 
-	[[nodiscard]] auto name(flow::SessionStatus status) noexcept -> std::string_view;
-	[[nodiscard]] auto name(service::DeliveryError error) noexcept -> std::string_view;
 	[[nodiscard]] auto name(domain::WinReason reason) noexcept -> std::string_view;
 	[[nodiscard]] auto name(domain::Player player) noexcept -> std::string_view;
 	[[nodiscard]] auto name(domain::Zone zone) noexcept -> std::string_view;
 	[[nodiscard]] auto name(domain::Position position) noexcept -> std::string_view;
 	[[nodiscard]] auto name(domain::Phase phase) noexcept -> std::string_view;
-	[[nodiscard]] auto name(domain::RejectReason reason) noexcept -> std::string_view;
 }
 
 namespace cg::flow
@@ -116,20 +114,16 @@ namespace cg::flow
 	auto to_json(nlohmann::json& result, const PlayerView::Card& card) noexcept -> void;
 	auto to_json(nlohmann::json& result, const PlayerView::Zone& zone) noexcept -> void;
 	auto to_json(nlohmann::json& result, const PlayerView::FieldSlot& slot) noexcept -> void;
-	auto to_json(nlohmann::json& result, const PlayerView& view) noexcept -> void;
 
 	auto to_json(nlohmann::json& result, const ActionContext& context) noexcept -> void;
 	auto to_json(nlohmann::json& result, const CatalogId& id) noexcept -> void;
 	auto to_json(nlohmann::json& result, const DecisionId& id) noexcept -> void;
-	auto to_json(nlohmann::json& result, const CardLocation& location) noexcept -> void;
 	auto to_json(nlohmann::json& result, const PlayerDecisionView::SelectionCard& selection) noexcept -> void;
 	auto to_json(nlohmann::json& result, const PlayerActionView::Summon& summon) noexcept -> void;
-	auto to_json(nlohmann::json& result, const PlayerActionView::Candidate& candidate) noexcept -> void;
 	auto to_json(nlohmann::json& result, const PlayerDecisionView::TriggerOrderDecision::Choice& choice) noexcept -> void;
 	auto to_json(nlohmann::json& result, const PlayerDecisionView::ChainResponseDecision::Choice& choice) noexcept -> void;
 	auto to_json(nlohmann::json& result, const PlayerDecisionView::AttackReplayDecision::Choice& choice) noexcept -> void;
 	auto to_json(nlohmann::json& result, const PlayerActionView& view) noexcept -> void;
-	auto to_json(nlohmann::json& result, const PlayerDecisionView& view) noexcept -> void;
 
 	auto from_json(const nlohmann::json& value, CatalogId& id) noexcept(false) -> void;
 	auto from_json(const nlohmann::json& value, DecisionId& id) noexcept(false) -> void;

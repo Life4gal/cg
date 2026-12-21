@@ -2,12 +2,20 @@
 
 #include <expected>
 #include <optional>
+#include <span>
 #include <vector>
 
 #include <cg/service/player_message.hpp>
 
 namespace cg::client
 {
+	enum class Timing : std::uint8_t
+	{
+		AUTO,
+		ON,
+		OFF,
+	};
+
 	// 草稿按选择顺序保留祭品,候选仅含可以完成手续的下一步
 	class SummonDraft
 	{
@@ -67,7 +75,12 @@ namespace cg::client
 		// 增量更新与重连同步共用,新轮次或失去行动权时清除草稿
 		[[nodiscard]] auto apply(service::PlayerUpdate update) noexcept -> bool;
 		[[nodiscard]] auto current() const noexcept -> const std::optional<service::PlayerUpdate>&;
+		[[nodiscard]] auto pending() const noexcept -> const flow::PlayerDecisionView*;
 		[[nodiscard]] auto submitting() const noexcept -> bool;
+
+		// 在当前待答或目录收齐后判断,由调用方负责提交和投递
+		[[nodiscard]] auto should_pass(Timing timing) const noexcept -> bool;
+		[[nodiscard]] auto should_advance(std::span<const flow::PlayerActionView> available) const noexcept -> bool;
 
 		// 通常召唤与盖放共用手牌、祭品与落点判定
 		[[nodiscard]] auto summonable() const noexcept -> const cards_type&;

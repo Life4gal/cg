@@ -17,6 +17,8 @@ auto wmain(const int argc, const wchar_t* const argv[]) -> int
 		L"\"" CG_NODE_EXECUTABLE L"\"",
 		L"\"" CG_WEB_SCRIPT L"\"",
 		L"\"" CG_SERVER_EXECUTABLE L"\"",
+		L"--client-host",
+		L"\"" CG_CLIENT_HOST_EXECUTABLE L"\"",
 		L"--launcher",
 		manual ? L"--no-browser" : nullptr,
 		nullptr
