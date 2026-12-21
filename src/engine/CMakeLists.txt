@@ -107,6 +107,7 @@ target_sources(
 	include/cg/dsl/expression.hpp
 	include/cg/dsl/expression_names.hpp
 	include/cg/dsl/statement.hpp
+	include/cg/dsl/special_summon.hpp
 	include/cg/dsl/trigger.hpp
 	include/cg/dsl/effect.hpp
 	include/cg/dsl/summon_procedure.hpp

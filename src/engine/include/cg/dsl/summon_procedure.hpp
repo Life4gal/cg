@@ -1,6 +1,5 @@
 #pragma once
 
-#include <optional>
 #include <variant>
 #include <vector>
 
@@ -8,9 +7,7 @@
 #include <cg/domain/field.hpp>
 
 #include <cg/dsl/expression.hpp>
-#include <cg/dsl/statement.hpp>
-
-#include <cg/utility/enum.hpp>
+#include <cg/dsl/special_summon.hpp>
 
 namespace cg::dsl
 {
@@ -96,9 +93,7 @@ namespace cg::dsl
 	class RuleSpecialProcedure
 	{
 	public:
-		std::optional<Expression> condition;
-		StatementList cost;
-		utility::EnumMask<domain::Zone> source_zones;
+		SpecialSummonSpec spec;
 		// 同一卡名每回合只能通过此手续成功特殊召唤一次(显式文本限制)
 		bool once_per_turn;
 

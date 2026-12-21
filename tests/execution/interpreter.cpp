@@ -418,7 +418,7 @@ TEST_CASE("execution::Interpreter 电子龙的出场条件按控制者统计额�
 	REQUIRE(effect != nullptr);
 	const auto* summon = std::get_if<dsl::UnclassifiedSpecialSummon>(&effect->body);
 	REQUIRE(summon != nullptr);
-	REQUIRE(summon->condition.has_value());
+	REQUIRE(summon->spec.condition.has_value());
 
 	state::State world{};
 	state::Modify modify{world};
@@ -430,15 +430,160 @@ TEST_CASE("execution::Interpreter 电子龙的出场条件按控制者统计额�
 
 	auto& opponent = world.create_card(domain::Player::SECOND, ultimate);
 	modify.place(opponent, domain::ExtraMonsterPlacement{.column = domain::FieldColumn::EX1, .position = domain::Position::FACE_UP_ATTACK});
-	const auto only_opponent = executor.interpreter().evaluate(*summon->condition, context);
+	const auto only_opponent = executor.interpreter().evaluate(*summon->spec.condition, context);
 	REQUIRE(only_opponent.has_value());
 	CHECK(std::get<execution::Boolean>(*only_opponent));
 
+	const dsl::EffectRef route{cyber, 0};
+	const auto& interpreter = executor.interpreter();
+	const auto frame = interpreter.bind_special_summon(route, player, source, {});
+	REQUIRE(frame.has_value());
+	CHECK(frame->bindings.empty());
+	CHECK_FALSE(interpreter.bind_special_summon(route, player, source, std::array{execution::Group{}}));
+	CHECK_FALSE(interpreter.bind_special_summon(dsl::SummonProcedureRef{cyber, 0}, player, source, {}));
+
 	auto& own = world.create_card(player, ultimate);
 	modify.place(own, domain::ExtraMonsterPlacement{.column = domain::FieldColumn::EX2, .position = domain::Position::FACE_UP_ATTACK});
-	const auto both = executor.interpreter().evaluate(*summon->condition, context);
+	const auto both = executor.interpreter().evaluate(*summon->spec.condition, context);
 	REQUIRE(both.has_value());
 	CHECK_FALSE(std::get<execution::Boolean>(*both));
+	CHECK_FALSE(interpreter.bind_special_summon(route, player, source, {}));
+	CHECK(selector.calls == 0);
+}
+
+TEST_CASE("execution::Interpreter 亚白龙只绑定指定的未公开白龙,执行支付时才展示")
+{
+	constexpr domain::CardCode alternative{38517737}, blue_eyes{89631139};
+	constexpr auto player = domain::Player::FIRST;
+	constexpr auto opponent = domain::Player::SECOND;
+	const TestEnvironment environment{std::array{std::filesystem::path{CG_CARDS_DIR}}};
+	const auto cards = environment.library.build(std::array{alternative, blue_eyes});
+	REQUIRE(cards.has_value());
+	const dsl::SummonProcedureRef route{alternative, 0};
+	const auto* script = cards->find_script(alternative);
+	REQUIRE(script != nullptr);
+	const auto* spec = script->find_special_summon(route);
+	REQUIRE(spec != nullptr);
+	REQUIRE(spec->inputs.size() == 1);
+	CHECK(script->find_special_summon(dsl::EffectRef{alternative, 0}) == nullptr);
+
+	state::State world{};
+	state::Modify modify{world};
+	TestSelector selector{};
+	execution::EffectExecutor executor{world, g_random, selector.decisions, *cards};
+	const auto& interpreter = executor.interpreter();
+	auto& source = world.create_card(player, alternative);
+	auto& first = world.create_card(player, blue_eyes);
+	auto& second = world.create_card(player, blue_eyes);
+	auto& visible = world.create_card(player, blue_eyes);
+	auto& other = world.create_card(opponent, blue_eyes);
+	auto& grave = world.create_card(player, blue_eyes);
+	modify.move_to_hand(source, {domain::Reason::RULE});
+	modify.move_to_hand(first, {domain::Reason::RULE});
+	modify.move_to_hand(second, {domain::Reason::RULE});
+	modify.move_to_hand(visible, {domain::Reason::RULE}, domain::Position::FACE_UP_ATTACK);
+	modify.move_to_hand(other, {domain::Reason::RULE});
+	modify.move_to_graveyard(grave, {domain::Reason::RULE});
+	const auto before = world.hash();
+	const execution::Group chosen{state::reference_slots_type{second}};
+	const std::array inputs{chosen};
+	state::State foreign{};
+	auto& foreign_source = foreign.create_card(player, alternative);
+	state::Modify{foreign}.move_to_hand(foreign_source, {domain::Reason::RULE});
+	CHECK_FALSE(interpreter.bind_special_summon(route, player, foreign_source, inputs));
+	CHECK_FALSE(interpreter.bind_special_summon(route, player, source, {}));
+	CHECK_FALSE(interpreter.bind_special_summon(route, player, source, std::array{chosen, chosen}));
+	CHECK_FALSE(interpreter.bind_special_summon(route, opponent, source, std::array{execution::Group{state::reference_slots_type{other}}}));
+	CHECK_FALSE(interpreter.bind_special_summon(dsl::SummonProcedureRef{blue_eyes, 0}, player, source, inputs));
+	for (const auto& invalid: std::array<state::reference_slots_type, 6>{{{}, {first, second}, {source}, {visible}, {other}, {grave}}})
+	{
+		CHECK_FALSE(interpreter.bind_special_summon(route, player, source, std::array{execution::Group{invalid}}));
+	}
+
+	auto frame = interpreter.bind_special_summon(route, player, source, inputs);
+	REQUIRE(frame.has_value());
+	const auto* binding = frame->find(spec->inputs.front().binding);
+	REQUIRE(binding != nullptr);
+	CHECK(std::get<execution::Group>(binding->value()) == chosen);
+	CHECK(world.hash() == before);
+	CHECK(executor.take_disclosures().empty());
+
+	execution::Context context{player, source};
+	context.frame = std::move(*frame);
+	context.mode = execution::InvokeMode::PAY_COST;
+	REQUIRE(interpreter.execute(spec->cost, context).has_value());
+	const auto disclosures = executor.take_disclosures();
+	REQUIRE(disclosures.size() == 1);
+	CHECK(disclosures.front().viewers == utility::EnumMask{opponent});
+	CHECK(disclosures.front().cards == std::vector{blue_eyes});
+	CHECK(world.hash() == before);
+	CHECK(interpreter.bind_special_summon(route, player, source, inputs).has_value());
+	CHECK(selector.calls == 0);
+	modify.move_to_graveyard(source, {domain::Reason::RULE});
+	CHECK_FALSE(interpreter.bind_special_summon(route, player, source, inputs));
+}
+
+TEST_CASE("execution::Interpreter 主动特召按定义定位路线,后项按已绑定的实际输入检查")
+{
+	constexpr domain::CardCode code{70100018};
+	constexpr auto player = domain::Player::FIRST;
+	// 仅验证两条定义的分派和输入依赖,不执行支付或召唤
+	const TempDirectory directory{"cg-test-special-summon-inputs"};
+	write_script(directory.path(),
+	             "70100018.json",
+	             R"({
+		"identity":{"monster":{"tags":["EFFECT"],"attribute":"LIGHT","race":"DRAGON","level":4,"attack":0,"defense":0}},
+		"effects":[
+			{"type":"unclassified_special_summon","source_zones":["HAND"]},
+			{"type":"unclassified_special_summon","source_zones":["HAND"],"inputs":[
+				{"type":"cards","bind":"own","players":["SELF"],"zones":["HAND"],"min":1,"max":2,"exclude_source":true},
+				{"type":"cards","bind":"other","players":["OPPONENT"],"zones":["GRAVEYARD"],
+					"min":{"call":"group_size","args":{"group":{"var":"own"}}},"max":2}
+			]}
+		]
+	})");
+	const TestEnvironment environment{std::array{directory.path()}};
+	const auto cards = environment.library.build(std::array{code});
+	REQUIRE(cards.has_value());
+	state::State world{};
+	state::Modify modify{world};
+	TestSelector selector{};
+	execution::EffectExecutor executor{world, g_random, selector.decisions, *cards};
+	const auto& interpreter = executor.interpreter();
+	auto& source = world.create_card(player, code);
+	auto& first = world.create_card(player, code);
+	auto& second = world.create_card(player, code);
+	auto& other = world.create_card(domain::Player::SECOND, code);
+	auto& another = world.create_card(domain::Player::SECOND, code);
+	for (auto* card: {&source, &first, &second})
+	{
+		modify.move_to_hand(*card, {domain::Reason::RULE});
+	}
+	modify.move_to_graveyard(other, {domain::Reason::RULE});
+	modify.move_to_graveyard(another, {domain::Reason::RULE});
+	const auto before = world.hash();
+	const dsl::EffectRef route{code, 1};
+	const execution::Group one{state::reference_slots_type{first}};
+	const execution::Group opposite{state::reference_slots_type{other}};
+	const std::array inputs{one, opposite};
+	CHECK(interpreter.bind_special_summon(dsl::EffectRef{code, 0}, player, source, {}).has_value());
+	CHECK_FALSE(interpreter.bind_special_summon(dsl::EffectRef{code, 0}, player, source, inputs));
+	CHECK_FALSE(interpreter.bind_special_summon(route, player, source, {}));
+	CHECK_FALSE(interpreter.bind_special_summon(route, player, source, std::array{opposite, one}));
+	const execution::Group excluded{state::reference_slots_type{source}};
+	const execution::Group repeated{state::reference_slots_type{first, first}};
+	const execution::Group pair{state::reference_slots_type{first, second}};
+	const execution::Group opposite_pair{state::reference_slots_type{other, another}};
+	CHECK_FALSE(interpreter.bind_special_summon(route, player, source, std::array{excluded, opposite}));
+	CHECK_FALSE(interpreter.bind_special_summon(route, player, source, std::array{repeated, opposite_pair}));
+	CHECK(interpreter.bind_special_summon(route, player, source, std::array{pair, opposite_pair}).has_value());
+	CHECK_FALSE(interpreter.bind_special_summon(route, player, source, std::array{pair, opposite}));
+	const auto frame = interpreter.bind_special_summon(route, player, source, inputs);
+	REQUIRE(frame.has_value());
+	CHECK(frame->bindings.size() == 2);
+	CHECK(world.hash() == before);
+	CHECK(selector.calls == 0);
+	CHECK(executor.take_disclosures().empty());
 }
 
 TEST_CASE("execution::Interpreter 嵌套筛选在短路和失败后恢复外围候选")

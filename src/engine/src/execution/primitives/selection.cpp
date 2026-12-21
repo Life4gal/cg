@@ -33,7 +33,7 @@ namespace cg::execution::primitives
 			return CardSelectionKind::ORDINARY;
 		}
 
-		[[nodiscard]] auto candidates_for(const Call& call, const std::size_t filter_index, Context& context) noexcept -> std::optional<Group>
+		[[nodiscard]] auto selection_scope(const Call& call, const std::size_t filter_index, const Context& context) noexcept -> std::optional<Group>
 		{
 			const auto* players = call.argument<EnumMask>(0);
 			const auto* zones = call.argument<EnumMask>(1);
@@ -43,11 +43,6 @@ namespace cg::execution::primitives
 			}
 
 			auto cards = collect(call.state, players_of(context, *players), to_enum_mask<domain::Zone>(*zones));
-			if (call.expressions.get().size() <= filter_index)
-			{
-				return cards;
-			}
-
 			// 先排除本次发动的来源实例,同名的其他卡仍参与条件检查和取对象
 			if (call.expressions.get().size() > filter_index + 1)
 			{
@@ -61,8 +56,70 @@ namespace cg::execution::primitives
 					std::erase(cards.value(), context.source);
 				}
 			}
-			return call.interpreter.get().filter(call.expressions.get()[filter_index], cards, context);
+
+			return cards;
 		}
+
+		[[nodiscard]] auto candidates_for(const Call& call, const std::size_t filter_index, Context& context) noexcept -> std::optional<Group>
+		{
+			auto cards = selection_scope(call, filter_index, context);
+			if (!cards || call.expressions.get().size() <= filter_index)
+			{
+				return cards;
+			}
+
+			return call.interpreter.get().filter(call.expressions.get()[filter_index], *cards, context);
+		}
+
+		class SelectionRange
+		{
+		public:
+			Group::size_type min;
+			Group::size_type max;
+		};
+
+		[[nodiscard]] auto selection_range(const Call& call) noexcept -> std::optional<SelectionRange>
+		{
+			const auto* min = call.argument<Integer>(2);
+			const auto* max = call.argument<Integer>(3);
+			if (min == nullptr || max == nullptr || *min < 0 || *min > *max)
+			{
+				return std::nullopt;
+			}
+
+			return SelectionRange{.min = static_cast<Group::size_type>(*min), .max = static_cast<Group::size_type>(*max)};
+		}
+	}
+
+	auto accepts_selection(const Call& call, Context& context, const Group& selected) noexcept -> bool
+	{
+		const auto range = selection_range(call);
+		if (!range || selected.size() < range->min || selected.size() > range->max)
+		{
+			return false;
+		}
+
+		const auto scope = selection_scope(call, 4, context);
+		if (!scope || selected.size() > scope->size())
+		{
+			return false;
+		}
+
+		for (auto it = selected.begin(); it != selected.end(); ++it)
+		{
+			if (!std::ranges::contains(*scope, *it) || std::ranges::find(selected.begin(), it, *it) != it)
+			{
+				return false;
+			}
+		}
+
+		if (call.expressions.get().size() <= 4)
+		{
+			return true;
+		}
+
+		const auto filtered = call.interpreter.get().filter(call.expressions.get()[4], selected, context);
+		return filtered && filtered->size() == selected.size();
 	}
 
 	auto bind_selection(const Call& call, const Context& context, Group selected) noexcept -> Binding
@@ -222,9 +279,8 @@ namespace cg::execution::primitives
 
 	auto pick(const Call& call, Context& context) noexcept -> Task<std::optional<Value>>
 	{
-		const auto* min = call.argument<Integer>(2);
-		const auto* max = call.argument<Integer>(3);
-		if (min == nullptr || max == nullptr || *min < 0 || *min > *max)
+		const auto range = selection_range(call);
+		if (!range)
 		{
 			co_return std::nullopt;
 		}
@@ -238,7 +294,7 @@ namespace cg::execution::primitives
 		// 结算时可能已无候选,不询问玩家
 		// 返回空组后由脚本决定哪些步骤仍可处理
 		// - 发动时的代价和对象仍须满足最低张数,玩家的非法答复也不能当成空组
-		if (call.primitive == dsl::Primitive::PICK_RESOLUTION && (candidates->empty() || *max == 0))
+		if (call.primitive == dsl::Primitive::PICK_RESOLUTION && (candidates->empty() || range->max == 0))
 		{
 			co_return Group{};
 		}
@@ -247,8 +303,8 @@ namespace cg::execution::primitives
 		{
 				.player = context.controller,
 				.kind = selection_kind(call),
-				.min = static_cast<CardSelectionDecision::size_type>(*min),
-				.max = static_cast<CardSelectionDecision::size_type>(*max),
+				.min = range->min,
+				.max = range->max,
 				.candidates = *candidates,
 		};
 		auto selected = co_await select(call.decisions, context.mode, decision);

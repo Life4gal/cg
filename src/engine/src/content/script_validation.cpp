@@ -158,6 +158,12 @@ namespace cg::content
 			return std::nullopt;
 		}
 
+		enum class Selection : std::uint8_t
+		{
+			INTERACTIVE,
+			PRESELECTED,
+		};
+
 		enum class CallSite : std::uint8_t
 		{
 			EXPRESSION,
@@ -233,6 +239,43 @@ namespace cg::content
 				}
 			}
 
+			auto check_arguments(const dsl::PrimitiveDefinition& definition, const dsl::ExpressionList& args, const std::string_view path, const TypeId element = {}) noexcept -> void
+			{
+				if (args.size() > definition.params.size())
+				{
+					fail(path, "too many arguments");
+				}
+
+				for (std::size_t index = 0; !error_ && index < definition.params.size(); ++index)
+				{
+					const auto& param = definition.params[index];
+					const auto item = std::format("{}.{}", path, param.name);
+
+					if (index >= args.size())
+					{
+						if (param.required)
+						{
+							fail(item, "missing required argument");
+						}
+						continue;
+					}
+
+					if (const auto* scoped = std::get_if<dsl::ParamDefinition::Scoped>(&param.kind))
+					{
+						check(args[index], scoped->type, item, scoped->element);
+					}
+					else
+					{
+						const auto type = std::get<dsl::ParamDefinition::Value>(param.kind).type;
+						check(args[index], type, item, element);
+						if (!error_ && type == type_state_key_)
+						{
+							check_state(args[index], definition.primitive, item);
+						}
+					}
+				}
+			}
+
 			auto call(const Primitive primitive, const dsl::ExpressionList& args, const CallSite site, const std::string_view path, const TypeId element = {}) noexcept -> TypeId
 			{
 				const auto* definition = vocabulary_.get().find(primitive);
@@ -262,39 +305,7 @@ namespace cg::content
 				{
 					fail(path, "$ requires a card candidate");
 				}
-				else if (args.size() > definition->params.size())
-				{
-					fail(path, "too many arguments");
-				}
-
-				for (std::size_t index = 0; !error_ && index < definition->params.size(); ++index)
-				{
-					const auto& param = definition->params[index];
-					const auto item = std::format("{}.args.{}", path, param.name);
-
-					if (index >= args.size())
-					{
-						if (param.required)
-						{
-							fail(item, "missing required argument");
-						}
-						continue;
-					}
-
-					if (const auto* scoped = std::get_if<dsl::ParamDefinition::Scoped>(&param.kind))
-					{
-						check(args[index], scoped->type, item, scoped->element);
-					}
-					else
-					{
-						const auto type = std::get<dsl::ParamDefinition::Value>(param.kind).type;
-						check(args[index], type, item, element);
-						if (!error_ && type == type_state_key_)
-						{
-							check_state(args[index], primitive, item);
-						}
-					}
-				}
+				check_arguments(*definition, args, std::format("{}.args", path), element);
 				if (!error_ && primitive == Primitive::SPECIAL_SUMMON)
 				{
 					// 常量在加载时检查,链接怪兽等限制仍按实际特殊召唤的卡判断
@@ -441,7 +452,7 @@ namespace cg::content
 				}
 			}
 
-			auto statements(const dsl::StatementList& list, const Phase phase, const std::string_view path) noexcept -> void
+			auto statements(const dsl::StatementList& list, const Phase phase, const std::string_view path, const Selection selection = Selection::INTERACTIVE) noexcept -> void
 			{
 				phase_ = phase;
 				for (const auto [index, statement]: list | std::views::enumerate)
@@ -454,6 +465,12 @@ namespace cg::content
 					const auto item = std::format("{}[{}]", path, index);
 					if (const auto* action = std::get_if<dsl::ActionCall>(&statement))
 					{
+						if (selection == Selection::PRESELECTED && action->primitive == Primitive::PICK_COST)
+						{
+							fail(item, "declare special summon selections in inputs");
+							return;
+						}
+
 						const auto site = action->conjunction == dsl::Conjunction::NONE ? CallSite::STATEMENT : CallSite::ACTION_WITH_CONJUNCTION;
 						const auto type = call(action->primitive, action->args, site, item);
 						if (action->binding && !error_)
@@ -469,9 +486,9 @@ namespace cg::content
 					{
 						check(branch->condition, type_boolean_, item + ".if");
 						const auto size = bindings_.size();
-						statements(branch->then_body, phase, item + ".then");
+						statements(branch->then_body, phase, item + ".then", selection);
 						bindings_.resize(size);
-						statements(branch->else_body, phase, item + ".else");
+						statements(branch->else_body, phase, item + ".else", selection);
 						bindings_.resize(size);
 					}
 					else if (const auto* loop = std::get_if<dsl::ForEach>(&statement))
@@ -479,10 +496,54 @@ namespace cg::content
 						check(loop->group, type_group_, item + ".foreach");
 						const auto size = bindings_.size();
 						bind(loop->binding, type_card_, item + ".as");
-						statements(loop->body, phase, item + ".do");
+						statements(loop->body, phase, item + ".do", selection);
 						bindings_.resize(size);
 					}
 				}
+			}
+
+			auto special_summon(const dsl::SpecialSummonSpec& spec, const std::string& path) noexcept -> void
+			{
+				if (spec.condition)
+				{
+					check(*spec.condition, type_boolean_, path + ".condition");
+				}
+
+				// 只借用选卡签名。输入表达式处于 REQUIRE 阶段,逐项绑定供后续输入和支付引用
+				for (const auto [index, input]: spec.inputs | std::views::enumerate)
+				{
+					const auto item = std::format("{}.inputs[{}]", path, index);
+					check_arguments(*vocabulary_.get().find(Primitive::PICK_COST), input.cards, item);
+					if (error_)
+					{
+						return;
+					}
+
+					for (const auto field: {0uz, 1uz})
+					{
+						if (const auto* set = std::get_if<dsl::EnumSetConstant>(&input.cards[field]); set && !set->mask)
+						{
+							fail(item + (field == 0 ? ".players" : ".zones"), "expected a non-empty selection scope");
+						}
+					}
+					const auto number = [](const dsl::Expression& expression) noexcept -> const dsl::Literal::number_type*
+					{
+						const auto* literal = std::get_if<dsl::Literal>(&expression);
+						return literal ? std::get_if<dsl::Literal::number_type>(&literal->value) : nullptr;
+					};
+					const auto* min = number(input.cards[2]);
+					const auto* max = number(input.cards[3]);
+					if (min && *min < 0)
+					{
+						fail(item + ".min", "expected a non-negative minimum");
+					}
+					if (max && *max < (min ? *min : 0))
+					{
+						fail(item + ".max", "invalid selection range");
+					}
+					bind(input.binding, type_group_, item + ".bind");
+				}
+				statements(spec.cost, Phase::COST, path + ".cost", Selection::PRESELECTED);
 			}
 
 			auto summon(const dsl::SummonProcedure& procedure, const std::string& path) noexcept -> void
@@ -522,11 +583,7 @@ namespace cg::content
 							},
 							[&](const dsl::RuleSpecialProcedure& body) noexcept -> void
 							{
-								if (body.condition)
-								{
-									check(*body.condition, type_boolean_, path + ".condition");
-								}
-								statements(body.cost, Phase::COST, path + ".cost");
+								special_summon(body.spec, path);
 							},
 							[]([[maybe_unused]] const auto& unhandled) noexcept -> void
 							{
@@ -602,7 +659,11 @@ namespace cg::content
 				std::visit(
 					[&]<typename T>(const T& definition) noexcept -> void
 					{
-						if (definition.condition)
+						if constexpr (std::is_same_v<T, dsl::UnclassifiedSpecialSummon>)
+						{
+							this->special_summon(definition.spec, path);
+						}
+						else if (definition.condition)
 						{
 							this->check(*definition.condition, type_boolean_, path + ".condition", passive ? type_card_ : TypeId{});
 						}
@@ -643,10 +704,6 @@ namespace cg::content
 					{
 						call(modifier.primitive, modifier.args, CallSite::MODIFIER, std::format("{}.modifiers[{}]", path, index));
 					}
-				}
-				else if (const auto* special = std::get_if<dsl::UnclassifiedSpecialSummon>(&body))
-				{
-					statements(special->cost, Phase::COST, path + ".cost");
 				}
 			}
 

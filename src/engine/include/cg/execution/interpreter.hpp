@@ -3,8 +3,10 @@
 #include <functional>
 #include <optional>
 #include <random>
+#include <span>
 #include <vector>
 
+#include <cg/dsl/special_summon_route.hpp>
 #include <cg/dsl/vocabulary.hpp>
 
 #include <cg/execution/frame.hpp>
@@ -88,6 +90,15 @@ namespace cg::execution
 		[[nodiscard]] auto evaluate(const dsl::Expression& expression, Context& context) const noexcept -> std::optional<Value>;
 
 		[[nodiscard]] auto evaluate_scoped(const dsl::Expression& expression, state::reference_slot_type element, Context& context) const noexcept -> std::optional<Value>;
+
+		// 只读检查本次路线的来源、条件与声明输入
+		// 全部合法后交回局部绑定,支付由调用方发起
+		[[nodiscard]] auto bind_special_summon(
+			const dsl::SpecialSummonRoute& route,
+			domain::Player player,
+			state::reference_slot_type source,
+			std::span<const Group> inputs
+		) const noexcept -> std::optional<Frame>;
 
 		// 执行一段语句(如cost/target/effect),返回null-opt表示执行失败
 		// - 正常执行包括提前停止和决胜,调用方通过Resolution::losers判断是否决胜

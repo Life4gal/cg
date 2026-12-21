@@ -44,6 +44,7 @@ target_sources(
 	# ===================================
 
 	include/cg/dsl/effect_ref.hpp
+	include/cg/dsl/special_summon_route.hpp
 	include/cg/dsl/trigger_source.hpp
 	
 	# ===================================

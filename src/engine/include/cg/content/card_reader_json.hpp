@@ -36,6 +36,7 @@ namespace cg::content
 		[[nodiscard]] auto contains_binding(std::string_view name) const noexcept -> bool;
 		[[nodiscard]] auto find_binding(std::string_view name) const noexcept -> std::optional<dsl::BindingId>;
 		[[nodiscard]] auto generate_binding_id() noexcept -> dsl::BindingId;
+		[[nodiscard]] auto declare_binding(const nlohmann::json& name, std::string_view path) noexcept -> std::optional<dsl::BindingId>;
 
 		// =====================================================================================
 		// dsl::Statement
@@ -89,7 +90,7 @@ namespace cg::content
 		) noexcept -> std::optional<dsl::ExpressionList>;
 		[[nodiscard]] auto read_argument_list(
 			const dsl::PrimitiveDefinition& primitive,
-			const nlohmann::json::const_iterator& args,
+			const nlohmann::json& args,
 			std::string_view path
 		) noexcept -> std::optional<dsl::ExpressionList>;
 
@@ -134,6 +135,9 @@ namespace cg::content
 		[[nodiscard]] auto read_summon_link_procedure(const nlohmann::json& json, std::string_view path) noexcept -> std::optional<dsl::LinkProcedure>;
 		[[nodiscard]] auto read_summon_ritual_procedure(const nlohmann::json& json, std::string_view path) noexcept -> std::optional<dsl::RitualProcedure>;
 		[[nodiscard]] auto read_summon_rule_special_procedure(const nlohmann::json& json, std::string_view path) noexcept -> std::optional<dsl::RuleSpecialProcedure>;
+
+		[[nodiscard]] auto read_summon_procedure_input(const nlohmann::json& json, std::string_view path) noexcept -> std::optional<dsl::ProcedureInput>;
+		[[nodiscard]] auto read_special_summon_spec(const nlohmann::json& json, std::string_view path) noexcept -> std::optional<dsl::SpecialSummonSpec>;
 
 		// 素材谓词:在 scoped card 作用域内读取 bool 表达式;候选用 `$` 原语
 		[[nodiscard]] auto read_summon_material_expression(const nlohmann::json& json, std::string_view path) noexcept -> std::optional<dsl::Expression>;

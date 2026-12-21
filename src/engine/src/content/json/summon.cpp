@@ -17,11 +17,9 @@ namespace cg::content
 		const std::string_view path
 	) noexcept -> std::optional<dsl::SummonProcedureList>
 	{
-		auto summons_path = std::format("{}.summons", path);
-
 		if (!summons.value().is_array())
 		{
-			fail(std::move(summons_path), "must be an array");
+			fail(path, "must be an array");
 			return std::nullopt;
 		}
 
@@ -30,7 +28,7 @@ namespace cg::content
 
 		for (const auto [index, item]: summons.value() | std::views::enumerate)
 		{
-			const auto item_path = std::format("{}[{}]", summons_path, index);
+			const auto item_path = std::format("{}[{}]", path, index);
 
 			auto summon = read_summon(item, item_path);
 			if (!summon.has_value())
@@ -423,50 +421,9 @@ namespace cg::content
 		LIBASSERT_DEBUG_ASSERT(json.contains("method") && json.at("method").is_string() && json.at("method").get_ref<const nlohmann::json::string_t&>() == "special");
 		LIBASSERT_DEBUG_ASSERT(types_.get().contains("bool"));
 
-		if (!json::only_specified_keys(json, {"method", "condition", "cost", "source_zones", "once_per_turn"}))
+		if (!json::only_specified_keys(json, {"method", "condition", "inputs", "cost", "source_zones", "once_per_turn"}))
 		{
-			fail(path, "allows only `method` / `condition` / `cost` / `source_zones` / `once_per_turn`");
-			return std::nullopt;
-		}
-
-		std::optional<dsl::Expression> condition;
-		dsl::StatementList cost;
-		bool error = false;
-
-		scopes_.emplace_back();
-		if (const auto it = json.find("condition");
-			it != json.end())
-		{
-			const auto condition_path = std::format("{}.condition", path);
-
-			condition = read_expression(it.value(), types_.get().find("bool")->id, condition_path);
-			if (!condition.has_value())
-			{
-				error = true;
-			}
-		}
-		if (!error)
-		{
-			if (const auto it = json.find("cost");
-				it != json.end())
-			{
-				const auto cost_path = std::format("{}.cost", path);
-
-				if (auto c = read_statement_list(it.value(), cost_path);
-					!c.has_value())
-				{
-					error = true;
-				}
-				else
-				{
-					cost = *std::move(c);
-				}
-			}
-		}
-		scopes_.pop_back();
-
-		if (error)
-		{
+			fail(path, "allows only `method` / `condition` / `inputs` / `cost` / `source_zones` / `once_per_turn`");
 			return std::nullopt;
 		}
 
@@ -485,7 +442,62 @@ namespace cg::content
 			once_per_turn = it.value().get<bool>();
 		}
 
-		utility::EnumMask<domain::Zone> source_zones{};
+		scopes_.emplace_back();
+		auto spec = read_special_summon_spec(json, path);
+		scopes_.pop_back();
+		if (!spec)
+		{
+			return std::nullopt;
+		}
+
+		return dsl::RuleSpecialProcedure{.spec = *std::move(spec), .once_per_turn = once_per_turn};
+	}
+
+	auto CardReaderJson::read_summon_procedure_input(const nlohmann::json& json, const std::string_view path) noexcept -> std::optional<dsl::ProcedureInput>
+	{
+		if (!json.is_object() || !json.contains("type") || json.at("type") != "cards")
+		{
+			fail(std::format("{}.type", path), "expected a cards input");
+			return std::nullopt;
+		}
+
+		auto binding_path = std::format("{}.bind", path);
+
+		const auto name = json.find("bind");
+		if (name == json.end() || !name->is_string() || name->get_ref<const std::string&>().empty())
+		{
+			fail(std::move(binding_path), "expected a non-empty binding name");
+			return std::nullopt;
+		}
+
+		// 输入声明使用扁平字段,按选卡签名读成与原语共用的位置参数
+		auto args = json;
+		args.erase("type");
+		args.erase("bind");
+		if (args.contains("exclude_source") && !args.contains("filter"))
+		{
+			args["filter"] = true;
+		}
+		const auto& selection = *vocabulary_.get().find(dsl::Primitive::PICK_COST);
+		auto cards = read_argument_list(selection, args, path);
+		if (!cards)
+		{
+			return std::nullopt;
+		}
+
+		// 先读表达式再声明,本项只能引用已经声明过的输入
+		const auto binding = declare_binding(*name, binding_path);
+		if (!binding)
+		{
+			return std::nullopt;
+		}
+
+		return dsl::ProcedureInput{.binding = *binding, .cards = *std::move(cards)};
+	}
+
+	auto CardReaderJson::read_special_summon_spec(const nlohmann::json& json, const std::string_view path) noexcept -> std::optional<dsl::SpecialSummonSpec>
+	{
+		dsl::SpecialSummonSpec spec{};
 		if (const auto it = json.find("source_zones");
 			it != json.end())
 		{
@@ -515,17 +527,53 @@ namespace cg::content
 					return std::nullopt;
 				}
 
-				source_zones.add_with(*zone);
+				spec.source_zones.add_with(*zone);
 			}
 		}
 
-		return dsl::RuleSpecialProcedure
+		if (const auto it = json.find("condition");
+			it != json.end())
 		{
-				.condition = std::move(condition),
-				.cost = std::move(cost),
-				.source_zones = source_zones,
-				.once_per_turn = once_per_turn,
-		};
+			spec.condition = read_expression(*it, types_.get().find("bool")->id, std::format("{}.condition", path));
+			if (!spec.condition)
+			{
+				return std::nullopt;
+			}
+		}
+
+		if (const auto inputs = json.find("inputs");
+			inputs != json.end())
+		{
+			if (!inputs->is_array())
+			{
+				fail(std::format("{}.inputs", path), "must be an array");
+				return std::nullopt;
+			}
+			spec.inputs.reserve(inputs->size());
+			for (const auto [index, item]: *inputs | std::views::enumerate)
+			{
+				auto input = read_summon_procedure_input(item, std::format("{}.inputs[{}]", path, index));
+				if (!input)
+				{
+					return std::nullopt;
+				}
+				spec.inputs.push_back(*std::move(input));
+			}
+		}
+
+		if (const auto cost = json.find("cost");
+			cost != json.end())
+		{
+			auto statements = read_statement_list(*cost, std::format("{}.cost", path));
+			if (!statements)
+			{
+				return std::nullopt;
+			}
+
+			spec.cost = *std::move(statements);
+		}
+
+		return spec;
 	}
 
 	auto CardReaderJson::read_summon_material_expression(const nlohmann::json& json, const std::string_view path) noexcept -> std::optional<dsl::Expression>

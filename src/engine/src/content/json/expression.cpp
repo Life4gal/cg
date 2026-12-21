@@ -431,40 +431,38 @@ namespace cg::content
 			return dsl::ExpressionList{};
 		}
 
-		return read_argument_list(primitive, args_it, args_path);
+		return read_argument_list(primitive, args_it.value(), args_path);
 	}
 
 	auto CardReaderJson::read_argument_list(
 		const dsl::PrimitiveDefinition& primitive,
-		const nlohmann::json::const_iterator& args,
+		const nlohmann::json& args,
 		const std::string_view path
 	) noexcept -> std::optional<dsl::ExpressionList>
 	{
-		const auto item_path = std::format("{}.args", path);
-
 		if (const auto required_params_count = static_cast<std::size_t>(std::ranges::count(primitive.params, true, &dsl::ParamDefinition::required));
-			!args.value().is_object() || args.value().size() < required_params_count || args.value().size() > primitive.params.size())
+			!args.is_object() || args.size() < required_params_count || args.size() > primitive.params.size())
 		{
-			fail(item_path, std::format("primitive `{}` expects [{}..{}] args, got {}", primitive.name, required_params_count, primitive.params.size(), args.value().size()));
+			fail(path, std::format("primitive `{}` expects [{}..{}] args, got {}", primitive.name, required_params_count, primitive.params.size(), args.size()));
 			return std::nullopt;
 		}
 
 		std::vector<const nlohmann::json*> provided{};
 		provided.resize(primitive.params.size());
 
-		for (const auto& [key, value]: args.value().items())
+		for (const auto& [key, value]: args.items())
 		{
 			const auto it = std::ranges::find(primitive.params, key, &dsl::ParamDefinition::name);
 			if (it == primitive.params.end())
 			{
-				fail(item_path, std::format("unknown parameter `{}` for primitive `{}`", key, primitive.name));
+				fail(path, std::format("unknown parameter `{}` for primitive `{}`", key, primitive.name));
 				return std::nullopt;
 			}
 
 			const auto index = std::ranges::distance(primitive.params.begin(), it);
 			if (provided[index] != nullptr)
 			{
-				fail(item_path, std::format("duplicate parameter `{}`", key));
+				fail(path, std::format("duplicate parameter `{}`", key));
 				return std::nullopt;
 			}
 
@@ -477,7 +475,7 @@ namespace cg::content
 			auto omitted = false;
 			const auto [index, param]: primitive.params | std::views::enumerate)
 		{
-			const auto nested_item_path = std::format("{}.{}", item_path, param.name);
+			const auto nested_item_path = std::format("{}.{}", path, param.name);
 
 			if (provided[index] != nullptr)
 			{

@@ -354,96 +354,28 @@ namespace cg::content
 		LIBASSERT_DEBUG_ASSERT(json.contains("type") && json.at("type").is_string() && json.at("type").get_ref<const nlohmann::json::string_t&>() == "unclassified_special_summon");
 		LIBASSERT_DEBUG_ASSERT(types_.get().contains("bool"));
 
-		if (!json::only_specified_keys(json, {"type", "condition", "cost", "source_zones", "usage", "mutex", "properties"}))
+		if (!json::only_specified_keys(json, {"type", "condition", "inputs", "cost", "source_zones", "usage", "mutex", "properties"}))
 		{
-			fail(path, "unclassified_special_summon allows only `type` / `condition` / `cost` / `source_zones` / `usage` / `mutex` / `properties`");
+			fail(path, "unclassified_special_summon allows only `type` / `condition` / `inputs` / `cost` / `source_zones` / `usage` / `mutex` / `properties`");
 			return std::nullopt;
 		}
 
-		std::optional<dsl::Expression> condition;
-		dsl::StatementList cost;
-		bool error = false;
+		if (!json.contains("source_zones"))
+		{
+			fail(std::format("{}.source_zones", path), "missing");
+			return std::nullopt;
+		}
 
 		scopes_.emplace_back();
-		if (const auto it = json.find("condition");
-			it != json.end())
-		{
-			const auto condition_path = std::format("{}.condition", path);
-
-			condition = read_expression(it.value(), types_.get().find("bool")->id, condition_path);
-			if (!condition.has_value())
-			{
-				error = true;
-			}
-		}
-		if (!error)
-		{
-			if (const auto it = json.find("cost");
-				it != json.end())
-			{
-				const auto cost_path = std::format("{}.cost", path);
-
-				if (auto c = read_statement_list(it.value(), cost_path);
-					!c.has_value())
-				{
-					error = true;
-				}
-				else
-				{
-					cost = *std::move(c);
-				}
-			}
-		}
+		auto spec = read_special_summon_spec(json, path);
 		scopes_.pop_back();
 
-		if (error)
+		if (!spec)
 		{
 			return std::nullopt;
 		}
 
-		auto source_zones_path = std::format("{}.source_zones", path);
-
-		utility::EnumMask<domain::Zone> source_zones{};
-		const auto source_zones_it = json.find("source_zones");
-		if (source_zones_it == json.end())
-		{
-			fail(std::move(source_zones_path), "missing");
-			return std::nullopt;
-		}
-
-		if (!source_zones_it.value().is_array())
-		{
-			fail(std::move(source_zones_path), "must be an array");
-			return std::nullopt;
-		}
-
-		for (const auto [index, item]: source_zones_it.value() | std::views::enumerate)
-		{
-			const auto item_path = std::format("{}[{}]", source_zones_path, index);
-
-			if (!item.is_string())
-			{
-				fail(item_path, "must be a string");
-				return std::nullopt;
-			}
-
-			const auto& text = item.get_ref<const nlohmann::json::string_t&>();
-			const auto zone = utility::from_string<domain::Zone>(text);
-			if (!zone.has_value())
-			{
-				fail(item_path, std::format("unknown zone `{}`", text));
-				return std::nullopt;
-			}
-
-			source_zones.add_with(*zone);
-		}
-
-		return dsl::UnclassifiedSpecialSummon
-		{
-				.condition = std::move(condition),
-				.cost = std::move(cost),
-				.source_zones = source_zones,
-		};
+		return dsl::UnclassifiedSpecialSummon{.spec = *std::move(spec)};
 	}
 
 	auto CardReaderJson::read_normal_summon_permission_body(const nlohmann::json& json, const std::string_view path) noexcept -> std::optional<dsl::NormalSummonPermission>

@@ -45,6 +45,26 @@ namespace cg::content
 		return dsl::BindingId{current};
 	}
 
+	auto CardReaderJson::declare_binding(const nlohmann::json& name, const std::string_view path) noexcept -> std::optional<dsl::BindingId>
+	{
+		if (!name.is_string())
+		{
+			fail(path, "must be a string");
+			return std::nullopt;
+		}
+
+		const auto& text = name.get_ref<const nlohmann::json::string_t&>();
+		if (contains_binding(text))
+		{
+			fail(path, std::format("duplicate bind `{}` (shadowing forbidden)", text));
+			return std::nullopt;
+		}
+
+		const auto id = generate_binding_id();
+		scopes_.back().emplace(text, id);
+		return id;
+	}
+
 	auto CardReaderJson::read_statement_list(const nlohmann::json& json, const std::string_view path) noexcept -> std::optional<dsl::StatementList>
 	{
 		if (!json.is_array())
@@ -179,24 +199,11 @@ namespace cg::content
 		if (const auto it = json.find("bind");
 			it != json.end())
 		{
-			auto binding_path = std::format("{}.bind", path);
-
-			if (!it.value().is_string())
+			binding = declare_binding(it.value(), std::format("{}.bind", path));
+			if (!binding)
 			{
-				fail(std::move(binding_path), "must be a string");
 				return std::nullopt;
 			}
-
-			const auto& binding_name = it.value().get_ref<const nlohmann::json::string_t&>();
-			if (contains_binding(binding_name))
-			{
-				fail(std::move(binding_path), std::format("duplicate bind `{}` (shadowing forbidden)", binding_name));
-				return std::nullopt;
-			}
-
-			const auto id = generate_binding_id();
-			scopes_.back().emplace(binding_name, id);
-			binding = id;
 		}
 
 		return dsl::ActionCall{.primitive = def->primitive, .conjunction = conjunction, .args = *std::move(args), .binding = binding};

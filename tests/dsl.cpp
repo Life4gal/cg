@@ -81,6 +81,143 @@ TEST_CASE("content::Vocabulary is consistent")
 	CHECK(vocabulary.find("pick_cost")->mutating == false);
 }
 
+TEST_CASE("content::CardReaderJson 主动特召输入的作用域与静态检查")
+{
+	auto card = nlohmann::json::parse(R"({
+		"identity":{"monster":{"tags":["EFFECT"],"attribute":"LIGHT","race":"DRAGON","level":4,"attack":0,"defense":0}},
+		"summons":[{"method":"special","source_zones":["HAND"],"once_per_turn":true,
+			"inputs":[{"type":"cards","bind":"chosen","players":["SELF"],"zones":["HAND"],"min":1,"max":1}],
+			"cost":[{"call":"reveal","args":{"cards":{"var":"chosen"}}}]}],
+		"effects":[{"type":"unclassified_special_summon","source_zones":["GRAVEYARD"]}]
+	})");
+	auto& rule = card["summons"][0];
+	auto& effect = card["effects"][0];
+	auto& inputs = rule["inputs"];
+
+	SUBCASE("同下标的手续与效果独立解析并允许各自绑定同名变量")
+	{
+		effect["inputs"] = inputs;
+		effect["cost"] = rule["cost"];
+		auto result = read_card(card);
+		REQUIRE(result.script.has_value());
+		auto& script = *result.script;
+		const auto code = script.identity.code;
+		const auto* first = script.find_special_summon(dsl::SummonProcedureRef{code, 0});
+		const auto* second = script.find_special_summon(dsl::EffectRef{code, 0});
+		REQUIRE(first != nullptr);
+		REQUIRE(second != nullptr);
+		CHECK(first->source_zones.contains(domain::Zone::HAND));
+		CHECK(second->source_zones.contains(domain::Zone::GRAVEYARD));
+		CHECK(std::get<dsl::RuleSpecialProcedure>(script.summons.front()).once_per_turn);
+		CHECK(script.find_special_summon(dsl::SummonProcedureRef{code, 1}) == nullptr);
+		CHECK(script.find_special_summon(dsl::EffectRef{code, 1}) == nullptr);
+		CHECK(script.find_special_summon(dsl::EffectRef{domain::CardCode{1}, 0}) == nullptr);
+
+		// 绕开 JSON 前端构造的重复绑定也必须被共用校验拒绝
+		auto& declarations = std::get<dsl::RuleSpecialProcedure>(script.summons.front()).spec.inputs;
+		REQUIRE(declarations.size() == 1);
+		declarations.push_back(declarations.front());
+		const auto error = content::validate_script(vocabulary, script, "<direct>");
+		REQUIRE(error.has_value());
+		CHECK(error->path == "<direct>.summons[0].inputs[1].bind");
+	}
+	SUBCASE("未分类特召条件的错误位置对应脚本字段")
+	{
+		effect["condition"] = {{"call", "this_card"}};
+		const auto result = read_card(card);
+		CHECK_FALSE(result.script.has_value());
+		REQUIRE(result.diagnostics.size() == 1);
+		CHECK(result.diagnostics.front().path == "<test>.effects[0].condition");
+	}
+	SUBCASE("拒绝非法输入以及作用域外引用")
+	{
+		SUBCASE("输入必须是数组")
+		{
+			inputs = true;
+		}
+		SUBCASE("未知输入类型")
+		{
+			inputs[0]["type"] = "unknown";
+		}
+		SUBCASE("缺少绑定")
+		{
+			inputs[0].erase("bind");
+		}
+		SUBCASE("空绑定")
+		{
+			inputs[0]["bind"] = "";
+		}
+		SUBCASE("同一手续重复绑定")
+		{
+			const auto duplicate = inputs.at(0);
+			inputs.push_back(duplicate);
+		}
+		SUBCASE("未知参数")
+		{
+			inputs[0]["unknown"] = true;
+		}
+		SUBCASE("缺少参数")
+		{
+			inputs[0].erase("max");
+		}
+		SUBCASE("玩家范围为空")
+		{
+			inputs[0]["players"] = nlohmann::json::array();
+		}
+		SUBCASE("区域为空")
+		{
+			inputs[0]["zones"] = nlohmann::json::array();
+		}
+		SUBCASE("负数")
+		{
+			inputs[0]["min"] = -1;
+		}
+		SUBCASE("范围倒置")
+		{
+			inputs[0]["max"] = 0;
+		}
+		SUBCASE("筛选必须返回布尔值")
+		{
+			inputs[0]["filter"] = {{"call", "$"}};
+		}
+		SUBCASE("候选只在筛选内可用")
+		{
+			inputs[0]["min"] = {{"call", "$"}};
+		}
+		SUBCASE("输入不能引用自身")
+		{
+			inputs[0]["min"] = nlohmann::json::parse(R"({"call":"group_size","args":{"group":{"var":"chosen"}}})");
+		}
+		SUBCASE("输入不能前向引用")
+		{
+			auto later = inputs.at(0);
+			later["bind"] = "later";
+			inputs.push_back(later);
+			inputs[0]["min"] = nlohmann::json::parse(R"({"call":"group_size","args":{"group":{"var":"later"}}})");
+		}
+		SUBCASE("条件先于输入求值")
+		{
+			rule["condition"] = nlohmann::json::parse(R"({"eq":[{"var":"chosen"},{"var":"chosen"}]})");
+		}
+		SUBCASE("绑定不能泄漏至其他路线")
+		{
+			effect["cost"] = rule["cost"];
+		}
+		const auto result = read_card(card);
+		CHECK_FALSE(result.script.has_value());
+		CHECK_FALSE(result.diagnostics.empty());
+	}
+	SUBCASE("主动特召支付分支不得重新询问选卡")
+	{
+		effect["cost"] = nlohmann::json::parse(R"([{"if":true,"then":[
+			{"call":"pick_cost","args":{"players":["SELF"],"zones":["HAND"],"min":1,"max":1},"bind":"chosen"}
+		]}])");
+		const auto result = read_card(card);
+		CHECK_FALSE(result.script.has_value());
+		CHECK(contains_message(result.diagnostics, "declare special summon selections in inputs"));
+	}
+}
+
 TEST_CASE("content::CardReaderJson reads bundled cards")
 {
 	const std::filesystem::path directory{CG_CARDS_DIR};

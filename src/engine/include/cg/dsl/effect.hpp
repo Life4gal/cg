@@ -11,7 +11,7 @@
 #include <cg/domain/summon.hpp>
 
 #include <cg/dsl/effect_ref.hpp>
-#include <cg/dsl/statement.hpp>
+#include <cg/dsl/special_summon.hpp>
 #include <cg/dsl/trigger.hpp>
 
 #include <cg/utility/enum.hpp>
@@ -235,12 +235,7 @@ namespace cg::dsl
 	class UnclassifiedSpecialSummon
 	{
 	public:
-		// 发动条件(冒号前;仅发动时需满足)
-		std::optional<Expression> condition;
-		// 代价(分号前;发动时)
-		StatementList cost;
-		// 可发动所在区域
-		utility::EnumMask<domain::Zone> source_zones;
+		SpecialSummonSpec spec;
 
 		[[nodiscard]] constexpr auto operator==(const UnclassifiedSpecialSummon&) const -> bool = default;
 	};

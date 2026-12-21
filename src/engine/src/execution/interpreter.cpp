@@ -1,12 +1,14 @@
 #include <cg/execution/interpreter.hpp>
 
 #include <algorithm>
+#include <ranges>
 
 #include <cg/utility/functional.hpp>
 
 #include <cg/dsl/expression.hpp>
 #include <cg/dsl/statement.hpp>
 #include <cg/dsl/vocabulary.hpp>
+#include <cg/state/query.hpp>
 #include <cg/state/state.hpp>
 #include <cg/execution/card_state_resolver.hpp>
 #include <cg/execution/context.hpp>
@@ -595,6 +597,68 @@ namespace cg::execution
 		context.frame.element_scopes.pop_back();
 
 		return value;
+	}
+
+	auto Interpreter::bind_special_summon(
+		const dsl::SpecialSummonRoute& route,
+		const domain::Player player,
+		const state::reference_slot_type source,
+		const std::span<const Group> inputs
+	) const noexcept -> std::optional<Frame>
+	{
+		const auto code = source.get().code();
+		if (!code.has_value())
+		{
+			return std::nullopt;
+		}
+
+		const auto* script = card_set_.get().find_script(*code);
+		if (script == nullptr)
+		{
+			return std::nullopt;
+		}
+
+		const auto* spec = script->find_special_summon(route);
+		if (!spec || inputs.size() != spec->inputs.size())
+		{
+			return std::nullopt;
+		}
+
+		state::Query query{state_};
+
+		if (const auto zone = state::zone_of(source.get());
+			!spec->source_zones.contains(zone) ||
+			!std::ranges::contains(query.collect_zone_card(player, zone), source)
+		)
+		{
+			return std::nullopt;
+		}
+
+		Context context{player, source};
+		context.mode = InvokeMode::DRY_RUN;
+
+		if (spec->condition)
+		{
+			if (const auto condition = evaluate(*spec->condition, context);
+				!condition || !std::holds_alternative<Boolean>(*condition) || !std::get<Boolean>(*condition))
+			{
+				return std::nullopt;
+			}
+		}
+
+		for (const auto [index, input]: spec->inputs | std::views::enumerate)
+		{
+			const auto call = prepare(dsl::Primitive::PICK_COST, input.cards, context);
+			const auto& selected = inputs[index];
+			if (!call || !primitives::accepts_selection(*call, context, selected))
+			{
+				return std::nullopt;
+			}
+
+			context.frame.bindings.emplace(input.binding, Value{selected});
+		}
+
+		return std::move(context.frame);
 	}
 
 	auto Interpreter::execute(const dsl::StatementList& statements, Context& context) const noexcept -> std::optional<Resolution>

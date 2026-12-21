@@ -122,6 +122,8 @@ namespace cg::execution::primitives
 	handler_type sole_card;
 	handler_type equipped_card;
 
+	// 复核已选实例,只对本次提交的组求值筛选条件
+	[[nodiscard]] auto accepts_selection(const Call& call, Context& context, const Group& selected) noexcept -> bool;
 	[[nodiscard]] auto bind_selection(const Call& call, const Context& context, Group selected) noexcept -> Binding;
 	[[nodiscard]] auto players_of(const Context& context, EnumMask mask) noexcept -> std::vector<domain::Player>;
 	[[nodiscard]] auto collect(const state::State& state, std::span<const domain::Player> players, utility::EnumMask<domain::Zone> zones) noexcept -> Group;
