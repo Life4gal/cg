@@ -1,6 +1,8 @@
 #pragma once
 
-#include <cstdint>
+#include <algorithm>
+#include <array>
+#include <span>
 
 namespace cg::domain
 {
@@ -69,5 +71,53 @@ namespace cg::domain
 	[[nodiscard]] constexpr auto is_main_phase(const Phase phase) noexcept -> bool
 	{
 		return phase == Phase::MAIN_1 || phase == Phase::MAIN_2;
+	}
+
+	// 完整阶段顺序
+	constexpr std::array full_phase_order
+	{
+			Phase::DRAW,
+			Phase::STANDBY,
+			Phase::MAIN_1,
+			Phase::BATTLE,
+			Phase::MAIN_2,
+			Phase::END,
+	};
+
+	// 第一回合阶段顺序(无战斗阶段)
+	constexpr std::array first_phase_order
+	{
+			Phase::DRAW,
+			Phase::STANDBY,
+			Phase::MAIN_1,
+			Phase::END,
+	};
+
+	[[nodiscard]] constexpr auto phase_order(const TurnId turn) noexcept -> std::span<const Phase>
+	{
+		if (turn == TurnId{1})
+		{
+			return first_phase_order;
+		}
+
+		return full_phase_order;
+	}
+
+	[[nodiscard]] constexpr auto next_phases(const TurnId turn, const Phase phase) noexcept -> std::span<const Phase>
+	{
+		if (phase == Phase::MAIN_1 && turn != TurnId{1})
+		{
+			constexpr static std::array choices{Phase::BATTLE, Phase::END};
+			return choices;
+		}
+
+		const auto phases = phase_order(turn);
+		const auto it = std::ranges::find(phases, phase);
+		if (it == phases.end() || std::next(it) == phases.end())
+		{
+			return {};
+		}
+
+		return {std::next(it), 1};
 	}
 }

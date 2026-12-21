@@ -140,6 +140,7 @@ main::before {
 	box-shadow: inset 0 0 22px #38eee642, 0 0 14px #4afcf680;
 }
 .action-set_spell_trap { --glow: #b88cff; }
+.action-special_summon { --glow: #5ee3be; }
 .action-normal_summon, .action-set_summon, .action-flip_summon { --glow: #65aaff; }
 .action-declare_attack { --glow: #ff8c72; }
 .action-activate { --glow: #f3d36b; }
@@ -147,7 +148,7 @@ main::before {
 	outline-color: var(--glow, var(--jade));
 	box-shadow: 0 0 13px color-mix(in srgb, var(--glow, var(--jade)) 65%, transparent);
 }
-.hand .summoning, .slot.tribute { outline: 2px solid var(--gold); }
+.hand .summoning, .hand .released, .slot.chosen, .positions [aria-pressed=true], .slot.tribute { outline: 2px solid var(--gold); }
 .slot.released .card { opacity: .4; }
 .slot.released::after {
 	content: '已选'; position: absolute; padding: .25em .5em; border-radius: .4em;

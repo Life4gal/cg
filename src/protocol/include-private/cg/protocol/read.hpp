@@ -150,7 +150,7 @@ namespace cg::protocol
 			case HAND:
 			case GRAVEYARD:
 			case BANISHED:
-			default:  // NOLINT(clang-diagnostic-covered-switch-default)
+			default: // NOLINT(clang-diagnostic-covered-switch-default)
 			{
 				throw InvalidMessage{};
 			}
@@ -159,8 +159,7 @@ namespace cg::protocol
 
 	[[nodiscard]] auto read_view(const nlohmann::json& value) noexcept(false) -> flow::PlayerView;
 	[[nodiscard]] auto read_actions(const nlohmann::json& value, session_type session, const flow::PlayerView& view) noexcept(false) -> flow::ActionContext;
-	[[nodiscard]] auto read_summon(const nlohmann::json& value) noexcept(false) -> flow::PlayerActionView::Summon;
-	[[nodiscard]] auto read_options(const nlohmann::json& value) noexcept(false) -> flow::PlayerActionView;
+	[[nodiscard]] auto read_action(const nlohmann::json& value) noexcept(false) -> flow::PlayerAction;
 	[[nodiscard]] auto read_decision(const nlohmann::json& value) noexcept(false) -> flow::PlayerDecisionView;
 	[[nodiscard]] auto identifier(const nlohmann::json& value) noexcept(false) -> identifier_type;
 }

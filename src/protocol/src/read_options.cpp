@@ -60,6 +60,20 @@ namespace cg::protocol
 			return location;
 		}
 
+		[[nodiscard]] auto read_locations(const nlohmann::json& values) noexcept(false) -> flow::CardLocations
+		{
+			require(values.is_array());
+
+			flow::CardLocations result;
+			result.reserve(values.size());
+			for (const auto& value: values)
+			{
+				result.push_back(read_location(value));
+			}
+
+			return result;
+		}
+
 		[[nodiscard]] auto read_selection(const nlohmann::json& value) noexcept(false) -> flow::PlayerDecisionView::SelectionCard
 		{
 			if (value.at("zone") == "deck")
@@ -76,6 +90,48 @@ namespace cg::protocol
 			return {.code = code_of(value.at("code")), .index = number<dsl::EffectRef::index_type>(value.at("index"))};
 		}
 
+		[[nodiscard]] auto read_route(const nlohmann::json& value) noexcept(false) -> dsl::SpecialSummonRoute
+		{
+			require(value.size() == 3);
+
+			const auto code = code_of(value.at("code"));
+			if (value.at("kind") == "rule")
+			{
+				return dsl::SummonProcedureRef{.code = code, .index = number<dsl::SummonProcedureRef::index_type>(value.at("index"))};
+			}
+
+			require(value.at("kind") == "effect");
+			return dsl::EffectRef
+			{
+					.code = code,
+					.index = number<dsl::EffectRef::index_type>(value.at("index"))
+			};
+		}
+
+		[[nodiscard]] auto read_special_requirement(const nlohmann::json& value) noexcept(false) -> flow::SpecialSummonRouteView
+		{
+			const auto selection = [](const nlohmann::json& input) noexcept(false) -> flow::SpecialSummonRouteView::HandSelection
+			{
+				require(input.size() == 3);
+
+				return
+				{
+						.min = number<std::size_t>(input.at("min")),
+						.max = number<std::size_t>(input.at("max")),
+						.candidates = array_of(input.at("candidates"), number<std::size_t>),
+				};
+			};
+
+			require(value.size() == 3uz + value.contains("selection"));
+			return
+			{
+					.hand_index = number<std::size_t>(value.at("hand_index")),
+					.route = read_route(value.at("route")),
+					.allow_defense = value.at("allow_defense").get<bool>(),
+					.selection = optional_field(value, "selection", selection),
+			};
+		}
+
 		[[nodiscard]] auto read_placement(const nlohmann::json& value) noexcept(false) -> domain::Placement
 		{
 			const auto position = named<domain::Position>(value.at("position"));
@@ -84,72 +140,9 @@ namespace cg::protocol
 				require(value.size() == 2);
 				return domain::FieldSpellPlacement{position};
 			}
+
 			require(value.size() == 3 && value.at("zone") == "spell_trap");
 			return domain::SpellTrapPlacement{.column = column_of(value.at("column")), .position = position};
-		}
-
-		[[nodiscard]] auto read_action(const flow::CatalogAction action, const nlohmann::json& value) noexcept(false) -> flow::PlayerActionView::Candidate
-		{
-			using enum flow::CatalogAction;
-			switch (action)
-			{
-				case ADVANCE_PHASE:
-				{
-					require(value.size() == 1);
-
-					const auto& destination = value.at("destination");
-					if (destination == "end_turn")
-					{
-						return flow::PlayerActionView::AdvancePhase{};
-					}
-					return flow::PlayerActionView::AdvancePhase{named<domain::Phase>(destination)};
-				}
-				case NORMAL_SUMMON:
-				case SET_SUMMON:
-				{
-					return read_summon(value);
-				}
-				case FLIP_SUMMON:
-				{
-					require(value.size() == 1);
-
-					return flow::PlayerActionView::FlipSummon{read_location(value.at("card"))};
-				}
-				case CHANGE_POSITION:
-				{
-					require(value.size() == 2);
-
-					return flow::PlayerActionView::ChangePosition{.card = read_location(value.at("card")), .position = named<domain::Position>(value.at("position"))};
-				}
-				case DECLARE_ATTACK:
-				{
-					require(value.size() == 2);
-
-					flow::PlayerActionView::DeclareAttack attack{.attacker = read_location(value.at("attacker")), .target = std::nullopt};
-					if (const auto& target = value.at("target"); !target.is_null())
-					{
-						attack.target = read_location(target);
-					}
-
-					return attack;
-				}
-				case ACTIVATE:
-				{
-					require(value.size() == 2);
-
-					return flow::PlayerActionView::Activate{.card = read_location(value.at("card")), .effect = read_effect(value.at("effect"))};
-				}
-				case SET_SPELL_TRAP:
-				{
-					require(value.size() == 2);
-
-					return flow::PlayerActionView::SetSpellTrap{.card = read_location(value.at("card")), .placement = read_placement(value.at("placement"))};
-				}
-				default: // NOLINT(clang-diagnostic-covered-switch-default)
-				{
-					throw InvalidMessage{};
-				}
-			}
 		}
 
 		[[nodiscard]] auto read_speed(const nlohmann::json& value) noexcept(false) -> domain::EffectSpeed
@@ -191,7 +184,7 @@ namespace cg::protocol
 			};
 		}
 
-		[[nodiscard]] auto read_replay(const nlohmann::json& value) noexcept(false) -> flow::PlayerDecisionView::AttackReplayDecision::Choice
+		[[nodiscard]] auto read_replay(const nlohmann::json& value) noexcept(false) -> flow::PlayerDecisionView::AttackReplayDecision::choice_type
 		{
 			const auto& kind = value.at("kind").get_ref<const nlohmann::json::string_t&>();
 			if (kind == "cancel" && value.size() == 1)
@@ -281,69 +274,169 @@ namespace cg::protocol
 
 	auto read_actions(const nlohmann::json& value, const session_type session, const flow::PlayerView& view) noexcept(false) -> flow::ActionContext
 	{
-		require(value.size() == 3);
+		require(value.size() == 7);
+
+		const auto monster = [](const nlohmann::json& entry) noexcept(false) -> flow::ActionContext::Monster
+		{
+			require(entry.size() == 6);
+			return {
+					.card = read_location(entry.at("card")),
+					.summoned = entry.at("summoned").get<bool>(),
+					.position_changed = entry.at("position_changed").get<bool>(),
+					.attacked = entry.at("attacked").get<bool>(),
+					.cannot_attack = entry.at("cannot_attack").get<bool>(),
+					.direct_attack = entry.at("direct_attack").get<bool>(),
+			};
+		};
+		const auto activation = [](const nlohmann::json& entry) noexcept(false) -> flow::action::Activate
+		{
+			require(entry.size() == 2);
+			return
+			{
+					.card = read_location(entry.at("card")),
+					.effect = read_effect(entry.at("effect"))
+			};
+		};
+		const auto set_zone = [](const nlohmann::json& entry) noexcept(false) -> std::optional<domain::Zone>
+		{
+			if (entry.is_null())
+			{
+				return std::nullopt;
+			}
+
+			const auto zone = named<domain::Zone>(entry);
+			require(domain::backrow_zones.contains(zone));
+			return zone;
+		};
 
 		flow::ActionContext context
 		{
-				.session = session,
-				.revision = identifier(value.at("revision")),
+				.id = {.session = session, .revision = identifier(value.at("revision"))},
+				.monsters = array_of(value.at("monsters"), monster),
+				.activations = array_of(value.at("activations"), activation),
+				.set_zones = array_of(value.at("set_zones"), set_zone),
 				.normal_summon_remaining = value.at("normal_summon_remaining").get<bool>(),
-				.normal_summons = {},
+				.normal_summons = array_of(value.at("normal_summons"), read_requirements),
+				.special_summons = [](std::vector<flow::SpecialSummonRouteView> list) noexcept -> flow::SpecialSummonRouteViewList
+				{
+					return {std::make_move_iterator(list.begin()), std::make_move_iterator(list.end())};
+				}(array_of(value.at("special_summons"), read_special_requirement)),
 		};
-		const auto& cards = value.at("normal_summons");
-
-		require(cards.is_array());
-		if (!context.normal_summon_remaining || !domain::is_main_phase(view.phase))
-		{
-			require(cards.empty());
-			return context;
-		}
-
-		const auto own_hand = [&](const flow::PlayerView::Zone& zone) noexcept -> bool
-		{
-			return zone.player == view.viewer && zone.zone == domain::Zone::HAND;
-		};
-		const auto hand = std::ranges::find_if(view.zones, own_hand);
-
-		require(hand != view.zones.end() && hand->count == hand->cards.size() && cards.size() == hand->count);
-		context.normal_summons = array_of(cards, read_requirements);
+		require(context.valid_for(view));
 
 		return context;
 	}
 
-	auto read_summon(const nlohmann::json& value) noexcept(false) -> flow::PlayerActionView::Summon
+	auto read_special_summon(const nlohmann::json& value) noexcept(false) -> flow::action::SpecialSummon
 	{
-		require(value.size() == 3 && value.at("tributes").size() <= execution::NormalSummonTribute::max_count);
+		const auto& placement = value.at("placement");
+		require(value.size() == 6 && value.at("player") == "self" && placement.size() == 3 && placement.at("zone") == "monster");
 
-		flow::PlayerActionView::Summon summon
+		flow::action::SpecialSummon summon
 		{
 				.card = read_location(value.at("card")),
-				.column = column_of(value.at("column")),
-				.tributes = array_of(value.at("tributes"), read_location),
+				.route = read_route(value.at("route")),
+				.inputs = array_of(value.at("inputs"), read_locations),
+				.player = domain::RelativePlayer::SELF,
+				.placement = domain::MonsterPlacement
+				{
+						.column = column_of(placement.at("column")),
+						.position = named<domain::Position>(placement.at("position"))
+				},
 		};
 		require(summon.valid_locations());
 
 		return summon;
 	}
 
-	auto read_options(const nlohmann::json& value) noexcept(false) -> flow::PlayerActionView
+	auto read_summon(const nlohmann::json& value, const domain::NormalSummonType type) noexcept(false) -> flow::action::NormalSummon
 	{
-		require(value.size() == 3);
+		require(value.size() == 4 && value.at("tributes").size() <= execution::NormalSummonTribute::max_count);
 
-		const auto id = value.at("id").get<flow::CatalogId>();
-		const auto player = named<domain::Player>(value.at("player"));
-		const auto read_candidate = [&](const nlohmann::json& item) noexcept(false) -> flow::PlayerActionView::Candidate
+		flow::action::NormalSummon summon
 		{
-			auto candidate = read_action(id.action, item);
-			if (const auto* summon = std::get_if<flow::PlayerActionView::Summon>(&candidate))
+				.card = read_location(value.at("card")),
+				.column = column_of(value.at("column")),
+				.tributes = read_locations(value.at("tributes")),
+				.type = type,
+		};
+		require(summon.valid_locations());
+
+		return summon;
+	}
+
+	auto read_action(const nlohmann::json& value) noexcept(false) -> flow::PlayerAction
+	{
+		const auto& kind = value.at("kind");
+		if (kind == "special_summon")
+		{
+			return read_special_summon(value);
+		}
+		if (kind == "advance_phase")
+		{
+			require(value.size() == 2);
+
+			const auto& destination = value.at("destination");
+			if (destination == "end_turn")
 			{
-				require(summon->card.player == player);
+				return flow::action::AdvancePhase{};
+			}
+			return flow::action::AdvancePhase{named<domain::Phase>(destination)};
+		}
+		if (kind == "normal_summon" || kind == "set_summon")
+		{
+			return read_summon(value, kind == "set_summon" ? domain::NormalSummonType::SET : domain::NormalSummonType::SUMMON);
+		}
+		if (kind == "flip_summon")
+		{
+			require(value.size() == 2);
+
+			return flow::action::FlipSummon{read_location(value.at("card"))};
+		}
+		if (kind == "change_position")
+		{
+			require(value.size() == 3);
+
+			return flow::action::ChangePosition
+			{
+					.card = read_location(value.at("card")),
+					.position = named<domain::Position>(value.at("position"))
+			};
+		}
+		if (kind == "declare_attack")
+		{
+			require(value.size() == 3);
+
+			flow::action::DeclareAttack attack{.attacker = read_location(value.at("attacker")), .target = std::nullopt};
+			if (const auto& target = value.at("target"); !target.is_null())
+			{
+				attack.target = read_location(target);
 			}
 
-			return candidate;
-		};
+			return attack;
+		}
+		if (kind == "activate")
+		{
+			require(value.size() == 3);
 
-		return {.id = id, .player = player, .candidates = array_of(value.at("candidates"), read_candidate)};
+			return flow::action::Activate
+			{
+					.card = read_location(value.at("card")),
+					.effect = read_effect(value.at("effect"))
+			};
+		}
+		if (kind == "set_spell_trap")
+		{
+			require(value.size() == 3);
+
+			return flow::action::SetSpellTrap
+			{
+					.card = read_location(value.at("card")),
+					.placement = read_placement(value.at("placement"))
+			};
+		}
+
+		throw InvalidMessage{};
 	}
 
 	auto read_decision(const nlohmann::json& value) noexcept(false) -> flow::PlayerDecisionView

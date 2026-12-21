@@ -36,20 +36,17 @@ async function act(message) {
 	if (applied === 2) {
 		assert.equal((await client.request('start', previousStart)).accepted, false);
 	}
-	const actions = { 3: 'activate', 10: 'normal_summon', 12: 'declare_attack' };
-	const action = actions[applied] ?? 'advance_phase';
-	const { options } = await client.request('expand', { action }, 'options');
-	assert.equal(options.player, player);
-	assert.equal(options.id.session, session);
-	const index = { activate: 1, normal_summon: 2 }[action] ?? 0;
-	assert.ok(index < options.candidates.length);
-	assert.equal(options.id.revision, message.actions.revision);
-	const start = action === 'normal_summon'
-		? { catalog: options.id, summon: options.candidates[index] }
-		: { catalog: options.id, index };
+	const phases = { 1: 'standby', 2: 'main_1', 6: 'end', 7: 'end_turn', 8: 'standby', 9: 'main_1', 11: 'battle' };
+	const action_id = { session, revision: message.actions.revision };
+	const actions = {
+		3: { kind: 'activate', ...message.actions.activations[1] },
+		10: { kind: 'normal_summon', card: { player, zone: 'hand', index: 0 }, column: 2, tributes: [] },
+		12: { kind: 'declare_attack', attacker: { player, zone: 'monster', column: 2 }, target: null },
+	};
+	const start = { action_id, action: actions[applied] ?? { kind: 'advance_phase', destination: phases[applied] } };
 	if (applied === 1) {
-		const wrong = { ...options.id, session: session === '100' ? '101' : '100' };
-		assert.equal((await client.request('start', { catalog: wrong, index })).accepted, false);
+		const wrong = { ...action_id, session: session === '100' ? '101' : '100' };
+		assert.equal((await client.request('start', { ...start, action_id: wrong })).accepted, false);
 	}
 	assert.equal((await client.request('start', start)).accepted, true);
 	previousStart = start;
@@ -121,9 +118,8 @@ while (applied < 13 || synchronizing) {
 	}
 }
 assert.equal(displays, first ? 1 : 2);
-// 同一流中的查询完成后,终局确认已在房间内生效
-const final = await client.request('expand', { action: 'advance_phase' }, 'options');
-assert.equal(final.options, null);
+// 终局拒绝过期提交,收到结果时已处理先前的确认。
+assert.equal((await client.request('start', previousStart)).accepted, false);
 client.close();
 await client.closed;
 assert.equal((await bind()).acknowledged, '13');

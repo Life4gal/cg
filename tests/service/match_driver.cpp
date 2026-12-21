@@ -16,11 +16,10 @@ namespace
 	using namespace cg;
 	using test::checked_status;
 	using Status = flow::SessionStatus;
-	using Action = flow::CatalogAction;
-	using View = flow::PlayerActionView;
+	namespace action = flow::action;
 }
 
-TEST_CASE("service::MatchDriver 从初始化经目录和玩家答复推进到终局,按权威输入逐步重放")
+TEST_CASE("service::MatchDriver 从初始化经主动操作和玩家答复推进到终局,按权威输入逐步重放")
 {
 	constexpr domain::CardCode reveal{70500072}, monster{70500001};
 	const test::TestEnvironment environment{std::array{std::filesystem::path{CG_TEST_CARDS_DIR}}};
@@ -73,7 +72,7 @@ TEST_CASE("service::MatchDriver 从初始化经目录和玩家答复推进到终
 				CHECK(right.disclosures.back().cards == batch.back().cards);
 			}
 			CHECK_FALSE(update.second.pending.value().has_value());
-			CHECK_FALSE(live.expand(first, Action::ADVANCE_PHASE).has_value());
+			CHECK_FALSE(update.first.actions.has_value());
 			CHECK_FALSE(live.snapshot().has_value());
 		}
 		else
@@ -100,40 +99,27 @@ TEST_CASE("service::MatchDriver 从初始化经目录和玩家答复推进到终
 	observe(current, checked_status(replay.initialize()));
 	CHECK_FALSE(live.initialize().has_value());
 	const auto initial = live.snapshot().value();
-	const auto start = [&](const Action kind, const Status expected = Status::IDLE)
+	const auto start = [&](const flow::PlayerAction& input, const flow::DuelAction& authority, const Status expected = Status::IDLE)
 	{
-		CAPTURE(kind);
 		const auto actor = current.first.view.turn_player;
-		const auto view = live.expand(actor, kind).value().value();
-		CHECK(view.player == actor);
-		CHECK(view.id.action == kind);
-		CHECK_FALSE(live.expand(domain::opponent_of(actor), kind).value().has_value());
-		REQUIRE_FALSE(view.candidates.empty());
-		if (kind == Action::ACTIVATE)
-		{
-			const auto& activate = std::get<View::Activate>(view.candidates.front());
-			CHECK(activate.card.zone == domain::Zone::HAND);
-			CHECK(activate.card.index == 0);
-			CHECK(activate.effect.code == reveal);
-		}
-		if (kind == Action::DECLARE_ATTACK)
-		{
-			const auto& attack = std::get<View::DeclareAttack>(view.candidates.front());
-			CHECK(attack.attacker.player == second);
-			CHECK_FALSE(attack.target.has_value());
-		}
-		current = live.start(actor, view.id, std::size_t{0}).value();
+		const auto& update = actor == first ? current.first : current.second;
+		CHECK_FALSE(live.reconnect(domain::opponent_of(actor)).value().actions);
+		current = live.start(actor, update.actions->id, input).value();
 		REQUIRE(current.first.status == expected);
-		const auto entries = replay.expand(kind).value();
-		const auto entry = std::ranges::find(entries, true, &flow::CatalogEntry::available);
-		REQUIRE(entry != entries.end());
-		REQUIRE(flow::catalog_action_of(entry->action) == kind);
-		observe(current, checked_status(replay.start(entry->action)));
+		observe(current, checked_status(replay.start(authority)));
 	};
-
-	start(Action::ADVANCE_PHASE);
-	start(Action::ADVANCE_PHASE);
-	start(Action::ACTIVATE, Status::WAITING);
+	const auto advance = [&](const std::optional<domain::Phase> phase)
+	{
+		const auto& update = current.first.view.turn_player == first ? current.first : current.second;
+		start(test::choices<action::AdvancePhase>(update).at(0), flow::AdvancePhaseAction{phase});
+	};
+	advance(domain::Phase::STANDBY);
+	advance(domain::Phase::MAIN_1);
+	const auto activate = test::choices<action::Activate>(current.first).at(0);
+	CHECK(activate.card.zone == domain::Zone::HAND);
+	CHECK(activate.card.index == 0);
+	CHECK(activate.effect.code == reveal);
+	start(activate, flow::ActivateAction{initial.state.player_boards[0].selection_order.front(), {reveal, 0}}, Status::WAITING);
 	current = live.reply(first, current.first.pending.value()->id, {0}).value();
 	observe(current, checked_status(test::place_hand_spell(replay)));
 	const auto prompt = current.first.pending.value().value();
@@ -155,16 +141,20 @@ TEST_CASE("service::MatchDriver 从初始化经目录和玩家答复推进到终
 	current = live.reply(first, rejoined.pending.value().value().id, {0}).value();
 	REQUIRE(current.first.status == Status::IDLE);
 	observe(current, checked_status(replay.reply(request.player, request.id, {0})));
-	start(Action::ADVANCE_PHASE);
-	start(Action::ADVANCE_PHASE);
+	advance(domain::Phase::END);
+	advance(std::nullopt);
 	REQUIRE(current.second.view.turn_player == second);
-	start(Action::ADVANCE_PHASE);
-	start(Action::ADVANCE_PHASE);
-	start(Action::NORMAL_SUMMON);
-	start(Action::ADVANCE_PHASE);
-	start(Action::DECLARE_ATTACK, Status::FINISHED);
-	CHECK_FALSE(live.expand(second, Action::ADVANCE_PHASE).value().has_value());
-	CHECK(replay.catalog().value().empty());
+	advance(domain::Phase::STANDBY);
+	advance(domain::Phase::MAIN_1);
+	const auto source = replay.snapshot()->state.player_boards[1].selection_order.front();
+	constexpr auto column = domain::FieldColumn::C1;
+	start(action::NormalSummon{{second, domain::Zone::HAND, {}, 0}, column, {}, domain::NormalSummonType::SUMMON}, flow::NormalSummonAction{source, column, {}, domain::NormalSummonType::SUMMON});
+	advance(domain::Phase::BATTLE);
+	const auto attack = test::choices<action::DeclareAttack>(current.second).at(0);
+	CHECK(attack.attacker.player == second);
+	CHECK_FALSE(attack.target);
+	start(attack, flow::DeclareAttackAction{source, std::nullopt}, Status::FINISHED);
+	CHECK_FALSE(current.second.actions.has_value());
 	CHECK(live.snapshot().value().random_sequence == replay.snapshot().value().random_sequence);
 	const auto finished = live.snapshot().value();
 	CHECK(live.restore(initial).value().first.status == Status::IDLE);
@@ -192,15 +182,15 @@ TEST_CASE("service::MatchDriver 关闭原会话后从开局及空闲检查点重
 	{
 		service::MatchDriver match{20, cards, config, record};
 		REQUIRE(match.initialize().value().first.status == Status::IDLE);
-		const auto play = [&](const domain::Player player, const Action kind, const std::size_t index = 0)
+		const auto play = [&](const domain::Player player, const flow::PlayerAction& input)
 		{
-			const auto view = match.expand(player, kind).value().value();
-			return match.start(player, view.id, index).value();
+			const auto id = match.reconnect(player).value().actions->id;
+			return match.start(player, id, input).value();
 		};
-		play(first, Action::ADVANCE_PHASE);
-		play(first, Action::ADVANCE_PHASE);
+		play(first, action::AdvancePhase{domain::Phase::STANDBY});
+		play(first, action::AdvancePhase{domain::Phase::MAIN_1});
 		checkpoint = {record.steps.size() - 1, match.snapshot().value()};
-		const auto placement = play(first, Action::ACTIVATE, 1).first.pending.value().value();
+		const auto placement = play(first, action::Activate{{first, domain::Zone::HAND, {}, 1}, {reveal, 0}}).first.pending.value().value();
 		const auto prompt = match.reply(first, placement.id, {3}).value().first.pending.value().value();
 		const auto count = record.steps.size();
 		CHECK_FALSE(match.restore(checkpoint.snapshot).has_value());
@@ -209,13 +199,13 @@ TEST_CASE("service::MatchDriver 关闭原会话后从开局及空闲检查点重
 		CHECK(match.reconnect(first).value().pending.value().value().id == prompt.id);
 		CHECK(record.steps.size() == count);
 		REQUIRE(match.reply(first, prompt.id, {2}).value().first.status == Status::IDLE);
-		play(first, Action::ADVANCE_PHASE);
-		play(first, Action::ADVANCE_PHASE);
-		play(second, Action::ADVANCE_PHASE);
-		play(second, Action::ADVANCE_PHASE);
-		play(second, Action::NORMAL_SUMMON, 2);
-		play(second, Action::ADVANCE_PHASE);
-		REQUIRE(play(second, Action::DECLARE_ATTACK).second.status == Status::FINISHED);
+		play(first, action::AdvancePhase{domain::Phase::END});
+		play(first, action::AdvancePhase{std::nullopt});
+		play(second, action::AdvancePhase{domain::Phase::STANDBY});
+		play(second, action::AdvancePhase{domain::Phase::MAIN_1});
+		play(second, action::NormalSummon{{second, domain::Zone::HAND, {}, 0}, domain::FieldColumn::C3, {}, domain::NormalSummonType::SUMMON});
+		play(second, action::AdvancePhase{domain::Phase::BATTLE});
+		REQUIRE(play(second, action::DeclareAttack{{second, domain::Zone::MONSTER, domain::FieldColumn::C3, {}}, std::nullopt}).second.status == Status::FINISHED);
 		final = match.snapshot().value();
 	}
 	REQUIRE(record.steps.size() == 13);
@@ -319,8 +309,8 @@ TEST_CASE("service::MatchDriver 连续等待逐次转交应答权,重连保持�
 	setup.state.cards.at(hand.at(1)).placement = domain::GraveyardPlacement{};
 	setup.state.cards.at(other.at(0)).placement = domain::MonsterPlacement{domain::FieldColumn::C1, domain::Position::FACE_UP_ATTACK};
 	REQUIRE(match.restore(setup).has_value());
-	const auto attack = match.expand(attacker, Action::DECLARE_ATTACK).value().value();
-	auto current = match.start(attacker, attack.id, std::size_t{0}).value();
+	const auto attack = match.reconnect(attacker).value();
+	auto current = match.start(attacker, attack.actions->id, test::choices<action::DeclareAttack>(attack).at(0)).value();
 	std::optional<flow::DecisionId> previous;
 	const auto answer = [&]<typename Question>(const domain::Player player)
 	{
@@ -352,7 +342,7 @@ TEST_CASE("service::MatchDriver 连续等待逐次转交应答权,重连保持�
 	CHECK(current.second.status == Status::IDLE);
 	CHECK_FALSE(current.first.pending.value().has_value());
 	CHECK_FALSE(current.second.pending.value().has_value());
-	CHECK(match.expand(attacker, Action::ADVANCE_PHASE).value().has_value());
+	CHECK(match.reconnect(attacker).value().actions.has_value());
 }
 
 TEST_CASE("service::MatchDriver 重连保留双方已知身份,恢复成功才清空记忆")
@@ -399,15 +389,15 @@ TEST_CASE("service::MatchDriver 重连保留双方已知身份,恢复成功才�
 	const auto initial = match.restore(setup).value();
 	CHECK(visible(initial.first) == monster);
 	CHECK(visible(initial.second) == monster);
-	const auto activate = match.expand(first, Action::ACTIVATE).value().value();
-	const auto placement = match.start(first, activate.id, std::size_t{0}).value();
+	const auto activate = match.reconnect(first).value().actions.value();
+	const auto placement = match.start(first, activate.id, activate.activations.at(0)).value();
 	const auto waiting = match.reply(first, placement.first.pending.value().value().id, {0}).value();
 	const auto covered = match.reply(first, waiting.first.pending.value().value().id, {0}).value();
 	REQUIRE(covered.first.status == Status::IDLE);
 	CHECK(visible(covered.first) == monster);
 	CHECK(visible(covered.second) == monster);
 	const auto snapshot = match.snapshot().value();
-	const auto advance = match.expand(first, Action::ADVANCE_PHASE).value().value();
+	const auto advance = match.reconnect(first).value().actions.value();
 	const auto before = match.hash();
 	auto invalid = snapshot;
 	SUBCASE("牌组引用缺失")
@@ -431,10 +421,10 @@ TEST_CASE("service::MatchDriver 重连保留双方已知身份,恢复成功才�
 	}
 	CHECK_FALSE(match.restore(invalid).has_value());
 	REQUIRE(match.hash() == before);
-	CHECK(match.expand(first, Action::ADVANCE_PHASE).value().value() == advance);
+	CHECK(match.reconnect(first).value().actions.value() == advance);
 	CHECK(visible(match.reconnect(first).value()) == monster);
 	CHECK(visible(match.reconnect(second).value()) == monster);
-	REQUIRE(match.start(first, advance.id, std::size_t{0}).has_value());
+	REQUIRE(match.start(first, advance.id, action::AdvancePhase{domain::Phase::END}).has_value());
 	const auto restored = match.restore(snapshot).value();
 	CHECK_FALSE(visible(restored.first).has_value());
 	// 恢复快照会清空历史记忆,控制者仍可查看自己场上的盖卡
@@ -460,14 +450,14 @@ TEST_CASE("service::MatchDriver 入口拒绝、规则执行失败和选发重连
 	SUBCASE("已发动后失败,权威端取得诊断及双方实际局面")
 	{
 		REQUIRE(match.restore(setup).has_value());
-		const auto activate = match.expand(player, Action::ACTIVATE).value().value();
-		CHECK_FALSE(match.start(player, activate.id, activate.candidates.size()).has_value());
-		const auto placement = match.start(player, activate.id, std::size_t{0}).value();
+		const auto activate = match.reconnect(player).value().actions.value();
+		CHECK_FALSE(match.start(player, activate.id, action::Activate{{player, domain::Zone::HAND, {}, 99}, {broken, 0}}).has_value());
+		const auto placement = match.start(player, activate.id, activate.activations.at(0)).value();
 		const auto failed = match.reply(player, placement.first.pending.value().value().id, {0}).value();
 		CHECK(failed.execution_error.value().reason == domain::RejectReason::RESOLUTION_FAILED);
 		CHECK(failed.first.status == Status::IDLE);
 		CHECK(failed.second.status == Status::IDLE);
-		CHECK_FALSE(match.start(player, activate.id, std::size_t{0}).has_value());
+		CHECK_FALSE(match.start(player, activate.id, activate.activations.at(0)).has_value());
 		CHECK(match.snapshot().has_value());
 		REQUIRE(record.steps.size() == 4);
 		CHECK(record.steps.back().check.error == domain::RejectReason::RESOLUTION_FAILED);
@@ -491,8 +481,8 @@ TEST_CASE("service::MatchDriver 入口拒绝、规则执行失败和选发重连
 			}
 		}
 		REQUIRE(match.restore(setup).has_value());
-		const auto activate = match.expand(player, Action::ACTIVATE).value().value();
-		const auto placement = match.start(player, activate.id, std::size_t{0}).value();
+		const auto activate = match.reconnect(player).value().actions.value();
+		const auto placement = match.start(player, activate.id, activate.activations.at(0)).value();
 		const auto update = match.reply(player, placement.first.pending.value().value().id, {0}).value();
 		CHECK_FALSE(update.execution_error.has_value());
 		REQUIRE(update.first.status == Status::WAITING);

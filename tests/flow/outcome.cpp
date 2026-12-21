@@ -1,4 +1,5 @@
 #include "fixture.hpp"
+#include "session_checks.hpp"
 
 using namespace cg;
 using namespace cg::test;
@@ -67,8 +68,8 @@ TEST_CASE("flow::Duel 同一次效果伤害区分平局、单方胜出与未结�
 			CHECK_FALSE(duel.outcome()->is_draw());
 			CHECK(duel.outcome()->winner == first);
 		}
-		CHECK(duel.catalog().empty());
-		CHECK(duel.expand(flow::CatalogAction::ACTIVATE).empty());
+		CHECK(duel.outcome().has_value());
+		CHECK_FALSE(duel.can_advance_phase());
 		const auto advance = duel.advance_phase();
 		REQUIRE_FALSE(advance.has_value());
 		CHECK(advance.error().reason == domain::RejectReason::DUEL_FINISHED);
@@ -137,7 +138,7 @@ TEST_CASE("flow::Duel 强欲之壶发动时必须能抽两张")
 	REQUIRE(cards.has_value());
 
 	// 先手第一回合没有通常抽卡,起手后的余量就是发动时的余量
-	// - 目录、可行性判定和实际发动必须一致,不足时魔法仍在手牌
+	// - 本席提示、可行性判定和实际发动必须一致,不足时魔法仍在手牌
 	for (const auto remaining: {0uz, 1uz, 2uz})
 	{
 		CAPTURE(remaining);
@@ -150,12 +151,8 @@ TEST_CASE("flow::Duel 强欲之壶发动时必须能抽两张")
 		advance_to(duel, domain::Phase::MAIN_1);
 		const auto source = hand_of(duel, domain::Player::FIRST).front();
 		const auto before = duel.hash();
-		const auto entries = duel.expand(flow::CatalogAction::ACTIVATE);
-		REQUIRE(entries.size() == config.hand_size);
-		for (const auto& entry: entries)
-		{
-			CHECK(entry.available == (remaining == 2));
-		}
+		const auto update = active_update(duel, *cards, config);
+		CHECK(update.actions->activations.size() == (remaining == 2 ? config.hand_size : 0));
 		CHECK(duel.can_activate(source, effect).has_value() == (remaining == 2));
 		CHECK(duel.hash() == before);
 		const auto activated = duel.activate(source, effect);
@@ -251,7 +248,7 @@ TEST_CASE("flow::Duel 合法发动后连锁响应使抽卡不足")
 		const auto hash = duel.hash();
 		REQUIRE(duel.restore(snapshot).has_value());
 		CHECK(duel.hash() == hash);
-		CHECK(duel.catalog().empty());
+		CHECK(duel.outcome().has_value());
 	}
 }
 

@@ -36,7 +36,7 @@ TEST_CASE("flow::DuelSession 在选择等待期间提供有序展示记录")
 	CHECK(std::ranges::find(visible_hand, reveal_spell, &flow::PlayerView::Card::code) != visible_hand.end());
 	CHECK(find_zone(opposing, first, domain::Zone::HAND).count == hand.size());
 	CHECK(find_zone(opposing, first, domain::Zone::HAND).cards.empty());
-	REQUIRE(checked_status(session.start(flow::CatalogActionPayload{flow::ActivateAction{spell, {.code = reveal_spell, .index = 0}}})) == Status::WAITING);
+	REQUIRE(checked_status(session.start(flow::DuelAction{flow::ActivateAction{spell, {.code = reveal_spell, .index = 0}}})) == Status::WAITING);
 	REQUIRE(checked_status(place_hand_spell(session)) == Status::WAITING);
 
 	const auto selection = session.pending().value();
@@ -138,7 +138,7 @@ TEST_CASE("flow::DuelSession 旋风选择对方两张盖卡,只公开结算破�
 	flow::PlayerSession participant{session, first};
 	flow::PlayerSession opponent{session, second};
 	REQUIRE(session.restore(setup).has_value());
-	REQUIRE(checked_status(session.start(flow::CatalogActionPayload{flow::ActivateAction{source, {.code = cyclone, .index = 0}}})) == Status::WAITING);
+	REQUIRE(checked_status(session.start(flow::DuelAction{flow::ActivateAction{source, {.code = cyclone, .index = 0}}})) == Status::WAITING);
 	REQUIRE(checked_status(place_hand_spell(session)) == Status::WAITING);
 	const auto before = session.hash();
 	CHECK_FALSE(opponent.pending().value().has_value());
@@ -216,7 +216,7 @@ TEST_CASE("flow::DuelSession 月之书盖回后重连沿用视角记忆,恢复�
 		return find_slot(view, second, domain::Zone::MONSTER, column).card.value();
 	};
 	CHECK(monster().code == plain_monster);
-	REQUIRE(checked_status(session.start(flow::CatalogActionPayload{flow::ActivateAction{spell, {.code = moon, .index = 0}}})) == Status::WAITING);
+	REQUIRE(checked_status(session.start(flow::DuelAction{flow::ActivateAction{spell, {.code = moon, .index = 0}}})) == Status::WAITING);
 	REQUIRE(checked_status(place_hand_spell(session)) == Status::WAITING);
 	const auto selection = session.pending().value();
 	REQUIRE(std::get<flow::DecisionRequest::CardSelectionDecision>(selection.payload).candidates == std::vector{target});

@@ -75,11 +75,11 @@ namespace cg::flow
 		return chain_window_.has_value() && chain_window_->chain.get().empty() && is_end_phase_window(current_windows_);
 	}
 
-	auto Duel::activate_task(const state::reference_slot_type source, const dsl::EffectRef effect) noexcept -> execution::Task<result_type<>>
+	auto Duel::activate_task(Activation activation) noexcept -> execution::Task<result_type<>>
 	{
 		// 第一环
 		execution::Chain chain{};
-		if (auto opened = co_await append_chain_link(chain, source, effect);
+		if (auto opened = co_await append_chain_link(chain, activation);
 			!opened)
 		{
 			co_return opened;
@@ -96,12 +96,6 @@ namespace cg::flow
 
 	auto Duel::set_spell_trap_task(const state::reference_slot_type card, const domain::Placement placement) noexcept -> execution::Task<result_type<>>
 	{
-		if (auto check = can_set_spell_trap(card, placement);
-			!check)
-		{
-			co_return check;
-		}
-
 		state::Modify modify{state_};
 
 		// 盖放也是一次移动:MoveProvenance记下回合与移动前位置(手牌)
@@ -147,7 +141,7 @@ namespace cg::flow
 		return dsl::speed_of(origin_kind, subtypes, activated->activation);
 	}
 
-	auto Duel::check_activation(execution::Context& context, const dsl::EffectRef effect) const noexcept -> result_type<domain::EffectSpeed>
+	auto Duel::prepare_activation(const state::reference_slot_type source, const dsl::EffectRef effect) const noexcept -> result_type<Activation>
 	{
 		if (!initialized_)
 		{
@@ -161,7 +155,7 @@ namespace cg::flow
 
 		// 现在轮到谁发动:连锁窗口里由优先权决定,否则是回合玩家
 		const auto actor = priority_holder().value_or(turn_.turn_player());
-		const auto source = context.source;
+		execution::Context context{source.get().controller(), source};
 
 		if (source.get().code() != effect.code)
 		{
@@ -186,6 +180,16 @@ namespace cg::flow
 		if (activated == nullptr)
 		{
 			return fail(domain::RejectReason::INVALID_TARGET, "effect cannot be activated");
+		}
+
+		// 主动开链与响应分开检查,直接提交也不能在空闲时发动响应专用效果
+		if (
+			!chain_window_.has_value() &&
+			!std::holds_alternative<dsl::CardActivation>(activated->activation) &&
+			!std::holds_alternative<dsl::Ignition>(activated->activation)
+		)
+		{
+			return fail(domain::RejectReason::WRONG_PHASE, "effect requires a response window");
 		}
 
 		const auto* trigger = std::get_if<dsl::Trigger>(&activated->activation);
@@ -354,7 +358,7 @@ namespace cg::flow
 				const auto candidate = executor_.can_activate(*activated, context);
 				if (candidate.feasible())
 				{
-					return speed;
+					return Activation{.context = std::move(context), .effect = effect, .speed = speed};
 				}
 
 				if (candidate.reason != domain::RejectReason::WRONG_PHASE)
@@ -379,13 +383,12 @@ namespace cg::flow
 			return fail(check.reason.value_or(domain::RejectReason::CANNOT_ACTIVATE), "activation check failed");
 		}
 
-		return speed;
+		return Activation{.context = std::move(context), .effect = effect, .speed = speed};
 	}
 
 	auto Duel::can_activate(const state::reference_slot_type source, const dsl::EffectRef effect) const noexcept -> result_type<>
 	{
-		execution::Context context{source.get().controller(), source};
-		return check_activation(context, effect).transform([](domain::EffectSpeed) noexcept -> void {});
+		return prepare_activation(source, effect).transform([](const Activation&) noexcept -> void {});
 	}
 
 	auto Duel::can_set_spell_trap(const state::reference_slot_type card, const domain::Placement placement) const noexcept -> result_type<>
@@ -430,6 +433,14 @@ namespace cg::flow
 		const auto* field_spell = std::get_if<domain::FieldSpellPlacement>(&placement);
 		const auto* spell_trap = std::get_if<domain::SpellTrapPlacement>(&placement);
 
+		if (
+			domain::position_of(placement) != domain::Position::FACE_DOWN_DEFENSE ||
+			(spell_trap && !std::ranges::contains(domain::field_columns, spell_trap->column))
+		)
+		{
+			return fail(domain::RejectReason::INVALID_TARGET, "invalid set position");
+		}
+
 		if (field_spell != nullptr)
 		{
 			// 场地魔法只能盖在场地魔法区
@@ -466,11 +477,23 @@ namespace cg::flow
 
 	auto Duel::activate(const state::reference_slot_type source, const dsl::EffectRef effect) noexcept -> result_type<>
 	{
-		return decisions_.run(activate_task(source, effect));
+		auto activation = prepare_activation(source, effect);
+		if (!activation)
+		{
+			return std::unexpected{std::move(activation.error())};
+		}
+
+		return decisions_.run(activate_task(*std::move(activation)));
 	}
 
 	auto Duel::set_spell_trap(const state::reference_slot_type card, const domain::Placement placement) noexcept -> result_type<>
 	{
+		if (auto check = can_set_spell_trap(card, placement);
+			!check)
+		{
+			return check;
+		}
+
 		return decisions_.run(set_spell_trap_task(card, placement));
 	}
 }

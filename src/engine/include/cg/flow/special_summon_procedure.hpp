@@ -8,7 +8,7 @@
 #include <cg/dsl/special_summon.hpp>
 #include <cg/execution/event.hpp>
 #include <cg/execution/frame.hpp>
-#include <cg/flow/catalog.hpp>
+#include <cg/flow/duel_action.hpp>
 #include <cg/flow/rejection.hpp>
 
 namespace cg::execution

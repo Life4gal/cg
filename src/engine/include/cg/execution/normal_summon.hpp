@@ -33,6 +33,8 @@ namespace cg::execution
 		// 基于哪个玩家的视角
 		domain::Player player_;
 
+		[[nodiscard]] auto material_sets(state::reference_slot_type card) const noexcept -> material_sets_type;
+
 	public:
 		NormalSummonRules(const state::State& state, const CardStateResolver& resolver, domain::Player player) noexcept;
 
@@ -44,9 +46,7 @@ namespace cg::execution
 			std::span<const state::reference_slot_type> tributes
 		) const noexcept -> result_type;
 
-		// 主动目录保留不可用项,效果选卡只提供至少有一个合法落点的组合
-		[[nodiscard]] auto material_sets(state::reference_slot_type card) const noexcept -> material_sets_type;
-
+		// 效果选卡只提供至少有一个合法落点的组合
 		[[nodiscard]] auto legal_material_sets(state::reference_slot_type card) const noexcept -> material_sets_type;
 	};
 }

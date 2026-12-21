@@ -168,23 +168,7 @@ namespace cg::service
 		);
 	}
 
-	auto MatchRoom::Connection::expand(const flow::CatalogAction action) const noexcept -> result_type<std::optional<flow::PlayerActionView>>
-	{
-		return access<std::optional<flow::PlayerActionView>>(
-			[&](const State& state, State::Seat&) noexcept -> result_type<std::optional<flow::PlayerActionView>>
-			{
-				return
-						state.driver->expand(player_, action).transform_error(
-							[](const flow::Rejection& error) noexcept -> domain::RejectReason
-							{
-								return error.reason;
-							}
-						);
-			}
-		);
-	}
-
-	auto MatchRoom::Connection::start(const flow::CatalogId& id, const flow::PlayerActionInput& input) const noexcept -> result_type<>
+	auto MatchRoom::Connection::start(const flow::ActionId& id, const flow::PlayerAction& input) const noexcept -> result_type<>
 	{
 		return access<void>(
 			[&](State& state, const State::Seat& seat) noexcept -> result_type<>

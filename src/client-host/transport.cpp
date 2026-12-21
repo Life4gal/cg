@@ -254,7 +254,6 @@ namespace cg::host
 			server_->stop();
 			server_.reset();
 			awaiting_ack_ = false;
-			queries_.clear();
 			publish();
 			if (link_ != Link::CLOSED)
 			{

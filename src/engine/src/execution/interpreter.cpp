@@ -327,6 +327,33 @@ namespace cg::execution
 		co_return result;
 	}
 
+	auto Interpreter::check_special_summon(const dsl::SpecialSummonSpec& spec, Context& context) const noexcept -> bool
+	{
+		const state::Query query{state_};
+
+		if (const auto zone = state::zone_of(context.source.get());
+			!spec.source_zones.contains(zone) ||
+			!std::ranges::contains(query.collect_zone_card(context.controller, zone), context.source))
+		{
+			return false;
+		}
+
+		context.mode = InvokeMode::DRY_RUN;
+		if (!spec.condition)
+		{
+			return true;
+		}
+
+		const auto condition = evaluate(*spec.condition, context);
+		if (!condition.has_value())
+		{
+			return false;
+		}
+
+		const auto* result = std::get_if<Boolean>(&*condition);
+		return result && *result;
+	}
+
 	Interpreter::Interpreter(
 		state::State& state,
 		std::mt19937_64& random,
@@ -599,6 +626,44 @@ namespace cg::execution
 		return value;
 	}
 
+	auto Interpreter::special_summon_selection(
+		const dsl::SpecialSummonSpec& spec,
+		const domain::Player player,
+		const state::reference_slot_type source
+	) const noexcept -> std::optional<CardSelectionOptions>
+	{
+		Context context{player, source};
+		if (spec.inputs.size() != 1 || !check_special_summon(spec, context))
+		{
+			return std::nullopt;
+		}
+
+		const auto call = prepare(dsl::Primitive::PICK_COST, spec.inputs.front().cards, context);
+		if (!call)
+		{
+			return std::nullopt;
+		}
+
+		const auto* players = call->argument<EnumMask>(0);
+		const auto* zones = call->argument<EnumMask>(1);
+		if (players == nullptr || zones == nullptr)
+		{
+			return std::nullopt;
+		}
+
+		const auto players_mask = primitives::to_enum_mask<domain::PlayerSelector>(*players);
+		const auto zones_mask = primitives::to_enum_mask<domain::Zone>(*zones);
+		if (
+			players_mask != utility::EnumMask{domain::PlayerSelector::SELF} ||
+			zones_mask != utility::EnumMask{domain::Zone::HAND}
+		)
+		{
+			return std::nullopt;
+		}
+
+		return primitives::selection_options(*call, context);
+	}
+
 	auto Interpreter::bind_special_summon(
 		const dsl::SpecialSummonRoute& route,
 		const domain::Player player,
@@ -624,26 +689,10 @@ namespace cg::execution
 			return std::nullopt;
 		}
 
-		state::Query query{state_};
-
-		if (const auto zone = state::zone_of(source.get());
-			!spec->source_zones.contains(zone) ||
-			!std::ranges::contains(query.collect_zone_card(player, zone), source)
-		)
+		Context context{player, source};
+		if (!check_special_summon(*spec, context))
 		{
 			return std::nullopt;
-		}
-
-		Context context{player, source};
-		context.mode = InvokeMode::DRY_RUN;
-
-		if (spec->condition)
-		{
-			if (const auto condition = evaluate(*spec->condition, context);
-				!condition || !std::holds_alternative<Boolean>(*condition) || !std::get<Boolean>(*condition))
-			{
-				return std::nullopt;
-			}
 		}
 
 		for (const auto [index, input]: spec->inputs | std::views::enumerate)

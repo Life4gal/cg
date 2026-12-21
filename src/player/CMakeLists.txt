@@ -13,7 +13,8 @@ target_sources(
 	# ===================================
 
 	include/cg/flow/action_context.hpp
-	include/cg/flow/catalog_action.hpp
+	include/cg/flow/card_location.hpp
+	include/cg/flow/player_action.hpp
 	include/cg/flow/input_id.hpp
 	include/cg/flow/outcome.hpp
 	include/cg/flow/player_options.hpp

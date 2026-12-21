@@ -2,6 +2,7 @@
 
 #include <cg/flow/action_context.hpp>
 #include <cg/flow/duel_session.hpp>
+#include <cg/flow/player_action.hpp>
 #include <cg/flow/player_options.hpp>
 #include <cg/flow/player_view_builder.hpp>
 
@@ -13,14 +14,12 @@ namespace cg::flow
 	public:
 		using progress_result_type = DuelSession::progress_result_type;
 		using indices_type = DuelSession::indices_type;
-		using index_type = indices_type::value_type;
 
 	private:
 		std::reference_wrapper<DuelSession> session_;
 		PlayerViewBuilder builder_;
 
-		[[nodiscard]] auto available_actions(const CatalogId& id) const noexcept -> result_type<CatalogEntries>;
-		[[nodiscard]] auto start_summon(const CatalogId& id, const PlayerActionView::Summon& summon) noexcept -> progress_result_type;
+		[[nodiscard]] auto special_summon_routes(std::span<const state::reference_slot_type> hand) const noexcept -> SpecialSummonRouteViewList;
 
 	public:
 		PlayerSession(DuelSession& session, domain::Player player) noexcept;
@@ -32,9 +31,8 @@ namespace cg::flow
 
 		// 本席主动操作所需的事实,仅在本席有主动权时提供
 		[[nodiscard]] auto action_context() const noexcept -> std::optional<ActionContext>;
-		// 只展开本席此刻可用的动作,下标仅在该局本轮目录内有效
-		[[nodiscard]] auto expand(CatalogAction action) const noexcept -> result_type<std::optional<PlayerActionView>>;
-		[[nodiscard]] auto start(const CatalogId& id, const PlayerActionInput& input) noexcept -> progress_result_type;
+		// 本席仅提交完整动作。位置按id对应的视图解析,拒绝时保留轮次。
+		[[nodiscard]] auto start(const ActionId& id, const PlayerAction& input) noexcept -> progress_result_type;
 
 		// 空闲或他人应答时返回空,无法完整表示时返回UNSUPPORTED_DECISION_VIEW
 		[[nodiscard]] auto pending() const noexcept -> result_type<std::optional<PlayerDecisionView>>;

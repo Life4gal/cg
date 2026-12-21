@@ -172,17 +172,6 @@ namespace cg::protocol
 		return player_message("sync", session, state.sequence, state.current.value());
 	}
 
-	auto options(const request_id_type request, const std::optional<flow::PlayerActionView>& view) noexcept -> std::string
-	{
-		return nlohmann::json
-		{
-				{"version", version},
-				{"type", "options"},
-				{"request_id", std::to_string(request)},
-				{"options", view ? nlohmann::json(*view) : nlohmann::json(nullptr)}
-		}.dump();
-	}
-
 	auto result(const request_id_type request, const std::expected<void, service::PlayerError>& outcome) noexcept -> std::string
 	{
 		nlohmann::json message

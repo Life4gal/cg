@@ -27,25 +27,13 @@ namespace cg::protocol
 
 			return value.get<index_type>();
 		}
-
-		[[nodiscard]] auto action_of(const nlohmann::json& value) noexcept(false) -> flow::CatalogAction
-		{
-			const auto found = std::ranges::find(
-				actions,
-				value.get_ref<const nlohmann::json::string_t&>(),
-				&ActionName::name
-			);
-			require(found != actions.end());
-
-			return found->action;
-		}
 	}
 
 	auto decode(const std::string_view text) noexcept -> std::expected<Input, std::string_view>
 	{
 		try
 		{
-			const auto message = parse<4, 5>(text);
+			const auto message = parse<5, 6>(text);
 
 			if (!message.at("version").is_number_unsigned() || message.at("version") != version)
 			{
@@ -70,23 +58,18 @@ namespace cg::protocol
 			}
 
 			const auto request = identifier(message.at("request_id"));
-			if (type == "expand")
-			{
-				require(message.size() == 4);
-				return Request{.id = request, .payload = Expand{action_of(message.at("action"))}};
-			}
-
 			if (type == "start")
 			{
 				require(message.size() == 5);
-
-				const auto catalog = message.at("catalog").get<flow::CatalogId>();
-				if (flow::is_normal_summon(catalog.action))
+				return Request
 				{
-					return Request{.id = request, .payload = Start{.catalog = catalog, .input = read_summon(message.at("summon"))}};
-				}
-
-				return Request{.id = request, .payload = Start{.catalog = catalog, .input = index_of(message.at("index"))}};
+						.id = request,
+						.payload = Start
+						{
+								.id = message.at("action_id").get<flow::ActionId>(),
+								.action = read_action(message.at("action")),
+						}
+				};
 			}
 
 			if (type == "reply")
@@ -119,14 +102,14 @@ namespace cg::protocol
 
 namespace cg::flow
 {
-	auto from_json(const nlohmann::json& value, CatalogId& id) noexcept(false) -> void
+	auto from_json(const nlohmann::json& value, ActionId& id) noexcept(false) -> void
 	{
-		protocol::require(value.size() == 3);
+		protocol::require(value.size() == 2);
+
 		id =
 		{
 				.session = protocol::identifier(value.at("session")),
 				.revision = protocol::identifier(value.at("revision")),
-				.action = protocol::action_of(value.at("action")),
 		};
 	}
 

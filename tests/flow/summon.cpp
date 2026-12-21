@@ -1,4 +1,5 @@
 #include "fixture.hpp"
+#include "session_checks.hpp"
 
 #include <cg/execution/normal_summon_requirement.hpp>
 
@@ -195,69 +196,37 @@ TEST_CASE("flow::Duel C1 上级召唤:祭品数量与解放")
 		CHECK_FALSE(other.can_tribute_summon(high, place_c1, field_of(other, domain::Player::FIRST)).has_value());
 	}
 
-	// 目录:7星只给出"两只祭品"的组合,且每条都与判定一致
+	// 只提供两个祭品时,两种表示都能选择已腾空的列。
+	client::Session client{1, config.first};
+	REQUIRE(client.apply(active_update(duel, fixture.cards(), config)));
+	const auto current = hand_of(duel, config.first);
+	REQUIRE(std::ranges::any_of(client.summonable(), [&](const flow::CardLocation& location)
+		{
+		return current.at(location.index.value()) == high;
+		}));
+	for (const auto& location: client.summonable())
 	{
-		constexpr std::array kinds{flow::CatalogAction::NORMAL_SUMMON, flow::CatalogAction::SET_SUMMON};
-
-		auto combo_entries = 0uz;
-
-		const auto tally = [&](const flow::CatalogEntry& entry, const flow::Handle card_tag, const domain::FieldColumn column, const std::vector<flow::Handle>& tribute_tags) -> void
+		const auto card = current.at(location.index.value());
+		if (card.get().code() != tribute_monster)
 		{
-			const auto card = duel.handles().resolve(card_tag);
-			REQUIRE(card.has_value());
-
-			if (tribute_tags.empty())
-			{
-				CHECK(duel.can_normal_summon(*card, column).has_value() == entry.available);
-				return;
-			}
-
-			std::vector<state::reference_slot_type> picked{};
-			picked.reserve(tribute_tags.size());
-
-			for (const auto tribute_tag: tribute_tags)
-			{
-				const auto tribute = duel.handles().resolve(tribute_tag);
-				REQUIRE(tribute.has_value());
-				picked.push_back(*tribute);
-			}
-
-			CHECK(duel.can_tribute_summon(*card, column, std::span{picked}).has_value() == entry.available);
-
-			if (tribute_tags.size() == 2)
-			{
-				combo_entries += 1;
-			}
-		};
-
-		for (const auto kind: kinds)
-		{
-			for (const auto& entry: duel.expand(kind))
-			{
-				if (kind == flow::CatalogAction::SET_SUMMON)
-				{
-					const auto& summon = std::get<flow::SetSummonAction>(entry.action);
-					tally(entry, summon.card, summon.column, summon.tributes);
-				}
-				else
-				{
-					const auto& summon = std::get<flow::NormalSummonAction>(entry.action);
-					tally(entry, summon.card, summon.column, summon.tributes);
-				}
-			}
+			continue;
 		}
-
-		// 场上正好2只祭品 -> 每张上级怪兽只有 1 种组合 × 5 列 × 2 种落法
-		const auto high_in_hand = std::ranges::count_if(
-			hand_of(duel, domain::Player::FIRST),
-			[](const state::reference_slot_type card) noexcept -> bool
+		for (const auto type: {domain::NormalSummonType::SUMMON, domain::NormalSummonType::SET})
+		{
+			REQUIRE(client.begin_summon(location, type));
+			REQUIRE(client.normal_summon_draft()->candidates.size() == 2);
+			for (const auto tribute: tributes)
 			{
-				return card.get().code() == tribute_monster;
+				const auto column = domain::column_of(tribute.get().placement());
+				REQUIRE(client.toggle_tribute({config.first, domain::Zone::MONSTER, column, {}}));
 			}
-		);
-
-		CHECK(high_in_hand >= 1);
-		CHECK(combo_entries == high_in_hand * 10);
+			REQUIRE(client.normal_summon_draft()->columns.size() == 5);
+			for (const auto column: client.normal_summon_draft()->columns)
+			{
+				CHECK(duel.can_tribute_summon(card, column, tributes));
+			}
+			REQUIRE(client.cancel());
+		}
 	}
 
 	// 上级召唤:祭品进墓地,怪兽上场
@@ -530,9 +499,7 @@ TEST_CASE("flow::Duel 变更表示形式")
 	// 同一回合只能变更一次
 	CHECK(duel.can_change_position(monster, domain::Position::FACE_UP_ATTACK).error().reason == domain::RejectReason::ALREADY_PERFORMED);
 
-	// 目录里能看到这条
-	const auto entries = duel.expand(flow::CatalogAction::CHANGE_POSITION);
-	REQUIRE(!entries.empty());
+	CHECK(choices<flow::action::ChangePosition>(active_update(duel, fixture.cards(), config)).empty());
 }
 
 TEST_CASE("flow::Duel 反转召唤")

@@ -16,7 +16,7 @@ namespace cg::host
 
 	auto Host::locked() const noexcept -> bool
 	{
-		return link_ != Link::READY || !session_.current() || showing_ || !queries_.empty() || submission_.has_value();
+		return link_ != Link::READY || !session_.current() || showing_ || submission_.has_value();
 	}
 
 	auto Host::publish() noexcept -> void
@@ -64,19 +64,54 @@ namespace cg::host
 					state["placement"] = std::to_underlying(*placement_);
 				}
 			}
-			for (const auto& view: catalogs_)
-			{
-				state["options"].push_back({{"action", protocol::name(view.id.action)}, {"candidates", view.candidates}});
-			}
+			state["options"] = session_.choices();
 			state["summonable"] = session_.summonable();
-			if (const auto& draft = session_.draft())
+			state["special_summonable"] = session_.special_summonable();
+			if (const auto* draft = session_.normal_summon_draft())
 			{
 				state["draft"] =
 				{
-						{"card", draft->card}, {"tributes", draft->tributes},
-						{"candidates", draft->candidates}, {"columns", draft->columns},
+						{"card", draft->card},
+						{"tributes", draft->tributes},
+						{"candidates", draft->candidates},
+						{"columns", draft->columns},
 						{"action", draft->type == domain::NormalSummonType::SUMMON ? "normal_summon" : "set_summon"}
 				};
+			}
+			else if (const auto* special = session_.special_summon_draft())
+			{
+				auto& value = state["draft"];
+				value =
+				{
+						{"action", "special_summon"},
+						{"card", special->card},
+						{"selected", special->selected},
+						{"candidates", special->candidates},
+						{"columns", special->columns},
+						{"positions", nlohmann::json::array()},
+						{"routes", nlohmann::json::array()}
+				};
+
+				if (!special->route)
+				{
+					for (const auto& requirement: special->routes)
+					{
+						const auto rule = std::holds_alternative<dsl::SummonProcedureRef>(requirement.route);
+						value["routes"].push_back(rule ? "rule" : "effect");
+					}
+				}
+				if (special->column)
+				{
+					value["column"] = std::to_underlying(*special->column);
+					for (const auto position: special->positions)
+					{
+						value["positions"].push_back(protocol::name(position));
+					}
+				}
+				if (special->position)
+				{
+					value["position"] = protocol::name(*special->position);
+				}
 			}
 		}
 
@@ -196,6 +231,21 @@ namespace cg::host
 			return session_.undo();
 		}
 
+		const auto confirm = [this]() -> bool
+		{
+			auto request = session_.confirm();
+			if (!request)
+			{
+				return false;
+			}
+			submit(*std::move(request));
+			return true;
+		};
+		if (kind == "confirm")
+		{
+			return session_.special_summon_draft() && confirm();
+		}
+
 		const auto& value = message.at("index");
 		if (!value.is_number_unsigned())
 		{
@@ -203,7 +253,7 @@ namespace cg::host
 		}
 
 		const auto index = value.get<protocol::index_type>();
-		if (const auto& draft = session_.draft())
+		if (const auto* draft = session_.normal_summon_draft())
 		{
 			if (kind == "toggle_tribute")
 			{
@@ -213,32 +263,55 @@ namespace cg::host
 
 			if (kind == "select_column" && index < draft->columns.size() && session_.select_column(draft->columns[index]))
 			{
-				auto request = session_.confirm().value();
-				summon_request_ = request.request;
-				submit(protocol::Start{.catalog = request.catalog, .input = std::move(request.summon)});
-				return true;
+				return confirm();
 			}
 
 			return false;
 		}
-
-		const auto& action = message.at("action").get_ref<const std::string&>();
-		if (kind == "begin_summon" && index < session_.summonable().size() && (action == "normal_summon" || action == "set_summon"))
+		if (const auto* special = session_.special_summon_draft())
 		{
-			const auto type = action == "normal_summon" ? domain::NormalSummonType::SUMMON : domain::NormalSummonType::SET;
-			return session_.begin_summon(session_.summonable()[index], type);
+			if (kind == "select_route")
+			{
+				return session_.select_route(index);
+			}
+			if (kind == "toggle_input")
+			{
+				const auto& choices = message.at("selected").get<bool>() ? special->selected : special->candidates;
+				return index < choices.size() && session_.toggle_input(choices[index]);
+			}
+			if (kind == "select_column")
+			{
+				return index < special->columns.size() && session_.select_column(special->columns[index]);
+			}
+			return kind == "select_position" && index < special->positions.size() && session_.select_position(special->positions[index]);
+		}
+
+		if (kind == "begin_special_summon")
+		{
+			const auto& cards = session_.special_summonable();
+			return index < cards.size() && session_.begin_special_summon(cards[index]);
 		}
 
 		if (kind == "choose")
 		{
-			for (const auto& view: catalogs_)
+			auto request = session_.choose(index);
+			if (!request)
 			{
-				if (action == protocol::name(view.id.action) && index < view.candidates.size())
-				{
-					submit(protocol::Start{.catalog = view.id, .input = index});
-					return true;
-				}
+				return false;
 			}
+
+			submit(*std::move(request));
+			return true;
+		}
+
+		if (const auto& action = message.at("action").get_ref<const std::string&>();
+			kind == "begin_summon" &&
+			index < session_.summonable().size() &&
+			(action == "normal_summon" || action == "set_summon")
+		)
+		{
+			const auto type = action == "normal_summon" ? domain::NormalSummonType::SUMMON : domain::NormalSummonType::SET;
+			return session_.begin_summon(session_.summonable()[index], type);
 		}
 
 		return false;

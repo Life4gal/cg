@@ -30,28 +30,29 @@ namespace cg::flow
 		};
 	}
 
-	auto DuelSession::prepare_summon(
-		const Handle card,
-		const domain::FieldColumn column,
-		const domain::NormalSummonType type,
-		const handles_type& tributes
-	) noexcept -> result_type<action_task_type>
+	auto DuelSession::prepare_summon(const NormalSummonAction& summon) noexcept -> result_type<action_task_type>
 	{
 		const auto& handles = duel_.handles();
-		const auto monster = handles.resolve(card);
+		const auto monster = handles.resolve(summon.card);
+
+		if (summon.type != domain::NormalSummonType::SUMMON && summon.type != domain::NormalSummonType::SET)
+		{
+			return fail(domain::RejectReason::INVALID_TARGET, "invalid normal summon type");
+		}
+
 		if (!monster)
 		{
 			return fail(domain::RejectReason::INVALID_TARGET, "unknown summon handle");
 		}
 
-		if (tributes.size() > execution::NormalSummonTribute::max_count)
+		if (summon.tributes.size() > execution::NormalSummonTribute::max_count)
 		{
 			return fail(domain::RejectReason::INVALID_TARGET, "too many tributes");
 		}
 
 		state::reference_slots_type materials{};
-		materials.reserve(tributes.size());
-		for (const auto handle: tributes)
+		materials.reserve(summon.tributes.size());
+		for (const auto handle: summon.tributes)
 		{
 			const auto tribute = handles.resolve(handle);
 			if (!tribute)
@@ -62,7 +63,7 @@ namespace cg::flow
 			materials.push_back(*tribute);
 		}
 
-		// 权威记录沿用目录顺序:己方在前,每方按主怪兽区、额外怪兽区及列排列
+		// 权威记录使用规范顺序:己方在前,每方按主怪兽区、额外怪兽区及列排列
 		if (const auto position = [player = duel_.turn().turn_player()](const state::reference_slot_type tribute) noexcept -> execution::NormalSummonTribute
 			{
 				return execution::normal_summon_tribute(player, tribute);
@@ -72,32 +73,49 @@ namespace cg::flow
 			return fail(domain::RejectReason::INVALID_TARGET, "invalid tribute order");
 		}
 
-		if (auto check = duel_.normal_summon_checks(*monster, column, materials);
+		if (auto check = duel_.normal_summon_checks(*monster, summon.column, materials);
 			!check)
 		{
 			return std::unexpected{std::move(check.error())};
 		}
 
-		return duel_.place_normal_summon(*monster, column, type, std::move(materials));
+		return duel_.place_normal_summon(*monster, summon.column, summon.type, std::move(materials));
 	}
 
-	auto DuelSession::prepare(const CatalogActionPayload& action) noexcept -> result_type<action_task_type>
+	auto DuelSession::prepare(const DuelAction& action) noexcept -> result_type<action_task_type>
 	{
 		const auto& handles = duel_.handles();
 
 		if (const auto* advance = std::get_if<AdvancePhaseAction>(&action))
 		{
+			if (!advance->destination && duel_.turn().phase() != domain::Phase::END)
+			{
+				return fail(domain::RejectReason::WRONG_PHASE, "end turn requires end phase");
+			}
+
+			if (auto check = duel_.can_advance_phase(advance->destination);
+				!check)
+			{
+				return std::unexpected{std::move(check.error())};
+			}
+
 			return duel_.advance_phase_task(advance->destination);
 		}
 
 		if (const auto* summon = std::get_if<NormalSummonAction>(&action))
 		{
-			return prepare_summon(summon->card, summon->column, domain::NormalSummonType::SUMMON, summon->tributes);
+			return prepare_summon(*summon);
 		}
 
-		if (const auto* summon = std::get_if<SetSummonAction>(&action))
+		if (const auto* summon = std::get_if<SpecialSummonAction>(&action))
 		{
-			return prepare_summon(summon->card, summon->column, domain::NormalSummonType::SET, summon->tributes);
+			auto procedure = duel_.prepare_special_summon(*summon);
+			if (!procedure)
+			{
+				return std::unexpected{std::move(procedure.error())};
+			}
+
+			return duel_.place_special_summon(*std::move(procedure));
 		}
 
 		if (const auto* summon = std::get_if<FlipSummonAction>(&action))
@@ -106,6 +124,12 @@ namespace cg::flow
 			if (!card)
 			{
 				return fail(domain::RejectReason::INVALID_TARGET, "unknown monster handle");
+			}
+
+			if (auto check = duel_.can_flip_summon(*card);
+				!check)
+			{
+				return std::unexpected{std::move(check.error())};
 			}
 
 			return duel_.flip_summon_task(*card);
@@ -117,6 +141,12 @@ namespace cg::flow
 			if (!card)
 			{
 				return fail(domain::RejectReason::INVALID_TARGET, "unknown monster handle");
+			}
+
+			if (auto check = duel_.can_change_position(*card, change->position);
+				!check)
+			{
+				return std::unexpected{std::move(check.error())};
 			}
 
 			return duel_.change_position_task(*card, change->position);
@@ -131,6 +161,12 @@ namespace cg::flow
 				return fail(domain::RejectReason::INVALID_TARGET, "unknown attack handle");
 			}
 
+			if (auto check = target ? duel_.can_declare_attack(*attacker, *target) : duel_.can_declare_direct_attack(*attacker);
+				!check)
+			{
+				return std::unexpected{std::move(check.error())};
+			}
+
 			return duel_.resolve_attack(*attacker, target);
 		}
 
@@ -142,7 +178,13 @@ namespace cg::flow
 				return fail(domain::RejectReason::INVALID_TARGET, "unknown activation handle");
 			}
 
-			return duel_.activate_task(*source, activate->effect);
+			auto activation = duel_.prepare_activation(*source, activate->effect);
+			if (!activation)
+			{
+				return std::unexpected{std::move(activation.error())};
+			}
+
+			return duel_.activate_task(*std::move(activation));
 		}
 
 		if (const auto* set = std::get_if<SetSpellTrapAction>(&action))
@@ -153,49 +195,21 @@ namespace cg::flow
 				return fail(domain::RejectReason::INVALID_TARGET, "unknown spell/trap handle");
 			}
 
+			if (auto check = duel_.can_set_spell_trap(*card, set->placement);
+				!check)
+			{
+				return std::unexpected{std::move(check.error())};
+			}
+
 			return duel_.set_spell_trap_task(*card, set->placement);
 		}
 
 		std::unreachable();
 	}
 
-	template<typename Action>
-	auto DuelSession::start_prepared(action_task_type task, Action&& action) noexcept -> progress_result_type
-	{
-		// 进入规则执行即结束这一轮空闲期,包括挂起或结算中途失败的动作
-		catalog_revision_ += 1;
-		action_.emplace(std::move(task));
-		action_->start();
-
-		auto result = progress();
-		if (record_)
-		{
-			record_->steps.push_back(
-				{
-						.input = std::forward<Action>(action),
-						.check = MatchRecord::capture(*this, result)
-				}
-			);
-		}
-
-		return result;
-	}
-
-	auto DuelSession::start_mapped(CatalogActionPayload action) noexcept -> progress_result_type
-	{
-		// 解析实例和校验均在启动根任务前完成,拒绝时仍可在同一轮次提交
-		auto task = prepare(action);
-		if (!task)
-		{
-			return std::unexpected{std::move(task.error())};
-		}
-
-		return start_prepared(*std::move(task), std::move(action));
-	}
-
 	DuelSession::DuelSession(const session_type session, content::CardSet cards, DuelConfig config) noexcept
 		: id_{.session = session, .sequence = 0},
-		  catalog_revision_{0},
+		  action_revision_{0},
 		  duel_{std::move(cards), execution::DecisionDriver{wait_}, std::move(config)},
 		  record_{nullptr} {}
 
@@ -246,7 +260,7 @@ namespace cg::flow
 		auto result = duel_.restore(snapshot);
 		if (result)
 		{
-			catalog_revision_ += 1;
+			action_revision_ += 1;
 			std::ignore = take_disclosures();
 
 			if (record_)
@@ -259,37 +273,8 @@ namespace cg::flow
 				);
 			}
 		}
+
 		return result;
-	}
-
-	auto DuelSession::catalog() const noexcept -> result_type<std::vector<CatalogAction>>
-	{
-		if (action_)
-		{
-			return detail::busy();
-		}
-
-		if (!duel_.initialized())
-		{
-			return fail(domain::RejectReason::NOT_INITIALIZED, "duel not initialized");
-		}
-
-		return duel_.catalog();
-	}
-
-	auto DuelSession::expand(const CatalogAction action) const noexcept -> result_type<CatalogEntries>
-	{
-		if (action_)
-		{
-			return detail::busy();
-		}
-
-		if (!duel_.initialized())
-		{
-			return fail(domain::RejectReason::NOT_INITIALIZED, "duel not initialized");
-		}
-
-		return duel_.expand(action);
 	}
 
 	auto DuelSession::initialize() noexcept -> progress_result_type
@@ -316,7 +301,7 @@ namespace cg::flow
 		return result;
 	}
 
-	auto DuelSession::start(CatalogActionPayload action) noexcept -> progress_result_type
+	auto DuelSession::start(DuelAction action) noexcept -> progress_result_type
 	{
 		if (action_)
 		{
@@ -327,51 +312,23 @@ namespace cg::flow
 			return fail(domain::RejectReason::NOT_INITIALIZED, "duel not initialized");
 		}
 
-		// 无参数的推进沿用原阶段顺序,记录时保存实际申请的目的地
-		if (auto* advance = std::get_if<AdvancePhaseAction>(&action);
-			advance && !advance->destination)
+		// 入口拒绝时保留本轮操作权,只有完整通过校验才启动任务并写记录。
+		auto task = prepare(action);
+		if (!task)
 		{
-			advance->destination = duel_.turn().next_phase();
+			return std::unexpected{std::move(task.error())};
 		}
 
-		// 主动召唤与盖放在prepare_summon中单项校验,其他门类暂按目录比对
-		if (const auto kind = catalog_action_of(action);
-			!is_normal_summon(kind))
+		action_revision_ += 1;
+		action_.emplace(*std::move(task));
+		action_->start();
+		auto result = progress();
+		if (record_)
 		{
-			const auto entries = duel_.expand(kind);
-			const auto entry = std::ranges::find(entries, action, &CatalogEntry::action);
-			if (entry == entries.end())
-			{
-				return fail(domain::RejectReason::INVALID_TARGET, "unknown catalog action");
-			}
-			if (!entry->available)
-			{
-				return fail(entry->reason.value_or(domain::RejectReason::INVALID_TARGET), "unavailable catalog action");
-			}
+			record_->steps.push_back({.input = std::move(action), .check = MatchRecord::capture(*this, result)});
 		}
 
-		return start_mapped(std::move(action));
-	}
-
-	auto DuelSession::start(SpecialSummonAction action) noexcept -> progress_result_type
-	{
-		if (action_)
-		{
-			return detail::busy();
-		}
-
-		auto procedure = duel_.prepare_special_summon(action);
-		if (!procedure)
-		{
-			return std::unexpected{std::move(procedure.error())};
-		}
-
-		return start_prepared(duel_.place_special_summon(*std::move(procedure)), std::move(action));
-	}
-
-	auto DuelSession::start(const DeclareAttackAction action) noexcept -> progress_result_type
-	{
-		return start(CatalogActionPayload{action});
+		return result;
 	}
 
 	auto DuelSession::pending() const noexcept -> std::optional<DecisionRequest>
@@ -442,9 +399,9 @@ namespace cg::flow
 						auto candidates =
 								question.candidates |
 								std::views::transform(
-									[&](const execution::AttackReplayChoice& candidate) noexcept -> DecisionRequest::AttackReplayDecision::Choice
+									[&](const execution::AttackReplayDecision::choice_type& candidate) noexcept -> DecisionRequest::AttackReplayDecision::choice_type
 									{
-										return std::visit<DecisionRequest::AttackReplayDecision::Choice>(
+										return std::visit<DecisionRequest::AttackReplayDecision::choice_type>(
 											utility::Overloaded
 											{
 													[&](const execution::AttackMonster& attack) noexcept -> Handle

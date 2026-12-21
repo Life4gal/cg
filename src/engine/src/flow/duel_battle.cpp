@@ -57,6 +57,11 @@ namespace cg::flow
 			return fail(domain::RejectReason::NOT_YOUR_TURN, "not your card");
 		}
 
+		if (!domain::monster_zones.contains(state::zone_of(attacker)))
+		{
+			return fail(domain::RejectReason::INVALID_TARGET, "attacker must be a monster on the field");
+		}
+
 		if (!state::is_face_up_attack(attacker))
 		{
 			return fail(domain::RejectReason::WRONG_POSITION, "attacker must be face-up attack");
@@ -77,14 +82,8 @@ namespace cg::flow
 
 	auto Duel::resolve_attack(const state::reference_slot_type attacker, const std::optional<state::reference_slot_type> target) noexcept -> execution::Task<result_type<>>
 	{
-		if (const auto check = target ? can_declare_attack(attacker, *target) : can_declare_direct_attack(attacker);
-			!check)
-		{
-			co_return check;
-		}
-
 		state::Modify modify{state_};
-		state::Query query{state_};
+		const state::Query query{state_};
 
 		modify.mark_attacked(modify.acquire(attacker));
 
@@ -134,6 +133,7 @@ namespace cg::flow
 		}
 
 		const state::Query query{state_};
+
 		const auto opponents = query.collect_zones_card(domain::opponent_of(turn_.turn_player()), domain::monster_zones);
 		if (opponents.size() == attack.opponent_monsters)
 		{
@@ -145,13 +145,15 @@ namespace cg::flow
 		}
 
 		// 空场时仍可放弃,有直击效果时也可以重新选择场上的怪兽
-		std::vector<execution::AttackReplayChoice> candidates{};
+		std::vector<execution::AttackReplayDecision::choice_type> candidates{};
 		candidates.reserve(opponents.size() + 2);
+
 		candidates.emplace_back(execution::CancelAttack{});
 		if (direct_attack_allowed(attacker, opponents.empty()))
 		{
 			candidates.emplace_back(execution::DirectAttack{});
 		}
+
 		for (const auto opponent: opponents)
 		{
 			candidates.emplace_back(execution::AttackMonster{opponent});
@@ -421,11 +423,23 @@ namespace cg::flow
 
 	auto Duel::declare_direct_attack(const state::reference_slot_type attacker) noexcept -> result_type<>
 	{
+		if (auto check = can_declare_direct_attack(attacker);
+			!check)
+		{
+			return check;
+		}
+
 		return decisions_.run(resolve_attack(attacker, std::nullopt));
 	}
 
 	auto Duel::declare_attack(const state::reference_slot_type attacker, const state::reference_slot_type target) noexcept -> result_type<>
 	{
+		if (auto check = can_declare_attack(attacker, target);
+			!check)
+		{
+			return check;
+		}
+
 		return decisions_.run(resolve_attack(attacker, target));
 	}
 }

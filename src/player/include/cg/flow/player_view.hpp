@@ -1,5 +1,6 @@
 #pragma once
 
+#include <algorithm>
 #include <array>
 #include <optional>
 #include <vector>
@@ -11,6 +12,7 @@
 
 #include <cg/execution/disclosure.hpp>
 
+#include <cg/flow/card_location.hpp>
 #include <cg/flow/outcome.hpp>
 
 namespace cg::flow
@@ -84,5 +86,45 @@ namespace cg::flow
 		std::vector<FieldSlot> field;
 		// 本次构建中发给该视角的一次性临时展示信息
 		execution::DisclosureList disclosures;
+
+		// 只在本视图实际列出的卡片中查找,隐藏的身份仍由Card::code表示
+		[[nodiscard]] auto card_at(const CardLocation& location) const noexcept -> const Card*
+		{
+			if (location.index)
+			{
+				if (location.column || !location.player)
+				{
+					return nullptr;
+				}
+
+				const auto zone = std::ranges::find_if(
+					zones,
+					[&](const Zone& entry) noexcept -> bool
+					{
+						return entry.player == location.player && entry.zone == location.zone;
+					}
+				);
+				if (zone == zones.end() || *location.index >= zone->cards.size())
+				{
+					return nullptr;
+				}
+
+				return &zone->cards[*location.index];
+			}
+
+			const auto slot = std::ranges::find_if(
+				field,
+				[&](const FieldSlot& entry)
+				{
+					return entry.zone == location.zone && entry.player == location.player && entry.column == location.column;
+				}
+			);
+			if (slot == field.end() || !slot->card.has_value())
+			{
+				return nullptr;
+			}
+
+			return &*slot->card;
+		}
 	};
 }

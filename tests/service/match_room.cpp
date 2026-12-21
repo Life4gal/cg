@@ -5,6 +5,7 @@
 #include <cg/service/match_room.hpp>
 
 #include "../support.hpp"
+#include "../flow/session_checks.hpp"
 
 #include <doctest/doctest.h>
 
@@ -14,7 +15,7 @@ namespace
 	using Room = service::MatchRoom;
 	using Connection = Room::Connection;
 	using Status = flow::SessionStatus;
-	using Action = flow::CatalogAction;
+	namespace action = flow::action;
 
 	constexpr auto first = domain::Player::FIRST;
 	constexpr auto second = domain::Player::SECOND;
@@ -47,11 +48,12 @@ namespace
 		return update;
 	}
 
-	auto play(const Connection& client, const Action action, const Connection::index_type index = 0) -> void
+	template<typename Action>
+	auto play(const Connection& client, const std::size_t index = 0) -> void
 	{
-		const auto options = client.expand(action).value().value();
-		REQUIRE(index < options.candidates.size());
-		REQUIRE(client.start(options.id, index).has_value());
+		const auto update = client.synchronize().value().current.value();
+		const auto choices = test::choices<Action>(update);
+		REQUIRE(client.start(update.actions->id, choices.at(index)).has_value());
 	}
 }
 
@@ -87,15 +89,16 @@ TEST_CASE("service::MatchRoom 双端对局在等待中换线,终局关闭后由�
 		CHECK(right.next().value() == nullptr);
 	};
 	synchronized();
-	const auto original = left.expand(Action::ADVANCE_PHASE).value().value();
-	CHECK_FALSE(right.expand(Action::ADVANCE_PHASE).value().has_value());
-	CHECK_FALSE(right.start(original.id, std::size_t{0}).has_value());
-	REQUIRE(left.start(original.id, std::size_t{0}).has_value());
-	CHECK_FALSE(left.start(original.id, std::size_t{0}).has_value());
+	const auto original = left.synchronize().value().current->actions.value();
+	CHECK_FALSE(right.synchronize().value().current->actions);
+	const action::AdvancePhase standby{domain::Phase::STANDBY};
+	CHECK_FALSE(right.start(original.id, standby));
+	REQUIRE(left.start(original.id, standby));
+	CHECK_FALSE(left.start(original.id, standby));
 	synchronized();
-	play(left, Action::ADVANCE_PHASE);
+	play<action::AdvancePhase>(left);
 	synchronized();
-	play(left, Action::ACTIVATE, 1);
+	play<action::Activate>(left, 1);
 	const auto placement = receive(left, first, Status::WAITING);
 	CHECK_FALSE(receive(right, second, Status::WAITING).pending.value().has_value());
 	REQUIRE(left.reply(placement.pending.value()->id, {0}).has_value());
@@ -116,7 +119,7 @@ TEST_CASE("service::MatchRoom 双端对局在等待中换线,终局关闭后由�
 	CHECK(std::holds_alternative<service::Disconnected>(previous.reply(prompt.id, {2}).error()));
 	CHECK_FALSE(previous.disconnect().has_value());
 	CHECK_FALSE(previous.next().has_value());
-	CHECK_FALSE(previous.expand(Action::ADVANCE_PHASE).has_value());
+	CHECK_FALSE(previous.start(original.id, standby).has_value());
 	CHECK(left.next().value() == nullptr);
 	const auto current = left.synchronize().value().current.value();
 	CHECK(current.status == Status::WAITING);
@@ -128,23 +131,23 @@ TEST_CASE("service::MatchRoom 双端对局在等待中换线,终局关闭后由�
 	synchronized();
 	for (const auto* actor: {&left, &right})
 	{
-		play(*actor, Action::ADVANCE_PHASE);
+		play<action::AdvancePhase>(*actor);
 		synchronized();
-		play(*actor, Action::ADVANCE_PHASE);
+		play<action::AdvancePhase>(*actor);
 		synchronized();
 	}
 	const auto before = right.synchronize().value().current.value();
 	REQUIRE(before.actions.has_value());
 	CHECK(before.actions->normal_summon_remaining);
 	CHECK(before.actions->normal_summons.size() == 6);
-	CHECK(before.actions->revision == right.expand(Action::NORMAL_SUMMON).value()->id.revision);
-	play(right, Action::NORMAL_SUMMON, 2);
+	const action::NormalSummon summon{{second, domain::Zone::HAND, {}, 0}, domain::FieldColumn::C3, {}, domain::NormalSummonType::SUMMON};
+	REQUIRE(right.start(before.actions->id, summon));
 	synchronized();
-	play(right, Action::ADVANCE_PHASE);
+	play<action::AdvancePhase>(right);
 	synchronized();
-	play(right, Action::DECLARE_ATTACK);
+	play<action::DeclareAttack>(right);
 	synchronized(Status::FINISHED);
-	CHECK_FALSE(right.expand(Action::ADVANCE_PHASE).value().has_value());
+	CHECK_FALSE(right.synchronize().value().current->actions.has_value());
 	left = room.connect(first).value();
 	CHECK(left.next().value() == nullptr);
 	CHECK(left.synchronize().value().current.value().view.outcome.value().winner == second);
@@ -177,15 +180,15 @@ TEST_CASE("service::MatchRoom 并行两局隔离编号和消息,同一轮次仅�
 	{
 		CHECK(receive(*client, first).view.phase == domain::Phase::DRAW);
 	}
-	const auto id_a = left_a.expand(Action::ADVANCE_PHASE).value().value().id;
-	const auto id_b = left_b.expand(Action::ADVANCE_PHASE).value().value().id;
-	CHECK_FALSE(left_a.start(id_b, std::size_t{0}).has_value());
-	CHECK_FALSE(left_b.start(id_a, std::size_t{0}).has_value());
+	const auto id_a = left_a.synchronize().value().current->actions->id;
+	const auto id_b = left_b.synchronize().value().current->actions->id;
+	CHECK_FALSE(left_a.start(id_b, action::AdvancePhase{domain::Phase::STANDBY}).has_value());
+	CHECK_FALSE(left_b.start(id_a, action::AdvancePhase{domain::Phase::STANDBY}).has_value());
 	std::barrier gate{3};
-	const auto advance = [&](const Connection client, const flow::CatalogId id) -> bool
+	const auto advance = [&](const Connection client, const flow::ActionId id) -> bool
 	{
 		gate.arrive_and_wait();
-		return client.start(id, std::size_t{0}).has_value();
+		return client.start(id, action::AdvancePhase{domain::Phase::STANDBY}).has_value();
 	};
 	auto one = std::async(std::launch::async, advance, left_a, id_a);
 	auto duplicate = std::async(std::launch::async, advance, left_a, id_a);
@@ -203,16 +206,16 @@ TEST_CASE("service::MatchRoom 并行两局隔离编号和消息,同一轮次仅�
 		CHECK(client->next().value() == nullptr);
 	}
 
-	play(left_a, Action::ADVANCE_PHASE);
+	play<action::AdvancePhase>(left_a);
 	CHECK(receive(left_a, first).view.phase == domain::Phase::MAIN_1);
-	play(left_a, Action::ACTIVATE);
+	play<action::Activate>(left_a);
 	const auto placement_a = receive(left_a, first, Status::WAITING);
 	REQUIRE(left_a.reply(placement_a.pending.value()->id, {0}).has_value());
 	CHECK(left_b.next().value() == nullptr);
 	CHECK(right_b.next().value() == nullptr);
-	play(left_b, Action::ADVANCE_PHASE);
+	play<action::AdvancePhase>(left_b);
 	CHECK(receive(left_b, first).view.phase == domain::Phase::MAIN_1);
-	play(left_b, Action::ACTIVATE);
+	play<action::Activate>(left_b);
 	const auto placement_b = receive(left_b, first, Status::WAITING);
 	REQUIRE(left_b.reply(placement_b.pending.value()->id, {0}).has_value());
 	const auto live_a = a.connect(first).value();
@@ -255,17 +258,19 @@ TEST_CASE("service::MatchRoom 入口拒绝只返回原因,执行失败同步双�
 		{
 			if (i > 0)
 			{
-				play(left, Action::ADVANCE_PHASE);
+				play<action::AdvancePhase>(left);
 			}
 			CHECK(receive(left, first).view.phase == receive(right, second).view.phase);
 		}
-		const auto options = left.expand(Action::ACTIVATE).value().value();
-		const auto invalid = left.start(options.id, options.candidates.size());
+		const auto options = left.synchronize().value().current->actions.value();
+		auto forged = options.activations.at(0);
+		forged.card.index = 99;
+		const auto invalid = left.start(options.id, forged);
 		CHECK(std::get<domain::RejectReason>(invalid.error()) == domain::RejectReason::INVALID_TARGET);
 		CHECK(left.next().value() == nullptr);
 		CHECK(right.next().value() == nullptr);
 		CHECK(room.take_errors().empty());
-		REQUIRE(left.start(options.id, std::size_t{0}).has_value());
+		REQUIRE(left.start(options.id, options.activations.at(0)).has_value());
 		const auto placement = receive(left, first, Status::WAITING);
 		CHECK_FALSE(receive(right, second, Status::WAITING).pending.value().has_value());
 		REQUIRE(left.reply(placement.pending.value()->id, {0}).has_value());
@@ -292,10 +297,10 @@ TEST_CASE("service::MatchRoom 换线重提未确认展示,拒绝跳号和旧连�
 	for (int i = 0; i < 2; ++i)
 	{
 		std::ignore = receive(left, first);
-		play(left, Action::ADVANCE_PHASE);
+		play<action::AdvancePhase>(left);
 	}
 	std::ignore = receive(left, first);
-	play(left, Action::ACTIVATE);
+	play<action::Activate>(left);
 	const auto placement = receive(left, first, Status::WAITING);
 	REQUIRE(left.reply(placement.pending.value()->id, {0}).has_value());
 	const auto original = left.next().value();
@@ -336,7 +341,7 @@ TEST_CASE("service::MatchRoom 换线重提未确认展示,拒绝跳号和旧连�
 	CHECK(original->update.view.disclosures.size() == 1);
 }
 
-TEST_CASE("service::MatchRoom 单席积压阻止推进,清理后仍可使用原目录及待答")
+TEST_CASE("service::MatchRoom 单席积压阻止推进,清理后仍可使用原轮次及待答")
 {
 	Fixture fixture;
 	service::DeliveryLimits limits{};
@@ -352,14 +357,15 @@ TEST_CASE("service::MatchRoom 单席积压阻止推进,清理后仍可使用原�
 	const auto left = room.connect(first).value();
 	const auto right = room.connect(second).value();
 	REQUIRE(room.initialize().has_value());
-	for (const auto action: {Action::ADVANCE_PHASE, Action::ADVANCE_PHASE, Action::ACTIVATE})
+	for (int step = 0; step < 3; ++step)
 	{
-		std::ignore = receive(left, first);
-		const auto id = left.expand(action).value().value().id;
-		CHECK(std::get<service::DeliveryError>(left.start(id, std::size_t{0}).error()) == service::DeliveryError::QUEUE_FULL);
+		const auto update = receive(left, first);
+		const auto id = update.actions->id;
+		const flow::PlayerAction choice = step == 2 ? flow::PlayerAction{update.actions->activations.at(0)} : flow::PlayerAction{test::choices<action::AdvancePhase>(update).at(0)};
+		CHECK(std::get<service::DeliveryError>(left.start(id, choice).error()) == service::DeliveryError::QUEUE_FULL);
 		CHECK(left.next().value() == nullptr);
 		std::ignore = receive(right, second);
-		REQUIRE(left.start(id, std::size_t{0}).has_value());
+		REQUIRE(left.start(id, choice).has_value());
 	}
 	for (const auto count: {0u, 2u})
 	{

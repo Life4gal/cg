@@ -18,8 +18,8 @@ namespace cg::flow
 		friend class MatchReplay;
 
 	public:
-		// v7:记录主动特召的完整路线、输入组与落点,指纹包含本回合限次手续
-		constexpr static std::uint32_t current_version = 7;
+		// v8:所有主动操作统一记录DuelAction,阶段推进显式指定目的地
+		constexpr static std::uint32_t current_version = 8;
 
 		class Initialize {};
 
@@ -36,8 +36,7 @@ namespace cg::flow
 
 		using input_type = std::variant<
 			Initialize,
-			CatalogActionPayload,
-			SpecialSummonAction,
+			DuelAction,
 			Reply,
 			restore_type
 		>;

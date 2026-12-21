@@ -30,6 +30,7 @@ namespace cg::dsl
 	// statement
 	class ActionCall;
 	class StatementList;
+	class SpecialSummonSpec;
 
 	// expression
 	class Expression;
@@ -74,6 +75,8 @@ namespace cg::execution
 		// null-opt表示执行失败,RETURN逐层传到本段入口,不影响下一段或下一环
 		[[nodiscard]] auto execute_statements(const dsl::StatementList& statements, Context& context) const noexcept -> Task<std::optional<StatementResult>>;
 
+		[[nodiscard]] auto check_special_summon(const dsl::SpecialSummonSpec& spec, Context& context) const noexcept -> bool;
+
 	public:
 		Interpreter(
 			state::State& state,
@@ -90,6 +93,13 @@ namespace cg::execution
 		[[nodiscard]] auto evaluate(const dsl::Expression& expression, Context& context) const noexcept -> std::optional<Value>;
 
 		[[nodiscard]] auto evaluate_scoped(const dsl::Expression& expression, state::reference_slot_type element, Context& context) const noexcept -> std::optional<Value>;
+
+		// 仅投影一组独立的己方手牌要求,在过滤前核实声明范围
+		[[nodiscard]] auto special_summon_selection(
+			const dsl::SpecialSummonSpec& spec,
+			domain::Player player,
+			state::reference_slot_type source
+		) const noexcept -> std::optional<CardSelectionOptions>;
 
 		// 只读检查本次路线的来源、条件与声明输入
 		// 全部合法后交回局部绑定,支付由调用方发起

@@ -24,7 +24,8 @@ try {
 	const page = await attach(seat);
 	const main = await page.receive();
 	page.intent(main, 'timing', { mode: 'off' });
-	page.intent(await page.receive(), 'choose', { action: 'activate', index: 1 });
+	const active = await page.receive();
+	page.intent(active, 'choose', { index: active.options.findIndex(item => item.kind === 'activate' && item.card.index === 1) });
 	const column = await page.receive();
 	assert.equal(column.pending.kind, 'field_location');
 	page.intent(column, 'reply', { indices: [2] });

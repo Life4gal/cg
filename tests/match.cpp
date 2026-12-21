@@ -15,8 +15,7 @@ namespace
 	using namespace cg;
 	using test::checked_status;
 	using Status = flow::SessionStatus;
-	using Action = flow::CatalogAction;
-	using View = flow::PlayerActionView;
+	namespace action = flow::action;
 }
 
 TEST_CASE("flow::Match 中途快照恢复后手牌候选下标仍指向相同实例")
@@ -31,12 +30,12 @@ TEST_CASE("flow::Match 中途快照恢复后手牌候选下标仍指向相同实
 	flow::DuelSession live{11, cards, config};
 	flow::DuelSession restored{12, cards, config};
 	REQUIRE(checked_status(live.initialize()) == Status::IDLE);
-	for (int i = 0; i < 2; ++i)
+	for (const auto phase: {domain::Phase::STANDBY, domain::Phase::MAIN_1})
 	{
-		REQUIRE(checked_status(live.start(flow::CatalogActionPayload{flow::AdvancePhaseAction{}})) == Status::IDLE);
+		REQUIRE(checked_status(live.start(flow::AdvancePhaseAction{phase})) == Status::IDLE);
 	}
 	REQUIRE(restored.restore(live.snapshot().value()).has_value());
-	const auto action = live.expand(Action::ACTIVATE).value().front().action;
+	const flow::ActivateAction action{live.snapshot()->state.player_boards[0].selection_order.front(), {card, 0}};
 	REQUIRE(checked_status(live.start(action)) == Status::WAITING);
 	REQUIRE(checked_status(restored.start(action)) == Status::WAITING);
 	REQUIRE(checked_status(test::place_hand_spell(live)) == Status::WAITING);
@@ -47,7 +46,7 @@ TEST_CASE("flow::Match 中途快照恢复后手牌候选下标仍指向相同实
 	CHECK(std::get<Selection>(original.payload).candidates == std::get<Selection>(replay.payload).candidates);
 }
 
-TEST_CASE("flow::MatchReplay 权威会话只记录已接受的输入,非法动作保留原目录轮次")
+TEST_CASE("flow::MatchReplay 权威会话只记录已接受的输入,非法动作保留原操作轮次")
 {
 	constexpr domain::CardCode reveal{70500072};
 	constexpr auto player = domain::Player::FIRST;
@@ -60,7 +59,7 @@ TEST_CASE("flow::MatchReplay 权威会话只记录已接受的输入,非法动�
 	}
 
 	flow::MatchRecord record;
-	const flow::CatalogActionPayload invalid{flow::DeclareAttackAction{flow::Handle{}, std::nullopt}};
+	const flow::DuelAction invalid{flow::DeclareAttackAction{flow::Handle{}, std::nullopt}};
 	{
 		flow::DuelSession session{40, cards, config, record};
 		CHECK_FALSE(session.current_status().has_value());
@@ -68,20 +67,20 @@ TEST_CASE("flow::MatchReplay 权威会话只记录已接受的输入,非法动�
 		CHECK(record.steps.empty());
 		REQUIRE(checked_status(session.initialize()) == Status::IDLE);
 		CHECK_FALSE(session.initialize().has_value());
-		for (int i = 0; i < 2; ++i)
+		for (const auto phase: {domain::Phase::STANDBY, domain::Phase::MAIN_1})
 		{
-			REQUIRE(checked_status(session.start(flow::CatalogActionPayload{flow::AdvancePhaseAction{}})) == Status::IDLE);
+			REQUIRE(checked_status(session.start(flow::AdvancePhaseAction{phase})) == Status::IDLE);
 		}
 
 		flow::PlayerSession viewer{session, player};
-		const auto options = viewer.expand(Action::ACTIVATE).value().value();
+		const auto options = viewer.action_context().value();
 		const auto rejected = session.start(invalid);
 		REQUIRE_FALSE(rejected.has_value());
 		CHECK(rejected.error().reason == domain::RejectReason::INVALID_TARGET);
-		CHECK(viewer.expand(Action::ACTIVATE).value().value() == options);
+		CHECK(viewer.action_context().value() == options);
 		REQUIRE(record.steps.size() == 3);
 
-		const auto activate = session.expand(Action::ACTIVATE).value().front().action;
+		const flow::DuelAction activate{flow::ActivateAction{session.snapshot()->state.player_boards[0].selection_order.front(), {reveal, 0}}};
 		REQUIRE(checked_status(session.start(activate)) == Status::WAITING);
 		REQUIRE(checked_status(test::place_hand_spell(session)) == Status::WAITING);
 		const auto prompt = session.pending().value();
@@ -93,7 +92,7 @@ TEST_CASE("flow::MatchReplay 权威会话只记录已接受的输入,非法动�
 		REQUIRE(checked_status(session.reply(player, prompt.id, {1})) == Status::IDLE);
 		CHECK_FALSE(session.reply(player, prompt.id, {1}).has_value());
 		REQUIRE(record.steps.size() == 6);
-		CHECK(std::get<flow::CatalogActionPayload>(record.steps[3].input) == activate);
+		CHECK(std::get<flow::DuelAction>(record.steps[3].input) == activate);
 		CHECK(std::get<flow::MatchRecord::Reply>(record.steps[4].input).decision == execution::Decision::Kind::SPELL_TRAP_LOCATION);
 		const auto& answer = std::get<flow::MatchRecord::Reply>(record.steps[5].input);
 		CHECK(answer.decision == execution::Decision::Kind::CARD_SELECTION);
@@ -136,9 +135,9 @@ TEST_CASE("flow::MatchReplay 手牌魔法仅剩第三列时等待落点答复,�
 	flow::MatchRecord record;
 	flow::DuelSession session{50, cards, config, record};
 	REQUIRE(checked_status(session.initialize()) == Status::IDLE);
-	for (int i = 0; i < 2; ++i)
+	for (const auto phase: {domain::Phase::STANDBY, domain::Phase::MAIN_1})
 	{
-		REQUIRE(checked_status(session.start(flow::CatalogActionPayload{flow::AdvancePhaseAction{}})) == Status::IDLE);
+		REQUIRE(checked_status(session.start(flow::AdvancePhaseAction{phase})) == Status::IDLE);
 	}
 	const auto hand = session.snapshot()->state.player_boards[0].selection_order;
 	const auto set = [&](const flow::Handle card, const Column column)
@@ -327,7 +326,7 @@ TEST_CASE("flow::DuelSession 主动召唤与盖放逐项校验,拒绝后保留�
 	auto setup = session.snapshot().value();
 	const auto& hand = setup.state.player_boards[1].selection_order;
 	const auto& other = setup.state.player_boards[0].selection_order;
-	const auto phase = session.start(flow::NormalSummonAction{hand[5], Column::C3, {}});
+	const auto phase = session.start(flow::NormalSummonAction{hand[5], Column::C3, {}, domain::NormalSummonType::SUMMON});
 	REQUIRE_FALSE(phase.has_value());
 	CHECK(phase.error().reason == Reason::WRONG_PHASE);
 	setup.phase = domain::Phase::MAIN_2;
@@ -345,73 +344,99 @@ TEST_CASE("flow::DuelSession 主动召唤与盖放逐项校验,拒绝后保留�
 	instances.at(other[0]).placement = domain::MonsterPlacement{Column::C1, Position::FACE_UP_ATTACK};
 	REQUIRE(session.restore(setup).has_value());
 
-	SUBCASE("两种表示的全部目录项与单项入口一致")
+	SUBCASE("逐组核对本席祭品与落点搜索、权威单项校验")
 	{
-		for (const auto kind: {Action::NORMAL_SUMMON, Action::SET_SUMMON})
+		const flow::CardLocation one{player, domain::Zone::MONSTER, Column::C1, {}};
+		const flow::CardLocation two{player, domain::Zone::MONSTER, Column::C2, {}};
+		const flow::CardLocation extra{{}, domain::Zone::EXTRA_MONSTER, Column::EX1, {}};
+		const flow::CardLocation enemy{domain::Player::FIRST, domain::Zone::MONSTER, Column::C1, {}};
+		const std::vector<flow::CardLocations> groups{{one, two}, {one, extra}, {two, extra}, {one, enemy}, {two, enemy}, {extra, enemy}};
+		flow::DuelSession trial{91, cards, config};
+		flow::PlayerSession seat{trial, player};
+		for (const auto type: {domain::NormalSummonType::SUMMON, domain::NormalSummonType::SET})
 		{
-			const auto entries = session.expand(kind).value();
-			REQUIRE(entries.size() == (1 + 3 + 6 + 3) * domain::total_field_columns);
-			// 低星3个空位,普通上级5+4+4,放宽来源后再多4+4+3,特召怪兽无合法项
-			CHECK(std::ranges::count(entries, true, &flow::CatalogEntry::available) == 3 + 13 + 24);
-			flow::DuelSession trial{91, cards, config};
-			for (const auto& entry: entries)
+			std::size_t accepted = 0;
+			for (const auto index: {0uz, 1uz, 2uz, 4uz})
 			{
-				REQUIRE(trial.restore(setup).has_value());
-				const auto result = trial.start(entry.action);
-				REQUIRE(result.has_value() == entry.available);
-				if (result)
+				const flow::CardLocation source{player, domain::Zone::HAND, {}, index};
+				for (const auto& group: groups)
 				{
-					CHECK(checked_status(result) == Status::IDLE);
-				}
-				else
-				{
-					CHECK(result.error().reason == entry.reason);
+					const auto materials = index == 2 ? flow::CardLocations{} : group;
+					client::Session client{90, player};
+					REQUIRE(client.apply({Status::IDLE, viewer.view().value(), {}, viewer.action_context()}));
+					const bool selected =
+							client.begin_summon(source, type) &&
+							std::ranges::all_of(
+								materials,
+								[&](const auto& card)
+								{
+									return client.toggle_tribute(card);
+								}
+							);
+					for (const auto column: domain::field_columns)
+					{
+						REQUIRE(trial.restore(setup));
+						const auto result = seat.start(seat.action_context()->id, action::NormalSummon{source, column, materials, type});
+						const bool available = selected && std::ranges::contains(client.normal_summon_draft()->columns, column);
+						REQUIRE(result.has_value() == available);
+						if (result)
+						{
+							CHECK(checked_status(result) == Status::IDLE);
+							++accepted;
+						}
+					}
+					if (materials.empty())
+					{
+						break;
+					}
 				}
 			}
+			CHECK(accepted == 3 + 13 + 24);
 		}
 		return;
 	}
 
-	const auto options = viewer.expand(Action::SET_SUMMON).value().value();
+	const auto options = viewer.action_context().value();
 	const auto before = session.hash();
-	const auto reject = [&](const flow::CatalogActionPayload& action, const Reason reason = Reason::INVALID_TARGET)
+	const auto reject = [&](const flow::DuelAction& action, const Reason reason = Reason::INVALID_TARGET)
 	{
 		const auto result = session.start(action);
 		REQUIRE_FALSE(result.has_value());
 		CHECK(result.error().reason == reason);
 	};
-	reject(flow::NormalSummonAction{{}, Column::C3, {}});
-	reject(flow::NormalSummonAction{other[1], Column::C3, {}}, Reason::NOT_YOUR_TURN);
-	reject(flow::SetSummonAction{hand[0], Column::C3, {}});
-	reject(flow::SetSummonAction{hand[7], Column::C3, {}});
-	reject(flow::NormalSummonAction{hand[5], static_cast<Column>(5), {}});
-	reject(flow::NormalSummonAction{hand[5], Column::C3, {hand[0]}});
-	reject(flow::SetSummonAction{hand[3], Column::C3, {hand[0]}});
-	reject(flow::SetSummonAction{hand[3], Column::C3, {hand[1], hand[0]}});
+	reject(flow::NormalSummonAction{{}, Column::C3, {}, domain::NormalSummonType::SUMMON});
+	reject(flow::NormalSummonAction{other[1], Column::C3, {}, domain::NormalSummonType::SUMMON}, Reason::NOT_YOUR_TURN);
+	reject(flow::NormalSummonAction{hand[0], Column::C3, {}, domain::NormalSummonType::SET});
+	reject(flow::NormalSummonAction{hand[7], Column::C3, {}, domain::NormalSummonType::SET});
+	reject(flow::NormalSummonAction{hand[5], static_cast<Column>(5), {}, domain::NormalSummonType::SUMMON});
+	reject(flow::NormalSummonAction{hand[5], Column::C3, {hand[0]}, domain::NormalSummonType::SUMMON});
+	reject(flow::NormalSummonAction{hand[3], Column::C3, {hand[0]}, domain::NormalSummonType::SET});
+	reject(flow::NormalSummonAction{hand[3], Column::C3, {hand[1], hand[0]}, domain::NormalSummonType::SET});
 	for (const auto invalid: {flow::Handle{}, hand[0], hand[3], hand[5], hand[6], other[0], other[1]})
 	{
-		reject(flow::NormalSummonAction{hand[3], Column::C3, {hand[0], invalid}});
+		reject(flow::NormalSummonAction{hand[3], Column::C3, {hand[0], invalid}, domain::NormalSummonType::SUMMON});
 	}
 	// 对方第1列及共享额外怪兽区均不能腾出己方同列
 	for (const auto column: {Column::C1, Column::C2})
 	{
-		reject(flow::SetSummonAction{hand[4], column, {hand[2], other[0]}}, Reason::ZONE_OCCUPIED);
+		reject(flow::NormalSummonAction{hand[4], column, {hand[2], other[0]}, domain::NormalSummonType::SET}, Reason::ZONE_OCCUPIED);
 	}
 	CHECK(session.hash() == before);
-	CHECK(viewer.expand(Action::SET_SUMMON).value().value() == options);
+	CHECK(viewer.action_context().value() == options);
 	REQUIRE(record.steps.size() == 2);
 
-	SUBCASE("原轮次可继续按本席下标提交,恢复后旧下标失效")
+	SUBCASE("原轮次可继续提交完整动作,恢复后旧轮次失效")
 	{
-		REQUIRE(checked_status(viewer.start(options.id, std::size_t{0})) == Status::IDLE);
-		CHECK_FALSE(viewer.start(options.id, std::size_t{0}).has_value());
+		const action::NormalSummon set{{player, domain::Zone::HAND, {}, 2}, Column::C3, {}, domain::NormalSummonType::SET};
+		REQUIRE(checked_status(viewer.start(options.id, set)) == Status::IDLE);
+		CHECK_FALSE(viewer.start(options.id, set).has_value());
 		REQUIRE(session.restore(setup).has_value());
-		CHECK_FALSE(viewer.start(options.id, std::size_t{0}).has_value());
+		CHECK_FALSE(viewer.start(options.id, set).has_value());
 		CHECK(session.hash() == before);
 	}
 	SUBCASE("直接提交混合祭品,重复输入被拒绝")
 	{
-		const flow::NormalSummonAction action{hand[4], Column::C2, {hand[1], other[0]}};
+		const flow::NormalSummonAction action{hand[4], Column::C2, {hand[1], other[0]}, domain::NormalSummonType::SUMMON};
 		REQUIRE(checked_status(session.start(action)) == Status::IDLE);
 		reject(action, Reason::ALREADY_PERFORMED);
 		const auto result = session.snapshot().value();
@@ -421,7 +446,7 @@ TEST_CASE("flow::DuelSession 主动召唤与盖放逐项校验,拒绝后保留�
 	const flow::MatchReplay::Checkpoint checkpoint{.step = 1, .snapshot = setup};
 	CHECK(flow::MatchReplay::run(92, cards, record).value()->hash() == session.hash());
 	CHECK(flow::MatchReplay::run(93, cards, record, &checkpoint).value()->hash() == session.hash());
-	record.steps.at(2).input = flow::CatalogActionPayload{flow::SetSummonAction{hand[3], Column::C1, {hand[0], hand[0]}}};
+	record.steps.at(2).input = flow::DuelAction{flow::NormalSummonAction{hand[3], Column::C1, {hand[0], hand[0]}, domain::NormalSummonType::SET}};
 	const auto mismatch = flow::MatchReplay::run(94, cards, record);
 	REQUIRE_FALSE(mismatch.has_value());
 	CHECK(mismatch.error().reason == flow::MatchReplay::Mismatch::INPUT);
@@ -514,7 +539,7 @@ TEST_CASE("flow::SpecialSummon 主动特召校验、宣言与成功记账")
 		reject(bad, Reason::ZONE_OCCUPIED);
 		REQUIRE(checked_status(session.start(action)) == Status::IDLE);
 		reveal();
-		CHECK(std::get<flow::SpecialSummonAction>(record.steps.back().input) == action);
+		CHECK(std::get<flow::SpecialSummonAction>(std::get<flow::DuelAction>(record.steps.back().input)) == action);
 		const auto result = session.snapshot().value();
 		CHECK(result.normal_summoned);
 		const auto& summoned = result.state.cards.at(hand[0]);
@@ -705,7 +730,7 @@ TEST_CASE("flow::SpecialSummon 两条无输入路线按定义重放,成功限次
 	REQUIRE_FALSE(rejected.has_value());
 	CHECK(rejected.error().reason == domain::RejectReason::ALREADY_PERFORMED);
 	CHECK(flow::MatchReplay::run(111, cards, record).value()->hash() == session.hash());
-	auto& saved = std::get<flow::SpecialSummonAction>(record.steps.back().input);
+	auto& saved = std::get<flow::SpecialSummonAction>(std::get<flow::DuelAction>(record.steps.back().input));
 	CHECK(saved == action);
 	saved.route = menu.front();
 	const auto changed = flow::MatchReplay::run(112, cards, record);
@@ -810,7 +835,7 @@ TEST_CASE("flow::DuelSession C2 满场时按解放后的可用列筛选通常召
 	{
 		setup.state.cards.at(summon).code = dragon;
 		REQUIRE(duel.restore(setup).has_value());
-		flow::NormalSummonAction action{summon, Column::C3, {hand[1], hand[4]}};
+		flow::NormalSummonAction action{summon, Column::C3, {hand[1], hand[4]}, domain::NormalSummonType::SUMMON};
 		const auto rejected = duel.start(action);
 		REQUIRE_FALSE(rejected.has_value());
 		CHECK(rejected.error().reason == domain::RejectReason::ZONE_OCCUPIED);
@@ -1045,33 +1070,35 @@ TEST_CASE("flow::MatchReplay 后手从主要阶段1直接进入结束阶段,重�
 	flow::DuelSession session{45, cards, config, record};
 	flow::PlayerSession viewer{session, domain::Player::SECOND};
 	REQUIRE(checked_status(session.initialize()) == Status::IDLE);
-	for (int i = 0; i < 6; ++i)
+	for (const auto destination: std::array<std::optional<domain::Phase>, 6>{domain::Phase::STANDBY, domain::Phase::MAIN_1, domain::Phase::END, std::nullopt, domain::Phase::STANDBY,
+	                                                                         domain::Phase::MAIN_1})
 	{
-		REQUIRE(checked_status(session.start(flow::CatalogActionPayload{flow::AdvancePhaseAction{}})) == Status::IDLE);
+		REQUIRE(checked_status(session.start(flow::AdvancePhaseAction{destination})) == Status::IDLE);
 	}
 	REQUIRE(viewer.view().value().phase == domain::Phase::MAIN_1);
-	const auto options = viewer.expand(Action::ADVANCE_PHASE).value().value();
-	REQUIRE(options.candidates.size() == 2);
-	CHECK(std::get<View::AdvancePhase>(options.candidates[0]).destination == domain::Phase::BATTLE);
-	CHECK(std::get<View::AdvancePhase>(options.candidates[1]).destination == domain::Phase::END);
+	const auto options = viewer.action_context().value();
+	const auto phases = test::choices<action::AdvancePhase>({Status::IDLE, viewer.view().value(), {}, options});
+	REQUIRE(phases.size() == 2);
+	CHECK(phases[0].destination == domain::Phase::BATTLE);
+	CHECK(phases[1].destination == domain::Phase::END);
 
-	const flow::CatalogActionPayload invalid{flow::AdvancePhaseAction{domain::Phase::MAIN_2}};
+	const flow::DuelAction invalid{flow::AdvancePhaseAction{domain::Phase::MAIN_2}};
 	CHECK_FALSE(session.start(invalid).has_value());
-	CHECK_FALSE(viewer.start(options.id, std::size_t{2}).has_value());
-	CHECK(viewer.expand(Action::ADVANCE_PHASE).value().value() == options);
+	CHECK_FALSE(viewer.start(options.id, action::AdvancePhase{}).has_value());
+	CHECK(viewer.action_context().value() == options);
 	CHECK(record.steps.size() == 7);
 
-	REQUIRE(checked_status(viewer.start(options.id, std::size_t{1})) == Status::IDLE);
+	REQUIRE(checked_status(viewer.start(options.id, phases[1])) == Status::IDLE);
 	CHECK(viewer.view().value().phase == domain::Phase::END);
-	CHECK_FALSE(viewer.start(options.id, std::size_t{0}).has_value());
+	CHECK_FALSE(viewer.start(options.id, phases[0]).has_value());
 	REQUIRE(record.steps.size() == 8);
-	auto& input = std::get<flow::CatalogActionPayload>(record.steps.back().input);
+	auto& input = std::get<flow::DuelAction>(record.steps.back().input);
 	CHECK(std::get<flow::AdvancePhaseAction>(input).destination == domain::Phase::END);
 	CHECK(flow::MatchReplay::run(46, cards, record).value()->hash() == session.hash());
 
-	// 旧记录中的无参推进仍沿用默认路径
-	record.steps[1].input = flow::CatalogActionPayload{flow::AdvancePhaseAction{}};
-	CHECK(flow::MatchReplay::run(46, cards, record).value()->hash() == session.hash());
+	auto incomplete = record;
+	incomplete.steps[1].input = flow::DuelAction{flow::AdvancePhaseAction{}};
+	CHECK_FALSE(flow::MatchReplay::run(46, cards, incomplete));
 
 	input = flow::AdvancePhaseAction{domain::Phase::BATTLE};
 	const auto changed = flow::MatchReplay::run(47, cards, record);
@@ -1094,12 +1121,12 @@ TEST_CASE("flow::MatchReplay 合法发动后结算失败仍返回实际状态并
 	flow::MatchRecord record;
 	flow::DuelSession session{43, cards, config, record};
 	REQUIRE(checked_status(session.initialize()) == Status::IDLE);
-	for (int i = 0; i < 2; ++i)
+	for (const auto phase: {domain::Phase::STANDBY, domain::Phase::MAIN_1})
 	{
-		REQUIRE(checked_status(session.start(flow::CatalogActionPayload{flow::AdvancePhaseAction{}})) == Status::IDLE);
+		REQUIRE(checked_status(session.start(flow::AdvancePhaseAction{phase})) == Status::IDLE);
 	}
 
-	const auto activate = session.expand(Action::ACTIVATE).value().front().action;
+	const flow::DuelAction activate{flow::ActivateAction{session.snapshot()->state.player_boards[0].selection_order.front(), {broken, 0}}};
 	REQUIRE(checked_status(session.start(activate)) == Status::WAITING);
 	const auto result = test::place_hand_spell(session);
 	REQUIRE(result.has_value());
@@ -1137,8 +1164,8 @@ TEST_CASE("flow::MatchReplay 龙之灵庙记录权威下标,重放后送墓同�
 		flow::DuelSession match{31, cards, config, record};
 		REQUIRE(match.restore(setup).has_value());
 		flow::PlayerSession participant{match, player};
-		const auto activate = participant.expand(Action::ACTIVATE).value().value();
-		REQUIRE(checked_status(participant.start(activate.id, std::size_t{0})) == Status::WAITING);
+		const auto activate = participant.action_context().value();
+		REQUIRE(checked_status(participant.start(activate.id, activate.activations.at(0))) == Status::WAITING);
 		REQUIRE(checked_status(test::place_hand_spell(match)) == Status::WAITING);
 		const auto prompt = participant.pending().value().value();
 		const auto& selection = std::get<flow::PlayerDecisionView::CardSelectionDecision>(prompt.payload);
@@ -1181,26 +1208,22 @@ TEST_CASE("flow::MatchReplay 巨大老鼠互相战破,重放到第二席选发�
 	flow::MatchRecord record;
 	flow::DuelSession live{45, cards, config, record};
 	REQUIRE(checked_status(live.initialize()) == Status::IDLE);
-	const auto play = [&](const Action action) -> Status
-	{
-		const auto entries = live.expand(action).value();
-		const auto choice = std::ranges::find(entries, true, &flow::CatalogEntry::available);
-		REQUIRE(choice != entries.end());
-		return checked_status(live.start(choice->action));
-	};
-
+	std::array<flow::Handle, 2> rats{};
 	for (const auto player: {first, second})
 	{
-		REQUIRE(play(Action::ADVANCE_PHASE) == Status::IDLE);
-		REQUIRE(play(Action::ADVANCE_PHASE) == Status::IDLE);
-		REQUIRE(play(Action::NORMAL_SUMMON) == Status::IDLE);
-		REQUIRE(play(Action::ADVANCE_PHASE) == Status::IDLE);
+		REQUIRE(checked_status(live.start(flow::AdvancePhaseAction{domain::Phase::STANDBY})) == Status::IDLE);
+		REQUIRE(checked_status(live.start(flow::AdvancePhaseAction{domain::Phase::MAIN_1})) == Status::IDLE);
+		auto& rat_handle = rats[std::to_underlying(player)];
+		rat_handle = live.snapshot()->state.player_boards[std::to_underlying(player)].selection_order.front();
+		REQUIRE(checked_status(live.start(flow::NormalSummonAction{rat_handle, domain::FieldColumn::C1, {}, domain::NormalSummonType::SUMMON})) == Status::IDLE);
 		if (player == first)
 		{
-			REQUIRE(play(Action::ADVANCE_PHASE) == Status::IDLE);
+			REQUIRE(checked_status(live.start(flow::AdvancePhaseAction{domain::Phase::END})) == Status::IDLE);
+			REQUIRE(checked_status(live.start(flow::AdvancePhaseAction{std::nullopt})) == Status::IDLE);
 		}
 	}
-	REQUIRE(play(Action::DECLARE_ATTACK) == Status::WAITING);
+	REQUIRE(checked_status(live.start(flow::AdvancePhaseAction{domain::Phase::BATTLE})) == Status::IDLE);
+	REQUIRE(checked_status(live.start(flow::DeclareAttackAction{rats[1], rats[0]})) == Status::WAITING);
 
 	const auto trigger = [](const flow::DuelSession& session, const domain::Player player) -> std::pair<flow::DecisionId, flow::Handle>
 	{
@@ -1286,39 +1309,39 @@ TEST_CASE("flow::Match 主动操作按局与空闲轮次校验,拒绝非法输�
 	flow::DuelSession session{3, cards, config};
 	flow::PlayerSession owner{session, domain::Player::FIRST};
 	flow::PlayerSession opponent{session, domain::Player::SECOND};
-	CHECK(owner.expand(Action::ACTIVATE).error().reason == domain::RejectReason::NOT_INITIALIZED);
+	CHECK(owner.start({}, action::AdvancePhase{}).error().reason == domain::RejectReason::NOT_INITIALIZED);
 	REQUIRE(checked_status(session.initialize()) == Status::IDLE);
-	const auto advance = owner.expand(Action::ADVANCE_PHASE).value().value();
-	CHECK_FALSE(owner.expand(Action::ACTIVATE).value().has_value());
-	REQUIRE(checked_status(session.start(flow::CatalogActionPayload{flow::AdvancePhaseAction{}})) == Status::IDLE);
-	CHECK_FALSE(owner.start(advance.id, std::size_t{0}).has_value());
-	const auto next = owner.expand(Action::ADVANCE_PHASE).value().value();
-	REQUIRE(checked_status(owner.start(next.id, std::size_t{0})) == Status::IDLE);
+	const auto advance = owner.action_context().value();
+	CHECK(owner.action_context()->activations.empty());
+	REQUIRE(checked_status(session.start(flow::AdvancePhaseAction{domain::Phase::STANDBY})) == Status::IDLE);
+	CHECK_FALSE(owner.start(advance.id, action::AdvancePhase{domain::Phase::MAIN_1}).has_value());
+	const auto next = owner.action_context().value();
+	REQUIRE(checked_status(owner.start(next.id, action::AdvancePhase{domain::Phase::MAIN_1})) == Status::IDLE);
 	const auto snapshot = session.snapshot().value();
-	const auto before = owner.expand(Action::ACTIVATE).value().value();
+	const auto before = owner.action_context().value();
 	REQUIRE(session.restore(snapshot).has_value());
 	owner.reset();
-	const auto current = owner.expand(Action::ACTIVATE).value().value();
+	const auto current = owner.action_context().value();
 	CHECK(current.id != before.id);
-	CHECK(current.candidates == before.candidates);
+	CHECK(current.activations == before.activations);
 	const auto hash = session.hash();
 	auto foreign = current.id;
 	++foreign.session;
-	CHECK_FALSE(owner.start(foreign, std::size_t{0}).has_value());
-	CHECK_FALSE(owner.start(before.id, std::size_t{0}).has_value());
-	CHECK_FALSE(opponent.start(current.id, std::size_t{0}).has_value());
-	CHECK_FALSE(owner.start(current.id, current.candidates.size()).has_value());
+	CHECK_FALSE(owner.start(foreign, current.activations.at(0)).has_value());
+	CHECK_FALSE(owner.start(before.id, current.activations.at(0)).has_value());
+	CHECK_FALSE(opponent.start(current.id, current.activations.at(0)).has_value());
+	CHECK_FALSE(owner.start(current.id, action::Activate{{domain::Player::FIRST, domain::Zone::HAND, {}, 99}, {spell, 0}}).has_value());
 	CHECK(session.hash() == hash);
-	CHECK(owner.expand(Action::ACTIVATE).value().value() == current);
-	REQUIRE(checked_status(owner.start(current.id, std::size_t{0})) == Status::WAITING);
+	CHECK(owner.action_context().value() == current);
+	REQUIRE(checked_status(owner.start(current.id, current.activations.at(0))) == Status::WAITING);
 	REQUIRE(checked_status(test::place_hand_spell(session)) == Status::WAITING);
 	const auto prompt = owner.pending().value().value();
-	CHECK_FALSE(owner.expand(Action::ADVANCE_PHASE).has_value());
-	CHECK_FALSE(owner.start(current.id, std::size_t{0}).has_value());
+	CHECK_FALSE(owner.action_context().has_value());
+	CHECK_FALSE(owner.start(current.id, current.activations.at(0)).has_value());
 	CHECK(owner.pending().value().value().id == prompt.id);
 	REQUIRE(checked_status(owner.reply(prompt.id, {0})) == Status::IDLE);
-	CHECK_FALSE(owner.start(current.id, std::size_t{0}).has_value());
-	CHECK(owner.expand(Action::ACTIVATE).value().value().id != current.id);
+	CHECK_FALSE(owner.start(current.id, current.activations.at(0)).has_value());
+	CHECK(owner.action_context().value().id != current.id);
 }
 
 TEST_CASE("flow::Match 玩家主动候选按手牌与场上位置提交,隐藏对手里侧身份")
@@ -1364,38 +1387,54 @@ TEST_CASE("flow::Match 玩家主动候选按手牌与场上位置提交,隐藏�
 		                                       return pile.player == first && pile.zone == domain::Zone::HAND;
 	                                       });
 	REQUIRE(zone != initial.zones.end());
-	const auto submit = [&](const View& view, const std::size_t index)
+	const auto update = [&]() -> service::PlayerUpdate
 	{
-		REQUIRE(checked_status(participant.start(view.id, index)) == Status::IDLE);
+		return {Status::IDLE, participant.view().value(), {}, participant.action_context()};
+	};
+	const auto reject = [&](const flow::PlayerAction& choice)
+	{
+		const auto id = participant.action_context()->id;
+		const auto hash = session.hash();
+		CHECK_FALSE(participant.start(id, choice));
+		CHECK(session.hash() == hash);
+		CHECK(participant.action_context()->id == id);
+	};
+	const auto submit = [&](const flow::PlayerAction& choice)
+	{
+		REQUIRE(checked_status(participant.start(participant.action_context()->id, choice)) == Status::IDLE);
 		return session.snapshot().value();
 	};
 
 	SUBCASE("盖放魔法卡,提交末项")
 	{
-		const auto view = participant.expand(Action::SET_SPELL_TRAP).value().value();
-		REQUIRE(view.candidates.size() == 5);
-		const auto& set = std::get<View::SetSpellTrap>(view.candidates.back());
+		const auto choices = test::choices<action::SetSpellTrap>(update());
+		REQUIRE(choices.size() == 5);
+		const auto& set = choices.back();
 		CHECK(zone->cards.at(set.card.index.value()).code == spell);
 		CHECK(std::get<domain::SpellTrapPlacement>(set.placement).column == Column::C5);
-		const auto final = submit(view, view.candidates.size() - 1);
+		reject(action::SetSpellTrap{set.card, domain::SpellTrapPlacement{Column::C5, Position::FACE_UP_ATTACK}});
+		reject(action::SetSpellTrap{set.card, domain::SpellTrapPlacement{Column{99}, Position::FACE_DOWN_DEFENSE}});
+		reject(action::SetSpellTrap{{second, domain::Zone::HAND, {}, 0}, set.placement});
+		const auto final = submit(set);
 		CHECK(final.state.cards.at(hand[3]).placement == set.placement);
 	}
 
 	SUBCASE("上级盖放,两只祭品包含里侧怪兽")
 	{
-		const auto view = participant.expand(Action::SET_SUMMON).value().value();
-		const auto found = std::ranges::find_if(view.candidates,
-		                                        [](const View::Candidate& candidate) noexcept -> bool
-		                                        {
-			                                        const auto& summon = std::get<View::Summon>(candidate);
-			                                        return summon.tributes.size() == 2 && summon.column == Column::C5;
-		                                        });
-		REQUIRE(found != view.candidates.end());
-		const auto& summon = std::get<View::Summon>(*found);
+		client::Session client{4, first};
+		REQUIRE(client.apply(update()));
+		const auto source = std::ranges::find(zone->cards, tribute, &flow::PlayerView::Card::code);
+		REQUIRE(source != zone->cards.end());
+		const auto index = static_cast<std::size_t>(source - zone->cards.begin());
+		REQUIRE(client.begin_summon({first, domain::Zone::HAND, {}, index}, domain::NormalSummonType::SET));
+		REQUIRE(client.toggle_tribute({first, domain::Zone::MONSTER, Column::C1, {}}));
+		REQUIRE(client.toggle_tribute({first, domain::Zone::MONSTER, Column::C2, {}}));
+		REQUIRE(client.select_column(Column::C5));
+		const auto summon = std::get<action::NormalSummon>(client.confirm().value().action);
 		CHECK(zone->cards.at(summon.card.index.value()).code == tribute);
 		CHECK(std::ranges::contains(summon.tributes, Column::C1, &flow::CardLocation::column));
 		CHECK(std::ranges::contains(summon.tributes, Column::C2, &flow::CardLocation::column));
-		const auto final = submit(view, static_cast<std::size_t>(found - view.candidates.begin()));
+		const auto final = submit(summon);
 		CHECK(domain::zone_of(final.state.cards.at(hand[0]).placement) == domain::Zone::GRAVEYARD);
 		CHECK(domain::zone_of(final.state.cards.at(hand[1]).placement) == domain::Zone::GRAVEYARD);
 		CHECK(final.state.cards.at(hand[2]).placement == domain::Placement{domain::MonsterPlacement{Column::C5, Position::FACE_DOWN_DEFENSE}});
@@ -1403,18 +1442,19 @@ TEST_CASE("flow::Match 玩家主动候选按手牌与场上位置提交,隐藏�
 
 	SUBCASE("过滤不可用项后反转召唤和改变表示形式")
 	{
-		const auto flip = participant.expand(Action::FLIP_SUMMON).value().value();
-		const auto change = participant.expand(Action::CHANGE_POSITION).value().value();
-		REQUIRE(flip.candidates.size() == 1);
-		CHECK(std::get<View::FlipSummon>(flip.candidates.front()).card.column == Column::C2);
-		REQUIRE(change.candidates.size() == 1);
-		const auto& choice = std::get<View::ChangePosition>(change.candidates.front());
+		const auto before = update();
+		const auto flip = test::choices<action::FlipSummon>(before);
+		const auto change = test::choices<action::ChangePosition>(before);
+		REQUIRE(flip.size() == 1);
+		CHECK(flip.front().card.column == Column::C2);
+		REQUIRE(change.size() == 1);
+		const auto& choice = change.front();
 		CHECK(choice.card.column == Column::C1);
 		CHECK(choice.position == Position::FACE_UP_DEFENSE);
-		const auto changed = submit(change, 0);
+		const auto changed = submit(choice);
 		CHECK(std::get<domain::MonsterPlacement>(changed.state.cards.at(hand[0]).placement).position == choice.position);
-		CHECK_FALSE(participant.start(flip.id, std::size_t{0}).has_value());
-		const auto flipped = submit(participant.expand(Action::FLIP_SUMMON).value().value(), 0);
+		CHECK_FALSE(participant.start(before.actions->id, flip.front()));
+		const auto flipped = submit(test::choices<action::FlipSummon>(update()).at(0));
 		CHECK(std::get<domain::MonsterPlacement>(flipped.state.cards.at(hand[1]).placement).position == Position::FACE_UP_ATTACK);
 	}
 
@@ -1424,20 +1464,24 @@ TEST_CASE("flow::Match 玩家主动候选按手牌与场上位置提交,隐藏�
 		setup.phase = domain::Phase::BATTLE;
 		REQUIRE(session.restore(setup).has_value());
 		participant.reset();
-		const auto original = participant.expand(Action::DECLARE_ATTACK).value().value();
+		const auto original = test::choices<action::DeclareAttack>(update());
 		setup.state.cards.at(other.front()).code = tribute;
 		REQUIRE(session.restore(setup).has_value());
 		participant.reset();
-		const auto view = participant.expand(Action::DECLARE_ATTACK).value().value();
-		CHECK(view.candidates == original.candidates);
-		REQUIRE(view.candidates.size() == 1);
-		const auto& attack = std::get<View::DeclareAttack>(view.candidates.front());
+		const auto view = test::choices<action::DeclareAttack>(update());
+		CHECK(view == original);
+		REQUIRE(view.size() == 1);
+		const auto& attack = view.front();
 		CHECK(attack.attacker.column == Column::C1);
 		REQUIRE(attack.target.has_value());
 		CHECK(attack.target->player == second);
 		CHECK(attack.target->column == Column::C4);
 		CHECK_FALSE(attack.target->index.has_value());
-		const auto final = submit(view, 0);
+		reject(action::DeclareAttack{*attack.target, attack.attacker});
+		reject(action::DeclareAttack{attack.attacker, attack.attacker});
+		reject(action::DeclareAttack{attack.attacker, std::nullopt});
+		reject(action::DeclareAttack{attack.attacker, flow::CardLocation{second, domain::Zone::MONSTER, Column::C3, {}}});
+		const auto final = submit(attack);
 		CHECK(final.state.player_boards[0].life_points == config.life_points - 1000);
 	}
 }

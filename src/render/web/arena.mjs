@@ -1,6 +1,6 @@
 const phases = { draw: '抽卡阶段', standby: '准备阶段', main_1: '主要阶段 1', battle: '战斗阶段', main_2: '主要阶段 2', end: '结束阶段' };
 const actions = {
-	normal_summon: '通常召唤', set_summon: '盖放怪兽', flip_summon: '反转召唤', change_position: '变更表示',
+	normal_summon: '通常召唤', special_summon: '特殊召唤', set_summon: '盖放怪兽', flip_summon: '反转召唤', change_position: '变更表示',
 	activate: '发动', set_spell_trap: '盖放魔陷', declare_attack: '攻击宣言', advance_phase: '推进阶段',
 };
 const zones = { hand: '手牌', deck: '主卡组', extra_deck: '额外卡组', graveyard: '墓地', banished: '除外',
@@ -392,7 +392,7 @@ export class Arena {
 
 	render(message, intent) {
 		this.intent = intent;
-		const { view, pending, pending_error, placement, draft, options, summonable } = message;
+		const { view, pending, pending_error, placement, draft, options, summonable = [], special_summonable = [] } = message;
 		if (gallery.open && gallery.querySelector('h2').textContent !== '展示卡片') gallery.close();
 		this.phaseNode = drawField(view, this.view);
 		this.view = view;
@@ -411,23 +411,41 @@ export class Arena {
 			prompt(view, pending, indices => intent('reply', { indices }), placement);
 		} else if (draft) {
 			this.showSummon(draft);
-		} else if (options.length || summonable?.length) {
-			this.offer(options, summonable);
+		} else if (options.length || summonable.length || special_summonable.length) {
+			this.offer(options, summonable, special_summonable);
 		} else if (message.status === 'waiting' || view.turn_player !== view.viewer) {
 			controls.className = 'waiting';
 			controls.textContent = '等待对方操作';
 		}
 	}
 
-	showSummon({ card, action, candidates, tributes, columns }) {
+	showSummon(draft) {
+		const { card, action, candidates, columns, column, position } = draft;
+		const special = action === 'special_summon';
 		controls.className = 'summon-draft';
-		const title = candidates.length ? '选择祭品' : '选择落点';
-		controls.append(element('h2', '', actions[action]), element('span', '',
-			candidates.length && columns.length ? '选择祭品或落点' : title));
+		controls.append(element('h2', '', actions[action]));
 		targets.get(locationKey(card)).classList.add('summoning');
-		const toggle = (index, selected) => this.intent('toggle_tribute', { index, selected });
-		highlight(candidates, index => toggle(index, false), 'tribute');
-		for (const [index, location] of tributes.entries()) {
+		if (draft.routes?.length) {
+			for (const [index, kind] of draft.routes.entries()) {
+				const label = kind === 'rule' ? '召唤手续' : '自身效果';
+				controls.append(button(label + ' · ' + (index + 1), () => this.intent('select_route', { index })));
+			}
+		} else if (column !== undefined) {
+			const menu = element('div', 'positions');
+			for (const [index, name] of draft.positions.entries()) {
+				const choice = button(positions[name], () => this.intent('select_position', { index }), name);
+				choice.setAttribute('aria-pressed', name === position);
+				menu.append(choice);
+			}
+			controls.append(element('span', '', '选择表示形式'), menu);
+			if (position) controls.append(button('确认特殊召唤', () => this.intent('confirm'), 'primary'));
+		} else {
+			const prompt = special ? '选择手牌' : '选择祭品';
+			controls.append(element('span', '', candidates.length ? prompt + (columns.length ? '或落点' : '') : '选择落点'));
+		}
+		const toggle = (index, selected) => this.intent(special ? 'toggle_input' : 'toggle_tribute', { index, selected });
+		highlight(candidates, index => toggle(index, false), special ? 'available' : 'tribute');
+		for (const [index, location] of (draft.selected ?? draft.tributes).entries()) {
 			const slot = targets.get(locationKey(location));
 			slot.classList.add('available', 'released');
 			slot.onclick = () => toggle(index, true);
@@ -437,12 +455,13 @@ export class Arena {
 		for (const [index, column] of columns.entries()) {
 			const slot = targets.get(locationKey(monsterZone(this.view, column)));
 			slot.classList.add('available', 'destination');
+			if (column === draft.column) slot.classList.add('chosen');
 			slot.onclick = () => this.intent('select_column', { index });
 		}
 		controls.append(button('上一步', () => this.intent('undo')), button('取消', () => this.intent('cancel')));
 	}
 
-	offer(catalogs, summonable) {
+	offer(options, summonable, specialSummonable) {
 		for (const [index, card] of summonable.entries()) {
 			const choices = new Map();
 			for (const action of ['normal_summon', 'set_summon']) {
@@ -450,19 +469,23 @@ export class Arena {
 			}
 			this.sources.set(locationKey(card), choices);
 		}
-		for (const { action, candidates } of catalogs) {
-			const choose = index => this.intent('choose', { action, index });
+		for (const [index, card] of specialSummonable.entries()) {
+			const key = locationKey(card);
+			if (!this.sources.has(key)) this.sources.set(key, new Map());
+			this.sources.get(key).set('special_summon', [{ item: { card }, submit: () => this.intent('begin_special_summon', { index }) }]);
+		}
+		const choices = options.map((item, index) => ({
+			item,
+			submit: () => {
+				if (item.kind === 'declare_attack') showAttack(item);
+				this.intent('choose', { index });
+			},
+		}));
+		for (const [action, entries] of Map.groupBy(choices, ({ item }) => item.kind)) {
 			if (action === 'advance_phase') {
-				this.offerPhase(candidates, choose);
+				this.offerPhase(entries);
 				continue;
 			}
-			const entries = candidates.map((item, index) => ({
-				item,
-				submit: () => {
-					if (action === 'declare_attack') showAttack(item);
-					choose(index);
-				},
-			}));
 			const sources = Map.groupBy(entries, ({ item }) => locationKey(item.card ?? item.attacker));
 			for (const [key, group] of sources) {
 				if (!this.sources.has(key)) this.sources.set(key, new Map());
@@ -472,15 +495,15 @@ export class Arena {
 		this.showMenu();
 	}
 
-	offerPhase(candidates, advance) {
+	offerPhase(entries) {
 		this.phaseNode.disabled = false;
 		this.phaseNode.title = actions.advance_phase;
 		this.phaseNode.onclick = () => {
 			this.showMenu();
 			controls.className = 'phase-menu';
-			for (const [index, { destination }] of candidates.entries()) {
+			for (const { item: { destination }, submit } of entries) {
 				const label = destination === 'end_turn' ? '结束回合' : phases[destination];
-				controls.append(button(label, () => advance(index), 'primary'));
+				controls.append(button(label, submit, 'primary'));
 			}
 		};
 	}

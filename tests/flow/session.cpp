@@ -51,17 +51,17 @@ TEST_CASE("flow::DuelSession D6 连锁、付费选对象、卷回可分别等待
 	CHECK_FALSE(session.start(attack).has_value());
 	REQUIRE(session.restore(setup).has_value());
 	const auto initial = session.hash();
-	CHECK_FALSE(session.start({source, flow::Handle{}}).has_value());
-	CHECK_FALSE(session.start({source, observer}).has_value());
+	CHECK_FALSE(session.start(flow::DeclareAttackAction{source, flow::Handle{}}).has_value());
+	CHECK_FALSE(session.start(flow::DeclareAttackAction{source, observer}).has_value());
 	CHECK(session.hash() == initial);
 
 	SUBCASE("宣言直击后放过连锁,动作结束后继续下一次攻击")
 	{
-		REQUIRE(checked_status(session.start({source, std::nullopt})) == Status::WAITING);
+		REQUIRE(checked_status(session.start(flow::DeclareAttackAction{source, std::nullopt})) == Status::WAITING);
 		const auto request = session.pending().value();
 		REQUIRE(checked_status(session.reply(defender, request.id, {})) == Status::IDLE);
 		CHECK_FALSE(session.pending().has_value());
-		REQUIRE(checked_status(session.start({observer, removed})) == Status::WAITING);
+		REQUIRE(checked_status(session.start(flow::DeclareAttackAction{observer, removed})) == Status::WAITING);
 		CHECK(session.pending()->id.sequence > request.id.sequence);
 		CHECK_FALSE(session.reply(defender, request.id, {0}).has_value());
 	}
@@ -70,7 +70,7 @@ TEST_CASE("flow::DuelSession D6 连锁、付费选对象、卷回可分别等待
 	{
 		setup.state.player_boards[0].life_points = 500;
 		REQUIRE(session.restore(setup).has_value());
-		REQUIRE(checked_status(session.start({source, std::nullopt})) == Status::WAITING);
+		REQUIRE(checked_status(session.start(flow::DeclareAttackAction{source, std::nullopt})) == Status::WAITING);
 		REQUIRE(checked_status(session.reply(defender, session.pending()->id, {})) == Status::FINISHED);
 		CHECK(session.snapshot()->outcome.has_value());
 		for (auto* participant: {&defender_view, &attacker_view})
@@ -152,8 +152,7 @@ TEST_CASE("flow::DuelSession D6 连锁、付费选对象、卷回可分别等待
 			const auto attacking = attacker_view.view().value();
 			CHECK(defending.life_points[0] == (sequence == 1 ? 8000 : 7500));
 			CHECK(attacking.life_points == defending.life_points);
-			CHECK_FALSE(session.catalog().has_value());
-			CHECK_FALSE(session.expand(flow::CatalogAction::DECLARE_ATTACK).has_value());
+			CHECK_FALSE(attacker_view.action_context().has_value());
 			CHECK_FALSE(session.snapshot().has_value());
 			CHECK_FALSE(session.restore(setup).has_value());
 			CHECK_FALSE(session.start(attack).has_value());
@@ -251,7 +250,7 @@ TEST_CASE("flow::DuelSession D6 连锁、付费选对象、卷回可分别等待
 	}
 }
 
-TEST_CASE("flow::DuelSession 初始化、查询目录并提交通用动作")
+TEST_CASE("flow::DuelSession 初始化、读取行动权并提交通用动作")
 {
 	using Status = flow::SessionStatus;
 	Fixture fixture{};
@@ -270,33 +269,26 @@ TEST_CASE("flow::DuelSession 初始化、查询目录并提交通用动作")
 	const auto uninitialized_question = participant.pending();
 	REQUIRE_FALSE(uninitialized_question.has_value());
 	CHECK(uninitialized_question.error().reason == domain::RejectReason::NOT_INITIALIZED);
-	CHECK_FALSE(session.catalog().has_value());
-	CHECK_FALSE(session.expand(flow::CatalogAction::ADVANCE_PHASE).has_value());
-	CHECK_FALSE(session.start(flow::CatalogActionPayload{flow::AdvancePhaseAction{}}).has_value());
+	CHECK_FALSE(participant.action_context().has_value());
+	CHECK_FALSE(session.start(flow::AdvancePhaseAction{domain::Phase::STANDBY}).has_value());
 	REQUIRE(checked_status(session.initialize()) == Status::IDLE);
 	CHECK_FALSE(participant.pending().value().has_value());
 	CHECK(session.initialize().error().reason == domain::RejectReason::ALREADY_PERFORMED);
-	const auto catalog = session.catalog();
-	REQUIRE(catalog.has_value());
-	CHECK(std::ranges::find(*catalog, flow::CatalogAction::ADVANCE_PHASE) != catalog->end());
-	const auto actions = session.expand(flow::CatalogAction::NORMAL_SUMMON);
-	REQUIRE(actions.has_value());
-	CHECK_FALSE(actions->empty());
+	REQUIRE(participant.action_context().has_value());
 
 	const auto snapshot = session.snapshot();
 	REQUIRE(snapshot.has_value());
-	const auto advance = session.start(flow::CatalogActionPayload{flow::AdvancePhaseAction{}});
+	const auto advance = session.start(flow::AdvancePhaseAction{domain::Phase::STANDBY});
 	if (checked_status(advance) == Status::WAITING)
 	{
 		const auto pending = session.pending();
 		REQUIRE(pending.has_value());
-		CHECK_FALSE(session.catalog().has_value());
-		CHECK_FALSE(session.expand(flow::CatalogAction::NORMAL_SUMMON).has_value());
-		CHECK_FALSE(session.start(flow::CatalogActionPayload{flow::AdvancePhaseAction{}}).has_value());
+		CHECK_FALSE(participant.action_context().has_value());
+		CHECK_FALSE(session.start(flow::AdvancePhaseAction{domain::Phase::STANDBY}).has_value());
 		CHECK_FALSE(session.restore(*snapshot).has_value());
 		REQUIRE(checked_status(session.reply(pending->player, pending->id, {})) == Status::IDLE);
 	}
-	CHECK(session.catalog().has_value());
+	CHECK(participant.action_context().has_value());
 }
 
 TEST_CASE("flow::DuelSession 选发允许放过,一对一仅剩牌组候选时仍按混合区域答复")
@@ -335,7 +327,7 @@ TEST_CASE("flow::DuelSession 选发允许放过,一对一仅剩牌组候选时�
 	flow::PlayerSession participant{session, first};
 	flow::PlayerSession opponent{session, domain::Player::SECOND};
 	REQUIRE(session.restore(setup).has_value());
-	REQUIRE(checked_status(session.start(flow::CatalogActionPayload{flow::ActivateAction{spell, {.code = code, .index = 0}}})) == Status::WAITING);
+	REQUIRE(checked_status(session.start(flow::DuelAction{flow::ActivateAction{spell, {.code = code, .index = 0}}})) == Status::WAITING);
 	REQUIRE(checked_status(place_hand_spell(session)) == Status::WAITING);
 	if (code == one_for_one)
 	{
@@ -417,7 +409,7 @@ TEST_CASE("flow::DuelSession 同一效果按抽卡批次选发,无法区分时�
 	{
 		setup.state.cards.at(spell).code = twice;
 		REQUIRE(session.restore(setup).has_value());
-		REQUIRE(checked_status(session.start(flow::CatalogActionPayload{flow::ActivateAction{spell, {twice, 0}}})) == Status::WAITING);
+		REQUIRE(checked_status(session.start(flow::DuelAction{flow::ActivateAction{spell, {twice, 0}}})) == Status::WAITING);
 		REQUIRE(checked_status(place_hand_spell(session)) == Status::WAITING);
 		const auto pending = session.pending().value();
 		REQUIRE(std::get<flow::DecisionRequest::TriggerOrderDecision>(pending.payload).candidates.size() == 3);
@@ -439,7 +431,7 @@ TEST_CASE("flow::DuelSession 同一效果按抽卡批次选发,无法区分时�
 		response.code = quick_spell;
 		response.placement = domain::SpellTrapPlacement{domain::FieldColumn::C1, domain::Position::FACE_DOWN_DEFENSE};
 		REQUIRE(session.restore(setup).has_value());
-		REQUIRE(checked_status(session.start(flow::CatalogActionPayload{flow::ActivateAction{spell, {pot, 0}}})) == Status::WAITING);
+		REQUIRE(checked_status(session.start(flow::DuelAction{flow::ActivateAction{spell, {pot, 0}}})) == Status::WAITING);
 		REQUIRE(checked_status(place_hand_spell(session)) == Status::WAITING);
 		const auto chain = actor.pending().value().value();
 		REQUIRE(checked_status(actor.reply(chain.id, {0})) == Status::WAITING);
@@ -546,7 +538,7 @@ TEST_CASE("flow::DuelSession 银龙的轰咆在响应、选对象、落点和表
 		}
 		return request;
 	};
-	REQUIRE(checked_status(session.start({source, std::nullopt})) == Status::WAITING);
+	REQUIRE(checked_status(session.start(flow::DeclareAttackAction{source, std::nullopt})) == Status::WAITING);
 	const auto response = observe(defender);
 	CHECK(std::get<flow::DecisionRequest::ChainResponseDecision>(session.pending()->payload).candidates.at(0).source == spell);
 	const auto& response_choice = std::get<Request::ChainResponseDecision>(response.payload).candidates.at(0);

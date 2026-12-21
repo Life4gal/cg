@@ -6,16 +6,17 @@
 
 namespace cg::client
 {
-	auto Session::refresh_choices() noexcept -> void
+	auto Session::refresh_choices(NormalSummonDraft& draft) const noexcept -> void
 	{
-		const auto& requirements = current_->actions->normal_summons[*draft_->card.index];
+		const auto& requirements = current_->actions->normal_summons[*draft.card.index];
 
-		SummonField{current_->view}.choices(requirements, *draft_);
+		SummonField{current_->view}.choices(requirements, draft);
 	}
 
 	Session::Session(const session_type session, const domain::Player player) noexcept
 		: session_{session},
-		  player_{player} {}
+		  player_{player},
+		  next_request_{1} {}
 
 	auto Session::apply(service::PlayerUpdate update) noexcept -> bool
 	{
@@ -35,46 +36,52 @@ namespace cg::client
 		}
 
 		cards_type cards{};
+		cards_type specials{};
 		if (const auto& actions = update.actions)
 		{
-			if (actions->session != session_ || update.status != flow::SessionStatus::IDLE || view.turn_player != player_ || view.outcome || !update.pending)
+			if (
+				actions->id.session != session_ ||
+				update.status != flow::SessionStatus::IDLE ||
+				view.turn_player != player_ ||
+				view.outcome.has_value() ||
+				!update.pending.has_value()
+			)
 			{
 				return false;
 			}
 
 			// 已离开的轮次不能重开,重复同步同一轮时保留当前编辑或提交状态
-			if (last_revision_ && actions->revision <= *last_revision_)
+			if (last_revision_.has_value() && actions->id.revision <= *last_revision_)
 			{
-				if (actions->revision != *last_revision_ || current_->actions != actions)
+				if (actions->id.revision != *last_revision_ || current_->actions != actions)
 				{
 					return false;
 				}
-				current_->view.disclosures = std::move(update.view.disclosures);
 
+				current_->view.disclosures = std::move(update.view.disclosures);
 				return true;
 			}
 
-			if (actions->normal_summon_remaining && domain::is_main_phase(view.phase))
+			if (!actions->valid_for(view))
 			{
-				const auto own_hand = [this](const flow::PlayerView::Zone& zone) noexcept -> bool
-				{
-					return zone.player == player_ && zone.zone == domain::Zone::HAND;
-				};
-				if (const auto hand = std::ranges::find_if(view.zones, own_hand);
-					hand == view.zones.end() || hand->count != hand->cards.size() || hand->cards.size() != actions->normal_summons.size())
-				{
-					return false;
-				}
-
-				cards = SummonField{view}.summonable(*actions);
+				return false;
 			}
 
-			last_revision_ = actions->revision;
+			if (domain::is_main_phase(view.phase))
+			{
+				const SummonField field{view};
+				cards = field.summonable(*actions);
+				specials = field.special_summonable(*actions);
+			}
+
+			last_revision_ = actions->id.revision;
 		}
 
 		current_ = std::move(update);
+		refresh_actions();
 		summonable_ = std::move(cards);
-		draft_.reset();
+		special_summonable_ = std::move(specials);
+		draft_ = EmptyDraft{};
 		submitting_.reset();
 
 		return true;
@@ -129,32 +136,39 @@ namespace cg::client
 		return timing == Timing::OFF && order && order->optional;
 	}
 
-	auto Session::should_advance(const std::span<const flow::PlayerActionView> available) const noexcept -> bool
+	auto Session::should_advance() const noexcept -> bool
 	{
 		if (
-			!current_.has_value() ||
-			!current_->actions.has_value() ||
-			available.size() != 1 ||
-			!summonable_.empty() ||
-			submitting()
+			submitting() ||
+			choices_.size() != 1 ||
+			!std::holds_alternative<flow::action::AdvancePhase>(choices_.front())
 		)
 		{
 			return false;
 		}
 
 		const auto phase = current_->view.phase;
-		const auto& choice = available.front();
+		return phase == domain::Phase::DRAW || phase == domain::Phase::STANDBY || phase == domain::Phase::END;
+	}
 
-		return
-				(
+	auto Session::choices() const noexcept -> std::span<const flow::PlayerAction>
+	{
+		return choices_;
+	}
 
-					phase == domain::Phase::DRAW ||
-					phase == domain::Phase::STANDBY ||
-					phase == domain::Phase::END
-				) &&
-				choice.player == player_ &&
-				choice.candidates.size() == 1 &&
-				choice.id == flow::CatalogId{.session = session_, .revision = current_->actions->revision, .action = flow::CatalogAction::ADVANCE_PHASE};
+	auto Session::choose(const std::size_t index) noexcept -> std::optional<ActionRequest>
+	{
+		if (
+			submitting() ||
+			normal_summon_draft() ||
+			special_summon_draft() ||
+			index >= choices_.size()
+		)
+		{
+			return std::nullopt;
+		}
+
+		return submit(choices_[index]);
 	}
 
 	auto Session::summonable() const noexcept -> const cards_type&
@@ -162,9 +176,9 @@ namespace cg::client
 		return summonable_;
 	}
 
-	auto Session::draft() const noexcept -> const std::optional<SummonDraft>&
+	auto Session::normal_summon_draft() const noexcept -> const NormalSummonDraft*
 	{
-		return draft_;
+		return std::get_if<NormalSummonDraft>(&draft_);
 	}
 
 	auto Session::begin_summon(const flow::CardLocation& card, const domain::NormalSummonType type) noexcept -> bool
@@ -178,7 +192,7 @@ namespace cg::client
 			return false;
 		}
 
-		draft_ = SummonDraft
+		draft_ = NormalSummonDraft
 		{
 				.type = type,
 				.card = card,
@@ -187,25 +201,26 @@ namespace cg::client
 				.candidates = {},
 				.columns = {},
 		};
-		refresh_choices();
+		refresh_choices(std::get<NormalSummonDraft>(draft_));
 
 		return true;
 	}
 
 	auto Session::toggle_tribute(const flow::CardLocation& card) noexcept -> bool
 	{
-		if (submitting() || !draft_)
+		auto* draft = std::get_if<NormalSummonDraft>(&draft_);
+		if (submitting() || !draft)
 		{
 			return false;
 		}
 
-		auto& selected = draft_->tributes;
+		auto& selected = draft->tributes;
 		if (const auto found = std::ranges::find(selected, card);
 			found != selected.end())
 		{
 			selected.erase(found);
 		}
-		else if (std::ranges::contains(draft_->candidates, card))
+		else if (std::ranges::contains(draft->candidates, card))
 		{
 			selected.push_back(card);
 		}
@@ -214,94 +229,167 @@ namespace cg::client
 			return false;
 		}
 
-		draft_->column.reset();
-		refresh_choices();
+		draft->column.reset();
+		refresh_choices(*draft);
 
 		return true;
 	}
 
 	auto Session::select_column(const domain::FieldColumn column) noexcept -> bool
 	{
-		if (submitting() || !draft_ || !std::ranges::contains(draft_->columns, column))
+		if (submitting())
 		{
 			return false;
 		}
-		draft_->column = column;
+
+		if (auto* normal = std::get_if<NormalSummonDraft>(&draft_);
+			normal && std::ranges::contains(normal->columns, column))
+		{
+			normal->column = column;
+			return true;
+		}
+
+		auto* special = std::get_if<SpecialSummonDraft>(&draft_);
+		if (!special || !std::ranges::contains(special->columns, column))
+		{
+			return false;
+		}
+
+		special->column = column;
+		special->position.reset();
+		special->positions = {domain::Position::FACE_UP_ATTACK};
+		if (special->routes[*special->route].allow_defense)
+		{
+			special->positions.push_back(domain::Position::FACE_UP_DEFENSE);
+		}
 
 		return true;
 	}
 
 	auto Session::undo() noexcept -> bool
 	{
-		if (submitting() || !draft_)
+		if (submitting())
 		{
 			return false;
 		}
 
-		if (draft_->column)
+		if (auto* normal = std::get_if<NormalSummonDraft>(&draft_))
 		{
-			draft_->column.reset();
+			if (normal->column)
+			{
+				normal->column.reset();
+			}
+			else if (!normal->tributes.empty())
+			{
+				normal->tributes.pop_back();
+				refresh_choices(*normal);
+			}
+			else
+			{
+				return cancel();
+			}
+
+			return true;
 		}
-		else if (!draft_->tributes.empty())
+
+		auto* special = std::get_if<SpecialSummonDraft>(&draft_);
+		if (!special || !special->route)
 		{
-			draft_->tributes.pop_back();
-			refresh_choices();
+			return cancel();
 		}
-		else
+		if (special->position)
 		{
-			draft_.reset();
+			special->position.reset();
+			return true;
 		}
+		if (!special->column)
+		{
+			if (!special->selected.empty())
+			{
+				special->selected.pop_back();
+			}
+			else if (special->routes.size() > 1)
+			{
+				special->route.reset();
+			}
+			else
+			{
+				return cancel();
+			}
+		}
+		refresh_special_choices(*special);
 
 		return true;
 	}
 
 	auto Session::cancel() noexcept -> bool
 	{
-		if (submitting() || !draft_)
+		if (submitting() || std::holds_alternative<EmptyDraft>(draft_))
 		{
 			return false;
 		}
 
-		draft_.reset();
+		draft_ = EmptyDraft{};
 		return true;
 	}
 
-	auto Session::confirm() noexcept -> std::optional<SummonRequest>
+	auto Session::confirm() noexcept -> std::optional<ActionRequest>
 	{
-		if (submitting() || !draft_ || !draft_->column)
+		if (submitting())
 		{
 			return std::nullopt;
 		}
 
-		const auto& actions = *current_->actions;
-		const auto kind = draft_->type == domain::NormalSummonType::SET ? flow::CatalogAction::SET_SUMMON : flow::CatalogAction::NORMAL_SUMMON;
-		submitting_ = next_request_;
-		next_request_ += 1;
-
-		return SummonRequest
+		if (const auto* normal = normal_summon_draft(); normal && normal->column)
 		{
-				.request = *submitting_,
-				.catalog = {.session = session_, .revision = actions.revision, .action = kind},
-				.summon = {.card = draft_->card, .column = *draft_->column, .tributes = SummonField{current_->view}.ordered_tributes(*draft_)},
-		};
+			return submit(flow::action::NormalSummon
+				{
+						.card = normal->card,
+						.column = *normal->column,
+						.tributes = normal->tributes,
+						.type = normal->type,
+				}
+			);
+		}
+
+		const auto* special = special_summon_draft();
+		if (!special || !special->position)
+		{
+			return std::nullopt;
+		}
+
+		const auto& route = special->routes[*special->route];
+		std::vector<cards_type> inputs;
+		if (route.selection)
+		{
+			inputs.push_back(special->selected);
+		}
+		return submit(flow::action::SpecialSummon
+			{
+					.card = special->card,
+					.route = route.route,
+					.inputs = std::move(inputs),
+					.player = domain::RelativePlayer::SELF,
+					.placement = domain::MonsterPlacement{.column = *special->column, .position = *special->position},
+			}
+		);
 	}
 
 	auto Session::resolve(const request_id_type request, const result_type& result) noexcept -> bool
 	{
-		if (submitting_ != request || !draft_)
+		if (submitting_ != request)
 		{
 			return false;
 		}
 
+		submitting_.reset();
 		if (result)
 		{
 			// 接受与局面更新可能先后到达,不能在原轮次再次提交
-			draft_.reset();
+			draft_ = EmptyDraft{};
+			choices_.clear();
 			summonable_.clear();
-		}
-		else
-		{
-			submitting_.reset();
+			special_summonable_.clear();
 		}
 
 		return true;

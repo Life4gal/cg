@@ -37,7 +37,7 @@ try {
 	assert.equal(opening.view.viewer, 'first');
 	assert.equal(opening.view.phase, 'main_1');
 	assert.equal(opening.timing, 'auto');
-	assert.ok(opening.options.every(item => !['normal_summon', 'set_summon'].includes(item.action)));
+	assert.ok(opening.options.every(item => !['normal_summon', 'set_summon'].includes(item.kind)));
 	const wrong = await attach({ ...first, token: second.token });
 	await wrong.closed;
 	await assert.rejects(attach({ ...first, origin: 'http://127.0.0.1:1' }));
@@ -57,12 +57,12 @@ try {
 	current = await refreshed.receive();
 	assert.equal(current.draft, null);
 	assert.deepEqual(current.view, opening.view);
-	const phase = state => state.options.find(item => item.action === 'advance_phase').candidates;
-	assert.deepEqual(phase(current), [{ destination: 'end' }]);
-	refreshed.intent(current, 'choose', { action: 'advance_phase', index: 0 });
+	const phase = state => state.options.filter(item => item.kind === 'advance_phase').map(item => item.destination);
+	assert.deepEqual(phase(current), ['end']);
+	refreshed.intent(current, 'choose', { index: current.options.findIndex(item => item.kind === 'advance_phase') });
 	const next = await right.receive(state => !state.locked && state.view.turn_player === 'second' && state.view.phase === 'main_1');
 	assert.equal(next.view.viewer, 'second');
-	assert.deepEqual(phase(next), [{ destination: 'battle' }, { destination: 'end' }]);
+	assert.deepEqual(phase(next), ['battle', 'end']);
 	right.intent(next, 'begin_summon', { action: 'set_summon', index: 0 });
 	const set = await right.receive();
 	right.intent(set, 'select_column', { index: 2 });

@@ -6,16 +6,6 @@
 
 #include <libassert/assert.hpp>
 
-namespace cg::protocol
-{
-	[[nodiscard]] auto name(const flow::CatalogAction action) noexcept -> std::string_view
-	{
-		const auto entry = std::ranges::find(actions, action, &ActionName::action);
-		LIBASSERT_DEBUG_ASSERT(entry != actions.end());
-		return entry->name;
-	}
-}
-
 namespace cg::flow
 {
 	namespace
@@ -31,6 +21,24 @@ namespace cg::flow
 					{"code", std::to_underlying(value.code)},
 					{"index", value.index}
 			};
+		}
+
+		[[nodiscard]] auto route(const dsl::SpecialSummonRoute& value) noexcept -> nlohmann::json
+		{
+			if (const auto* rule = std::get_if<dsl::SummonProcedureRef>(&value))
+			{
+				return
+				{
+						{"kind", "rule"},
+						{"code", std::to_underlying(rule->code)},
+						{"index", rule->index}
+				};
+			}
+
+			auto result = effect(std::get<dsl::EffectRef>(value));
+			result["kind"] = "effect";
+
+			return result;
 		}
 
 		template<typename Range, typename Encode>
@@ -60,6 +68,7 @@ namespace cg::flow
 			{
 				sources.push_back("opponent_field");
 			}
+
 			return {{"tributes", entry.tributes}, {"sources", std::move(sources)}};
 		};
 		const auto hand_card = [&](const execution::NormalSummonRequirementList& entries) noexcept -> nlohmann::json
@@ -67,21 +76,64 @@ namespace cg::flow
 			return choices(entries, requirement);
 		};
 
+		const auto special = [](const SpecialSummonRouteView& entry) noexcept -> nlohmann::json
+		{
+			nlohmann::json value{{"hand_index", entry.hand_index}, {"route", route(entry.route)}, {"allow_defense", entry.allow_defense}};
+			if (const auto& selection = entry.selection)
+			{
+				value["selection"] = {{"min", selection->min}, {"max", selection->max}, {"candidates", selection->candidates}};
+			}
+
+			return value;
+		};
+
 		result =
 		{
-				{"revision", std::to_string(context.revision)},
+				{"revision", std::to_string(context.id.revision)},
+				{"monsters", choices(
+					 context.monsters,
+					 [](const ActionContext::Monster& monster) -> nlohmann::json
+					 {
+						 return {
+								 {"card", monster.card},
+								 {"summoned", monster.summoned},
+								 {"position_changed", monster.position_changed},
+								 {"attacked", monster.attacked},
+								 {"cannot_attack", monster.cannot_attack},
+								 {"direct_attack", monster.direct_attack}
+						 };
+					 }
+				 )},
+				{"activations", choices(
+					 context.activations,
+					 [](const action::Activate& activate)noexcept -> nlohmann::json
+					 {
+						 return
+						 {
+								 {"card", activate.card},
+								 {"effect", effect(activate.effect)}
+						 };
+					 }
+				 )},
+				{"set_zones", choices(
+					 context.set_zones,
+					 [](const std::optional<domain::Zone> zone)noexcept -> nlohmann::json
+					 {
+						 return zone ? nlohmann::json(name(*zone)) : nlohmann::json(nullptr);
+					 }
+				 )},
 				{"normal_summon_remaining", context.normal_summon_remaining},
-				{"normal_summons", choices(context.normal_summons, hand_card)}
+				{"normal_summons", choices(context.normal_summons, hand_card)},
+				{"special_summons", choices(context.special_summons, special)}
 		};
 	}
 
-	auto to_json(nlohmann::json& result, const CatalogId& id) noexcept -> void
+	auto to_json(nlohmann::json& result, const ActionId& id) noexcept -> void
 	{
 		result =
 		{
 				{"session", std::to_string(id.session)},
-				{"revision", std::to_string(id.revision)},
-				{"action", name(id.action)}
+				{"revision", std::to_string(id.revision)}
 		};
 	}
 
@@ -130,64 +182,85 @@ namespace cg::flow
 		result = std::get<CardLocation>(selection);
 	}
 
-	auto to_json(nlohmann::json& result, const PlayerActionView::Summon& summon) noexcept -> void
-	{
-		result =
-		{
-				{"card", summon.card},
-				{"column", std::to_underlying(summon.column)},
-				{"tributes", summon.tributes}
-		};
-	}
-
-	auto to_json(nlohmann::json& result, const PlayerActionView::Candidate& candidate) noexcept -> void
+	auto to_json(nlohmann::json& result, const PlayerAction& candidate) noexcept -> void
 	{
 		result = std::visit<nlohmann::json>(
 			utility::Overloaded
 			{
-					[](const PlayerActionView::AdvancePhase& advance) noexcept -> nlohmann::json
+					[](const action::AdvancePhase& advance) noexcept -> nlohmann::json
 					{
 						return
 						{
+								{"kind", "advance_phase"},
 								{"destination", advance.destination ? name(*advance.destination) : "end_turn"}
 						};
 					},
-					[](const PlayerActionView::Summon& summon) noexcept -> nlohmann::json
-					{
-						return summon;
-					},
-					[](const PlayerActionView::FlipSummon& summon) noexcept -> nlohmann::json
+					[](const action::NormalSummon& summon) noexcept -> nlohmann::json
 					{
 						return
 						{
+								{"kind", summon.type == domain::NormalSummonType::SET ? "set_summon" : "normal_summon"},
+								{"card", summon.card},
+								{"column", std::to_underlying(summon.column)},
+								{"tributes", summon.tributes}
+						};
+					},
+					[](const action::SpecialSummon& summon) noexcept -> nlohmann::json
+					{
+						const auto& placement = std::get<domain::MonsterPlacement>(summon.placement);
+						return
+						{
+								{"kind", "special_summon"},
+								{"card", summon.card},
+								{"route", route(summon.route)},
+								{"inputs", summon.inputs},
+								{"player", "self"},
+								{
+										"placement",
+										{
+												{"zone", "monster"},
+												{"column", std::to_underlying(placement.column)},
+												{"position", name(placement.position)}
+										}
+								}
+						};
+					},
+					[](const action::FlipSummon& summon) noexcept -> nlohmann::json
+					{
+						return
+						{
+								{"kind", "flip_summon"},
 								{"card", summon.card}
 						};
 					},
-					[](const PlayerActionView::ChangePosition& change) noexcept -> nlohmann::json
+					[](const action::ChangePosition& change) noexcept -> nlohmann::json
 					{
 						return
 						{
+								{"kind", "change_position"},
 								{"card", change.card},
 								{"position", name(change.position)}
 						};
 					},
-					[](const PlayerActionView::DeclareAttack& attack) noexcept -> nlohmann::json
+					[](const action::DeclareAttack& attack) noexcept -> nlohmann::json
 					{
 						return
 						{
+								{"kind", "declare_attack"},
 								{"attacker", attack.attacker},
 								{"target", attack.target ? nlohmann::json(*attack.target) : nlohmann::json(nullptr)}
 						};
 					},
-					[](const PlayerActionView::Activate& activate) noexcept -> nlohmann::json
+					[](const action::Activate& activate) noexcept -> nlohmann::json
 					{
 						return
 						{
+								{"kind", "activate"},
 								{"card", activate.card},
 								{"effect", effect(activate.effect)}
 						};
 					},
-					[](const PlayerActionView::SetSpellTrap& set) noexcept -> nlohmann::json
+					[](const action::SetSpellTrap& set) noexcept -> nlohmann::json
 					{
 						const auto column = domain::column_of(set.placement);
 						nlohmann::json placement
@@ -202,6 +275,7 @@ namespace cg::flow
 
 						return
 						{
+								{"kind", "set_spell_trap"},
 								{"card", set.card},
 								{"placement", std::move(placement)}
 						};
@@ -243,7 +317,7 @@ namespace cg::flow
 		};
 	}
 
-	auto to_json(nlohmann::json& result, const PlayerDecisionView::AttackReplayDecision::Choice& choice) noexcept -> void
+	auto to_json(nlohmann::json& result, const PlayerDecisionView::AttackReplayDecision::choice_type& choice) noexcept -> void
 	{
 		result = std::visit<nlohmann::json>(
 			utility::Overloaded{
@@ -272,16 +346,6 @@ namespace cg::flow
 			},
 			choice
 		);
-	}
-
-	auto to_json(nlohmann::json& result, const PlayerActionView& view) noexcept -> void
-	{
-		result =
-		{
-				{"id", view.id},
-				{"player", name(view.player)},
-				{"candidates", view.candidates},
-		};
 	}
 
 	auto to_json(nlohmann::json& result, const PlayerDecisionView& view) noexcept -> void

@@ -6,7 +6,6 @@
 #include <cg/utility/enum.hpp>
 #include <cg/utility/scoped_value.hpp>
 #include <cg/state/modify.hpp>
-#include <cg/state/query.hpp>
 #include <cg/execution/normal_summon.hpp>
 #include <cg/flow/normal_summon_procedure.hpp>
 #include <cg/flow/special_summon_procedure.hpp>
@@ -314,12 +313,6 @@ namespace cg::flow
 
 	auto Duel::change_position_task(const state::reference_slot_type card, const domain::Position position) noexcept -> execution::Task<result_type<>>
 	{
-		if (auto check = can_change_position(card, position);
-			!check)
-		{
-			co_return check;
-		}
-
 		state::Modify modify{state_};
 
 		const auto flipped = modify.change_position(modify.acquire(card), position);
@@ -337,12 +330,6 @@ namespace cg::flow
 
 	auto Duel::flip_summon_task(const state::reference_slot_type card) noexcept -> execution::Task<result_type<>>
 	{
-		if (auto check = can_flip_summon(card);
-			!check)
-		{
-			co_return check;
-		}
-
 		state::Modify modify{state_};
 
 		const auto from = card.get().placement();
@@ -502,11 +489,23 @@ namespace cg::flow
 
 	auto Duel::change_position(const state::reference_slot_type card, const domain::Position position) noexcept -> result_type<>
 	{
+		if (auto check = can_change_position(card, position);
+			!check)
+		{
+			return check;
+		}
+
 		return decisions_.run(change_position_task(card, position));
 	}
 
 	auto Duel::flip_summon(const state::reference_slot_type card) noexcept -> result_type<>
 	{
+		if (auto check = can_flip_summon(card);
+			!check)
+		{
+			return check;
+		}
+
 		return decisions_.run(flip_summon_task(card));
 	}
 }

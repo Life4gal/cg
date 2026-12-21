@@ -130,15 +130,12 @@ namespace cg::flow
 				{
 					return invalid;
 				}
+
 				result = replay->initialize();
 			}
-			else if (const auto* action = std::get_if<CatalogActionPayload>(&input))
+			else if (const auto* action = std::get_if<DuelAction>(&input))
 			{
 				result = replay->start(*action);
-			}
-			else if (const auto* summon = std::get_if<SpecialSummonAction>(&input))
-			{
-				result = replay->start(*summon);
 			}
 			else if (const auto* answer = std::get_if<MatchRecord::Reply>(&input))
 			{

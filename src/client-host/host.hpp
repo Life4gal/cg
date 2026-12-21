@@ -1,7 +1,6 @@
 #pragma once
 
 #include <functional>
-#include <map>
 #include <memory>
 
 #include <cg/client/session.hpp>
@@ -59,12 +58,13 @@ namespace cg::host
 		// 展示随原更新保留至页面确认,换线期间可能尚未收到对应补发
 		bool showing_;
 		bool awaiting_ack_;
+		// 每次向页面发布状态时递增,仅接受当前画面的操作意图
 		std::uint64_t frame_;
 		request_type next_request_;
-		std::map<request_type, flow::CatalogAction> queries_;
-		std::vector<flow::PlayerActionView> catalogs_;
+		// 发往对局服务的请求号,主动动作和正式答复共用,接受后保持页面锁定直到收到局面更新
 		std::optional<request_type> submission_;
-		std::optional<client::Session::request_id_type> summon_request_;
+		// 仅主动动作需要关联操作库的本地提交序号,收到结果时交给Session::resolve
+		std::optional<client::Session::request_id_type> action_request_;
 		std::optional<domain::FieldColumn> placement_;
 		std::string notice_;
 
@@ -79,7 +79,7 @@ namespace cg::host
 		auto receive(protocol::Output output) noexcept(false) -> void;
 		auto apply(protocol::Update update) noexcept(false) -> void;
 		auto acknowledge() noexcept(false) -> void;
-		auto request_options() noexcept(false) -> void;
+		auto submit(client::ActionRequest request) noexcept(false) -> void;
 		auto submit(protocol::Request::payload_type input) noexcept(false) -> void;
 		auto respond() noexcept(false) -> void;
 

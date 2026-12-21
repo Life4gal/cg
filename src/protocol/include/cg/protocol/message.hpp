@@ -18,7 +18,7 @@ namespace cg::protocol
 	using identifier_type = std::uint64_t;
 	using request_id_type = identifier_type;
 
-	constexpr std::uint32_t version = 5;
+	constexpr std::uint32_t version = 7;
 	constexpr std::size_t max_ticket_bytes = 256;
 	constexpr std::size_t max_message_bytes = 1024uz * 1024;
 
@@ -35,17 +35,11 @@ namespace cg::protocol
 		sequence_type sequence;
 	};
 
-	class Expand
-	{
-	public:
-		flow::CatalogAction action;
-	};
-
 	class Start
 	{
 	public:
-		flow::CatalogId catalog;
-		flow::PlayerActionInput input;
+		flow::ActionId id;
+		flow::PlayerAction action;
 	};
 
 	class Reply
@@ -58,7 +52,7 @@ namespace cg::protocol
 	class Request
 	{
 	public:
-		using payload_type = std::variant<Expand, Start, Reply>;
+		using payload_type = std::variant<Start, Reply>;
 
 		request_id_type id;
 		payload_type payload;
@@ -93,13 +87,6 @@ namespace cg::protocol
 		service::PlayerMessage message;
 	};
 
-	class Options
-	{
-	public:
-		request_id_type request;
-		std::optional<flow::PlayerActionView> view;
-	};
-
 	class Result
 	{
 	public:
@@ -115,7 +102,7 @@ namespace cg::protocol
 
 	class Closed {};
 
-	class Output : public std::variant<Bound, Update, Options, Result, Error, Closed>
+	class Output : public std::variant<Bound, Update, Result, Error, Closed>
 	{
 	public:
 		using variant::variant;
@@ -131,7 +118,6 @@ namespace cg::protocol
 	[[nodiscard]] auto bound(session_type session, domain::Player player, const service::PlayerSynchronization& state) noexcept -> std::string;
 	[[nodiscard]] auto update(session_type session, const service::PlayerMessage& message) noexcept -> std::string;
 	[[nodiscard]] auto synchronize(session_type session, const service::PlayerSynchronization& state) noexcept -> std::string;
-	[[nodiscard]] auto options(request_id_type request, const std::optional<flow::PlayerActionView>& view) noexcept -> std::string;
 	[[nodiscard]] auto result(request_id_type request, const std::expected<void, service::PlayerError>& outcome) noexcept -> std::string;
 	[[nodiscard]] auto error(std::string_view reason) noexcept -> std::string;
 	[[nodiscard]] auto closed() noexcept -> std::string;

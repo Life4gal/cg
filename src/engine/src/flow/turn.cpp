@@ -34,31 +34,12 @@ namespace cg::flow
 
 	auto Turn::available_phase_order() const noexcept -> std::span<const domain::Phase>
 	{
-		if (is_first_turn())
-		{
-			return first_order;
-		}
-
-		return full_order;
+		return domain::phase_order(turn_id_);
 	}
 
 	auto Turn::next_phases() const noexcept -> std::span<const domain::Phase>
 	{
-		// 主要阶段1可以直接结束,进入战斗阶段后才有主要阶段2
-		if (phase_ == domain::Phase::MAIN_1 && !is_first_turn())
-		{
-			constexpr static std::array choices{domain::Phase::BATTLE, domain::Phase::END};
-			return choices;
-		}
-
-		const auto phases = available_phase_order();
-		const auto it = std::ranges::find(phases, phase_);
-		if (it == phases.end() || std::next(it) == phases.end())
-		{
-			return {};
-		}
-
-		return {std::next(it), 1};
+		return domain::next_phases(turn_id_, phase_);
 	}
 
 	auto Turn::next_phase() const noexcept -> std::optional<domain::Phase>

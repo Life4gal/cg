@@ -66,13 +66,9 @@ namespace cg::flow
 		{
 		public:
 			// execution::AttackReplayChoice
-			class Choice : public std::variant<execution::CancelAttack, execution::DirectAttack, Handle>
-			{
-			public:
-				using variant::variant;
-			};
+			using choice_type = execution::AttackChoice<Handle>;
 
-			using candidates_type = std::vector<Choice>;
+			using candidates_type = std::vector<choice_type>;
 
 			Handle attacker;
 			candidates_type candidates;

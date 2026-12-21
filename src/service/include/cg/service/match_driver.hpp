@@ -27,7 +27,6 @@ namespace cg::service
 	public:
 		using session_type = flow::DuelSession::session_type;
 		using indices_type = flow::PlayerSession::indices_type;
-		using index_type = indices_type::value_type;
 
 	private:
 		flow::DuelSession session_;
@@ -41,8 +40,7 @@ namespace cg::service
 		MatchDriver(session_type session, const content::CardSet& cards, const flow::DuelConfig& config, flow::MatchRecord& record) noexcept;
 
 		[[nodiscard]] auto initialize() noexcept -> flow::result_type<MatchUpdate>;
-		[[nodiscard]] auto expand(domain::Player player, flow::CatalogAction action) const noexcept -> flow::result_type<std::optional<flow::PlayerActionView>>;
-		[[nodiscard]] auto start(domain::Player player, const flow::CatalogId& id, const flow::PlayerActionInput& input) noexcept -> flow::result_type<MatchUpdate>;
+		[[nodiscard]] auto start(domain::Player player, const flow::ActionId& id, const flow::PlayerAction& input) noexcept -> flow::result_type<MatchUpdate>;
 		[[nodiscard]] auto reply(domain::Player player, const flow::DecisionId& id, indices_type indices) noexcept -> flow::result_type<MatchUpdate>;
 		// 同局重连沿用该玩家的身份记忆,临时展示仅随推进交付
 		[[nodiscard]] auto reconnect(domain::Player player) noexcept -> flow::result_type<PlayerUpdate>;

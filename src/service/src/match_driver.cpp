@@ -62,22 +62,13 @@ namespace cg::service
 		return update(session_.initialize());
 	}
 
-	auto MatchDriver::expand(const domain::Player player, const flow::CatalogAction action) const noexcept -> flow::result_type<std::optional<flow::PlayerActionView>>
+	auto MatchDriver::start(const domain::Player player, const flow::ActionId& id, const flow::PlayerAction& input) noexcept -> flow::result_type<MatchUpdate>
 	{
 		if (std::to_underlying(player) >= players_.size())
 		{
 			return flow::fail(domain::RejectReason::INVALID_TARGET, "invalid player");
 		}
 
-		return players_[std::to_underlying(player)].expand(action);
-	}
-
-	auto MatchDriver::start(const domain::Player player, const flow::CatalogId& id, const flow::PlayerActionInput& input) noexcept -> flow::result_type<MatchUpdate>
-	{
-		if (std::to_underlying(player) >= players_.size())
-		{
-			return flow::fail(domain::RejectReason::INVALID_TARGET, "invalid player");
-		}
 		return update(players_[std::to_underlying(player)].start(id, input));
 	}
 
@@ -87,6 +78,7 @@ namespace cg::service
 		{
 			return flow::fail(domain::RejectReason::INVALID_TARGET, "invalid player");
 		}
+
 		return update(players_[std::to_underlying(player)].reply(id, std::move(indices)));
 	}
 

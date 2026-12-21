@@ -1,4 +1,5 @@
 #include "fixture.hpp"
+#include "session_checks.hpp"
 
 using namespace cg;
 using namespace cg::test;
@@ -51,11 +52,10 @@ TEST_CASE("flow::Duel 手牌魔法可以发动")
 	const auto source = hand_of(duel, domain::Player::FIRST).front();
 	constexpr dsl::EffectRef effect{.code = plain_spell, .index = 0};
 
-	// 目录里给出这条候选且可用
-	const auto activations = duel.expand(flow::CatalogAction::ACTIVATE);
+	const auto activations = choices<flow::action::Activate>(active_update(duel, fixture.cards(), config));
 	REQUIRE(activations.size() == 1);
-	CHECK(activations.front().available);
-	CHECK(std::get<flow::ActivateAction>(activations.front().action).card == *duel.handles().handle_of(source));
+	CHECK(activations.front().card.index == 0);
+	CHECK(activations.front().effect == effect);
 
 	// 手牌魔法:落场 → 发动 → 结算 → 送墓
 	const auto top = state::Query{duel.state()}.test_player_board(domain::Player::FIRST).deck_zones.top();
@@ -94,7 +94,7 @@ TEST_CASE("flow::Duel 手牌陷阱不能直接发动")
 	CHECK(duel.can_activate(source, effect).error().reason == domain::RejectReason::INVALID_TARGET);
 	CHECK_FALSE(duel.activate(source, effect).has_value());
 	CHECK(state::zone_of(source.get()) == domain::Zone::HAND);
-	CHECK(duel.expand(flow::CatalogAction::ACTIVATE).empty());
+	CHECK(active_update(duel, fixture.cards(), config).actions->activations.empty());
 }
 
 TEST_CASE("flow::Duel B3 盖放陷阱:当回合不能发动,下回合可以")
@@ -115,10 +115,12 @@ TEST_CASE("flow::Duel B3 盖放陷阱:当回合不能发动,下回合可以")
 	const auto trap = hand_of(duel, domain::Player::FIRST).front();
 	constexpr dsl::EffectRef effect{.code = plain_trap, .index = 0};
 
-	// 目录给出盖放候选(魔陷列 × 空列数)
-	const auto set_entries = duel.expand(flow::CatalogAction::SET_SPELL_TRAP);
-	REQUIRE(set_entries.size() == 5);
-	CHECK(std::ranges::all_of(set_entries, [](const flow::CatalogEntry& entry) noexcept -> bool { return entry.available; }));
+	const auto sets = choices<flow::action::SetSpellTrap>(active_update(duel, fixture.cards(), config));
+	REQUIRE(sets.size() == 5);
+	for (const auto& set: sets)
+	{
+		CHECK(duel.can_set_spell_trap(trap, set.placement));
+	}
 
 	constexpr domain::Placement placement{domain::SpellTrapPlacement{.column = domain::FieldColumn::C1, .position = domain::Position::FACE_DOWN_DEFENSE}};
 	REQUIRE(duel.set_spell_trap(trap, placement).has_value());
@@ -170,10 +172,9 @@ TEST_CASE("flow::Duel 盖放落点受卡种限制")
 	CHECK(duel.can_set_spell_trap(field_spell, column).error().reason == domain::RejectReason::INVALID_TARGET);
 	REQUIRE(duel.can_set_spell_trap(field_spell, field_zone).has_value());
 
-	// 目录里也只给场地魔法区那一条
-	const auto set_entries = duel.expand(flow::CatalogAction::SET_SPELL_TRAP);
-	REQUIRE(set_entries.size() == 1);
-	CHECK(std::get<flow::SetSpellTrapAction>(set_entries.front().action).placement.index() == field_zone.index());
+	const auto sets = choices<flow::action::SetSpellTrap>(active_update(duel, fixture.cards(), config));
+	REQUIRE(sets.size() == 1);
+	CHECK(sets.front().placement == field_zone);
 }
 
 TEST_CASE("flow::Duel 手牌场地魔法发动后留场")
@@ -225,12 +226,10 @@ TEST_CASE("flow::Duel 发动区域受脚本限制")
 	CHECK(duel.can_activate(source, effect).error().reason == domain::RejectReason::CANNOT_ACTIVATE);
 	CHECK_FALSE(duel.activate(source, effect).has_value());
 
-	// 目录里也不给出这一条
-	const auto activations = duel.expand(flow::CatalogAction::ACTIVATE);
-	CHECK(std::ranges::none_of(activations, [](const flow::CatalogEntry& entry) noexcept -> bool { return entry.available; }));
+	CHECK(active_update(duel, fixture.cards(), config).actions->activations.empty());
 }
 
-TEST_CASE("flow::Duel 合法动作目录与判定一致")
+TEST_CASE("flow::Duel 本地操作与权威判定一致")
 {
 	const Fixture fixture{};
 	TestSelector selector{};
@@ -243,93 +242,35 @@ TEST_CASE("flow::Duel 合法动作目录与判定一致")
 	flow::Duel duel{fixture.cards(), execution::DecisionDriver{selector.wait}, config};
 	REQUIRE(duel.initialize().has_value());
 
-	// 抽卡阶段:只能推进
-	{
-		const auto actions = duel.catalog();
-		REQUIRE(actions.size() == 1);
-		CHECK(actions.front() == flow::CatalogAction::ADVANCE_PHASE);
-
-		const auto phases = duel.expand(flow::CatalogAction::ADVANCE_PHASE);
-		REQUIRE(phases.size() == 1);
-		CHECK(phases.front().available);
-	}
-
+	const auto opening = active_update(duel, fixture.cards(), config);
+	const auto phases = choices<flow::action::AdvancePhase>(opening);
+	REQUIRE(phases.size() == 1);
+	CHECK(phases.front().destination == domain::Phase::STANDBY);
+	CHECK(duel.can_advance_phase(phases.front().destination));
 	advance_to(duel, domain::Phase::MAIN_1);
 
-	// 主阶段:推进 + 通常召唤/盖放 + 反转召唤 + 变更表示 + 发动 + 盖放魔陷
+	client::Session client{1, config.first};
+	REQUIRE(client.apply(active_update(duel, fixture.cards(), config)));
+	CHECK(client.current()->actions->activations.empty());
+	const auto hand = hand_of(duel, config.first);
+	REQUIRE(client.summonable().size() == hand.size());
+	for (const auto type: {domain::NormalSummonType::SUMMON, domain::NormalSummonType::SET})
 	{
-		const auto actions = duel.catalog();
-		REQUIRE(actions.size() == 7);
-		CHECK(actions[1] == flow::CatalogAction::NORMAL_SUMMON);
-		CHECK(actions[2] == flow::CatalogAction::SET_SUMMON);
-		CHECK(actions[3] == flow::CatalogAction::FLIP_SUMMON);
-		CHECK(actions[4] == flow::CatalogAction::CHANGE_POSITION);
-		CHECK(actions[5] == flow::CatalogAction::ACTIVATE);
-		CHECK(actions[6] == flow::CatalogAction::SET_SPELL_TRAP);
-	}
-
-	// 通常召唤与里侧盖放:各 5张手牌 × 5列,空场全部可用
-	{
-		constexpr std::array kinds{flow::CatalogAction::NORMAL_SUMMON, flow::CatalogAction::SET_SUMMON};
-
-		auto total = 0uz;
-		for (const auto kind: kinds)
+		for (const auto& card: client.summonable())
 		{
-			const auto summons = duel.expand(kind);
-			REQUIRE(summons.size() == 25);
-
-			const auto setting = kind == flow::CatalogAction::SET_SUMMON;
-
-			for (const auto& entry: summons)
+			REQUIRE(client.begin_summon(card, type));
+			REQUIRE(client.normal_summon_draft()->columns.size() == 5);
+			for (const auto column: client.normal_summon_draft()->columns)
 			{
-				const auto handle = setting
-					                    ? std::get<flow::SetSummonAction>(entry.action).card
-					                    : std::get<flow::NormalSummonAction>(entry.action).card;
-				const auto column = setting
-					                    ? std::get<flow::SetSummonAction>(entry.action).column
-					                    : std::get<flow::NormalSummonAction>(entry.action).column;
-
-				const auto card = duel.handles().resolve(handle);
-				REQUIRE(card.has_value());
-
-				const auto check = duel.can_normal_summon(*card, column);
-				const auto available = check.has_value();
-
-				CAPTURE(std::to_underlying(card->get().code().value_or(domain::CardCode{0})));
-				CHECK(available == entry.available);
-
-				if (available)
-				{
-					total += 1;
-				}
-				else if (!entry.available)
-				{
-					REQUIRE(entry.reason.has_value());
-					CHECK(entry.reason == check.error().reason);
-				}
+				CHECK(duel.can_normal_summon(hand.at(card.index.value()), column));
 			}
-		}
-
-		CHECK(total == 50);
-	}
-
-	// 手牌里的怪兽没有可主动发动的效果
-	CHECK(duel.expand(flow::CatalogAction::ACTIVATE).empty());
-
-	// 召唤之后:同一批候选全部变成"已通常召唤"
-	{
-		const auto summoned = hand_of(duel, domain::Player::FIRST).front();
-		REQUIRE(duel.normal_summon(summoned, main_phase_column(), false).has_value());
-
-		constexpr std::array kinds{flow::CatalogAction::NORMAL_SUMMON, flow::CatalogAction::SET_SUMMON};
-
-		for (const auto kind: kinds)
-		{
-			const auto after = duel.expand(kind);
-			REQUIRE(after.size() == 20);
-			CHECK(std::ranges::none_of(after, [](const flow::CatalogEntry& entry) noexcept -> bool { return entry.available; }));
+			REQUIRE(client.cancel());
 		}
 	}
+	REQUIRE(duel.normal_summon(hand.front(), main_phase_column(), false));
+	const auto after = active_update(duel, fixture.cards(), config);
+	CHECK_FALSE(after.actions->normal_summon_remaining);
+	CHECK(after.actions->normal_summons.empty());
 
 	// 战斗阶段:只有直接攻击(对方空场)
 	// - 先手第1回合没有战斗阶段,过两手再回到自己回合
@@ -342,15 +283,10 @@ TEST_CASE("flow::Duel 合法动作目录与判定一致")
 
 		advance_to(duel, domain::Phase::BATTLE);
 
-		const auto actions = duel.catalog();
-		CHECK(std::ranges::find(actions, flow::CatalogAction::DECLARE_ATTACK) != actions.end());
-
-		const auto attacks = duel.expand(flow::CatalogAction::DECLARE_ATTACK);
+		const auto attacks = choices<flow::action::DeclareAttack>(active_update(duel, fixture.cards(), config));
 		REQUIRE(attacks.size() == 1);
-		CHECK(attacks.front().available);
-
-		const auto& attack = std::get<flow::DeclareAttackAction>(attacks.front().action);
-		CHECK_FALSE(attack.target.has_value());
+		CHECK_FALSE(attacks.front().target);
+		CHECK(duel.can_declare_direct_attack(hand.front()));
 	}
 }
 
@@ -375,10 +311,7 @@ TEST_CASE("flow::Duel 条件判不出来时不把效果当成可用")
 	// 判不出来 != 可用:拒绝,且不给理由留空(UNKNOWN 不是 INFEASIBLE,但结果一样不可发动)
 	CHECK_FALSE(duel.can_activate(source, effect).has_value());
 
-	// 目录里仍然是"有这条候选、但不可用"
-	const auto activations = duel.expand(flow::CatalogAction::ACTIVATE);
-	REQUIRE(activations.size() == 1);
-	CHECK_FALSE(activations.front().available);
+	CHECK(active_update(duel, fixture.cards(), config).actions->activations.empty());
 
 	// 发动被拒:不得先落场再失败(代价也不能付)
 	CHECK_FALSE(duel.activate(source, effect).has_value());
@@ -565,10 +498,9 @@ TEST_CASE("flow::Duel B3 盖放当回合区分通常魔法和速攻魔法")
 	const dsl::EffectRef effect{.code = code, .index = 0};
 	constexpr domain::Placement placement{domain::SpellTrapPlacement{.column = domain::FieldColumn::C1, .position = domain::Position::FACE_DOWN_DEFENSE}};
 	REQUIRE(duel.set_spell_trap(spell, placement).has_value());
-	const auto entries = duel.expand(flow::CatalogAction::ACTIVATE);
-	REQUIRE(entries.size() == 1);
-	CHECK(entries.front().available == (code == plain_spell));
-	CHECK(duel.can_activate(spell, effect).has_value() == entries.front().available);
+	const auto update = active_update(duel, fixture.cards(), config);
+	CHECK(update.actions->activations.empty() == (code != plain_spell));
+	CHECK(duel.can_activate(spell, effect).has_value() == (code == plain_spell));
 	if (code == plain_spell)
 	{
 		REQUIRE(duel.activate(spell, effect).has_value());

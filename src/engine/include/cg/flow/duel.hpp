@@ -23,7 +23,7 @@
 #include <cg/flow/battle.hpp>
 #include <cg/flow/priority.hpp>
 #include <cg/flow/turn.hpp>
-#include <cg/flow/catalog.hpp>
+#include <cg/flow/duel_action.hpp>
 #include <cg/flow/snapshot.hpp>
 #include <cg/flow/observation.hpp>
 #include <cg/flow/duel_config.hpp>
@@ -33,6 +33,7 @@ namespace cg::flow
 	class DuelSession;
 	class NormalSummonChoice;
 	class SpecialSummonProcedure;
+	class PlayerSession;
 
 	// 最小决斗驱动:状态 + 回合/阶段/战斗 + 核心动作 + 卡脚本执行
 	// - 引擎内部一律用state::reference_slot_type;Handle只在边界(投影/快照)
@@ -40,6 +41,7 @@ namespace cg::flow
 	class Duel
 	{
 		friend DuelSession;
+		friend PlayerSession;
 
 	public:
 		// 没有诱发入链时的快速效果发动机会
@@ -121,6 +123,15 @@ namespace cg::flow
 			domain::Placement from;
 			state::reference_slots_type materials;
 			std::optional<dsl::SpecialSummonRoute> limit;
+		};
+
+		// 本次发动已通过判定,卡片落场或翻面后才建立链环与卡片关联
+		class Activation
+		{
+		public:
+			execution::Context context;
+			dsl::EffectRef effect;
+			domain::EffectSpeed speed;
 		};
 
 		class ChainCandidates
@@ -252,8 +263,9 @@ namespace cg::flow
 		[[nodiscard]] auto can_start_end_phase_effect() const noexcept -> bool;
 		// 连锁窗口的候选(已按速度与判定过滤)
 		[[nodiscard]] auto chain_candidates() const noexcept -> ChainCandidates;
+		[[nodiscard]] auto prepare_activation(state::reference_slot_type source, dsl::EffectRef effect) const noexcept -> result_type<Activation>;
 		// 把一环加入连锁(执行 condition → cost → target,不结算)
-		auto append_chain_link(execution::Chain& chain, state::reference_slot_type source, dsl::EffectRef effect) noexcept -> execution::Task<result_type<>>;
+		auto append_chain_link(execution::Chain& chain, Activation& activation) noexcept -> execution::Task<result_type<>>;
 		// 连锁窗口:双方轮流获得优先权,连续放过(或达到环数上限)则关闭
 		auto run_chain_window(ChainWindow window) noexcept -> execution::Task<result_type<>>;
 		// 玩家主动发动或请求退出阶段:响应结束后结算已成立的链,处理链后时点
@@ -323,38 +335,20 @@ namespace cg::flow
 		auto settle_losses(utility::EnumMask<domain::Player> losers, domain::WinReason reason) noexcept -> bool;
 
 		// ================================================================
-		// ---- 目录辅助 ----
-		// ================================================================
-
-		// 把判定结果回填到条目
-		static auto record_check(CatalogEntry& entry, const result_type<>& check) noexcept -> void;
-		// 卡片 -> handle(未登记视为内部错误)
-		[[nodiscard]] auto catalog_handle_of(state::reference_slot_type card) const noexcept -> std::optional<Handle>;
-
 		// 当前持有优先权的玩家(空 = 不在窗口里)
 		[[nodiscard]] auto priority_holder() const noexcept -> std::optional<domain::Player>;
-
-		// ================================================================
-		// ---- 目录:每个动作一段展开 ----
-		// ================================================================
-
-		[[nodiscard]] auto expand_advance_phase() const noexcept -> CatalogEntries;
-		[[nodiscard]] auto expand_normal_summon(domain::NormalSummonType type) const noexcept -> CatalogEntries;
-		[[nodiscard]] auto expand_declare_attack() const noexcept -> CatalogEntries;
-		[[nodiscard]] auto expand_activate() const noexcept -> CatalogEntries;
-		[[nodiscard]] auto expand_set_spell_trap() const noexcept -> CatalogEntries;
-		[[nodiscard]] auto expand_change_position() const noexcept -> CatalogEntries;
-		[[nodiscard]] auto expand_flip_summon() const noexcept -> CatalogEntries;
 
 		// ================================================================
 		// ---- 可暂停的主动动作 ----
 		// ================================================================
 
 		auto initialize_task() noexcept -> execution::Task<result_type<>>;
-		auto advance_phase_task(std::optional<domain::Phase> destination = std::nullopt) noexcept -> execution::Task<result_type<>>;
+
+		// 同步入口或DuelSession::prepare校验通过后立即启动,任务只负责执行
+		auto advance_phase_task(std::optional<domain::Phase> destination) noexcept -> execution::Task<result_type<>>;
 		auto change_position_task(state::reference_slot_type card, domain::Position position) noexcept -> execution::Task<result_type<>>;
 		auto flip_summon_task(state::reference_slot_type card) noexcept -> execution::Task<result_type<>>;
-		auto activate_task(state::reference_slot_type source, dsl::EffectRef effect) noexcept -> execution::Task<result_type<>>;
+		auto activate_task(Activation activation) noexcept -> execution::Task<result_type<>>;
 		auto set_spell_trap_task(state::reference_slot_type card, domain::Placement placement) noexcept -> execution::Task<result_type<>>;
 
 		// ================================================================
@@ -434,11 +428,6 @@ namespace cg::flow
 		// 能否反转召唤:主阶段、自己的里侧守备怪兽、不是本回合盖放的
 		[[nodiscard]] auto can_flip_summon(state::reference_slot_type card) const noexcept -> result_type<>;
 
-	private:
-		// 在发动前的场面上判定,指定时点的效果将匹配事件留在本次执行帧
-		[[nodiscard]] auto check_activation(execution::Context& context, dsl::EffectRef effect) const noexcept -> result_type<domain::EffectSpeed>;
-
-	public:
 		// 能否发动效果
 		// - 来源:自己场上四区,或手牌里的魔法卡
 		// - 优先权:窗口内由 priority_holder() 决定,否则是回合玩家
@@ -471,18 +460,6 @@ namespace cg::flow
 		auto activate(state::reference_slot_type source, dsl::EffectRef effect) noexcept -> result_type<>;
 		// 盖放魔法/陷阱(里侧)
 		auto set_spell_trap(state::reference_slot_type card, domain::Placement placement) noexcept -> result_type<>;
-
-		// ================================================================
-		// ---- 合法动作目录(操作端用) ----
-		// - 引擎不替你枚举:这里把 can_* 的判定组织成"按需展开"的候选表
-		// - 先给种类,再展开具体候选;不预计算整棵树
-		// ================================================================
-
-		// 当前窗口值得展开的动作种类(按初始化和阶段粗筛)
-		[[nodiscard]] auto catalog() const noexcept -> std::vector<CatalogAction>;
-
-		// 展开某一类的全部候选(每条都带可用性与拒绝理由)
-		[[nodiscard]] auto expand(CatalogAction action) const noexcept -> CatalogEntries;
 
 		// ================================================================
 		// ---- 快照 ----

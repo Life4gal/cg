@@ -1,7 +1,6 @@
 #pragma once
 
 #include <algorithm>
-#include <compare>
 #include <optional>
 #include <span>
 #include <vector>
@@ -44,7 +43,7 @@ namespace cg::execution
 			return controller == domain::RelativePlayer::SELF && zone == domain::Zone::MONSTER ? column : std::nullopt;
 		}
 
-		// 与主动操作目录的祭品顺序一致
+		// 与权威记录的祭品顺序一致
 		[[nodiscard]] constexpr auto operator<=>(const NormalSummonTribute&) const noexcept -> auto = default;
 	};
 

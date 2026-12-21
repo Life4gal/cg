@@ -122,6 +122,7 @@ namespace cg::execution::primitives
 	handler_type sole_card;
 	handler_type equipped_card;
 
+	[[nodiscard]] auto selection_options(const Call& call, Context& context) noexcept -> std::optional<CardSelectionOptions>;
 	// 复核已选实例,只对本次提交的组求值筛选条件
 	[[nodiscard]] auto accepts_selection(const Call& call, Context& context, const Group& selected) noexcept -> bool;
 	[[nodiscard]] auto bind_selection(const Call& call, const Context& context, Group selected) noexcept -> Binding;

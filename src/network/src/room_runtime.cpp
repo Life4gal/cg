@@ -196,29 +196,11 @@ namespace cg::network
 	auto RoomRuntime::submit(const Seat& seat, protocol::Request request) noexcept -> void
 	{
 		const auto& client = *seat.connection;
-		if (const auto* expand = std::get_if<protocol::Expand>(&request.payload))
-		{
-			if (const auto options = client.expand(expand->action))
-			{
-				auto text = protocol::options(request.id, *options);
-				if (text.size() > protocol::max_message_bytes)
-				{
-					text = protocol::error("options_too_large");
-				}
-				seat.peer->send(std::move(text));
-			}
-			else
-			{
-				seat.peer->send(protocol::result(request.id, std::unexpected{options.error()}));
-			}
-
-			return;
-		}
 
 		connection_type::result_type<> result;
 		if (const auto* start = std::get_if<protocol::Start>(&request.payload))
 		{
-			result = client.start(start->catalog, start->input);
+			result = client.start(start->id, start->action);
 		}
 		else
 		{

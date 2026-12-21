@@ -91,6 +91,23 @@ namespace cg::execution::primitives
 		}
 	}
 
+	auto selection_options(const Call& call, Context& context) noexcept -> std::optional<CardSelectionOptions>
+	{
+		const auto range = selection_range(call);
+		if (!range)
+		{
+			return std::nullopt;
+		}
+
+		auto candidates = candidates_for(call, 4, context);
+		if (!candidates)
+		{
+			return std::nullopt;
+		}
+
+		return CardSelectionOptions{.min = range->min, .max = range->max, .candidates = *std::move(candidates)};
+	}
+
 	auto accepts_selection(const Call& call, Context& context, const Group& selected) noexcept -> bool
 	{
 		const auto range = selection_range(call);
@@ -279,14 +296,8 @@ namespace cg::execution::primitives
 
 	auto pick(const Call& call, Context& context) noexcept -> Task<std::optional<Value>>
 	{
-		const auto range = selection_range(call);
-		if (!range)
-		{
-			co_return std::nullopt;
-		}
-
-		const auto candidates = candidates_for(call, 4, context);
-		if (!candidates)
+		const auto options = selection_options(call, context);
+		if (!options)
 		{
 			co_return std::nullopt;
 		}
@@ -294,7 +305,7 @@ namespace cg::execution::primitives
 		// 结算时可能已无候选,不询问玩家
 		// 返回空组后由脚本决定哪些步骤仍可处理
 		// - 发动时的代价和对象仍须满足最低张数,玩家的非法答复也不能当成空组
-		if (call.primitive == dsl::Primitive::PICK_RESOLUTION && (candidates->empty() || range->max == 0))
+		if (call.primitive == dsl::Primitive::PICK_RESOLUTION && (options->candidates.empty() || options->max == 0))
 		{
 			co_return Group{};
 		}
@@ -303,9 +314,9 @@ namespace cg::execution::primitives
 		{
 				.player = context.controller,
 				.kind = selection_kind(call),
-				.min = range->min,
-				.max = range->max,
-				.candidates = *candidates,
+				.min = options->min,
+				.max = options->max,
+				.candidates = options->candidates,
 		};
 		auto selected = co_await select(call.decisions, context.mode, decision);
 		if (!selected.has_value())

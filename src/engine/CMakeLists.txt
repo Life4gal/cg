@@ -72,9 +72,9 @@ add_library(
 	src/flow/duel_battle.cpp
 	src/flow/duel_observation.cpp
 	src/flow/duel_snapshot.cpp
-	src/flow/duel_catalog.cpp
 	src/flow/duel_session.cpp
 	src/flow/player_session.cpp
+	src/flow/player_action.cpp
 	src/flow/player_view_builder.cpp
 	src/flow/match_record.cpp
 )
@@ -163,7 +163,7 @@ target_sources(
 	include/cg/flow/battle.hpp
 	include/cg/flow/priority.hpp
 	include/cg/flow/turn.hpp
-	include/cg/flow/catalog.hpp
+	include/cg/flow/duel_action.hpp
 	include/cg/flow/snapshot.hpp
 	include/cg/flow/observation.hpp
 	include/cg/flow/duel_config.hpp

@@ -142,16 +142,15 @@ namespace cg::flow
 					continue;
 				}
 
-				execution::Context context{player, card};
 				const dsl::EffectRef ref{.code = *code, .index = effect.index};
 
-				if (const auto speed = check_activation(context, ref))
+				if (const auto activation = prepare_activation(card, ref))
 				{
-					result.choices.push_back({.source = card, .effect = ref, .speed = *speed});
+					result.choices.push_back({.source = card, .effect = ref, .speed = activation->speed});
 					// 试判成功后,指定事件响应和阶段选发已绑定各自的事件
 					result.has_hint =
 							result.has_hint ||
-							context.event.has_value() ||
+							activation->context.event.has_value() ||
 							response.matches_hint(activated->hint_timing, current_windows_, turn_.turn_player());
 				}
 			}
@@ -182,15 +181,10 @@ namespace cg::flow
 		return result;
 	}
 
-	auto Duel::append_chain_link(execution::Chain& chain, const state::reference_slot_type source, const dsl::EffectRef effect) noexcept -> execution::Task<result_type<>>
+	auto Duel::append_chain_link(execution::Chain& chain, Activation& activation) noexcept -> execution::Task<result_type<>>
 	{
-		// 翻面或落场前按同一套规则重新判定,将事件留在实际入链的上下文中
-		execution::Context context{source.get().controller(), source};
-		const auto speed = check_activation(context, effect);
-		if (!speed)
-		{
-			co_return std::unexpected{speed.error()};
-		}
+		auto& [context, effect, speed] = activation;
+		const auto source = context.source;
 
 		// 盖放的魔陷发动时翻到表侧(结算/后续查询都靠表里判定)
 		if (const auto zone = state::zone_of(source);
@@ -208,7 +202,7 @@ namespace cg::flow
 			}
 		}
 
-		execution::ChainLink link{context.controller, *speed, source, effect, std::move(context)};
+		execution::ChainLink link{context.controller, speed, source, effect, std::move(context)};
 		if (const auto result = co_await executor_.commit_link_task(chain, link);
 			!result.feasible())
 		{
@@ -261,7 +255,14 @@ namespace cg::flow
 			}
 
 			const auto& choice = candidates[*chosen];
-			result = co_await append_chain_link(chain, choice.source, choice.effect);
+			auto activation = prepare_activation(choice.source, choice.effect);
+			if (!activation)
+			{
+				result = std::unexpected{std::move(activation.error())};
+				break;
+			}
+
+			result = co_await append_chain_link(chain, *activation);
 			if (!result)
 			{
 				break;
@@ -409,7 +410,14 @@ namespace cg::flow
 			}
 
 			const auto method = tributes->empty() ? domain::SummonMethod::NORMAL : domain::SummonMethod::TRIBUTE;
-			SummonAttempt attempt{.card = summon.card, .method = method, .from = from, .materials = *std::move(tributes)};
+			SummonAttempt attempt
+			{
+					.card = summon.card,
+					.method = method,
+					.from = from,
+					.materials = *std::move(tributes),
+					.limit = std::nullopt
+			};
 			if (auto summoned = co_await resolve_summon(std::move(attempt), windows, decision);
 				!summoned || outcome_.has_value())
 			{

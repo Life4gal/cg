@@ -1,4 +1,5 @@
 #include "fixture.hpp"
+#include "session_checks.hpp"
 
 using namespace cg;
 using namespace cg::test;
@@ -40,8 +41,10 @@ TEST_CASE("flow::Duel D2 太古的白石在结束阶段逐张另开连锁")
 			{
 				CHECK(duel->turn().phase() == domain::Phase::END);
 				CHECK(decision.length == 0);
-				const auto entries = duel->expand(flow::CatalogAction::ACTIVATE);
-				CHECK(std::ranges::count(entries, true, &flow::CatalogEntry::available) == stones);
+				for (const auto& choice: choices)
+				{
+					CHECK(duel->can_activate(choice.source, choice.effect));
+				}
 				offered.push_back(decision.player);
 				counts.push_back(static_cast<std::size_t>(stones));
 				if (pass_first && offered.size() == 1)
@@ -321,18 +324,13 @@ TEST_CASE("flow::Duel D1 墓地起动只列出明确声明的效果,由所选实
 	CHECK_FALSE(duel.can_activate(*duel.handles().resolve(handles[3]), {.code = ignition_monster, .index = 0}).has_value());
 	CHECK_FALSE(duel.can_activate(*duel.handles().resolve(handles[4]), {.code = plain_spell, .index = 0}).has_value());
 	const dsl::EffectRef effect{.code = code, .index = 1};
-	const auto entries = duel.expand(flow::CatalogAction::ACTIVATE);
-	CHECK(entries.size() == 2);
-	for (const auto handle: {handles[0], handles[1]})
+	const auto entries = choices<flow::action::Activate>(active_update(duel, *cards, config));
+	REQUIRE(entries.size() == 2);
+	CHECK(entries[0].card != entries[1].card);
+	for (const auto& entry: entries)
 	{
-		const flow::ActivateAction expected{.card = handle, .effect = effect};
-		CHECK(std::ranges::any_of(
-			entries,
-			[&](const flow::CatalogEntry& entry) noexcept -> bool
-			{
-			return entry.available && std::get<flow::ActivateAction>(entry.action) == expected;
-			}
-		));
+		CHECK(entry.card.zone == domain::Zone::GRAVEYARD);
+		CHECK(entry.effect == effect);
 	}
 	REQUIRE(duel.can_activate(source, effect).has_value());
 	CHECK(selector.calls == 0);
@@ -431,9 +429,8 @@ TEST_CASE("flow::Duel D2 死者苏生只能选择满足苏生限制的墓地怪�
 	REQUIRE(duel.restore(snapshot).has_value());
 	const auto source = duel.handles().resolve(spell).value();
 	const auto before = duel.hash();
-	const auto entries = duel.expand(flow::CatalogAction::ACTIVATE);
-	REQUIRE(entries.size() == 1);
-	CHECK(entries.front().available == available);
+	const auto update = active_update(duel, *cards, config);
+	CHECK(update.actions->activations.size() == (available ? 1 : 0));
 	const auto check = duel.can_activate(source, effect);
 	REQUIRE(check.has_value() == available);
 	CHECK(selector.calls == 0);
@@ -442,9 +439,8 @@ TEST_CASE("flow::Duel D2 死者苏生只能选择满足苏生限制的墓地怪�
 	REQUIRE(activated.has_value() == available);
 	if (!available)
 	{
-		CHECK(entries.front().reason == rejection);
-		CHECK(check.error().reason == entries.front().reason);
-		CHECK(activated.error().reason == entries.front().reason);
+		CHECK(check.error().reason == rejection);
+		CHECK(activated.error().reason == rejection);
 		CHECK(selector.calls == 0);
 		CHECK(duel.hash() == before);
 		return;

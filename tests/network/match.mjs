@@ -98,9 +98,11 @@ async function slowConnection(port) {
 			left.close();
 			return;
 		}
-		const action = seq === 3 ? 'activate' : 'advance_phase';
-		const { options } = await left.request('expand', { action }, 'options');
-		assert.equal((await left.request('start', { catalog: options.id, index: 0 })).accepted, true);
+		const action = seq === 3
+			? { kind: 'activate', ...update.actions.activations[0] }
+			: { kind: 'advance_phase', destination: seq === 1 ? 'standby' : 'main_1' };
+		const action_id = { session: update.session, revision: update.actions.revision };
+		assert.equal((await left.request('start', { action_id, action })).accepted, true);
 	}
 }
 

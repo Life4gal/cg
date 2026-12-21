@@ -50,6 +50,8 @@ namespace cg::service
 
 			if (actions)
 			{
+				bytes += storage(actions->monsters) + storage(actions->activations) + storage(actions->set_zones);
+
 				bytes += storage(actions->normal_summons);
 				bytes += std::ranges::fold_left(
 					actions->normal_summons,
@@ -57,6 +59,20 @@ namespace cg::service
 					[](const size_type total, const execution::NormalSummonRequirementList& requirements) noexcept -> size_type
 					{
 						return total + storage(requirements);
+					}
+				);
+				bytes += storage(actions->special_summons);
+				bytes += std::ranges::fold_left(
+					actions->special_summons,
+					size_type{0},
+					[](size_type total, const flow::SpecialSummonRouteView& requirement) noexcept -> size_type
+					{
+						if (requirement.selection.has_value())
+						{
+							total += storage(requirement.selection->candidates);
+						}
+
+						return total;
 					}
 				);
 			}

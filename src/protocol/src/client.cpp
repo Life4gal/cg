@@ -29,40 +29,28 @@ namespace cg::protocol
 
 			const auto& request = std::get<Request>(input);
 			const auto id = std::to_string(request.id);
-			if (const auto* expand = std::get_if<Expand>(&request.payload))
+			if (const auto* start = std::get_if<Start>(&request.payload))
 			{
-				require(magic_enum::enum_contains(expand->action));
+				if (const auto* normal = std::get_if<flow::action::NormalSummon>(&start->action))
+				{
+					require(normal->valid_locations());
+				}
+				if (const auto* special = std::get_if<flow::action::SpecialSummon>(&start->action))
+				{
+					require(special->valid_locations());
+				}
+				if (const auto* set = std::get_if<flow::action::SetSpellTrap>(&start->action))
+				{
+					require(std::holds_alternative<domain::SpellTrapPlacement>(set->placement) || std::holds_alternative<domain::FieldSpellPlacement>(set->placement));
+				}
 
 				return
 				{
-						{"type", "expand"},
-						{"request_id", id},
-						{"action", name(expand->action)}
-				};
-			}
-			if (const auto* start = std::get_if<Start>(&request.payload))
-			{
-				require(magic_enum::enum_contains(start->catalog.action));
-
-				nlohmann::json message
-				{
 						{"type", "start"},
 						{"request_id", id},
-						{"catalog", start->catalog}
+						{"action_id", start->id},
+						{"action", start->action}
 				};
-				if (const auto* summon = std::get_if<flow::PlayerActionView::Summon>(&start->input))
-				{
-					require(flow::is_normal_summon(start->catalog.action) && summon->valid_locations());
-					message["summon"] = *summon;
-				}
-				else
-				{
-					const auto index = std::get<index_type>(start->input);
-					require(!flow::is_normal_summon(start->catalog.action) && std::in_range<std::uint32_t>(index));
-					message["index"] = index;
-				}
-
-				return message;
 			}
 
 			const auto& reply = std::get<Reply>(request.payload);
@@ -195,17 +183,6 @@ namespace cg::protocol
 			if (type == "update" || type == "sync")
 			{
 				return read_update(message, type == "update" ? Update::Kind::UPDATE : Update::Kind::SYNC);
-			}
-
-			if (type == "options")
-			{
-				require(message.size() == 4);
-				Options choices{.request = identifier(message.at("request_id")), .view = std::nullopt};
-				if (const auto& view = message.at("options"); !view.is_null())
-				{
-					choices.view = read_options(view);
-				}
-				return choices;
 			}
 
 			if (type == "result")

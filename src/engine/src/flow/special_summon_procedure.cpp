@@ -2,14 +2,139 @@
 
 #include <algorithm>
 #include <ranges>
-
 #include <cg/state/modify.hpp>
 #include <cg/state/query.hpp>
 #include <cg/execution/context.hpp>
 #include <cg/execution/effect_executor.hpp>
+#include <cg/flow/player_session.hpp>
+#include <cg/flow/duel.hpp>
 
 namespace cg::flow
 {
+	namespace
+	{
+		// 已由脚本解析过的路线,返回本次成功后是否需要登记次数
+		[[nodiscard]] auto check_limit(
+			const dsl::CardScript& script,
+			const dsl::SpecialSummonRoute& route,
+			const state::reference_slot_type source,
+			const state::Query& query,
+			const std::span<const domain::CardCode> used
+		) noexcept -> result_type<bool>
+		{
+			using enum domain::RejectReason;
+
+			if (const auto* rule = std::get_if<dsl::SummonProcedureRef>(&route))
+			{
+				const auto limited = std::get<dsl::RuleSpecialProcedure>(script.summons[rule->index]).once_per_turn;
+				if (limited && std::ranges::contains(used, rule->code))
+				{
+					return fail(ALREADY_PERFORMED, "special summon limit reached");
+				}
+
+				return limited;
+			}
+
+			const auto& effect = script.effects[std::get<dsl::EffectRef>(route).index];
+			if (query.effects_negated(source) && !effect.properties.contains(dsl::EffectProperty::CANNOT_NEGATE_EFFECT))
+			{
+				return fail(CANNOT_ACTIVATE, "special summon effect negated");
+			}
+			if (!query.can_use(source, effect))
+			{
+				return fail(ALREADY_PERFORMED, "effect usage limit reached");
+			}
+
+			return effect.usage.has_value();
+		}
+	}
+
+	auto PlayerSession::special_summon_routes(const std::span<const state::reference_slot_type> hand) const noexcept -> SpecialSummonRouteViewList
+	{
+		const auto& duel = session_.get().duel_;
+		const auto player = builder_.viewer();
+		const auto& used = duel.turn_state_.limited_special_summons[std::to_underlying(player)];
+
+		const state::Query query{duel.state()};
+		const auto& interpreter = duel.executor_.interpreter();
+		const auto& resolver = duel.executor_.state_resolver();
+
+		SpecialSummonRouteViewList result{};
+		for (std::size_t index = 0; index < hand.size(); ++index)
+		{
+			const auto card = hand[index];
+			const auto code = card.get().code();
+			if (!code.has_value())
+			{
+				continue;
+			}
+
+			const auto* script = duel.executor_.card_set().find_script(*code);
+			if (script == nullptr || !resolver.contains_card_type(card, domain::CardType::MONSTER))
+			{
+				continue;
+			}
+
+			const auto project = [&](const dsl::SpecialSummonRoute& route) noexcept -> void
+			{
+				const auto* spec = script->find_special_summon(route);
+				if (spec == nullptr || !check_limit(*script, route, card, query, used))
+				{
+					return;
+				}
+
+				std::optional<SpecialSummonRouteView::HandSelection> selection;
+				if (spec->inputs.empty())
+				{
+					if (!interpreter.bind_special_summon(route, player, card, {}))
+					{
+						return;
+					}
+				}
+				else
+				{
+					const auto options = interpreter.special_summon_selection(*spec, player, card);
+					if (!options.has_value())
+					{
+						return;
+					}
+
+					selection.emplace(options->min, options->max, std::vector<std::size_t>{});
+					for (const auto candidate: options->candidates)
+					{
+						const auto found = std::ranges::find(hand, candidate);
+						if (found == hand.end())
+						{
+							return;
+						}
+
+						selection->candidates.push_back(static_cast<std::size_t>(found - hand.begin()));
+					}
+				}
+
+				result.push_back(
+					{
+							.hand_index = index,
+							.route = route,
+							.allow_defense = !resolver.contains_card_subtype(card, domain::CardSubtype::LINK),
+							.selection = std::move(selection),
+					}
+				);
+			};
+
+			for (std::size_t i = 0; i < script->summons.size(); ++i)
+			{
+				project(dsl::SummonProcedureRef{.code = *code, .index = i});
+			}
+			for (const auto& effect: script->effects)
+			{
+				project(dsl::EffectRef{.code = *code, .index = effect.index});
+			}
+		}
+
+		return result;
+	}
+
 	auto SpecialSummonProcedure::prepare(
 		const SpecialSummonAction& action,
 		const domain::Player player,
@@ -40,39 +165,10 @@ namespace cg::flow
 
 		const state::Query query{state};
 
-		std::optional<dsl::SpecialSummonRoute> limit;
-		domain::SummonMethod method;
-		if (const auto* rule = std::get_if<dsl::SummonProcedureRef>(&action.route))
+		const auto limited = check_limit(*script, action.route, *source, query, used);
+		if (!limited)
 		{
-			method = domain::SummonMethod::RULE_SPECIAL;
-			if (std::get<dsl::RuleSpecialProcedure>(script->summons[rule->index]).once_per_turn)
-			{
-				if (std::ranges::contains(used, rule->code))
-				{
-					return fail(ALREADY_PERFORMED, "special summon limit reached");
-				}
-
-				limit = action.route;
-			}
-		}
-		else
-		{
-			method = domain::SummonMethod::EFFECT_SPECIAL;
-			const auto& effect = script->effects[std::get<dsl::EffectRef>(action.route).index];
-
-			if (query.effects_negated(*source) && !effect.properties.contains(dsl::EffectProperty::CANNOT_NEGATE_EFFECT))
-			{
-				return fail(CANNOT_ACTIVATE, "special summon effect negated");
-			}
-			if (!query.can_use(*source, effect))
-			{
-				return fail(ALREADY_PERFORMED, "effect usage limit reached");
-			}
-
-			if (effect.usage)
-			{
-				limit = action.route;
-			}
+			return std::unexpected{limited.error()};
 		}
 
 		// 当前自身手续只支持出场到己方主怪兽区,额外卡组另有素材与落点规则
@@ -131,8 +227,8 @@ namespace cg::flow
 		{
 				.card = *source,
 				.placement = *destination,
-				.method = method,
-				.limit = limit,
+				.method = std::holds_alternative<dsl::SummonProcedureRef>(action.route) ? domain::SummonMethod::RULE_SPECIAL : domain::SummonMethod::EFFECT_SPECIAL,
+				.limit = *limited ? std::optional{action.route} : std::nullopt,
 				.cost = spec->cost,
 				.frame = *std::move(bindings),
 		};

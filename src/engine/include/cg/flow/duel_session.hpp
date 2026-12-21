@@ -5,7 +5,7 @@
 
 #include <cg/flow/session_status.hpp>
 #include <cg/flow/duel.hpp>
-#include <cg/flow/catalog.hpp>
+#include <cg/flow/duel_action.hpp>
 #include <cg/flow/decision_request.hpp>
 
 namespace cg::flow
@@ -30,7 +30,7 @@ namespace cg::flow
 		};
 
 		using session_type = DecisionId::session_type;
-		using revision_type = CatalogId::revision_type;
+		using revision_type = ActionId::revision_type;
 		using indices_type = execution::DecisionWait::indices_type;
 		// unexpected表示入口拒绝,调用方可继续使用原操作机会
 		using progress_result_type = result_type<Progress>;
@@ -39,7 +39,7 @@ namespace cg::flow
 		using action_task_type = execution::Task<result_type<>>;
 
 		DecisionId id_;
-		revision_type catalog_revision_;
+		revision_type action_revision_;
 		execution::DecisionWait wait_;
 		Duel duel_;
 		MatchRecord* record_;
@@ -50,16 +50,8 @@ namespace cg::flow
 		// 规则指纹按卡密汇总列表区域,重放还需区分同名实例和候选顺序
 		[[nodiscard]] auto order_hash() const noexcept -> std::uint64_t;
 		[[nodiscard]] auto progress() noexcept -> Progress;
-		[[nodiscard]] auto prepare_summon(
-			Handle card,
-			domain::FieldColumn column,
-			domain::NormalSummonType type,
-			const handles_type& tributes
-		) noexcept -> result_type<action_task_type>;
-		[[nodiscard]] auto prepare(const CatalogActionPayload& action) noexcept -> result_type<action_task_type>;
-		template<typename Action>
-		[[nodiscard]] auto start_prepared(action_task_type task, Action&& action) noexcept -> progress_result_type;
-		[[nodiscard]] auto start_mapped(CatalogActionPayload action) noexcept -> progress_result_type;
+		[[nodiscard]] auto prepare_summon(const NormalSummonAction& summon) noexcept -> result_type<action_task_type>;
+		[[nodiscard]] auto prepare(const DuelAction& action) noexcept -> result_type<action_task_type>;
 
 	public:
 		DuelSession(session_type session, content::CardSet cards, DuelConfig config) noexcept;
@@ -79,13 +71,9 @@ namespace cg::flow
 		[[nodiscard]] auto snapshot() const noexcept -> std::optional<Snapshot>;
 		// 恢复成功后丢弃未取出的展示,调用方同时重置双方构建器并清理旧状态线的待发数据
 		[[nodiscard]] auto restore(const Snapshot& snapshot) noexcept -> result_type<>;
-		[[nodiscard]] auto catalog() const noexcept -> result_type<std::vector<CatalogAction>>;
-		[[nodiscard]] auto expand(CatalogAction action) const noexcept -> result_type<CatalogEntries>;
 
 		[[nodiscard]] auto initialize() noexcept -> progress_result_type;
-		[[nodiscard]] auto start(CatalogActionPayload action) noexcept -> progress_result_type;
-		[[nodiscard]] auto start(SpecialSummonAction action) noexcept -> progress_result_type;
-		[[nodiscard]] auto start(DeclareAttackAction action) noexcept -> progress_result_type;
+		[[nodiscard]] auto start(DuelAction action) noexcept -> progress_result_type;
 		[[nodiscard]] auto pending() const noexcept -> std::optional<DecisionRequest>;
 		// 取出自上次读取以来执行产生的展示信息,同一批记录供双方视图复用
 		[[nodiscard]] auto take_disclosures() noexcept -> execution::DisclosureList;

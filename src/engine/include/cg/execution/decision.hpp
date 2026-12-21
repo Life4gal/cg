@@ -102,16 +102,12 @@ namespace cg::execution
 		state::reference_slot_type target;
 	};
 
-	class AttackReplayChoice : public std::variant<CancelAttack, DirectAttack, AttackMonster>
-	{
-	public:
-		using variant::variant;
-	};
-
 	class AttackReplayDecision
 	{
 	public:
-		using candidates_type = std::span<const AttackReplayChoice>;
+		using choice_type = AttackChoice<AttackMonster>;
+
+		using candidates_type = std::span<const choice_type>;
 
 		domain::Player player;
 		state::reference_slot_type attacker;
@@ -128,6 +124,15 @@ namespace cg::execution
 		ORDINARY,
 		OWN_DECK_SEARCH,
 		OWN_HAND_OR_DECK,
+	};
+
+	// 候选由求值方持有,正式待答只借用其中的实例
+	class CardSelectionOptions
+	{
+	public:
+		Group::size_type min;
+		Group::size_type max;
+		Group candidates;
 	};
 
 	class CardSelectionDecision

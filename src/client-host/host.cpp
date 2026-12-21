@@ -10,16 +10,6 @@ namespace cg::host
 {
 	namespace
 	{
-		constexpr std::array remote_actions
-		{
-				flow::CatalogAction::ADVANCE_PHASE,
-				flow::CatalogAction::FLIP_SUMMON,
-				flow::CatalogAction::CHANGE_POSITION,
-				flow::CatalogAction::ACTIVATE,
-				flow::CatalogAction::SET_SPELL_TRAP,
-				flow::CatalogAction::DECLARE_ATTACK,
-		};
-
 		[[nodiscard]] auto rejection(const service::PlayerError& error) noexcept -> std::string
 		{
 			const auto reason = std::visit(
@@ -74,49 +64,18 @@ namespace cg::host
 			return;
 		}
 
-		if (auto* options = std::get_if<protocol::Options>(&output))
-		{
-			const auto query = queries_.extract(options->request);
-			if (query.empty())
-			{
-				return;
-			}
-
-			if (auto& view = options->view)
-			{
-				if (const auto& actions = *session_.current()->actions;
-					view->player != config_.player ||
-					view->id != flow::CatalogId{.session = config_.session, .revision = actions.revision, .action = query.mapped()}
-				)
-				{
-					throw std::runtime_error{"候选与当前操作轮次不匹配"};
-				}
-
-				catalogs_.push_back(*std::move(view));
-			}
-			if (queries_.empty())
-			{
-				respond();
-			}
-
-			return;
-		}
-
 		const auto& result = std::get<protocol::Result>(output);
-		if (queries_.contains(result.request))
-		{
-			// 查询失败时不能依据残缺目录自动推进,换线同步后重新获取
-			throw boost::system::system_error{boost::asio::error::try_again};
-		}
 		if (result.request != submission_)
 		{
 			return;
 		}
-		if (summon_request_)
+
+		if (action_request_)
 		{
-			std::ignore = session_.resolve(*summon_request_, result.outcome);
-			summon_request_.reset();
+			std::ignore = session_.resolve(*action_request_, result.outcome);
+			action_request_.reset();
 		}
+
 		if (!result.outcome)
 		{
 			submission_.reset();
@@ -155,6 +114,7 @@ namespace cg::host
 			{
 				send(protocol::Acknowledge{message.sequence});
 			}
+
 			return;
 		}
 
@@ -170,15 +130,13 @@ namespace cg::host
 		}
 
 		// 同轮同步说明断线前的提交未推进,保留草稿交给玩家重试
-		if (sync && summon_request_ && session_.submitting())
+		if (sync && action_request_ && session_.submitting())
 		{
-			std::ignore = session_.resolve(*summon_request_, std::unexpected{service::PlayerError{service::Disconnected{}}});
+			std::ignore = session_.resolve(*action_request_, std::unexpected{service::PlayerError{service::Disconnected{}}});
 		}
 
 		submission_.reset();
-		summon_request_.reset();
-		queries_.clear();
-		catalogs_.clear();
+		action_request_.reset();
 		sequence_ = message.sequence;
 		awaiting_ack_ = !sync;
 		showing_ = !session_.current()->view.disclosures.empty();
@@ -202,30 +160,19 @@ namespace cg::host
 			send(protocol::Acknowledge{sequence_});
 			awaiting_ack_ = false;
 		}
+
 		if (link_ != Link::READY)
 		{
 			return;
 		}
-		if (session_.current()->actions)
-		{
-			request_options();
-		}
-		else
-		{
-			respond();
-		}
+
+		respond();
 	}
 
-	auto Host::request_options() noexcept(false) -> void
+	auto Host::submit(client::ActionRequest request) noexcept(false) -> void
 	{
-		for (const auto action: remote_actions)
-		{
-			const auto id = next_request_;
-			next_request_ += 1;
-			queries_.emplace(id, action);
-
-			send(protocol::Request{.id = id, .payload = protocol::Expand{action}});
-		}
+		action_request_ = request.request;
+		submit(protocol::Start{.id = request.id, .action = std::move(request.action)});
 	}
 
 	auto Host::submit(protocol::Request::payload_type input) noexcept(false) -> void
@@ -249,9 +196,9 @@ namespace cg::host
 			{
 				submit(protocol::Reply{.decision = session_.pending()->id, .indices = {}});
 			}
-			else if (session_.should_advance(catalogs_))
+			else if (session_.should_advance())
 			{
-				submit(protocol::Start{.catalog = catalogs_.front().id, .input = 0uz});
+				submit(session_.choose(0).value());
 			}
 		}
 

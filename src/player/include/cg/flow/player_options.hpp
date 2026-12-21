@@ -1,6 +1,5 @@
 #pragma once
 
-#include <algorithm>
 #include <optional>
 #include <variant>
 #include <vector>
@@ -8,35 +7,18 @@
 #include <cg/domain/card.hpp>
 #include <cg/domain/effect.hpp>
 #include <cg/domain/field.hpp>
-#include <cg/domain/phase.hpp>
 #include <cg/domain/player.hpp>
 
 #include <cg/dsl/effect_ref.hpp>
 #include <cg/dsl/trigger_source.hpp>
 
 #include <cg/execution/attack_choice.hpp>
-#include <cg/execution/normal_summon_requirement.hpp>
+#include <cg/flow/card_location.hpp>
 
 #include <cg/flow/input_id.hpp>
 
 namespace cg::flow
 {
-	// 对应同一等待点的PlayerView,身份按该视图读取
-	class CardLocation
-	{
-	public:
-		// 共享额外怪兽区为空
-		std::optional<domain::Player> player;
-		// 区域
-		domain::Zone zone;
-		// 场上格位使用列,场地魔法区为空
-		std::optional<domain::FieldColumn> column;
-		// 己方手牌或墓地使用PlayerView::Zone::cards的下标
-		std::optional<std::size_t> index;
-
-		[[nodiscard]] constexpr auto operator==(const CardLocation&) const noexcept -> bool = default;
-	};
-
 	// 仅供当前应答玩家使用,候选下标交给PlayerSession::reply
 	class PlayerDecisionView
 	{
@@ -96,13 +78,9 @@ namespace cg::flow
 		class AttackReplayDecision
 		{
 		public:
-			class Choice : public std::variant<execution::CancelAttack, execution::DirectAttack, CardLocation>
-			{
-			public:
-				using variant::variant;
-			};
+			using choice_type = execution::AttackChoice<CardLocation>;
 
-			using candidates_type = std::vector<Choice>;
+			using candidates_type = std::vector<choice_type>;
 
 			CardLocation attacker;
 			candidates_type candidates;
@@ -169,141 +147,5 @@ namespace cg::flow
 
 		domain::Player player;
 		Payload payload;
-	};
-
-	class PlayerActionView
-	{
-	public:
-		class AdvancePhase
-		{
-		public:
-			// 空表示结束回合
-			std::optional<domain::Phase> destination;
-
-			[[nodiscard]] constexpr auto operator==(const AdvancePhase&) const noexcept -> bool = default;
-		};
-
-		// 通常召唤与盖放共用参数,由id.action区分
-		class Summon
-		{
-		public:
-			CardLocation card;
-			domain::FieldColumn column;
-			std::vector<CardLocation> tributes;
-
-			// 仅检查位置的表示,具体席位、占位和祭品组合由权威会话核对
-			[[nodiscard]] constexpr auto valid_locations() const noexcept -> bool
-			{
-				const auto valid_player = [](const std::optional<domain::Player> player) noexcept -> bool
-				{
-					return player == domain::Player::FIRST || player == domain::Player::SECOND;
-				};
-
-				if (card.zone != domain::Zone::HAND || !valid_player(card.player) || card.column || !card.index ||
-				    !std::in_range<domain::HandLocation::size_type>(*card.index) || !std::ranges::contains(domain::field_columns, column) ||
-				    tributes.size() > execution::NormalSummonTribute::max_count)
-				{
-					return false;
-				}
-
-				for (const auto& tribute: tributes)
-				{
-					if (tribute.index || !tribute.column)
-					{
-						return false;
-					}
-
-					const auto main =
-							tribute.zone == domain::Zone::MONSTER &&
-							valid_player(tribute.player) &&
-							std::ranges::contains(domain::field_columns, *tribute.column);
-					const auto extra =
-							tribute.zone == domain::Zone::EXTRA_MONSTER &&
-							!tribute.player &&
-							std::ranges::contains(domain::extra_columns, *tribute.column);
-					if (!main && !extra)
-					{
-						return false;
-					}
-				}
-
-				return true;
-			}
-
-			[[nodiscard]] constexpr auto operator==(const Summon&) const noexcept -> bool = default;
-		};
-
-		class FlipSummon
-		{
-		public:
-			CardLocation card;
-
-			[[nodiscard]] constexpr auto operator==(const FlipSummon&) const noexcept -> bool = default;
-		};
-
-		class ChangePosition
-		{
-		public:
-			CardLocation card;
-			domain::Position position;
-
-			[[nodiscard]] constexpr auto operator==(const ChangePosition&) const noexcept -> bool = default;
-		};
-
-		class DeclareAttack
-		{
-		public:
-			CardLocation attacker;
-			// 空表示直接攻击
-			std::optional<CardLocation> target;
-
-			[[nodiscard]] constexpr auto operator==(const DeclareAttack&) const noexcept -> bool = default;
-		};
-
-		class Activate
-		{
-		public:
-			CardLocation card;
-			dsl::EffectRef effect;
-
-			[[nodiscard]] constexpr auto operator==(const Activate&) const noexcept -> bool = default;
-		};
-
-		class SetSpellTrap
-		{
-		public:
-			CardLocation card;
-			domain::Placement placement;
-
-			[[nodiscard]] constexpr auto operator==(const SetSpellTrap&) const noexcept -> bool = default;
-		};
-
-		class Candidate : public std::variant<
-					AdvancePhase,
-					Summon,
-					FlipSummon,
-					ChangePosition,
-					DeclareAttack,
-					Activate,
-					SetSpellTrap
-				>
-		{
-		public:
-			using variant::variant;
-		};
-
-		CatalogId id;
-
-		domain::Player player;
-		std::vector<Candidate> candidates;
-
-		[[nodiscard]] constexpr auto operator==(const PlayerActionView&) const noexcept -> bool = default;
-	};
-
-	// 逐类迁移主动操作,完整参数与目录下标互斥
-	class PlayerActionInput : public std::variant<std::size_t, PlayerActionView::Summon>
-	{
-	public:
-		using variant::variant;
 	};
 }

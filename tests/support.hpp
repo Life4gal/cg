@@ -102,7 +102,11 @@ namespace cg::test
 						execution::DecisionWait::indices_type indices{};
 						for (const auto card: selected)
 						{
-							const auto found = std::ranges::find_if(decision.candidates, [&](const auto candidate) noexcept { return &candidate.get() == &card.get(); });
+							const auto found = std::ranges::find_if(decision.candidates,
+							                                        [&](const auto candidate) noexcept
+							                                        {
+								                                        return &candidate.get() == &card.get();
+							                                        });
 							// 非候选保留越界下标,交给驱动拒绝整组答复
 							indices.push_back(static_cast<execution::DecisionWait::indices_type::value_type>(found - decision.candidates.begin()));
 						}
@@ -116,13 +120,17 @@ namespace cg::test
 					{
 						const auto choice = selector.select_monster_location(decision);
 						const auto found = choice ? std::ranges::find(decision.candidates, *choice) : decision.candidates.end();
-						return found == decision.candidates.end() ? execution::DecisionWait::indices_type{} : execution::DecisionWait::indices_type{static_cast<std::size_t>(found - decision.candidates.begin())};
+						return found == decision.candidates.end()
+							       ? execution::DecisionWait::indices_type{}
+							       : execution::DecisionWait::indices_type{static_cast<std::size_t>(found - decision.candidates.begin())};
 					}
 					else
 					{
 						const auto choice = selector.select_monster_position(decision);
 						const auto found = choice ? std::ranges::find(decision.candidates, *choice) : decision.candidates.end();
-						return found == decision.candidates.end() ? execution::DecisionWait::indices_type{} : execution::DecisionWait::indices_type{static_cast<std::size_t>(found - decision.candidates.begin())};
+						return found == decision.candidates.end()
+							       ? execution::DecisionWait::indices_type{}
+							       : execution::DecisionWait::indices_type{static_cast<std::size_t>(found - decision.candidates.begin())};
 					}
 				},
 				question
@@ -157,7 +165,7 @@ namespace cg::test
 		std::size_t replay_calls{0};
 		std::optional<domain::Player> replay_player{};
 		std::optional<state::reference_slot_type> replay_attacker{};
-		std::vector<execution::AttackReplayChoice> replay_choices{};
+		std::vector<execution::AttackReplayDecision::choice_type> replay_choices{};
 
 		[[nodiscard]] virtual auto select_cards(const execution::CardSelectionDecision& decision) noexcept -> execution::Group
 		{

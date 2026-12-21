@@ -3,7 +3,9 @@ project(cg-client)
 add_library(
 	${PROJECT_NAME} STATIC
 
+	src/actions.cpp
 	src/normal_summon.cpp
+	src/special_summon.cpp
 	src/session.cpp
 )
 

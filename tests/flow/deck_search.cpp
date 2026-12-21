@@ -91,7 +91,7 @@ TEST_CASE("flow::DuelSession 龙之灵庙的玩家检索顺序独立于牌序,�
 	for (auto* duel: {&session, &authority})
 	{
 		REQUIRE(duel->restore(setup).has_value());
-		REQUIRE(checked_status(duel->start(flow::CatalogActionPayload{flow::ActivateAction{spell, {.code = shrine, .index = 0}}})) == Status::WAITING);
+		REQUIRE(checked_status(duel->start(flow::DuelAction{flow::ActivateAction{spell, {.code = shrine, .index = 0}}})) == Status::WAITING);
 		REQUIRE(checked_status(place_hand_spell(*duel)) == Status::WAITING);
 	}
 	const auto check_final = [&]()
@@ -248,7 +248,7 @@ TEST_CASE("flow::DuelSession 龙觉醒旋律允许选择两张同名卡,拒绝�
 	flow::DuelSession session{77, *cards, config};
 	flow::PlayerSession participant{session, first};
 	REQUIRE(session.restore(setup).has_value());
-	REQUIRE(checked_status(session.start(flow::CatalogActionPayload{flow::ActivateAction{spell, {.code = melody, .index = 0}}})) == Status::WAITING);
+	REQUIRE(checked_status(session.start(flow::DuelAction{flow::ActivateAction{spell, {.code = melody, .index = 0}}})) == Status::WAITING);
 	REQUIRE(checked_status(place_hand_spell(session)) == Status::WAITING);
 	const auto cost = participant.pending().value().value();
 	REQUIRE(checked_status(participant.reply(cost.id, {0})) == Status::WAITING);
@@ -299,9 +299,9 @@ TEST_CASE("flow::DuelSession 限定检索在弃牌前检查候选,仅向对手�
 	{
 		REQUIRE(session.restore(setup).has_value());
 		const auto before = session.hash();
-		const auto entries = session.expand(flow::CatalogAction::ACTIVATE).value();
-		CHECK(std::ranges::none_of(entries, &flow::CatalogEntry::available));
-		CHECK_FALSE(session.start(flow::CatalogActionPayload{action}).has_value());
+		flow::PlayerSession player{session, first};
+		CHECK(player.action_context()->activations.empty());
+		CHECK_FALSE(session.start(flow::DuelAction{action}).has_value());
 		CHECK_FALSE(session.pending().has_value());
 		CHECK(session.hash() == before);
 		CHECK(session.take_disclosures().empty());
@@ -332,7 +332,7 @@ TEST_CASE("flow::DuelSession 限定检索在弃牌前检查候选,仅向对手�
 		REQUIRE(session.restore(setup).has_value());
 		flow::PlayerSession owner{session, first};
 		flow::PlayerSession opponent{session, domain::Player::SECOND};
-		REQUIRE(checked_status(session.start(flow::CatalogActionPayload{action})) == Status::WAITING);
+		REQUIRE(checked_status(session.start(flow::DuelAction{action})) == Status::WAITING);
 		REQUIRE(checked_status(place_hand_spell(session)) == Status::WAITING);
 		const auto cost = owner.pending().value().value();
 		REQUIRE(std::holds_alternative<flow::PlayerDecisionView::CardSelectionDecision>(cost.payload));
@@ -425,7 +425,7 @@ TEST_CASE("flow::DuelSession 一对一按手牌位置与牌组卡密混选,重�
 	flow::PlayerSession owner{session, first};
 	flow::PlayerSession opponent{session, domain::Player::SECOND};
 	REQUIRE(session.restore(setup).has_value());
-	REQUIRE(checked_status(session.start(flow::CatalogActionPayload{flow::ActivateAction{source, {.code = spell, .index = 0}}})) == Status::WAITING);
+	REQUIRE(checked_status(session.start(flow::DuelAction{flow::ActivateAction{source, {.code = spell, .index = 0}}})) == Status::WAITING);
 	REQUIRE(checked_status(place_hand_spell(session)) == Status::WAITING);
 	const auto cost = owner.pending().value().value();
 	REQUIRE(checked_status(owner.reply(cost.id, {0})) == Status::WAITING);
@@ -511,7 +511,7 @@ TEST_CASE("flow::DuelSession 检索不能授权另一张牌组卡的特召询问
 	REQUIRE(session.restore(setup).has_value());
 	flow::PlayerSession owner{session, first};
 	flow::PlayerSession opponent{session, domain::Player::SECOND};
-	REQUIRE(checked_status(session.start(flow::CatalogActionPayload{flow::ActivateAction{source, {.code = spell, .index = 0}}})) == Status::WAITING);
+	REQUIRE(checked_status(session.start(flow::DuelAction{flow::ActivateAction{source, {.code = spell, .index = 0}}})) == Status::WAITING);
 	REQUIRE(checked_status(place_hand_spell(session)) == Status::WAITING);
 	const auto search = owner.pending().value().value();
 	CHECK(std::get<flow::PlayerDecisionView::CardSelectionDecision>(search.payload).candidates == flow::PlayerDecisionView::CardSelectionDecision::candidates_type(4, flow::PlayerDecisionView::DeckCard
@@ -562,8 +562,8 @@ TEST_CASE("flow::PlayerSession 牌组多选穿插手牌操作后,按选择顺序
 	REQUIRE(session.restore(setup).has_value());
 	flow::PlayerSession owner{session, domain::Player::FIRST};
 	flow::PlayerSession opponent{session, domain::Player::SECOND};
-	const auto action = owner.expand(flow::CatalogAction::ACTIVATE).value().value();
-	REQUIRE(checked_status(owner.start(action.id, std::size_t{0})) == Status::WAITING);
+	const auto action = owner.action_context().value();
+	REQUIRE(checked_status(owner.start(action.id, action.activations.at(0))) == Status::WAITING);
 	REQUIRE(checked_status(place_hand_spell(session)) == Status::WAITING);
 	const auto search = owner.pending().value().value();
 	const auto& choices = std::get<Request::CardSelectionDecision>(search.payload).candidates;

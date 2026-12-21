@@ -34,7 +34,6 @@ namespace cg::service
 			using message_type = PlayerMessage::pointer_type;
 			using sequence_type = PlayerMessage::sequence_type;
 			using indices_type = MatchDriver::indices_type;
-			using index_type = MatchDriver::index_type;
 
 			template<typename T = void>
 			using result_type = std::expected<T, PlayerError>;
@@ -57,8 +56,7 @@ namespace cg::service
 			// 当前局面沿用本席身份记忆,历史展示仅通过next补发
 			[[nodiscard]] auto synchronize() const noexcept -> result_type<PlayerSynchronization>;
 
-			[[nodiscard]] auto expand(flow::CatalogAction action) const noexcept -> result_type<std::optional<flow::PlayerActionView>>;
-			[[nodiscard]] auto start(const flow::CatalogId& id, const flow::PlayerActionInput& input) const noexcept -> result_type<>;
+			[[nodiscard]] auto start(const flow::ActionId& id, const flow::PlayerAction& input) const noexcept -> result_type<>;
 			[[nodiscard]] auto reply(const flow::DecisionId& id, indices_type indices) const noexcept -> result_type<>;
 			[[nodiscard]] auto disconnect() const noexcept -> result_type<>;
 		};

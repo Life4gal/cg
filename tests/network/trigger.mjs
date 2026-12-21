@@ -16,6 +16,9 @@ const rush = 70046172;
 const moon = 14087893;
 const torrent = 53582587;
 const blue = 89631139;
+const alternative = 38517737;
+const cyber = 70095154;
+const judgment = 41420027;
 const summonTrap = 75025112;
 const summonDeck = [summonTrap, rat, rat, rat, rat];
 const timingDeck = [sage, stone, one, rush, pot, blue, 83764718, 33508719, rush, sage, stone, one, blue, rush, stone, sage];
@@ -34,6 +37,7 @@ const scenarios = [
 	{ session: 211, name: 'summon-set', deck: summonDeck, steps: 13 },
 	{ session: 212, name: 'summon-chain', deck: summonDeck, second: Array(10).fill(pot), steps: 14 },
 	{ session: 213, name: 'direct-set', deck: Array(10).fill(rat), steps: 4 },
+	{ session: 214, name: 'special', deck: [judgment, rat, judgment, rat, judgment, rat], second: [alternative, blue, cyber, alternative, blue, cyber], steps: 13 },
 ];
 const rooms = scenarios.map(({ session, name, deck, second }) => ({
 	session, tickets: [name + '-left', name + '-right'], seed: 42, decks: [deck, second ?? Array(10).fill(rat)],
@@ -51,7 +55,7 @@ async function play(port, room, scenario) {
 	let updates;
 	let sequence = 0;
 
-	async function advance() {
+	async function advance(revealed = []) {
 		updates = await Promise.all(seats.map(seat => seat.receive('update')));
 		sequence++;
 		for (const [index, message] of updates.entries()) {
@@ -62,7 +66,7 @@ async function play(port, room, scenario) {
 			} else {
 				assert.equal(message.actions, null);
 			}
-			assert.deepEqual(message.view.disclosures, []);
+			assert.deepEqual(message.view.disclosures, revealed[index] ?? []);
 			for (const player of players) {
 				assert.deepEqual(zone(message.view, player, 'deck').cards, []);
 				const extra = zone(message.view, player, 'extra_deck');
@@ -78,19 +82,34 @@ async function play(port, room, scenario) {
 		}
 	}
 
-	async function act(index, action = 'advance_phase', choice) {
-		const seat = seats[index];
-		const { options } = await seat.request('expand', { action }, 'options');
-		const hand = zone(updates[index].view, players[index], 'hand').cards;
-		const candidate = choice === undefined ? 0 : options.candidates.findIndex(entry => {
-			if (action === 'advance_phase') return entry.destination === choice;
-			return hand[entry.card.index].code === choice;
-		});
-		assert.ok(candidate >= 0);
-		const input = action === 'normal_summon'
-			? { catalog: options.id, summon: options.candidates[candidate] }
-			: { catalog: options.id, index: candidate };
-		assert.equal((await seat.request('start', input)).accepted, true);
+	async function act(index, kind = 'advance_phase', choice) {
+		const { view, actions } = updates[index];
+		const action_id = { session, revision: actions.revision };
+		const player = players[index];
+		const hand = zone(view, player, 'hand').cards;
+		const action = { kind };
+		if (kind === 'advance_phase') {
+			const next = { draw: 'standby', standby: 'main_1', main_1: view.turn_id === 1 ? 'end' : 'battle', battle: 'main_2', main_2: 'end', end: 'end_turn' };
+			action.destination = choice ?? next[view.phase];
+		} else if (kind === 'activate') {
+			const effect = actions.activations.find(entry => choice === undefined || entry.effect.code === choice);
+			assert.ok(effect);
+			Object.assign(action, effect);
+		} else if (kind === 'declare_attack') {
+			action.attacker = { player, zone: 'monster', column: 0 };
+			action.target = { player: players[1 - index], zone: 'monster', column: 0 };
+		} else {
+			const normal = kind === 'normal_summon';
+			const source = hand.findIndex(({ code }, i) => (choice === undefined || choice === code) &&
+				(normal ? actions.normal_summons[i].some(rule => rule.tributes === 0) : actions.set_zones[i] === 'spell_trap'));
+			assert.ok(source >= 0);
+			action.card = { player, zone: 'hand', index: source };
+			const zoneName = normal ? 'monster' : 'spell_trap';
+			const { column } = view.field.find(slot => slot.player === player && slot.zone === zoneName && !slot.card);
+			if (normal) Object.assign(action, { column, tributes: [] });
+			else action.placement = { zone: zoneName, column, position: 'face_down_defense' };
+		}
+		assert.equal((await seats[index].request('start', { action_id, action })).accepted, true);
 		await advance();
 	}
 
@@ -116,7 +135,7 @@ async function play(port, room, scenario) {
 		const sync = await seats[index].receive('sync');
 		assert.deepEqual(sync.pending, pending);
 		assert.deepEqual(sync.actions, updates[index].actions);
-		assert.deepEqual(sync.view, updates[index].view);
+		assert.deepEqual(sync.view, { ...updates[index].view, disclosures: [] });
 	}
 
 	async function reply(index, indices) {
@@ -247,6 +266,61 @@ async function play(port, room, scenario) {
 		await reconnect(0);
 		await reply(0, []);
 		assert.equal((await seats[0].request('reply', { decision: response.id, indices: [] })).accepted, false);
+	}
+
+	async function specialSummon() {
+		await act(0, 'set_spell_trap', judgment);
+		await act(0, 'normal_summon', rat);
+		await act(0);
+		await act(0);
+		await act(1);
+		await act(1);
+
+		const card = index => ({ player: 'second', zone: 'hand', index });
+		function request(code, column) {
+			const { revision, special_summons } = updates[1].actions;
+			const { hand_index, route, selection } = special_summons.find(item => item.route.code === code);
+			assert.deepEqual(route, { kind: code === alternative ? 'rule' : 'effect', code, index: 0 });
+			const hand = zone(updates[1].view, 'second', 'hand').cards;
+			assert.equal(hand[hand_index].code, code);
+			if (code === alternative) {
+				assert.equal(selection.min, 1);
+				assert.equal(selection.max, 1);
+				assert.deepEqual(selection.candidates.map(index => hand[index].code), [blue, blue]);
+			} else {
+				assert.equal(selection, undefined);
+			}
+			return {
+				action_id: { session, revision },
+				action: { kind: 'special_summon',
+					card: card(hand_index), route, inputs: selection ? [[card(selection.candidates[1])]] : [], player: 'self',
+					placement: { zone: 'monster', column, position: 'face_up_defense' },
+				},
+			};
+		}
+
+		const attempt = request(alternative, 2);
+		assert.equal((await seats[0].request('start', attempt)).accepted, false);
+		const invalid = { ...attempt.action, inputs: [[card(6)]] };
+		assert.equal((await seats[1].request('start', { ...attempt, action: invalid })).accepted, false);
+		await reconnect(1);
+		assert.equal((await seats[1].request('start', attempt)).accepted, true);
+		await advance([[{ cards: [blue] }]]);
+		checkMonster('second', 2, alternative, 'face_up_defense');
+		const response = question(0, 'chain_response');
+		assert.equal(response.has_hint, true);
+		assert.deepEqual(response.candidates.map(item => item.effect.code), [judgment]);
+		await reconnect(0);
+		await reply(0, [0]);
+		assert.deepEqual(zone(updates[1].view, 'second', 'graveyard').cards.map(item => item.code), [alternative]);
+		assert.equal((await seats[1].request('start', attempt)).accepted, false);
+		assert.equal((await seats[1].request('start', request(cyber, 1))).accepted, true);
+		await advance();
+		checkMonster('second', 1, cyber, 'face_up_defense');
+		assert.equal((await seats[1].request('start', request(alternative, 2))).accepted, true);
+		await advance([[{ cards: [blue] }]]);
+		checkMonster('second', 2, alternative, 'face_up_defense');
+		assert.deepEqual(updates[1].actions.special_summons, []);
 	}
 
 	async function additionalSummon(setting) {
@@ -401,19 +475,21 @@ async function play(port, room, scenario) {
 	await advance();
 	await act(0);
 	await act(0);
-	if (scenario === 'direct-set') {
+	if (scenario === 'special') {
+		await specialSummon();
+	} else if (scenario === 'direct-set') {
 		// 从单席更新直接构造盖放,同轮被拒后换线重试,全程无召唤目录查询
 		const { actions } = updates[0];
 		assert.deepEqual(actions.normal_summons, Array(5).fill([{ tributes: 0, sources: ['field'] }]));
-		const catalog = { session, revision: actions.revision, action: 'set_summon' };
-		const summon = { card: { player: 'first', zone: 'hand', index: 4 }, column: 3, tributes: [] };
-		assert.equal((await seats[1].request('start', { catalog, summon })).accepted, false);
+		const action_id = { session, revision: actions.revision };
+		const summon = { kind: 'set_summon', card: { player: 'first', zone: 'hand', index: 4 }, column: 3, tributes: [] };
+		assert.equal((await seats[1].request('start', { action_id, action: summon })).accepted, false);
 		const invalid = { ...summon, card: { ...summon.card, index: 5 } };
-		assert.equal((await seats[0].request('start', { catalog, summon: invalid })).reason, 'invalid_target');
+		assert.equal((await seats[0].request('start', { action_id, action: invalid })).reason, 'invalid_target');
 		await reconnect(0);
-		assert.equal((await seats[0].request('start', { catalog, summon })).accepted, true);
+		assert.equal((await seats[0].request('start', { action_id, action: summon })).accepted, true);
 		await advance();
-		assert.equal((await seats[0].request('start', { catalog, summon })).accepted, false);
+		assert.equal((await seats[0].request('start', { action_id, action: summon })).accepted, false);
 		assert.equal(updates[0].actions.normal_summon_remaining, false);
 		assert.deepEqual(updates[0].actions.normal_summons, []);
 		for (const [index, { view }] of updates.entries()) {

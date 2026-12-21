@@ -1,6 +1,6 @@
 #pragma once
 
-#include <cg/flow/catalog_action.hpp>
+#include <cstdint>
 
 namespace cg::flow
 {
@@ -18,8 +18,8 @@ namespace cg::flow
 		[[nodiscard]] auto operator==(const DecisionId&) const noexcept -> bool = default;
 	};
 
-	// 主动操作按局和空闲轮次定位,下标仅在该类别的可用候选中有效
-	class CatalogId
+	// 主动操作只绑定本局的空闲轮次,动作本身携带完整参数
+	class ActionId
 	{
 	public:
 		using session_type = DecisionId::session_type;
@@ -27,8 +27,7 @@ namespace cg::flow
 
 		session_type session;
 		revision_type revision;
-		CatalogAction action;
 
-		[[nodiscard]] constexpr auto operator==(const CatalogId&) const noexcept -> bool = default;
+		[[nodiscard]] constexpr auto operator==(const ActionId&) const noexcept -> bool = default;
 	};
 }

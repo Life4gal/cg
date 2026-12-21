@@ -80,6 +80,7 @@ namespace cg::client
 				{
 					empty_.add_with(*slot.column);
 				}
+
 				continue;
 			}
 
@@ -98,6 +99,20 @@ namespace cg::client
 		std::ranges::sort(pool_);
 	}
 
+	auto SummonField::empty_columns() const noexcept -> std::vector<domain::FieldColumn>
+	{
+		std::vector<domain::FieldColumn> columns;
+		for (const auto column: domain::field_columns)
+		{
+			if (empty_.contains(column))
+			{
+				columns.push_back(column);
+			}
+		}
+
+		return columns;
+	}
+
 	auto SummonField::summonable(const flow::ActionContext& actions) const noexcept -> Session::cards_type
 	{
 		Session::cards_type cards{};
@@ -108,10 +123,11 @@ namespace cg::client
 				cards.push_back({.player = player_, .zone = domain::Zone::HAND, .column = std::nullopt, .index = static_cast<std::size_t>(index)});
 			}
 		}
+
 		return cards;
 	}
 
-	auto SummonField::choices(const requirements_type& requirements, SummonDraft& draft) const noexcept -> void
+	auto SummonField::choices(const requirements_type& requirements, NormalSummonDraft& draft) const noexcept -> void
 	{
 		draft.candidates.clear();
 		draft.columns.clear();
@@ -155,20 +171,5 @@ namespace cg::client
 			}
 			selected.pop_back();
 		}
-	}
-
-	auto SummonField::ordered_tributes(const SummonDraft& draft) const noexcept -> Session::cards_type
-	{
-		Session::cards_type result{};
-		for (const auto& tribute: pool_)
-		{
-			if (const auto card = location(tribute);
-				std::ranges::contains(draft.tributes, card))
-			{
-				result.push_back(card);
-			}
-		}
-
-		return result;
 	}
 }

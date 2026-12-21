@@ -262,12 +262,6 @@ namespace cg::flow
 
 	auto Duel::advance_phase_task(const std::optional<domain::Phase> destination) noexcept -> execution::Task<result_type<>>
 	{
-		if (auto check = can_advance_phase(destination);
-			!check)
-		{
-			co_return check;
-		}
-
 		// 主要阶段和战斗阶段还有主动动作
 		// 请求退出即回合玩家放过,对方发动则回到原阶段
 		// 抽卡、准备和结束阶段已在阶段窗口询问过双方
@@ -395,6 +389,12 @@ namespace cg::flow
 
 	auto Duel::advance_phase(const std::optional<domain::Phase> destination) noexcept -> result_type<>
 	{
+		if (auto check = can_advance_phase(destination);
+			!check)
+		{
+			return check;
+		}
+
 		return decisions_.run(advance_phase_task(destination));
 	}
 }
