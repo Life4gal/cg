@@ -15,6 +15,7 @@ namespace cg::client
 
 	private:
 		domain::Player player_;
+		execution::ExtraSummonField occupied_;
 		// 双方场上的怪兽按祭品顺序排列,can_finish优先尝试能腾出己方主怪兽区的祭品
 		std::vector<tribute_type> pool_;
 		// 解放前己方主怪兽区的空列,已选祭品腾出的列由can_place另行判断
@@ -30,6 +31,8 @@ namespace cg::client
 
 		[[nodiscard]] auto empty_columns() const noexcept -> std::vector<domain::FieldColumn>;
 		[[nodiscard]] auto summonable(const flow::ActionContext& actions) const noexcept -> Session::cards_type;
+		[[nodiscard]] auto can_special_summon(const flow::SpecialSummonRouteView& route) const noexcept -> bool;
+		auto special_choices(SpecialSummonDraft& draft) const noexcept -> void;
 		[[nodiscard]] auto special_summonable(const flow::ActionContext& actions) const noexcept -> Session::cards_type;
 		auto choices(const requirements_type& requirements, NormalSummonDraft& draft) const noexcept -> void;
 	};

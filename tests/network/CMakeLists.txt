@@ -55,7 +55,11 @@ if(CG_NODE_WEBSOCKET STREQUAL "function")
 		NAME websocket_trigger
 		COMMAND "${CG_NODE_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/trigger.mjs" $<TARGET_FILE:cg-server> "${CMAKE_SOURCE_DIR}/cards"
 	)
-	set_tests_properties(client_host websocket_match websocket_trigger PROPERTIES TIMEOUT 30)
+	add_test(
+		NAME websocket_synchro
+		COMMAND "${CG_NODE_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/synchro.mjs" $<TARGET_FILE:cg-server> $<TARGET_FILE:cg-client-host> "${CMAKE_SOURCE_DIR}/tests/cards"
+	)
+	set_tests_properties(client_host websocket_match websocket_trigger websocket_synchro PROPERTIES TIMEOUT 30)
 	if(WIN32)
 		add_dependencies(cg-network-tests cg-web)
 		add_test(

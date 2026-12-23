@@ -12,6 +12,8 @@
 #include <cg/dsl/effect_ref.hpp>
 #include <cg/dsl/special_summon_route.hpp>
 
+#include <cg/execution/special_summon_parameters.hpp>
+
 #include <cg/flow/handle.hpp>
 
 namespace cg::flow
@@ -52,9 +54,16 @@ namespace cg::flow
 	class SpecialSummonAction
 	{
 	public:
+		using parameters_type = execution::SpecialSummonParameters<handles_type>;
+
+		using input_type = parameters_type::inputs_type;
+		using synchro_materials_type = parameters_type::synchro_materials_type;
+
+		using materials_type = synchro_materials_type;
+
 		Handle card;
 		dsl::SpecialSummonRoute route;
-		std::vector<handles_type> inputs;
+		parameters_type parameters;
 		domain::RelativePlayer player;
 		domain::AnyMonsterPlacement placement;
 

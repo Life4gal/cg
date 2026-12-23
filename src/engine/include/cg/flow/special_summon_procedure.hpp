@@ -5,9 +5,13 @@
 #include <span>
 
 #include <cg/domain/summon.hpp>
-#include <cg/dsl/special_summon.hpp>
+
+#include <cg/dsl/summon_procedure.hpp>
+
 #include <cg/execution/event.hpp>
 #include <cg/execution/frame.hpp>
+#include <cg/execution/synchro.hpp>
+
 #include <cg/flow/duel_action.hpp>
 #include <cg/flow/rejection.hpp>
 
@@ -27,12 +31,37 @@ namespace cg::flow
 	class SpecialSummonProcedure
 	{
 	public:
+		class Payment
+		{
+		public:
+			std::reference_wrapper<const dsl::StatementList> cost;
+			execution::Frame frame;
+		};
+
 		state::reference_slot_type card;
-		domain::MonsterPlacement placement;
+		domain::AnyMonsterPlacement placement;
 		domain::SummonMethod method;
 		std::optional<dsl::SpecialSummonRoute> limit;
-		std::reference_wrapper<const dsl::StatementList> cost;
-		execution::Frame frame;
+
+		// 仅在当前任务中保留支付帧或已核对的同调素材,不写入链环
+		std::variant<Payment, state::reference_slots_type> preparation;
+
+	private:
+		[[nodiscard]] static auto prepare_synchro(
+			state::reference_slot_type source,
+			const SpecialSummonAction& action,
+			const HandleTable& handles,
+			const state::State& state,
+			const execution::EffectExecutor& executor
+		) noexcept -> result_type<SpecialSummonProcedure>;
+
+	public:
+		[[nodiscard]] static auto synchro_requirement(
+			state::reference_slot_type source,
+			const dsl::SynchroProcedure& procedure,
+			std::span<const state::reference_slot_type> candidates,
+			const execution::EffectExecutor& executor
+		) noexcept -> execution::SynchroRequirement;
 
 		[[nodiscard]] static auto prepare(
 			const SpecialSummonAction& action,

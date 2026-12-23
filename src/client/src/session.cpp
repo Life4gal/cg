@@ -249,21 +249,7 @@ namespace cg::client
 			return true;
 		}
 
-		auto* special = std::get_if<SpecialSummonDraft>(&draft_);
-		if (!special || !std::ranges::contains(special->columns, column))
-		{
-			return false;
-		}
-
-		special->column = column;
-		special->position.reset();
-		special->positions = {domain::Position::FACE_UP_ATTACK};
-		if (special->routes[*special->route].allow_defense)
-		{
-			special->positions.push_back(domain::Position::FACE_UP_DEFENSE);
-		}
-
-		return true;
+		return select_destination(domain::MonsterLocation{column});
 	}
 
 	auto Session::undo() noexcept -> bool
@@ -302,7 +288,8 @@ namespace cg::client
 			special->position.reset();
 			return true;
 		}
-		if (!special->column)
+
+		if (!special->destination.has_value())
 		{
 			if (!special->selected.empty())
 			{
@@ -317,6 +304,7 @@ namespace cg::client
 				return cancel();
 			}
 		}
+
 		refresh_special_choices(*special);
 
 		return true;
@@ -359,20 +347,33 @@ namespace cg::client
 		}
 
 		const auto& route = special->routes[*special->route];
-		std::vector<cards_type> inputs;
-		if (route.selection)
+		flow::action::SpecialSummon action
 		{
-			inputs.push_back(special->selected);
-		}
-		return submit(flow::action::SpecialSummon
+				.card = special->card,
+				.route = route.route,
+				.parameters = {},
+				.player = domain::RelativePlayer::SELF,
+				.placement = domain::make_placement(*special->destination, *special->position),
+		};
+
+		if (std::holds_alternative<execution::SynchroRequirement>(route.requirement))
+		{
+			const auto& selected = special->selected;
+			action.parameters = flow::action::SpecialSummon::synchro_materials_type
 			{
-					.card = special->card,
-					.route = route.route,
-					.inputs = std::move(inputs),
-					.player = domain::RelativePlayer::SELF,
-					.placement = domain::MonsterPlacement{.column = *special->column, .position = *special->position},
-			}
-		);
+					.tuner = selected.front(),
+					.non_tuners = {selected.begin() + 1, selected.end()}
+			};
+		}
+		else if (std::holds_alternative<flow::SpecialSummonRouteView::HandSelection>(route.requirement))
+		{
+			action.parameters = flow::action::SpecialSummon::inputs_type
+			{
+					.groups = {special->selected}
+			};
+		}
+
+		return submit(std::move(action));
 	}
 
 	auto Session::resolve(const request_id_type request, const result_type& result) noexcept -> bool

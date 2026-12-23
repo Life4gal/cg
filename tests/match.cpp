@@ -481,7 +481,14 @@ TEST_CASE("flow::SpecialSummon 主动特召校验、宣言与成功记账")
 	setup.state.cards.at(hand[1]).code = alternative;
 	setup.state.cards.at(hand[4]).code = reborn;
 	const domain::MonsterPlacement placement{Column::C3, Position::FACE_UP_DEFENSE};
-	flow::SpecialSummonAction action{hand[0], dsl::SummonProcedureRef{alternative, 0}, {{hand[3]}}, domain::RelativePlayer::SELF, placement};
+	flow::SpecialSummonAction action
+	{
+			hand[0],
+			dsl::SummonProcedureRef{alternative, 0},
+			flow::SpecialSummonAction::input_type{{{hand[3]}}},
+			domain::RelativePlayer::SELF,
+			placement
+	};
 	const auto reject = [&](const flow::SpecialSummonAction& invalid, const Reason expected = Reason::INVALID_TARGET)
 	{
 		const auto before = session.hash();
@@ -516,13 +523,13 @@ TEST_CASE("flow::SpecialSummon 主动特召校验、宣言与成功记账")
 		bad.route = dsl::EffectRef{alternative, 0};
 		reject(bad);
 		bad = action;
-		bad.inputs = {};
+		std::get<flow::SpecialSummonAction::input_type>(bad.parameters).groups = {};
 		reject(bad);
-		bad.inputs = {{hand[3]}, {hand[3]}};
+		std::get<flow::SpecialSummonAction::input_type>(bad.parameters).groups = {{hand[3]}, {hand[3]}};
 		reject(bad);
 		for (const auto handle: {flow::Handle{}, hand[1], hand[2], other[0]})
 		{
-			bad.inputs = {{handle}};
+			std::get<flow::SpecialSummonAction::input_type>(bad.parameters).groups = {{handle}};
 			reject(bad);
 		}
 		bad = action;
@@ -650,7 +657,7 @@ TEST_CASE("flow::SpecialSummon 主动特召校验、宣言与成功记账")
 		setup.state.cards.at(hand[0]).code = cyber;
 		setup.state.cards.at(hand[1]).code = cyber;
 		action.route = dsl::EffectRef{cyber, 0};
-		action.inputs.clear();
+		std::get<flow::SpecialSummonAction::input_type>(action.parameters).groups.clear();
 		REQUIRE(session.restore(setup).has_value());
 		reject(action);
 		setup.state.cards.at(other[0]).placement = domain::MonsterPlacement{Column::C1, Position::FACE_UP_ATTACK};
@@ -712,7 +719,10 @@ TEST_CASE("flow::SpecialSummon 两条无输入路线按定义重放,成功限次
 
 	std::array menu{dsl::SummonProcedureRef{code, 1}, dsl::SummonProcedureRef{code, 0}};
 	const flow::SpecialSummonAction action{
-			.card = hand[0], .route = menu.front(), .inputs = {}, .player = domain::RelativePlayer::SELF,
+			.card = hand[0],
+			.route = menu.front(),
+			.parameters = {},
+			.player = domain::RelativePlayer::SELF,
 			.placement = domain::MonsterPlacement{domain::FieldColumn::C1, domain::Position::FACE_UP_ATTACK}
 	};
 	REQUIRE(checked_status(session.start(action)) == Status::IDLE);
@@ -772,7 +782,10 @@ TEST_CASE("flow::SpecialSummon 未分类效果按支付后的来源记录出场,
 	const auto& hand = setup.state.player_boards[0].selection_order;
 	REQUIRE(session.restore(setup).has_value());
 	flow::SpecialSummonAction action{
-			.card = hand[0], .route = dsl::EffectRef{code, 0}, .inputs = {{hand[0], hand[1]}}, .player = domain::RelativePlayer::SELF,
+			.card = hand[0],
+			.route = dsl::EffectRef{code, 0},
+			.parameters = flow::SpecialSummonAction::input_type{{{hand[0], hand[1]}}},
+			.player = domain::RelativePlayer::SELF,
 			.placement = domain::MonsterPlacement{domain::FieldColumn::C1, domain::Position::FACE_UP_ATTACK}
 	};
 	REQUIRE(checked_status(session.start(action)) == Status::IDLE);
@@ -787,7 +800,7 @@ TEST_CASE("flow::SpecialSummon 未分类效果按支付后的来源记录出场,
 	CHECK(summoned.effect_uses.front().count == 1);
 	REQUIRE(session.restore(result).has_value());
 	action.card = hand[2];
-	action.inputs = {{hand[2], hand[3]}};
+	std::get<flow::SpecialSummonAction::input_type>(action.parameters).groups = {{hand[2], hand[3]}};
 	action.placement = domain::MonsterPlacement{domain::FieldColumn::C2, domain::Position::FACE_UP_ATTACK};
 	const auto rejected = session.start(action);
 	REQUIRE_FALSE(rejected.has_value());

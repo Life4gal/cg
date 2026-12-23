@@ -9,6 +9,8 @@
 #include <cg/dsl/expression.hpp>
 #include <cg/dsl/special_summon.hpp>
 
+#include <cg/execution/synchro.hpp>
+
 namespace cg::dsl
 {
 	// 素材说明
@@ -45,10 +47,16 @@ namespace cg::dsl
 	class SynchroProcedure
 	{
 	public:
+		using size_type = execution::SynchroRequirement::size_type;
+
 		// 调整
 		Expression tuner;
 		// 非调整
 		Expression non_tuner;
+
+		// 调整恰一只,两个表达式只进一步限制各自角色的候选
+		size_type min_non_tuners;
+		std::optional<size_type> max_non_tuners;
 
 		[[nodiscard]] constexpr auto operator==(const SynchroProcedure&) const -> bool = default;
 	};

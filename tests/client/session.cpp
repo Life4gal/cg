@@ -339,12 +339,12 @@ TEST_CASE("client::Session 主动特召按本席实例完成手续,确认后才�
 		REQUIRE(actor.apply(driver.restore(setup).value().second));
 		CHECK(actor.special_summonable() == std::vector{hand(4)});
 		REQUIRE(actor.begin_special_summon(hand(4)));
-		CHECK(actor.special_summon_draft()->columns.size() == 5);
+		CHECK(actor.special_summon_draft()->destinations.size() == 5);
 		REQUIRE(actor.select_column(Column::C1));
 		REQUIRE(actor.select_position(Position::FACE_UP_ATTACK));
 		const auto request = actor.confirm().value();
 		const auto& input = std::get<Special>(request.action);
-		CHECK(input.inputs.empty());
+		CHECK(std::get<Special::inputs_type>(input.parameters).groups.empty());
 		CHECK(input.route == dsl::SpecialSummonRoute{dsl::EffectRef{cyber, 0}});
 
 		instances.at(own[2]).code = white;
@@ -383,9 +383,9 @@ TEST_CASE("client::Session 主动特召按本席实例完成手续,确认后才�
 		REQUIRE(actor.undo());
 		CHECK_FALSE(actor.special_summon_draft()->position);
 		REQUIRE(actor.undo());
-		CHECK_FALSE(actor.special_summon_draft()->column);
+		CHECK_FALSE(actor.special_summon_draft()->destination);
 		REQUIRE(actor.undo());
-		CHECK(actor.special_summon_draft()->columns.empty());
+		CHECK(actor.special_summon_draft()->destinations.empty());
 		REQUIRE(actor.cancel());
 		CHECK(actor.special_summon_draft() == nullptr);
 		CHECK(driver.reconnect(first).value().view.disclosures.empty());
@@ -404,7 +404,7 @@ TEST_CASE("client::Session 主动特召按本席实例完成手续,确认后才�
 		CHECK_FALSE(driver.start(first, request.id, request.action));
 		static_assert(!std::is_constructible_v<flow::PlayerAction, std::size_t>);
 		auto invalid = std::get<Special>(request.action);
-		invalid.inputs = {{hand(5)}};
+		std::get<Special::inputs_type>(invalid.parameters).groups = {{hand(5)}};
 		const auto rejected = driver.start(second, request.id, invalid);
 		REQUIRE_FALSE(rejected);
 		REQUIRE(actor.resolve(request.request, std::unexpected{service::PlayerError{rejected.error().reason}}));
@@ -418,8 +418,8 @@ TEST_CASE("client::Session 主动特召按本席实例完成手续,确认后才�
 		CHECK(record.steps.size() == 3);
 		const auto& action = std::get<flow::SpecialSummonAction>(std::get<flow::DuelAction>(record.steps.back().input));
 		CHECK(action.card == own[1]);
-		REQUIRE(action.inputs.size() == 1);
-		CHECK(action.inputs.front() == std::vector{own[3]});
+		REQUIRE(std::get<flow::SpecialSummonAction::input_type>(action.parameters).groups.size() == 1);
+		CHECK(std::get<flow::SpecialSummonAction::input_type>(action.parameters).groups.front() == std::vector{own[3]});
 		CHECK(result.second.view.disclosures.empty());
 		REQUIRE(result.first.view.disclosures.size() == 1);
 		CHECK(result.first.view.disclosures.front().cards == std::vector{white});

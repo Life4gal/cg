@@ -279,21 +279,21 @@ async function play(port, room, scenario) {
 		const card = index => ({ player: 'second', zone: 'hand', index });
 		function request(code, column) {
 			const { revision, special_summons } = updates[1].actions;
-			const { hand_index, route, selection } = special_summons.find(item => item.route.code === code);
+			const { card: source, route, selection } = special_summons.find(item => item.route.code === code);
 			assert.deepEqual(route, { kind: code === alternative ? 'rule' : 'effect', code, index: 0 });
 			const hand = zone(updates[1].view, 'second', 'hand').cards;
-			assert.equal(hand[hand_index].code, code);
+			assert.equal(hand[source.index].code, code);
 			if (code === alternative) {
 				assert.equal(selection.min, 1);
 				assert.equal(selection.max, 1);
-				assert.deepEqual(selection.candidates.map(index => hand[index].code), [blue, blue]);
+				assert.deepEqual(selection.candidates.map(({ index }) => hand[index].code), [blue, blue]);
 			} else {
 				assert.equal(selection, undefined);
 			}
 			return {
 				action_id: { session, revision },
 				action: { kind: 'special_summon',
-					card: card(hand_index), route, inputs: selection ? [[card(selection.candidates[1])]] : [], player: 'self',
+					card: source, route, inputs: selection ? [[selection.candidates[1]]] : [], player: 'self',
 					placement: { zone: 'monster', column, position: 'face_up_defense' },
 				},
 			};

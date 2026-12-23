@@ -161,12 +161,13 @@ namespace cg::flow
 			co_return std::unexpected{std::move(from.error())};
 		}
 
+		auto* materials = std::get_if<state::reference_slots_type>(&procedure.preparation);
 		SummonAttempt attempt
 		{
 				.card = procedure.card,
 				.method = procedure.method,
 				.from = *from,
-				.materials = {},
+				.materials = materials ? std::move(*materials) : state::reference_slots_type{},
 				.limit = procedure.limit
 		};
 		co_return co_await finish_summon(std::move(attempt), std::move(windows));
@@ -398,7 +399,7 @@ namespace cg::flow
 			return fail(domain::RejectReason::NOT_YOUR_TURN, "not your monster");
 		}
 
-		if (state::zone_of(card) != domain::Zone::MONSTER || !state::is_face_up(card.get()) || !state::is_defense(card.get()) && !state::is_attack(card.get()))
+		if (!state::is_monster_zone(card) || !state::is_face_up(card.get()) || !state::is_defense(card.get()) && !state::is_attack(card.get()))
 		{
 			return fail(domain::RejectReason::INVALID_TARGET, "only a face-up monster on the field can change position");
 		}
@@ -444,7 +445,7 @@ namespace cg::flow
 			return fail(domain::RejectReason::NOT_YOUR_TURN, "not your monster");
 		}
 
-		if (state::zone_of(card) != domain::Zone::MONSTER || !state::is_face_down(card.get()))
+		if (!state::is_monster_zone(card) || !state::is_face_down(card.get()))
 		{
 			return fail(domain::RejectReason::INVALID_TARGET, "flip summon requires a face-down monster on the field");
 		}

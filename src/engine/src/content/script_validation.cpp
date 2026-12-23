@@ -565,6 +565,27 @@ namespace cg::content
 							},
 							[&](const dsl::SynchroProcedure& body) noexcept -> void
 							{
+								const auto& identity = script_.get().identity;
+								const auto* monster = std::get_if<dsl::CardIdentity::Monster>(&identity.kind);
+
+								if (
+									!monster ||
+									!identity.subtypes.contains(domain::CardSubtype::SYNCHRO) ||
+									!std::to_underlying(monster->level) ||
+									identity.subtypes.contains(domain::CardSubtype::XYZ) ||
+									monster->link_marker
+								)
+								{
+									fail(path, "synchro requires a SYNCHRO monster with a level");
+								}
+								if (
+									!body.min_non_tuners ||
+									(body.max_non_tuners && *body.max_non_tuners < body.min_non_tuners)
+								)
+								{
+									fail(path, "invalid non-tuner count range");
+								}
+
 								check(body.tuner, type_boolean_, path + ".tuner", type_card_);
 								check(body.non_tuner, type_boolean_, path + ".non_tuner", type_card_);
 							},

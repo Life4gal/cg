@@ -137,6 +137,30 @@ namespace cg::flow
 			mix(handle.has_value() ? static_cast<std::uint64_t>(handle->raw()) + 1 : 0);
 		};
 
+		// 卡密相同的实例也可有不同的素材关系,恢复后以本局句柄核对
+		for (const auto& [handle, card]: handles_.entries())
+		{
+			const auto& materials = card.get().summon_record().materials;
+			const auto& overlays = card.get().overlays();
+
+			if (!materials.empty() || !overlays.empty())
+			{
+				mix(handle.raw());
+
+				mix(materials.size());
+				for (const auto material: materials)
+				{
+					mix_card(material);
+				}
+
+				mix(overlays.size());
+				for (const auto overlay: overlays)
+				{
+					mix_card(overlay);
+				}
+			}
+		}
+
 		// ---- 回合与阶段 ----
 		mix(static_cast<std::uint64_t>(turn_.turn_id()));
 		mix(static_cast<std::uint64_t>(turn_.turn_player()));

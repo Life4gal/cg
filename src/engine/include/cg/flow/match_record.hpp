@@ -18,8 +18,8 @@ namespace cg::flow
 		friend class MatchReplay;
 
 	public:
-		// v8:所有主动操作统一记录DuelAction,阶段推进显式指定目的地
-		constexpr static std::uint32_t current_version = 8;
+		// v9:主动特召区分手续输入与同调素材,检查值覆盖实例间的召唤素材关系
+		constexpr static std::uint32_t current_version = 9;
 
 		class Initialize {};
 

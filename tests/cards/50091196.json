@@ -1,0 +1,15 @@
+{
+	"identity": {
+		"monster": {
+			"tags": ["SYNCHRO", "TUNER"],
+			"attribute": "LIGHT",
+			"race": "MACHINE",
+			"level": 2,
+			"attack": 200,
+			"defense": 1500
+		}
+	},
+	"summons": [
+		{"method": "synchro", "tuner": true, "non_tuner": true, "max_non_tuners": 1}
+	]
+}

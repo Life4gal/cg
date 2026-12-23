@@ -78,10 +78,45 @@ namespace cg::flow
 
 		const auto special = [](const SpecialSummonRouteView& entry) noexcept -> nlohmann::json
 		{
-			nlohmann::json value{{"hand_index", entry.hand_index}, {"route", route(entry.route)}, {"allow_defense", entry.allow_defense}};
-			if (const auto& selection = entry.selection)
+			nlohmann::json value
 			{
-				value["selection"] = {{"min", selection->min}, {"max", selection->max}, {"candidates", selection->candidates}};
+					{"card", entry.card},
+					{"route", route(entry.route)},
+					{"allow_defense", entry.allow_defense}
+			};
+
+			if (const auto* selection = std::get_if<SpecialSummonRouteView::HandSelection>(&entry.requirement))
+			{
+				value["selection"] =
+				{
+						{"min", selection->min},
+						{"max", selection->max},
+						{"candidates", selection->candidates}
+				};
+			}
+
+			if (const auto* synchro = std::get_if<execution::SynchroRequirement>(&entry.requirement))
+			{
+				auto& input = value["synchro"];
+
+				input["level"] = synchro->level;
+				input["min"] = synchro->min_non_tuners;
+				if (synchro->max_non_tuners)
+				{
+					input["max"] = *synchro->max_non_tuners;
+				}
+				input["candidates"] = choices(
+					synchro->candidates,
+					[](const execution::SynchroCandidate& candidate) noexcept -> nlohmann::json
+					{
+						return {
+								{"zone", name(domain::zone_of(candidate.location))},
+								{"column", std::to_underlying(*domain::column_of(candidate.location))},
+								{"level", candidate.level},
+								{"tuner", candidate.tuner}
+						};
+					}
+				);
 			}
 
 			return value;
@@ -207,23 +242,36 @@ namespace cg::flow
 					},
 					[](const action::SpecialSummon& summon) noexcept -> nlohmann::json
 					{
-						const auto& placement = std::get<domain::MonsterPlacement>(summon.placement);
-						return
+						nlohmann::json value
 						{
 								{"kind", "special_summon"},
 								{"card", summon.card},
 								{"route", route(summon.route)},
-								{"inputs", summon.inputs},
 								{"player", "self"},
 								{
 										"placement",
 										{
-												{"zone", "monster"},
-												{"column", std::to_underlying(placement.column)},
-												{"position", name(placement.position)}
+												{"zone", name(domain::zone_of(summon.placement))},
+												{"column", std::to_underlying(*domain::column_of(summon.placement))},
+												{"position", name(*domain::position_of(summon.placement))}
 										}
 								}
 						};
+
+						if (const auto* materials = std::get_if<action::SpecialSummon::synchro_materials_type>(&summon.parameters))
+						{
+							value["synchro"] =
+							{
+									{"tuner", materials->tuner},
+									{"non_tuners", materials->non_tuners}
+							};
+						}
+						else
+						{
+							value["inputs"] = std::get<action::SpecialSummon::inputs_type>(summon.parameters).groups;
+						}
+
+						return value;
 					},
 					[](const action::FlipSummon& summon) noexcept -> nlohmann::json
 					{

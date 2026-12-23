@@ -420,17 +420,19 @@ export class Arena {
 	}
 
 	showSummon(draft) {
-		const { card, action, candidates, columns, column, position } = draft;
+		const { card, action, candidates, position } = draft;
+		const destinations = draft.destinations ?? draft.columns.map(column => monsterZone(this.view, column));
+		const synchro = card.zone === 'extra_deck';
 		const special = action === 'special_summon';
 		controls.className = 'summon-draft';
-		controls.append(element('h2', '', actions[action]));
+		controls.append(element('h2', '', synchro ? '同调召唤' : actions[action]));
 		targets.get(locationKey(card)).classList.add('summoning');
 		if (draft.routes?.length) {
 			for (const [index, kind] of draft.routes.entries()) {
 				const label = kind === 'rule' ? '召唤手续' : '自身效果';
 				controls.append(button(label + ' · ' + (index + 1), () => this.intent('select_route', { index })));
 			}
-		} else if (column !== undefined) {
+		} else if (draft.destination) {
 			const menu = element('div', 'positions');
 			for (const [index, name] of draft.positions.entries()) {
 				const choice = button(positions[name], () => this.intent('select_position', { index }), name);
@@ -440,8 +442,8 @@ export class Arena {
 			controls.append(element('span', '', '选择表示形式'), menu);
 			if (position) controls.append(button('确认特殊召唤', () => this.intent('confirm'), 'primary'));
 		} else {
-			const prompt = special ? '选择手牌' : '选择祭品';
-			controls.append(element('span', '', candidates.length ? prompt + (columns.length ? '或落点' : '') : '选择落点'));
+			const prompt = synchro ? (draft.selected.length ? '选择非调整' : '选择调整') : special ? '选择手牌' : '选择祭品';
+			controls.append(element('span', '', candidates.length ? prompt + (destinations.length ? '或落点' : '') : '选择落点'));
 		}
 		const toggle = (index, selected) => this.intent(special ? 'toggle_input' : 'toggle_tribute', { index, selected });
 		highlight(candidates, index => toggle(index, false), special ? 'available' : 'tribute');
@@ -451,12 +453,12 @@ export class Arena {
 			slot.onclick = () => toggle(index, true);
 			controls.append(button('撤回 · ' + describe(this.view, location), () => toggle(index, true)));
 		}
-		// 解放腾出的格位可以直接选为落点,撤回操作仍可在右侧进行
-		for (const [index, column] of columns.entries()) {
-			const slot = targets.get(locationKey(monsterZone(this.view, column)));
+		// 素材腾出的格可直接点选,撤回仍可在右侧进行。共享格不按同列主区定位。
+		for (const [index, destination] of destinations.entries()) {
+			const slot = targets.get(locationKey(destination));
 			slot.classList.add('available', 'destination');
-			if (column === draft.column) slot.classList.add('chosen');
-			slot.onclick = () => this.intent('select_column', { index });
+			if (draft.destination && locationKey(destination) === locationKey(draft.destination)) slot.classList.add('chosen');
+			slot.onclick = () => this.intent(special ? 'select_destination' : 'select_column', { index });
 		}
 		controls.append(button('上一步', () => this.intent('undo')), button('取消', () => this.intent('cancel')));
 	}

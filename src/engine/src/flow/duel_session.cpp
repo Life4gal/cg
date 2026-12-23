@@ -82,7 +82,7 @@ namespace cg::flow
 		return duel_.place_normal_summon(*monster, summon.column, summon.type, std::move(materials));
 	}
 
-	auto DuelSession::prepare(const DuelAction& action) noexcept -> result_type<action_task_type>
+	auto DuelSession::prepare(DuelAction& action) noexcept -> result_type<action_task_type>
 	{
 		const auto& handles = duel_.handles();
 
@@ -107,12 +107,21 @@ namespace cg::flow
 			return prepare_summon(*summon);
 		}
 
-		if (const auto* summon = std::get_if<SpecialSummonAction>(&action))
+		if (auto* summon = std::get_if<SpecialSummonAction>(&action))
 		{
 			auto procedure = duel_.prepare_special_summon(*summon);
 			if (!procedure)
 			{
 				return std::unexpected{std::move(procedure.error())};
+			}
+
+			if (auto* selection = std::get_if<SpecialSummonAction::synchro_materials_type>(&summon->parameters))
+			{
+				const auto& materials = std::get<state::reference_slots_type>(procedure->preparation);
+				for (std::size_t i = 1; i < materials.size(); ++i)
+				{
+					selection->non_tuners[i - 1] = *handles.handle_of(materials[i]);
+				}
 			}
 
 			return duel_.place_special_summon(*std::move(procedure));

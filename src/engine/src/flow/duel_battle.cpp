@@ -94,7 +94,7 @@ namespace cg::flow
 				{
 						.declared_target = target,
 						.target = target,
-						.opponent_monsters = query.count_zones_card(domain::opponent_of(turn_.turn_player()), domain::monster_zones),
+						.opponent_monsters = query.count_zones_card_controlled(domain::opponent_of(turn_.turn_player()), domain::monster_zones),
 				},
 		};
 
@@ -393,7 +393,7 @@ namespace cg::flow
 
 		const state::Query query{state_};
 
-		if (const auto opponent_empty = query.is_zones_empty(domain::opponent_of(turn_.turn_player()), domain::monster_zones);
+		if (const auto opponent_empty = query.count_zones_card_controlled(domain::opponent_of(turn_.turn_player()), domain::monster_zones) == 0;
 			!direct_attack_allowed(attacker, opponent_empty))
 		{
 			return fail(domain::RejectReason::INVALID_TARGET, "direct attack requires an empty opponent field or a direct-attack effect");

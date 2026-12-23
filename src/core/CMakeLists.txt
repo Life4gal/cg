@@ -54,6 +54,8 @@ target_sources(
 	include/cg/execution/attack_choice.hpp
 	include/cg/execution/disclosure.hpp
 	include/cg/execution/normal_summon_requirement.hpp
+	include/cg/execution/synchro.hpp
+	include/cg/execution/special_summon_parameters.hpp
 )
 
 target_compile_features(${PROJECT_NAME} INTERFACE cxx_std_23)

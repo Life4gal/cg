@@ -24,16 +24,21 @@ namespace cg::dsl
 		// 效果
 		EffectList effects;
 
+		[[nodiscard]] auto find_summon(const SummonProcedureRef& ref) const noexcept -> const SummonProcedure*
+		{
+			if (ref.code != identity.code || ref.index >= summons.size())
+			{
+				return nullptr;
+			}
+
+			return &summons[ref.index];
+		}
+
 		[[nodiscard]] auto find_special_summon(const SpecialSummonRoute& route) const noexcept -> const SpecialSummonSpec*
 		{
 			if (const auto* ref = std::get_if<SummonProcedureRef>(&route))
 			{
-				if (ref->code != identity.code || ref->index >= summons.size())
-				{
-					return nullptr;
-				}
-
-				const auto* proc = std::get_if<RuleSpecialProcedure>(&summons[ref->index]);
+				const auto* proc = std::get_if<RuleSpecialProcedure>(find_summon(*ref));
 				if (proc == nullptr)
 				{
 					return nullptr;

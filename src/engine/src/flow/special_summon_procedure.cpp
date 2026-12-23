@@ -83,7 +83,19 @@ namespace cg::flow
 					return;
 				}
 
-				std::optional<SpecialSummonRouteView::HandSelection> selection;
+				SpecialSummonRouteView entry
+				{
+						.card =
+						{
+								.player = player,
+								.zone = domain::Zone::HAND,
+								.column = std::nullopt,
+								.index = index
+						},
+						.route = route,
+						.allow_defense = !resolver.contains_card_subtype(card, domain::CardSubtype::LINK),
+						.requirement = SpecialSummonRouteView::NoSelection{}
+				};
 				if (spec->inputs.empty())
 				{
 					if (!interpreter.bind_special_summon(route, player, card, {}))
@@ -99,7 +111,7 @@ namespace cg::flow
 						return;
 					}
 
-					selection.emplace(options->min, options->max, std::vector<std::size_t>{});
+					auto& selection = entry.requirement.emplace<SpecialSummonRouteView::HandSelection>(options->min, options->max, CardLocations{});
 					for (const auto candidate: options->candidates)
 					{
 						const auto found = std::ranges::find(hand, candidate);
@@ -108,18 +120,18 @@ namespace cg::flow
 							return;
 						}
 
-						selection->candidates.push_back(static_cast<std::size_t>(found - hand.begin()));
+						selection.candidates.push_back(
+							{
+									.player = player,
+									.zone = domain::Zone::HAND,
+									.column = std::nullopt,
+									.index = static_cast<std::size_t>(found - hand.begin())
+							}
+						);
 					}
 				}
 
-				result.push_back(
-					{
-							.hand_index = index,
-							.route = route,
-							.allow_defense = !resolver.contains_card_subtype(card, domain::CardSubtype::LINK),
-							.selection = std::move(selection),
-					}
-				);
+				result.push_back(std::move(entry));
 			};
 
 			for (std::size_t i = 0; i < script->summons.size(); ++i)
@@ -129,6 +141,55 @@ namespace cg::flow
 			for (const auto& effect: script->effects)
 			{
 				project(dsl::EffectRef{.code = *code, .index = effect.index});
+			}
+		}
+
+		const auto extra = query.collect_zone_card(player, domain::Zone::EXTRA_DECK);
+		if (extra.empty())
+		{
+			return result;
+		}
+
+		const auto field = query.collect_zones_card(player, domain::monster_zones);
+		for (std::size_t index = 0; index < extra.size(); ++index)
+		{
+			const auto card = extra[index];
+			const auto code = card.get().code();
+			if (
+				!code.has_value() ||
+				!state::is_face_down(card) ||
+				card.get().controller() != player ||
+				!resolver.contains_card_subtype(card, domain::CardSubtype::SYNCHRO)
+			)
+			{
+				continue;
+			}
+
+			const auto* script = duel.executor_.card_set().find_script(*code);
+			if (!script)
+			{
+				continue;
+			}
+
+			for (std::size_t i = 0; i < script->summons.size(); ++i)
+			{
+				if (const auto* procedure = std::get_if<dsl::SynchroProcedure>(&script->summons[i]))
+				{
+					result.push_back(
+						{
+								.card =
+								{
+										.player = player,
+										.zone = domain::Zone::EXTRA_DECK,
+										.column = std::nullopt,
+										.index = index
+								},
+								.route = dsl::SummonProcedureRef{.code = *code, .index = i},
+								.allow_defense = true,
+								.requirement = SpecialSummonProcedure::synchro_requirement(card, *procedure, field, duel.executor_),
+						}
+					);
+				}
 			}
 		}
 
@@ -156,9 +217,15 @@ namespace cg::flow
 			return fail(NOT_YOUR_TURN, "not your card");
 		}
 
+		if (std::holds_alternative<SpecialSummonAction::synchro_materials_type>(action.parameters))
+		{
+			return prepare_synchro(*source, action, handles, state, executor);
+		}
+
+		const auto& groups = std::get<SpecialSummonAction::input_type>(action.parameters).groups;
 		const auto* script = executor.card_set().find_script(*source->get().code());
 		const auto* spec = script ? script->find_special_summon(action.route) : nullptr;
-		if (!spec || action.inputs.size() != spec->inputs.size() || !executor.state_resolver().contains_card_type(*source, domain::CardType::MONSTER))
+		if (!spec || groups.size() != spec->inputs.size() || !executor.state_resolver().contains_card_type(*source, domain::CardType::MONSTER))
 		{
 			return fail(INVALID_TARGET, "invalid special summon route or inputs");
 		}
@@ -189,8 +256,8 @@ namespace cg::flow
 		}
 
 		std::vector<execution::Group> inputs;
-		inputs.reserve(action.inputs.size());
-		for (const auto& group: action.inputs)
+		inputs.reserve(groups.size());
+		for (const auto& group: groups)
 		{
 			auto& selected = inputs.emplace_back();
 			for (const auto handle: group)
@@ -229,21 +296,34 @@ namespace cg::flow
 				.placement = *destination,
 				.method = std::holds_alternative<dsl::SummonProcedureRef>(action.route) ? domain::SummonMethod::RULE_SPECIAL : domain::SummonMethod::EFFECT_SPECIAL,
 				.limit = *limited ? std::optional{action.route} : std::nullopt,
-				.cost = spec->cost,
-				.frame = *std::move(bindings),
+				.preparation = Payment{.cost = spec->cost, .frame = *std::move(bindings)},
 		};
 	}
 
 	auto SpecialSummonProcedure::place(state::State& state, const execution::EffectExecutor& executor, execution::EventWindowList& windows) noexcept -> result_type<domain::Placement>
 	{
+		state::Modify modify{state};
+
 		const auto player = card.get().controller();
-		if (!cost.get().empty())
+		if (const auto* materials = std::get_if<state::reference_slots_type>(&preparation))
+		{
+			const auto first = windows.size();
+			for (const auto material: *materials)
+			{
+				modify.move_to_graveyard(modify.acquire(material), {domain::Reason::SYNCHRO});
+				windows.emplace_back(domain::EventCode::SENT_TO_GRAVEYARD, material);
+			}
+
+			windows.group_from(first);
+		}
+		else if (auto& payment = std::get<Payment>(preparation);
+			!payment.cost.get().empty())
 		{
 			execution::Context context{player, card};
-			context.frame = std::move(frame);
+			context.frame = std::move(payment.frame);
 			context.mode = execution::InvokeMode::PAY_COST;
 
-			if (!executor.interpreter().execute(cost, context))
+			if (!executor.interpreter().execute(payment.cost, context))
 			{
 				return fail(domain::RejectReason::RESOLUTION_FAILED, "special summon payment failed");
 			}
@@ -251,10 +331,15 @@ namespace cg::flow
 			windows.append_range(context.pending_events | std::views::as_rvalue);
 		}
 
-		state::Modify modify{state};
-
 		const auto from = card.get().placement();
-		modify.move_to_monster(modify.acquire(card), player, {domain::Reason::SUMMON}, placement);
+		if (const auto* main = std::get_if<domain::MonsterPlacement>(&placement))
+		{
+			modify.move_to_monster(modify.acquire(card), player, {domain::Reason::SUMMON}, *main);
+		}
+		else
+		{
+			modify.move_to_extra_monster(modify.acquire(card), {domain::Reason::SUMMON}, std::get<domain::ExtraMonsterPlacement>(placement));
+		}
 
 		return from;
 	}

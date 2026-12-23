@@ -67,9 +67,13 @@ namespace cg::service
 					size_type{0},
 					[](size_type total, const flow::SpecialSummonRouteView& requirement) noexcept -> size_type
 					{
-						if (requirement.selection.has_value())
+						if (const auto* selection = std::get_if<flow::SpecialSummonRouteView::HandSelection>(&requirement.requirement))
 						{
-							total += storage(requirement.selection->candidates);
+							total += storage(selection->candidates);
+						}
+						else if (const auto* synchro = std::get_if<execution::SynchroRequirement>(&requirement.requirement))
+						{
+							total += storage(synchro->candidates);
 						}
 
 						return total;

@@ -717,6 +717,36 @@ namespace cg::domain
 		return domain::is_any_column_of(location, {FieldColumn::PENDULUM_LEFT, FieldColumn::PENDULUM_RIGHT});
 	}
 
+	template<typename L>
+		requires(std::is_same_v<L, Location> || std::is_same_v<L, AnyBagLocation> || std::is_same_v<L, AnyFieldLocation> || std::is_same_v<L, AnyMonsterLocation>)
+	constexpr auto set_column(L& location, const FieldColumn new_column) noexcept -> void
+	{
+		return std::visit(
+			[new_column]<typename T>(T& l) noexcept -> void
+			{
+				// MonsterLocation/ExtraMonsterLocation/SpellTrapLocation
+				if constexpr (requires { l.column; })
+				{
+					l.column = new_column;
+				}
+				else
+				{
+					//
+				}
+			},
+			location
+		);
+	}
+
+	template<typename L>
+		requires(std::is_same_v<L, Location> || std::is_same_v<L, AnyBagLocation> || std::is_same_v<L, AnyFieldLocation> || std::is_same_v<L, AnyMonsterLocation>)
+	[[nodiscard]] constexpr auto new_column_of(const L& location, const FieldColumn new_column) noexcept -> L
+	{
+		L new_location{location};
+		domain::set_column(new_location, new_column);
+		return new_location;
+	}
+
 	// ===========================================================================
 	// LOCATION ==> LOCATION
 	// ===========================================================================
@@ -729,6 +759,32 @@ namespace cg::domain
 			[]<typename T>(const T& l) noexcept -> Location
 			{
 				return {l};
+			},
+			location
+		);
+	}
+
+	// ===========================================================================
+	// LOCATION ==> PLACEMENT
+	// ===========================================================================
+
+	template<typename L>
+		requires(std::is_same_v<L, MonsterLocation> || std::is_same_v<L, ExtraMonsterLocation>)
+	[[nodiscard]] constexpr auto make_placement(const L& location, const Position position) noexcept -> std::conditional_t<std::is_same_v<L, MonsterLocation>, MonsterPlacement, ExtraMonsterPlacement>
+	{
+		using type = std::conditional_t<std::is_same_v<L, MonsterLocation>, MonsterPlacement, ExtraMonsterPlacement>;
+
+		return type{.column = location.column, .position = position};
+	}
+
+	template<typename L>
+		requires(std::is_same_v<L, AnyMonsterLocation>)
+	[[nodiscard]] constexpr auto make_placement(const L& location, const Position position) noexcept -> AnyMonsterPlacement
+	{
+		return std::visit(
+			[position]<typename T>(const T& l) noexcept -> AnyMonsterPlacement
+			{
+				return AnyMonsterPlacement{domain::make_placement(l, position)};
 			},
 			location
 		);
@@ -889,6 +945,36 @@ namespace cg::domain
 		return domain::is_any_column_of(placement, {FieldColumn::PENDULUM_LEFT, FieldColumn::PENDULUM_RIGHT});
 	}
 
+	template<typename P>
+		requires(std::is_same_v<P, Placement> || std::is_same_v<P, AnyBagPlacement> || std::is_same_v<P, AnyFieldPlacement> || std::is_same_v<P, AnyMonsterPlacement>)
+	constexpr auto set_column(P& placement, const FieldColumn new_column) noexcept -> void
+	{
+		return std::visit(
+			[new_column]<typename T>(T& p) noexcept -> void
+			{
+				// MonsterLocation/ExtraMonsterLocation/SpellTrapLocation
+				if constexpr (requires { p.column; })
+				{
+					p.column = new_column;
+				}
+				else
+				{
+					//
+				}
+			},
+			placement
+		);
+	}
+
+	template<typename P>
+		requires(std::is_same_v<P, Placement> || std::is_same_v<P, AnyBagPlacement> || std::is_same_v<P, AnyFieldPlacement> || std::is_same_v<P, AnyMonsterPlacement>)
+	[[nodiscard]] constexpr auto new_column_of(const P& placement, const FieldColumn new_column) noexcept -> P
+	{
+		P new_placement{placement};
+		domain::set_column(new_placement, new_column);
+		return new_placement;
+	}
+
 	// ===========================================================================
 	// PLACEMENT ==> POSITION
 	// ===========================================================================
@@ -970,6 +1056,37 @@ namespace cg::domain
 	[[nodiscard]] constexpr auto is_face_up_defense(const P& placement) noexcept -> bool
 	{
 		return domain::is_any_position_of(placement, {Position::FACE_UP_DEFENSE});
+	}
+
+	template<typename P>
+		requires(std::is_same_v<P, Placement> || std::is_same_v<P, AnyBagPlacement> || std::is_same_v<P, AnyFieldPlacement> || std::is_same_v<P, AnyMonsterPlacement>)
+	constexpr auto set_position(P& placement, const Position new_position) noexcept -> void
+	{
+		return std::visit(
+			[new_position]<typename T>(T& p) noexcept -> void
+			{
+				// MonsterPlacement/ExtraMonsterPlacement/SpellTrapPlacement/FieldSpellPlacement
+				if constexpr (requires { p.position; })
+				{
+					p.position = new_position;
+				}
+				else
+				{
+					//
+				}
+			},
+			placement
+		);
+	}
+
+
+	template<typename P>
+		requires(std::is_same_v<P, Placement> || std::is_same_v<P, AnyBagPlacement> || std::is_same_v<P, AnyFieldPlacement> || std::is_same_v<P, AnyMonsterPlacement>)
+	[[nodiscard]] constexpr auto new_position_of(const P& placement, const Position new_position) noexcept -> P
+	{
+		P new_placement{placement};
+		domain::set_position(new_placement, new_position);
+		return new_placement;
 	}
 
 	// ===========================================================================

@@ -87,7 +87,7 @@ namespace cg::host
 						{"card", special->card},
 						{"selected", special->selected},
 						{"candidates", special->candidates},
-						{"columns", special->columns},
+						{"destinations", nlohmann::json::array()},
 						{"positions", nlohmann::json::array()},
 						{"routes", nlohmann::json::array()}
 				};
@@ -100,9 +100,13 @@ namespace cg::host
 						value["routes"].push_back(rule ? "rule" : "effect");
 					}
 				}
-				if (special->column)
+				for (const auto& slot: special->destinations)
 				{
-					value["column"] = std::to_underlying(*special->column);
+					value["destinations"].push_back(flow::CardLocation::monster(session_.current()->view.viewer, slot));
+				}
+				if (special->destination)
+				{
+					value["destination"] = flow::CardLocation::monster(session_.current()->view.viewer, *special->destination);
 					for (const auto position: special->positions)
 					{
 						value["positions"].push_back(protocol::name(position));
@@ -279,9 +283,9 @@ namespace cg::host
 				const auto& choices = message.at("selected").get<bool>() ? special->selected : special->candidates;
 				return index < choices.size() && session_.toggle_input(choices[index]);
 			}
-			if (kind == "select_column")
+			if (kind == "select_destination")
 			{
-				return index < special->columns.size() && session_.select_column(special->columns[index]);
+				return index < special->destinations.size() && session_.select_destination(special->destinations[index]);
 			}
 			return kind == "select_position" && index < special->positions.size() && session_.select_position(special->positions[index]);
 		}

@@ -3,6 +3,7 @@
 #include <cg/flow/card_location.hpp>
 #include <cg/domain/phase.hpp>
 #include <cg/dsl/special_summon_route.hpp>
+#include <cg/execution/special_summon_parameters.hpp>
 #include <cg/execution/normal_summon_requirement.hpp>
 
 namespace cg::flow
@@ -72,27 +73,73 @@ namespace cg::flow
 		class SpecialSummon
 		{
 		public:
+			using parameters_type = execution::SpecialSummonParameters<CardLocations>;
+
+			using inputs_type = parameters_type::inputs_type;
+			using synchro_materials_type = parameters_type::synchro_materials_type;
+
+			using materials_type = synchro_materials_type;
+
 			CardLocation card;
 			// 对应卡片定义中的效果外手续或未分类效果
 			dsl::SpecialSummonRoute route;
-			// 按手续声明顺序每项输入一组卡,当前支持无输入或一组己方手牌
-			std::vector<CardLocations> inputs;
+			// 手牌手续输入与同调素材不能混用
+			parameters_type parameters;
 			// 相对召唤玩家而言,怪兽要出场到哪一方的场上
 			domain::RelativePlayer player;
-			// 出场区域、列和表示形式,当前支持己方主怪兽区的表侧攻击或表侧守备
+			// 出场区域、列和表示形式,额外区与主区即使同列也不能互换
 			domain::AnyMonsterPlacement placement;
 
 			[[nodiscard]] constexpr auto valid_locations() const noexcept -> bool
 			{
-				const auto* destination = std::get_if<domain::MonsterPlacement>(&placement);
-				if (
-					inputs.size() > 1 ||
-					!card.is_hand_card() ||
+				if (const auto position = domain::position_of(placement);
 					player != domain::RelativePlayer::SELF ||
-					!destination ||
-					!std::ranges::contains(domain::field_columns, destination->column) ||
-					(destination->position != domain::Position::FACE_UP_ATTACK && destination->position != domain::Position::FACE_UP_DEFENSE)
+					(position != domain::Position::FACE_UP_ATTACK && position != domain::Position::FACE_UP_DEFENSE)
 				)
+				{
+					return false;
+				}
+
+				const auto slot = domain::direct_location_of(placement);
+				const auto* main = std::get_if<domain::MonsterLocation>(&slot);
+				if (
+					main ? !std::ranges::contains(domain::field_columns, main->column) : !std::ranges::contains(domain::extra_columns, std::get<domain::ExtraMonsterLocation>(slot).column)
+				)
+				{
+					return false;
+				}
+
+				if (const auto* materials = std::get_if<materials_type>(&parameters))
+				{
+					if (
+						!card.is_extra_deck_card() ||
+						!std::holds_alternative<dsl::SummonProcedureRef>(route) ||
+						!materials->tuner.monster_slot(*card.player) ||
+						materials->non_tuners.empty() ||
+						materials->non_tuners.size() >= domain::total_field_columns + domain::total_extra_columns
+					)
+					{
+						return false;
+					}
+
+					const auto& others = materials->non_tuners;
+					for (auto it = others.begin(); it != others.end(); ++it)
+					{
+						if (
+							!it->monster_slot(*card.player) ||
+							*it == materials->tuner ||
+							std::ranges::find(others.begin(), it, *it) != it
+						)
+						{
+							return false;
+						}
+					}
+
+					return true;
+				}
+
+				const auto& inputs = std::get<inputs_type>(parameters).groups;
+				if (inputs.size() > 1 || !card.is_hand_card() || !main)
 				{
 					return false;
 				}

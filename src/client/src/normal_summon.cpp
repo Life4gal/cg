@@ -84,6 +84,22 @@ namespace cg::client
 				continue;
 			}
 
+			if (slot.zone == domain::Zone::EXTRA_MONSTER)
+			{
+				if (slot.card->controller == player_)
+				{
+					occupied_.own_extra.add_with(*slot.column);
+				}
+				else
+				{
+					occupied_.other_extra.add_with(*slot.column);
+				}
+			}
+			else if (slot.player == player_)
+			{
+				occupied_.main.add_with(*slot.column);
+			}
+
 			const tribute_type tribute
 			{
 					.controller = slot.card->controller == player_ ? domain::RelativePlayer::SELF : domain::RelativePlayer::OPPONENT,

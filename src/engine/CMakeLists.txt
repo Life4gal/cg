@@ -66,6 +66,7 @@ add_library(
 	src/flow/duel.cpp
 	src/flow/normal_summon_procedure.cpp
 	src/flow/special_summon_procedure.cpp
+	src/flow/synchro_procedure.cpp
 	src/flow/duel_summon.cpp
 	src/flow/duel_activation.cpp
 	src/flow/duel_chain.cpp

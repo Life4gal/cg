@@ -1,0 +1,12 @@
+{
+	"identity": {
+		"monster": {
+			"tags": ["NORMAL"],
+			"attribute": "DARK",
+			"race": "FIEND",
+			"level": 6,
+			"attack": 2500,
+			"defense": 1200
+		}
+	}
+}

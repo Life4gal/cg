@@ -7,6 +7,7 @@
 #include <cg/dsl/special_summon_route.hpp>
 
 #include <cg/execution/normal_summon_requirement.hpp>
+#include <cg/execution/synchro.hpp>
 
 #include <cg/flow/input_id.hpp>
 #include <cg/flow/player_action.hpp>
@@ -14,29 +15,33 @@
 
 namespace cg::flow
 {
-	// 本席可见的一条主动特召路线,同一张手牌可以对应多条路线
-	// hand_index与candidates定位本轮PlayerView中的己方手牌,route按脚本定义定位
-	// 当前支持无输入或一组独立的己方手牌选择
+	// 本席可见的一条主动特召路线,同一实例可以对应多条定义
 	class SpecialSummonRouteView
 	{
 	public:
+		class NoSelection
+		{
+		public:
+			[[nodiscard]] constexpr auto operator==(const NoSelection&) const noexcept -> bool = default;
+		};
+
 		class HandSelection
 		{
 		public:
 			// 脚本要求的选卡张数范围,实际候选不足min时操作端跳过这条路线
 			std::size_t min;
 			std::size_t max;
-			std::vector<std::size_t> candidates;
+			CardLocations candidates;
 
 			[[nodiscard]] constexpr auto operator==(const HandSelection&) const noexcept -> bool = default;
 		};
 
-		std::size_t hand_index;
+		CardLocation card;
 		dsl::SpecialSummonRoute route;
 		// 是否允许选择表侧守备表示
 		bool allow_defense;
 		// 空表示手续无需选卡,即使min为0,有选卡要求的路线也要提交对应的输入组
-		std::optional<HandSelection> selection;
+		std::variant<NoSelection, HandSelection, execution::SynchroRequirement> requirement;
 
 		[[nodiscard]] constexpr auto operator==(const SpecialSummonRouteView&) const noexcept -> bool = default;
 	};
@@ -143,7 +148,7 @@ namespace cg::flow
 			{
 				const auto duplicate = [&](const SpecialSummonRouteView& other) noexcept -> bool
 				{
-					return other.hand_index == it->hand_index && other.route == it->route;
+					return other.card == it->card && other.route == it->route;
 				};
 
 				const auto code = std::visit(
@@ -153,16 +158,58 @@ namespace cg::flow
 					},
 					it->route
 				);
+				const auto* source = view.card_at(it->card);
 				if (
-					it->hand_index >= hand->count ||
-					hand->cards[it->hand_index].code != code ||
+					!source ||
+					source->code != code ||
+					source->controller != view.viewer ||
+					it->card.player != view.viewer ||
 					std::ranges::any_of(special_summons.begin(), it, duplicate)
 				)
 				{
 					return false;
 				}
 
-				if (const auto& selection = it->selection)
+				if (const auto* synchro = std::get_if<execution::SynchroRequirement>(&it->requirement))
+				{
+					if (
+						!it->card.is_extra_deck_card() ||
+						source->position != domain::Position::FACE_DOWN_DEFENSE ||
+						!std::holds_alternative<dsl::SummonProcedureRef>(it->route) ||
+						!synchro->valid_range()
+					)
+					{
+						return false;
+					}
+
+					const auto& candidates = synchro->candidates;
+					for (auto candidate = candidates.begin(); candidate != candidates.end(); ++candidate)
+					{
+						const auto location = CardLocation::monster(view.viewer, candidate->location);
+						const auto* material = view.card_at(location);
+						if (
+							!candidate->level ||
+							!location.monster_slot(view.viewer) ||
+							!material ||
+							!material->code ||
+							material->controller != view.viewer ||
+							(material->position != domain::Position::FACE_UP_ATTACK && material->position != domain::Position::FACE_UP_DEFENSE) ||
+							std::ranges::find(candidates.begin(), candidate, candidate->location, &execution::SynchroCandidate::location) != candidate
+						)
+						{
+							return false;
+						}
+					}
+
+					continue;
+				}
+
+				if (!it->card.is_hand_card())
+				{
+					return false;
+				}
+
+				if (const auto* selection = std::get_if<SpecialSummonRouteView::HandSelection>(&it->requirement))
 				{
 					if (selection->min > selection->max)
 					{
@@ -173,8 +220,10 @@ namespace cg::flow
 					for (auto card = cards.begin(); card != cards.end(); ++card)
 					{
 						if (
-							*card >= hand->count ||
-							!hand->cards[*card].code ||
+							!card->is_hand_card() ||
+							card->player != view.viewer ||
+							*card->index >= hand->count ||
+							!hand->cards[*card->index].code ||
 							std::ranges::find(cards.begin(), card, *card) != card
 						)
 						{

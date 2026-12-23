@@ -47,22 +47,21 @@ namespace cg::client
 	class SpecialSummonDraft
 	{
 	public:
-		// 要特殊召唤的手牌
+		// 要特殊召唤的本席卡片
 		flow::CardLocation card;
-		// 从本轮所有路线中筛出属于这张手牌且候选数量足够的路线
+		// 从本轮所有路线中筛出属于当前实例且存在完整解的路线
 		flow::SpecialSummonRouteViewList routes;
 		// routes中的本地下标,仅一条路线时自动选中
 		// 确认时提交routes[*route].route中的脚本引用
 		std::optional<std::size_t> route;
-		// 当前路线已选的手牌,按点选顺序保存
+		// 当前路线已选的输入,同调时首项为调整,后续为非调整
 		// 用途由手续定义,例如亚白龙要展示的白龙
 		flow::CardLocations selected;
-		// 还可加选的手牌,达到选卡上限后为空
+		// 仍能完成当前手续的下一张卡
 		flow::CardLocations candidates;
-		// 路线无需选卡或已满足最少张数时,列出己方主怪兽区的空列
-		std::vector<domain::FieldColumn> columns;
-		// 已选落点,重新选列时需要重新选择表示形式
-		std::optional<domain::FieldColumn> column;
+		// 可用格包括素材将腾出的格,同列的主区与额外区分别选择
+		std::vector<domain::AnyMonsterLocation> destinations;
+		std::optional<domain::AnyMonsterLocation> destination;
 		// 选列后按路线给出的可用表示形式
 		std::vector<domain::Position> positions;
 		// 已选表示形式,选定后即可确认整次特召
@@ -160,16 +159,17 @@ namespace cg::client
 		[[nodiscard]] auto begin_summon(const flow::CardLocation& card, domain::NormalSummonType type) noexcept -> bool;
 		[[nodiscard]] auto toggle_tribute(const flow::CardLocation& card) noexcept -> bool;
 
-		// 至少有一条可选路线且有空位的手牌,同一张手牌有多条路线时只列一次
+		// 合并同一张卡的可行路线,手牌和额外卡组各自按本轮位置定位
 		[[nodiscard]] auto special_summonable() const noexcept -> const cards_type&;
 		[[nodiscard]] auto special_summon_draft() const noexcept -> const SpecialSummonDraft*;
 		[[nodiscard]] auto begin_special_summon(const flow::CardLocation& card) noexcept -> bool;
 		// index对应当前草稿的routes,重新选择路线会清空已选输入
 		[[nodiscard]] auto select_route(std::size_t index) noexcept -> bool;
 		[[nodiscard]] auto toggle_input(const flow::CardLocation& card) noexcept -> bool;
+		[[nodiscard]] auto select_destination(domain::AnyMonsterLocation slot) noexcept -> bool;
 		[[nodiscard]] auto select_position(domain::Position position) noexcept -> bool;
 
-		// 两种草稿共用,通常召唤和盖放选列后即可确认,特召还需选择表示形式
+		// 选择主怪兽区列,选择共享格使用select_destination
 		[[nodiscard]] auto select_column(domain::FieldColumn column) noexcept -> bool;
 		// 逆序撤回一步,跳过自动选中的唯一路线,已无步骤可撤回时退出草稿
 		[[nodiscard]] auto undo() noexcept -> bool;

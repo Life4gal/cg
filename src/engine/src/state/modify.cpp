@@ -603,16 +603,8 @@ namespace cg::state
 
 	auto Modify::flip_summon(CardInstance& card) noexcept -> bool
 	{
-		const auto column = column_of(card);
-
-		// 不在场上?
-		LIBASSERT_DEBUG_ASSERT(column.has_value());
-
-		this->place(
-			card,
-			card.controller(),
-			domain::MonsterPlacement{.column = *column, .position = domain::Position::FACE_UP_ATTACK}
-		);
+		// 反转召唤只改变表示,保留共享额外怪兽区的原格
+		change_position(card, domain::Position::FACE_UP_ATTACK);
 
 		auto& card_state = get_card_state(card);
 		card_state.turn_flags.add_with(TurnFlag::FLIP_SUMMONED);

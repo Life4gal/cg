@@ -1,0 +1,15 @@
+{
+	"identity": {
+		"monster": {
+			"tags": ["SYNCHRO"],
+			"attribute": "WIND",
+			"race": "DRAGON",
+			"level": 8,
+			"attack": 2500,
+			"defense": 2000
+		}
+	},
+	"summons": [
+		{"method": "synchro", "tuner": true, "non_tuner": true}
+	]
+}

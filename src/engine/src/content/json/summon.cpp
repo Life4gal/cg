@@ -244,9 +244,9 @@ namespace cg::content
 		LIBASSERT_DEBUG_ASSERT(json.contains("method") && json.at("method").is_string() && json.at("method").get_ref<const nlohmann::json::string_t&>() == "synchro");
 		LIBASSERT_DEBUG_ASSERT(types_.get().contains("bool"));
 
-		if (!json::only_specified_keys(json, {"method", "tuner", "non_tuner"}))
+		if (!json::only_specified_keys(json, {"method", "tuner", "non_tuner", "min_non_tuners", "max_non_tuners"}))
 		{
-			fail(path, "allows only `method` / `tuner` / `non_tuner`");
+			fail(path, "unexpected synchro procedure field");
 			return std::nullopt;
 		}
 
@@ -273,7 +273,41 @@ namespace cg::content
 			return std::nullopt;
 		}
 
-		return dsl::SynchroProcedure{.tuner = *std::move(tuner), .non_tuner = *std::move(non_tuner)};
+		dsl::SynchroProcedure::size_type min_non_tuners = 1;
+		std::optional<dsl::SynchroProcedure::size_type> max_non_tuners = std::nullopt;
+		for (const std::string_view name: {"min_non_tuners", "max_non_tuners"})
+		{
+			using size_type = dsl::SynchroProcedure::size_type;
+
+			const auto it = json.find(name);
+			if (it == json.end())
+			{
+				continue;
+			}
+
+			if (!it.value().is_number_unsigned() || !std::in_range<size_type>(it.value().get<std::uint64_t>()))
+			{
+				fail(std::format("{}.{}", path, name), "invalid material count");
+				return std::nullopt;
+			}
+
+			if (name == "min_non_tuners")
+			{
+				min_non_tuners = it.value().get<size_type>();
+			}
+			else
+			{
+				max_non_tuners = it.value().get<size_type>();
+			}
+		}
+
+		return dsl::SynchroProcedure
+		{
+				.tuner = *std::move(tuner),
+				.non_tuner = *std::move(non_tuner),
+				.min_non_tuners = min_non_tuners,
+				.max_non_tuners = max_non_tuners
+		};
 	}
 
 	auto CardReaderJson::read_summon_xyz_procedure(const nlohmann::json& json, const std::string_view path) noexcept -> std::optional<dsl::XyzProcedure>

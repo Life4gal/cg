@@ -159,7 +159,8 @@ namespace cg::protocol
 	{
 		try
 		{
-			const auto message = parse<6, 9>(text);
+			// update → actions → special_summons → 路线 → 选材要求 → candidates → 位置
+			const auto message = parse<7, 9>(text);
 			if (!message.at("version").is_number_unsigned() || message.at("version") != version)
 			{
 				return std::unexpected{"unsupported_version"};

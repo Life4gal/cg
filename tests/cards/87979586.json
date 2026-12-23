@@ -1,0 +1,12 @@
+{
+	"identity": {
+		"monster": {
+			"tags": ["NORMAL", "TUNER"],
+			"attribute": "EARTH",
+			"race": "PLANT",
+			"level": 4,
+			"attack": 1900,
+			"defense": 1600
+		}
+	}
+}

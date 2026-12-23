@@ -44,7 +44,12 @@ namespace cg::client
 			for (const auto& monster: context.monsters)
 			{
 				const auto* card = view.card_at(monster.card);
-				if (monster.card.zone != domain::Zone::MONSTER || monster.summoned || !card || !card->position)
+				if (
+					!domain::monster_zones.contains(monster.card.zone) ||
+					monster.summoned ||
+					!card ||
+					!card->position.has_value()
+				)
 				{
 					continue;
 				}

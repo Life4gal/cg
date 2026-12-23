@@ -51,7 +51,7 @@ namespace cg::flow
 		[[nodiscard]] auto order_hash() const noexcept -> std::uint64_t;
 		[[nodiscard]] auto progress() noexcept -> Progress;
 		[[nodiscard]] auto prepare_summon(const NormalSummonAction& summon) noexcept -> result_type<action_task_type>;
-		[[nodiscard]] auto prepare(const DuelAction& action) noexcept -> result_type<action_task_type>;
+		[[nodiscard]] auto prepare(DuelAction& action) noexcept -> result_type<action_task_type>;
 
 	public:
 		DuelSession(session_type session, content::CardSet cards, DuelConfig config) noexcept;

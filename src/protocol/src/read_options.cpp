@@ -47,7 +47,11 @@ namespace cg::protocol
 					.index = optional_field(value, "index", number<index_type>),
 			};
 			require(value.size() == 1uz + location.player.has_value() + location.column.has_value() + location.index.has_value());
-			if (location.zone == domain::Zone::HAND || location.zone == domain::Zone::GRAVEYARD)
+			if (
+				location.zone == domain::Zone::HAND ||
+				location.zone == domain::Zone::GRAVEYARD ||
+				location.zone == domain::Zone::EXTRA_DECK
+			)
 			{
 				require(location.player && !location.column && location.index);
 			}
@@ -110,26 +114,61 @@ namespace cg::protocol
 
 		[[nodiscard]] auto read_special_requirement(const nlohmann::json& value) noexcept(false) -> flow::SpecialSummonRouteView
 		{
-			const auto selection = [](const nlohmann::json& input) noexcept(false) -> flow::SpecialSummonRouteView::HandSelection
+			require(value.size() == 3uz + (value.contains("selection") || value.contains("synchro")));
+
+			flow::SpecialSummonRouteView result
 			{
+					.card = read_location(value.at("card")),
+					.route = read_route(value.at("route")),
+					.allow_defense = value.at("allow_defense").get<bool>(),
+					.requirement = flow::SpecialSummonRouteView::NoSelection{},
+			};
+			if (value.contains("selection"))
+			{
+				const auto& input = value.at("selection");
 				require(input.size() == 3);
 
-				return
+				result.requirement = flow::SpecialSummonRouteView::HandSelection
 				{
 						.min = number<std::size_t>(input.at("min")),
 						.max = number<std::size_t>(input.at("max")),
-						.candidates = array_of(input.at("candidates"), number<std::size_t>),
+						.candidates = read_locations(input.at("candidates")),
 				};
-			};
-
-			require(value.size() == 3uz + value.contains("selection"));
-			return
+			}
+			else if (value.contains("synchro"))
 			{
-					.hand_index = number<std::size_t>(value.at("hand_index")),
-					.route = read_route(value.at("route")),
-					.allow_defense = value.at("allow_defense").get<bool>(),
-					.selection = optional_field(value, "selection", selection),
-			};
+				const auto& input = value.at("synchro");
+				require(input.size() == 3uz + input.contains("max"));
+				require(input.at("candidates").size() <= domain::total_field_columns + domain::total_extra_columns);
+
+				result.requirement = execution::SynchroRequirement
+				{
+						.level = number<execution::SynchroCandidate::level_type>(input.at("level")),
+						.min_non_tuners = number<execution::SynchroRequirement::size_type>(input.at("min")),
+						.max_non_tuners = optional_field(input, "max", number<execution::SynchroRequirement::size_type>),
+						.candidates = array_of(
+							input.at("candidates"),
+							[](const nlohmann::json& item) noexcept(false) -> execution::SynchroCandidate
+							{
+								require(item.size() == 4);
+
+								const auto column = column_of(item.at("column"));
+								const auto extra = item.at("zone") == "extra_monster";
+								require(extra ? std::ranges::contains(domain::extra_columns, column) : item.at("zone") == "monster");
+
+								return {
+										.location = extra
+											            ? domain::AnyMonsterLocation{domain::ExtraMonsterLocation{column}}
+											            : domain::AnyMonsterLocation{domain::MonsterLocation{column}},
+										.level = number<execution::SynchroCandidate::level_type>(item.at("level")),
+										.tuner = item.at("tuner").get<bool>(),
+								};
+							}
+						),
+				};
+			}
+
+			return result;
 		}
 
 		[[nodiscard]] auto read_placement(const nlohmann::json& value) noexcept(false) -> domain::Placement
@@ -330,20 +369,44 @@ namespace cg::protocol
 	auto read_special_summon(const nlohmann::json& value) noexcept(false) -> flow::action::SpecialSummon
 	{
 		const auto& placement = value.at("placement");
-		require(value.size() == 6 && value.at("player") == "self" && placement.size() == 3 && placement.at("zone") == "monster");
+		require(value.size() == 6 && value.at("player") == "self" && placement.size() == 3);
+
+		const auto column = column_of(placement.at("column"));
+		const auto position = named<domain::Position>(placement.at("position"));
+		const auto extra = placement.at("zone") == "extra_monster";
+		require(extra || placement.at("zone") == "monster");
 
 		flow::action::SpecialSummon summon
 		{
 				.card = read_location(value.at("card")),
 				.route = read_route(value.at("route")),
-				.inputs = array_of(value.at("inputs"), read_locations),
+				.parameters = {},
 				.player = domain::RelativePlayer::SELF,
-				.placement = domain::MonsterPlacement
-				{
-						.column = column_of(placement.at("column")),
-						.position = named<domain::Position>(placement.at("position"))
-				},
+				.placement = extra
+					             ? domain::AnyMonsterPlacement{domain::ExtraMonsterPlacement{.column = column, .position = position}}
+					             : domain::AnyMonsterPlacement{domain::MonsterPlacement{.column = column, .position = position}},
 		};
+
+		if (value.contains("synchro"))
+		{
+			const auto& selected = value.at("synchro");
+			require(selected.size() == 2 && selected.at("non_tuners").size() < domain::total_field_columns + domain::total_extra_columns);
+
+			summon.parameters = flow::action::SpecialSummon::synchro_materials_type
+			{
+					.tuner = read_location(selected.at("tuner")),
+					.non_tuners = read_locations(selected.at("non_tuners"))
+			};
+		}
+		else
+		{
+			require(value.at("inputs").size() <= 1);
+
+			summon.parameters = flow::action::SpecialSummon::inputs_type
+			{
+					.groups = array_of(value.at("inputs"), read_locations)
+			};
+		}
 		require(summon.valid_locations());
 
 		return summon;

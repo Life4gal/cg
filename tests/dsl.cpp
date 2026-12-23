@@ -738,3 +738,32 @@ TEST_CASE("content::CardReaderJson 标签与卡种类是否匹配")
 		CHECK(contains_message(result.diagnostics, "mutually exclusive"));
 	}
 }
+
+TEST_CASE("dsl::Synchro 调整和非调整分别筛选,非调整数量范围由手续声明")
+{
+	auto json = nlohmann::json::parse(R"({
+		"identity":{"monster":{"tags":["SYNCHRO"],"attribute":"WIND","race":"DRAGON","level":8,"attack":2500,"defense":2000}},
+		"summons":[{"method":"synchro","tuner":true,"non_tuner":{"call":"is_level","args":{"card":{"call":"$"},"level":6}}}]
+	})");
+	const auto defaults = read_card(json);
+	REQUIRE(defaults.script);
+	const auto& procedure = std::get<dsl::SynchroProcedure>(defaults.script->summons.front());
+	CHECK(procedure.min_non_tuners == 1);
+	CHECK_FALSE(procedure.max_non_tuners);
+	auto& input = json["summons"][0];
+	input["min_non_tuners"] = 2u;
+	input["max_non_tuners"] = 2u;
+	REQUIRE(read_card(json).script);
+	for (const auto& [key, value]: std::vector<std::pair<std::string, nlohmann::json>>{
+			     {"min_non_tuners", 0u}, {"max_non_tuners", 1u}, {"min_non_tuners", -1}, {"max_non_tuners", 256u},
+			     {"tuner", 1u}, {"non_tuner", 3u}, {"count", 1u}})
+	{
+		CAPTURE(key);
+		CAPTURE(value);
+		auto invalid = json;
+		invalid["summons"][0][key] = value;
+		CHECK_FALSE(read_card(invalid).script);
+	}
+	json["identity"]["monster"]["tags"] = {"XYZ"};
+	CHECK_FALSE(read_card(json).script);
+}

@@ -113,8 +113,10 @@ namespace cg::flow
 					{
 						return fail(domain::RejectReason::INVALID_TARGET, "invalid tribute position");
 					}
+
 					materials.emplace_back(*tribute);
 				}
+
 				std::ranges::sort(
 					materials,
 					{},
@@ -153,42 +155,60 @@ namespace cg::flow
 				}
 
 				const state::Query query{state};
-
-				const auto hand = query.collect_zone_card(player, domain::Zone::HAND);
-				const auto at = [&](const CardLocation& location) -> std::optional<Handle>
+				const auto cards = query.collect_zone_card(player, summon.card.zone);
+				if (*summon.card.index >= cards.size())
 				{
-					return *location.index < hand.size() ? handles.get().handle_of(hand[*location.index]) : std::nullopt;
-				};
-				const auto card = at(summon.card);
-				if (!card)
-				{
-					return fail(domain::RejectReason::INVALID_TARGET, "invalid hand position");
+					return fail(domain::RejectReason::INVALID_TARGET, "invalid special summon source");
 				}
 
-				std::vector<handles_type> inputs;
-				for (const auto& group: summon.inputs)
+				SpecialSummonAction action
 				{
-					auto& selected = inputs.emplace_back();
-					for (const auto& location: group)
+						.card = *handles.get().handle_of(cards[*summon.card.index]),
+						.route = summon.route,
+						.parameters = {},
+						.player = summon.player,
+						.placement = summon.placement,
+				};
+
+				if (const auto* materials = std::get_if<action::SpecialSummon::synchro_materials_type>(&summon.parameters))
+				{
+					const auto tuner = source(materials->tuner);
+					if (!tuner)
 					{
-						const auto handle = at(location);
+						return std::unexpected{tuner.error()};
+					}
+
+					for (auto& selected = action.parameters.emplace<SpecialSummonAction::synchro_materials_type>(*tuner, handles_type{});
+					     const auto& location: materials->non_tuners)
+					{
+						const auto handle = source(location);
 						if (!handle)
 						{
-							return fail(domain::RejectReason::INVALID_TARGET, "invalid special summon input position");
+							return std::unexpected{handle.error()};
 						}
 
-						selected.push_back(*handle);
+						selected.non_tuners.push_back(*handle);
+					}
+				}
+				else if (const auto* inputs = std::get_if<action::SpecialSummon::inputs_type>(&summon.parameters))
+				{
+					auto& selected_groups = std::get<SpecialSummonAction::input_type>(action.parameters).groups;
+					for (const auto& group: inputs->groups)
+					{
+						auto& selected = selected_groups.emplace_back();
+						for (const auto& location: group)
+						{
+							if (*location.index >= cards.size())
+							{
+								return fail(domain::RejectReason::INVALID_TARGET, "invalid special summon input position");
+							}
+
+							selected.push_back(*handles.get().handle_of(cards[*location.index]));
+						}
 					}
 				}
 
-				return DuelAction{SpecialSummonAction
-						{
-								.card = *card,
-								.route = summon.route,
-								.inputs = std::move(inputs),
-								.player = summon.player,
-								.placement = summon.placement
-						}};
+				return DuelAction{std::move(action)};
 			}
 
 			[[nodiscard]] auto operator()(const action::FlipSummon& summon) const noexcept -> result_type<DuelAction>
