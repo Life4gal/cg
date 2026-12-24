@@ -786,7 +786,7 @@ namespace cg::state
 
 		auto& card_state = get_card_state(acquire(source.card()));
 
-		for (const auto kind: effect.usage->kind)
+		for (const auto kind: effect.usage->persistent_kinds())
 		{
 			// 来源可能已作为代价移动,不能把原来的次数记到新位置
 			if (kind == dsl::UsageKind::ONCE_PER_CARD && !source.related())
@@ -838,7 +838,7 @@ namespace cg::state
 
 		auto& card_state = get_card_state(card);
 
-		for (const auto kind: effect.usage->kind)
+		for (const auto kind: effect.usage->persistent_kinds())
 		{
 			const auto it = std::ranges::find_if(
 				card_state.effect_uses,

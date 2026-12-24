@@ -4,10 +4,8 @@
 #include <ranges>
 
 #include <cg/utility/functional.hpp>
-#include <cg/execution/normal_summon.hpp>
 #include <cg/flow/detail/session.hpp>
 #include <cg/flow/match_record.hpp>
-#include <cg/flow/special_summon_procedure.hpp>
 
 namespace cg::flow
 {
@@ -30,58 +28,6 @@ namespace cg::flow
 		};
 	}
 
-	auto DuelSession::prepare_summon(const NormalSummonAction& summon) noexcept -> result_type<action_task_type>
-	{
-		const auto& handles = duel_.handles();
-		const auto monster = handles.resolve(summon.card);
-
-		if (summon.type != domain::NormalSummonType::SUMMON && summon.type != domain::NormalSummonType::SET)
-		{
-			return fail(domain::RejectReason::INVALID_TARGET, "invalid normal summon type");
-		}
-
-		if (!monster)
-		{
-			return fail(domain::RejectReason::INVALID_TARGET, "unknown summon handle");
-		}
-
-		if (summon.tributes.size() > execution::NormalSummonTribute::max_count)
-		{
-			return fail(domain::RejectReason::INVALID_TARGET, "too many tributes");
-		}
-
-		state::reference_slots_type materials{};
-		materials.reserve(summon.tributes.size());
-		for (const auto handle: summon.tributes)
-		{
-			const auto tribute = handles.resolve(handle);
-			if (!tribute)
-			{
-				return fail(domain::RejectReason::INVALID_TARGET, "unknown tribute handle");
-			}
-
-			materials.push_back(*tribute);
-		}
-
-		// 权威记录使用规范顺序:己方在前,每方按主怪兽区、额外怪兽区及列排列
-		if (const auto position = [player = duel_.turn().turn_player()](const state::reference_slot_type tribute) noexcept -> execution::NormalSummonTribute
-			{
-				return execution::normal_summon_tribute(player, tribute);
-			};
-			!std::ranges::is_sorted(materials, {}, position))
-		{
-			return fail(domain::RejectReason::INVALID_TARGET, "invalid tribute order");
-		}
-
-		if (auto check = duel_.normal_summon_checks(*monster, summon.column, materials);
-			!check)
-		{
-			return std::unexpected{std::move(check.error())};
-		}
-
-		return duel_.place_normal_summon(*monster, summon.column, summon.type, std::move(materials));
-	}
-
 	auto DuelSession::prepare(DuelAction& action) noexcept -> result_type<action_task_type>
 	{
 		const auto& handles = duel_.handles();
@@ -102,46 +48,27 @@ namespace cg::flow
 			return duel_.advance_phase_task(advance->destination);
 		}
 
-		if (const auto* summon = std::get_if<NormalSummonAction>(&action))
+		const auto start_summon = [this](auto& summon) noexcept -> result_type<action_task_type>
 		{
-			return prepare_summon(*summon);
-		}
+			auto plan = duel_.prepare_summon(summon);
+			if (!plan.has_value())
+			{
+				return std::unexpected{std::move(plan.error())};
+			}
 
+			return duel_.start_summon(*std::move(plan));
+		};
+		if (auto* summon = std::get_if<NormalSummonAction>(&action))
+		{
+			return start_summon(*summon);
+		}
 		if (auto* summon = std::get_if<SpecialSummonAction>(&action))
 		{
-			auto procedure = duel_.prepare_special_summon(*summon);
-			if (!procedure)
-			{
-				return std::unexpected{std::move(procedure.error())};
-			}
-
-			if (auto* selection = std::get_if<SpecialSummonAction::synchro_materials_type>(&summon->parameters))
-			{
-				const auto& materials = std::get<state::reference_slots_type>(procedure->preparation);
-				for (std::size_t i = 1; i < materials.size(); ++i)
-				{
-					selection->non_tuners[i - 1] = *handles.handle_of(materials[i]);
-				}
-			}
-
-			return duel_.place_special_summon(*std::move(procedure));
+			return start_summon(*summon);
 		}
-
-		if (const auto* summon = std::get_if<FlipSummonAction>(&action))
+		if (auto* summon = std::get_if<FlipSummonAction>(&action))
 		{
-			const auto card = handles.resolve(summon->card);
-			if (!card)
-			{
-				return fail(domain::RejectReason::INVALID_TARGET, "unknown monster handle");
-			}
-
-			if (auto check = duel_.can_flip_summon(*card);
-				!check)
-			{
-				return std::unexpected{std::move(check.error())};
-			}
-
-			return duel_.flip_summon_task(*card);
+			return start_summon(*summon);
 		}
 
 		if (const auto* change = std::get_if<ChangePositionAction>(&action))
@@ -446,6 +373,10 @@ namespace cg::flow
 					[&](const execution::MonsterPositionDecision& question) noexcept -> DecisionRequest::MonsterPositionDecision
 					{
 						return {.card = to_handle(question.card), .candidates = {question.candidates.begin(), question.candidates.end()}};
+					},
+					[&](const execution::SynchroMaterialDecision& question) noexcept -> DecisionRequest::SynchroMaterialDecision
+					{
+						return {.card = to_handle(question.card), .selection = question.selection.get()};
 					},
 			},
 			*wait_.question()

@@ -1,7 +1,7 @@
 #include "fixture.hpp"
 #include "session_checks.hpp"
 
-#include <cg/execution/normal_summon_requirement.hpp>
+#include <cg/execution/summon/normal_summon_requirement.hpp>
 
 using namespace cg;
 using namespace cg::test;
@@ -200,11 +200,11 @@ TEST_CASE("flow::Duel C1 上级召唤:祭品数量与解放")
 	client::Session client{1, config.first};
 	REQUIRE(client.apply(active_update(duel, fixture.cards(), config)));
 	const auto current = hand_of(duel, config.first);
-	REQUIRE(std::ranges::any_of(client.summonable(), [&](const flow::CardLocation& location)
+	REQUIRE(std::ranges::any_of(client.normal_summon_candidates(), [&](const flow::CardLocation& location)
 		{
 		return current.at(location.index.value()) == high;
 		}));
-	for (const auto& location: client.summonable())
+	for (const auto& location: client.normal_summon_candidates())
 	{
 		const auto card = current.at(location.index.value());
 		if (card.get().code() != tribute_monster)
@@ -213,7 +213,7 @@ TEST_CASE("flow::Duel C1 上级召唤:祭品数量与解放")
 		}
 		for (const auto type: {domain::NormalSummonType::SUMMON, domain::NormalSummonType::SET})
 		{
-			REQUIRE(client.begin_summon(location, type));
+			REQUIRE(client.begin_normal_summon(location, type));
 			REQUIRE(client.normal_summon_draft()->candidates.size() == 2);
 			for (const auto tribute: tributes)
 			{
@@ -838,7 +838,7 @@ TEST_CASE("flow::Duel C2 主要阶段退出提示只在本次退出请求的空�
 
 TEST_CASE("flow::Duel C2 追加召唤按产生请求的链环决定响应,成功诱发等到链后")
 {
-	// 模拟魍魉跋扈选手牌中无需解放的怪兽表侧召唤,另一环为抽一张或黑洞
+	// 模拟魍魉跋扈选手牌中无需解放的怪兽召唤或盖放,另一环为抽一张或黑洞
 	constexpr domain::CardCode grant{70500059};
 	constexpr domain::CardCode hole{53129443};
 	constexpr domain::CardCode dragon{89631139};
@@ -854,10 +854,20 @@ TEST_CASE("flow::Duel C2 追加召唤按产生请求的链环决定响应,成功
 		std::size_t declarations{};
 		bool triggered{};
 		std::size_t activations{};
+		bool setting{};
+		std::size_t position_calls{};
 		std::size_t location_calls{};
 		std::size_t graveyard_at_location{};
 
-		[[nodiscard]] auto select_monster_location(const execution::MonsterLocationDecision& decision) noexcept -> std::optional<domain::MonsterLocation> override
+		[[nodiscard]] auto select_monster_position(const execution::MonsterPositionDecision& decision) noexcept -> std::optional<domain::Position> override
+		{
+			++position_calls;
+			// 追加通召先选表示,此时尚未解放或选区
+			CHECK(location_calls == 0);
+			return setting ? domain::Position::FACE_DOWN_DEFENSE : domain::Position::FACE_UP_ATTACK;
+		}
+
+		[[nodiscard]] auto select_monster_location(const execution::MonsterLocationDecision& decision) noexcept -> std::optional<domain::AnyMonsterLocation> override
 		{
 			++location_calls;
 			CHECK(decision.player == domain::Player::FIRST);
@@ -907,6 +917,15 @@ TEST_CASE("flow::Duel C2 追加召唤按产生请求的链环决定响应,成功
 	auto first = grant;
 	auto second = plain_trap;
 	SummonSelector selector{};
+	SUBCASE("连锁 1 盖放只产生盖放事件,不开放召唤无效窗口")
+	{
+		selector.setting = true;
+	}
+	SUBCASE("连锁 2 盖放不登记召唤成功,第一环照常处理")
+	{
+		selector.setting = true;
+		std::swap(first, second);
+	}
 	SUBCASE("连锁 1 召唤,即使有第二环也能无效") {}
 	SUBCASE("连锁 1 召唤之际响应越界,仍处理召唤成功的必发效果")
 	{
@@ -970,16 +989,20 @@ TEST_CASE("flow::Duel C2 追加召唤按产生请求的链环决定响应,成功
 	{
 		CHECK(result.error().reason == domain::RejectReason::INVALID_TARGET);
 	}
-	const auto negated = first == grant && !selector.invalid_chain_index;
+	const auto declared = first == grant && !selector.setting;
+	const auto negated = declared && !selector.invalid_chain_index;
 	const auto remains = !negated && first != hole;
 	CHECK_FALSE(duel.snapshot().normal_summoned);
 	CHECK(selector.activations == 2);
-	CHECK(selector.declarations == (first == grant ? 1 : 0));
+	CHECK(selector.declarations == (declared ? 1 : 0));
 	CHECK(life_of(duel, domain::Player::SECOND) == (negated ? 4000 : 8000));
 	CHECK(state::is_face_down(counter) == !negated);
-	CHECK(selector.triggered == remains);
+	// 授予召唤的测试陷阱在墓地响应盖放。两种连锁位置都必须保留且只产生一次盖放事件。
+	CHECK(life_of(duel, config.first) == (selector.setting ? 8100 : 8000));
+	CHECK(selector.triggered == (remains && !selector.setting));
 	CHECK(state::zone_of(monster) == (remains ? domain::Zone::MONSTER : domain::Zone::GRAVEYARD));
-	CHECK(monster.get().properly_summoned() == !negated);
+	CHECK(monster.get().properly_summoned() == (!negated && !selector.setting));
+	CHECK(selector.position_calls == 1);
 	CHECK(selector.location_calls == 1);
 	// 连锁 1 等两张魔陷送墓后才选位,连锁 2 选位时两张魔陷都还在场上
 	CHECK(selector.graveyard_at_location == (first == grant ? 2 : 0));
@@ -988,13 +1011,14 @@ TEST_CASE("flow::Duel C2 追加召唤按产生请求的链环决定响应,成功
 		const auto field = domain::field_info_of(monster.get().placement());
 		REQUIRE(field.has_value());
 		CHECK(field->column == domain::FieldColumn::C5);
+		CHECK(state::is_face_down(monster) == selector.setting);
 	}
 	if (first == hole)
 	{
 		CHECK(monster.get().move_provenance().reason.contains(domain::Reason::DESTROY));
 		CHECK(field_of(duel, domain::Player::SECOND).empty());
 	}
-	const auto drawn = negated ? 1uz : remains ? 2uz : 0uz;
+	const auto drawn = first == hole ? 0uz : negated || selector.setting ? 1uz : 2uz;
 	CHECK(zone_count(duel, config.first, domain::Zone::DECK) == deck - drawn);
 }
 

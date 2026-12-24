@@ -2,15 +2,15 @@
 
 #include <algorithm>
 
-#include <cg/client/normal_summon.hpp>
+#include <cg/client/summon_field.hpp>
 
 namespace cg::client
 {
-	auto Session::refresh_choices(NormalSummonDraft& draft) const noexcept -> void
+	auto Session::refresh_normal_summon_choices(NormalSummonDraft& draft) const noexcept -> void
 	{
 		const auto& requirements = current_->actions->normal_summons[*draft.card.index];
 
-		SummonField{current_->view}.choices(requirements, draft);
+		SummonField{current_->view}.update_normal_summon_choices(requirements, draft);
 	}
 
 	Session::Session(const session_type session, const domain::Player player) noexcept
@@ -28,8 +28,14 @@ namespace cg::client
 
 		if (update.pending && *update.pending)
 		{
-			if (const auto& decision = **update.pending;
-				decision.id.session != session_ || decision.player != player_ || update.status != flow::SessionStatus::WAITING)
+			const auto& decision = **update.pending;
+			if (decision.id.session != session_ || decision.player != player_ || update.status != flow::SessionStatus::WAITING)
+			{
+				return false;
+			}
+
+			if (const auto* materials = std::get_if<flow::PlayerDecisionView::SynchroMaterialDecision>(&decision.payload);
+				materials && !materials->valid_for(view))
 			{
 				return false;
 			}
@@ -70,14 +76,15 @@ namespace cg::client
 			if (domain::is_main_phase(view.phase))
 			{
 				const SummonField field{view};
-				cards = field.summonable(*actions);
-				specials = field.special_summonable(*actions);
+				cards = field.normal_summon_candidates(*actions);
+				specials = field.special_summon_candidates(*actions);
 			}
 
 			last_revision_ = actions->id.revision;
 		}
 
 		current_ = std::move(update);
+		reset_synchro_materials();
 		refresh_actions();
 		summonable_ = std::move(cards);
 		special_summonable_ = std::move(specials);
@@ -116,6 +123,91 @@ namespace cg::client
 	auto Session::submitting() const noexcept -> bool
 	{
 		return submitting_.has_value();
+	}
+
+	auto Session::synchro_material_question() const noexcept -> const flow::PlayerDecisionView::SynchroMaterialDecision*
+	{
+		const auto* question = pending();
+		return question ? std::get_if<flow::PlayerDecisionView::SynchroMaterialDecision>(&question->payload) : nullptr;
+	}
+
+	auto Session::reset_synchro_materials() noexcept -> void
+	{
+		synchro_materials_.clear();
+		if (const auto* question = synchro_material_question())
+		{
+			const auto& selection = question->selection;
+			synchro_materials_.push_back(selection.required);
+		}
+	}
+
+	auto Session::synchro_materials() const noexcept -> const execution::SynchroSelection::indices_type&
+	{
+		return synchro_materials_;
+	}
+
+	auto Session::synchro_material_choices() const noexcept -> execution::SynchroSelection::indices_type
+	{
+		const auto* question = synchro_material_question();
+		if (!question || synchro_materials_complete())
+		{
+			return {};
+		}
+
+		const auto& selection = question->selection;
+		const auto& candidates = selection.requirement.candidates;
+		execution::SynchroSelection::indices_type result;
+		for (std::size_t index = 0; index < candidates.size(); ++index)
+		{
+			auto trial = synchro_materials_;
+			trial.insert(candidates[index].tuner ? trial.begin() : trial.end(), index);
+
+			if (selection.can_finish(trial))
+			{
+				result.push_back(index);
+			}
+		}
+
+		return result;
+	}
+
+	auto Session::toggle_synchro_material(const std::size_t index) noexcept -> bool
+	{
+		const auto* question = synchro_material_question();
+		if (!question || index == question->selection.required)
+		{
+			return false;
+		}
+
+		if (const auto found = std::ranges::find(synchro_materials_, index);
+			found != synchro_materials_.end())
+		{
+			if (found == synchro_materials_.begin())
+			{
+				reset_synchro_materials();
+			}
+			else
+			{
+				synchro_materials_.erase(found);
+			}
+
+			return true;
+		}
+
+		if (!std::ranges::contains(synchro_material_choices(), index))
+		{
+			return false;
+		}
+
+		const auto tuner = question->selection.requirement.candidates[index].tuner;
+		synchro_materials_.insert(tuner ? synchro_materials_.begin() : synchro_materials_.end(), index);
+		return true;
+	}
+
+	auto Session::synchro_materials_complete() const noexcept -> bool
+	{
+		const auto* question = synchro_material_question();
+		return question && question->selection.accepts(synchro_materials_);
 	}
 
 	auto Session::should_pass(const Timing timing) const noexcept -> bool
@@ -171,7 +263,7 @@ namespace cg::client
 		return submit(choices_[index]);
 	}
 
-	auto Session::summonable() const noexcept -> const cards_type&
+	auto Session::normal_summon_candidates() const noexcept -> const cards_type&
 	{
 		return summonable_;
 	}
@@ -181,7 +273,7 @@ namespace cg::client
 		return std::get_if<NormalSummonDraft>(&draft_);
 	}
 
-	auto Session::begin_summon(const flow::CardLocation& card, const domain::NormalSummonType type) noexcept -> bool
+	auto Session::begin_normal_summon(const flow::CardLocation& card, const domain::NormalSummonType type) noexcept -> bool
 	{
 		if (submitting() || !std::ranges::contains(summonable_, card))
 		{
@@ -201,7 +293,7 @@ namespace cg::client
 				.candidates = {},
 				.columns = {},
 		};
-		refresh_choices(std::get<NormalSummonDraft>(draft_));
+		refresh_normal_summon_choices(std::get<NormalSummonDraft>(draft_));
 
 		return true;
 	}
@@ -230,7 +322,7 @@ namespace cg::client
 		}
 
 		draft->column.reset();
-		refresh_choices(*draft);
+		refresh_normal_summon_choices(*draft);
 
 		return true;
 	}
@@ -268,7 +360,7 @@ namespace cg::client
 			else if (!normal->tributes.empty())
 			{
 				normal->tributes.pop_back();
-				refresh_choices(*normal);
+				refresh_normal_summon_choices(*normal);
 			}
 			else
 			{
@@ -305,7 +397,7 @@ namespace cg::client
 			}
 		}
 
-		refresh_special_choices(*special);
+		refresh_special_summon_choices(*special);
 
 		return true;
 	}

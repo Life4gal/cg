@@ -112,6 +112,38 @@ namespace cg::protocol
 			};
 		}
 
+		[[nodiscard]] auto read_synchro(const nlohmann::json& input) noexcept(false) -> execution::SynchroRequirement
+		{
+			require(input.size() == 3uz + input.contains("max"));
+			require(input.at("candidates").size() <= domain::total_field_columns + domain::total_extra_columns);
+
+			return execution::SynchroRequirement
+			{
+					.level = number<execution::SynchroCandidate::level_type>(input.at("level")),
+					.min_non_tuners = number<execution::SynchroRequirement::size_type>(input.at("min")),
+					.max_non_tuners = optional_field(input, "max", number<execution::SynchroRequirement::size_type>),
+					.candidates = array_of(
+						input.at("candidates"),
+						[](const nlohmann::json& item) noexcept(false) -> execution::SynchroCandidate
+						{
+							require(item.size() == 4);
+
+							const auto column = column_of(item.at("column"));
+							const auto extra = item.at("zone") == "extra_monster";
+							require(extra ? std::ranges::contains(domain::extra_columns, column) : item.at("zone") == "monster");
+
+							return {
+									.location = extra
+										            ? domain::AnyMonsterLocation{domain::ExtraMonsterLocation{column}}
+										            : domain::AnyMonsterLocation{domain::MonsterLocation{column}},
+									.level = number<execution::SynchroCandidate::level_type>(item.at("level")),
+									.tuner = item.at("tuner").get<bool>(),
+							};
+						}
+					),
+			};
+		}
+
 		[[nodiscard]] auto read_special_requirement(const nlohmann::json& value) noexcept(false) -> flow::SpecialSummonRouteView
 		{
 			require(value.size() == 3uz + (value.contains("selection") || value.contains("synchro")));
@@ -137,35 +169,7 @@ namespace cg::protocol
 			}
 			else if (value.contains("synchro"))
 			{
-				const auto& input = value.at("synchro");
-				require(input.size() == 3uz + input.contains("max"));
-				require(input.at("candidates").size() <= domain::total_field_columns + domain::total_extra_columns);
-
-				result.requirement = execution::SynchroRequirement
-				{
-						.level = number<execution::SynchroCandidate::level_type>(input.at("level")),
-						.min_non_tuners = number<execution::SynchroRequirement::size_type>(input.at("min")),
-						.max_non_tuners = optional_field(input, "max", number<execution::SynchroRequirement::size_type>),
-						.candidates = array_of(
-							input.at("candidates"),
-							[](const nlohmann::json& item) noexcept(false) -> execution::SynchroCandidate
-							{
-								require(item.size() == 4);
-
-								const auto column = column_of(item.at("column"));
-								const auto extra = item.at("zone") == "extra_monster";
-								require(extra ? std::ranges::contains(domain::extra_columns, column) : item.at("zone") == "monster");
-
-								return {
-										.location = extra
-											            ? domain::AnyMonsterLocation{domain::ExtraMonsterLocation{column}}
-											            : domain::AnyMonsterLocation{domain::MonsterLocation{column}},
-										.level = number<execution::SynchroCandidate::level_type>(item.at("level")),
-										.tuner = item.at("tuner").get<bool>(),
-								};
-							}
-						),
-				};
+				result.requirement = read_synchro(value.at("synchro"));
 			}
 
 			return result;
@@ -242,6 +246,40 @@ namespace cg::protocol
 		[[nodiscard]] auto read_payload(const nlohmann::json& value) noexcept(false) -> flow::PlayerDecisionView::Payload
 		{
 			const auto& kind = value.at("kind").get_ref<const nlohmann::json::string_t&>();
+			if (kind == "synchro_material")
+			{
+				require(value.size() == 9);
+
+				const auto columns = [](const nlohmann::json& list, const bool extra) noexcept(false) -> utility::EnumMask<domain::FieldColumn>
+				{
+					utility::EnumMask<domain::FieldColumn> result{};
+					for (const auto column: array_of(list, column_of))
+					{
+						require(!result.contains(column) && (!extra || std::ranges::contains(domain::extra_columns, column)));
+						result.add_with(column);
+					}
+
+					return result;
+				};
+				execution::SynchroSelection selection
+				{
+						.requirement = read_synchro(value.at("synchro")),
+						.field =
+						{
+								.main = columns(value.at("main"), false),
+								.own_extra = columns(value.at("own_extra"), true),
+								.other_extra = columns(value.at("other_extra"), true),
+						},
+						.required = number<std::size_t>(value.at("required")),
+				};
+				const auto card = read_location(value.at("card"));
+				return flow::PlayerDecisionView::SynchroMaterialDecision
+				{
+						.card = card,
+						.selection = std::move(selection)
+				};
+			}
+
 			const auto& candidates = value.at("candidates");
 
 			if (kind == "chain_response")
@@ -271,7 +309,7 @@ namespace cg::protocol
 				return selection;
 			}
 
-			require(value.size() == 5);
+			require(value.size() == 5uz);
 
 			if (kind == "trigger_order")
 			{
@@ -318,6 +356,7 @@ namespace cg::protocol
 		const auto monster = [](const nlohmann::json& entry) noexcept(false) -> flow::ActionContext::Monster
 		{
 			require(entry.size() == 6);
+
 			return {
 					.card = read_location(entry.at("card")),
 					.summoned = entry.at("summoned").get<bool>(),
@@ -330,6 +369,7 @@ namespace cg::protocol
 		const auto activation = [](const nlohmann::json& entry) noexcept(false) -> flow::action::Activate
 		{
 			require(entry.size() == 2);
+
 			return
 			{
 					.card = read_location(entry.at("card")),

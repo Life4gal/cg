@@ -57,16 +57,37 @@ namespace cg::host
 			if (const auto* question = session_.pending())
 			{
 				auto& prompt = state["pending"];
-				prompt = *question;
-				prompt.erase("id");
-				if (placement_)
+				if (const auto* materials = session_.synchro_material_question())
 				{
-					state["placement"] = std::to_underlying(*placement_);
+					// 页面只展示操作库给出的选择,不需要求解用的等级、数量和占用掩码
+					prompt =
+					{
+							{"kind", "synchro_material"},
+							{"card", materials->card},
+							{"required", materials->selection.required},
+							{"selected", session_.synchro_materials()},
+							{"available", session_.synchro_material_choices()},
+							{"complete", session_.synchro_materials_complete()},
+							{"candidates", nlohmann::json::array()}
+					};
+					for (const auto& candidate: materials->selection.requirement.candidates)
+					{
+						prompt["candidates"].push_back(flow::CardLocation::monster(question->player, candidate.location));
+					}
+				}
+				else
+				{
+					prompt = *question;
+					prompt.erase("id");
+					if (placement_preview_.has_value() && std::holds_alternative<flow::PlayerDecisionView::MonsterPositionDecision>(question->payload))
+					{
+						prompt["location"] = placement_preview_->destination;
+					}
 				}
 			}
 			state["options"] = session_.choices();
-			state["summonable"] = session_.summonable();
-			state["special_summonable"] = session_.special_summonable();
+			state["summonable"] = session_.normal_summon_candidates();
+			state["special_summonable"] = session_.special_summon_candidates();
 			if (const auto* draft = session_.normal_summon_draft())
 			{
 				state["draft"] =
@@ -179,7 +200,14 @@ namespace cg::host
 		const auto size = std::visit(
 			[](const auto& decision)
 			{
-				return decision.candidates.size();
+				if constexpr (requires { decision.candidates; })
+				{
+					return decision.candidates.size();
+				}
+				else
+				{
+					return 0uz;
+				}
 			},
 			question.payload
 		);
@@ -196,9 +224,13 @@ namespace cg::host
 		}
 
 		if (const auto* location = std::get_if<flow::PlayerDecisionView::FieldLocationDecision>(&question.payload);
-			location && result.size() == 1 && location->candidates[result.front()].zone == domain::Zone::MONSTER)
+			location && result.size() == 1)
 		{
-			placement_ = location->candidates[result.front()].column;
+			if (const auto& destination = location->candidates[result.front()];
+				destination.monster_slot(question.player))
+			{
+				placement_preview_ = PlacementPreview{.location_question = question.id, .card = location->card, .destination = destination};
+			}
 		}
 
 		submit(protocol::Reply{.decision = question.id, .indices = std::move(result)});
@@ -222,6 +254,22 @@ namespace cg::host
 
 		if (const auto* question = session_.pending())
 		{
+			if (session_.synchro_material_question())
+			{
+				if (kind == "toggle_material" && message.at("index").is_number_unsigned())
+				{
+					return session_.toggle_synchro_material(message.at("index").get<protocol::index_type>());
+				}
+
+				if (kind == "confirm" && session_.synchro_materials_complete())
+				{
+					submit(protocol::Reply{.decision = question->id, .indices = session_.synchro_materials()});
+					return true;
+				}
+
+				return false;
+			}
+
 			return kind == "reply" && reply(message.at("indices"), *question);
 		}
 
@@ -292,7 +340,7 @@ namespace cg::host
 
 		if (kind == "begin_special_summon")
 		{
-			const auto& cards = session_.special_summonable();
+			const auto& cards = session_.special_summon_candidates();
 			return index < cards.size() && session_.begin_special_summon(cards[index]);
 		}
 
@@ -310,12 +358,12 @@ namespace cg::host
 
 		if (const auto& action = message.at("action").get_ref<const std::string&>();
 			kind == "begin_summon" &&
-			index < session_.summonable().size() &&
+			index < session_.normal_summon_candidates().size() &&
 			(action == "normal_summon" || action == "set_summon")
 		)
 		{
 			const auto type = action == "normal_summon" ? domain::NormalSummonType::SUMMON : domain::NormalSummonType::SET;
-			return session_.begin_summon(session_.summonable()[index], type);
+			return session_.begin_normal_summon(session_.normal_summon_candidates()[index], type);
 		}
 
 		return false;

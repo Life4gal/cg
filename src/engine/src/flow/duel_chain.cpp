@@ -7,7 +7,6 @@
 #include <cg/utility/scoped_value.hpp>
 #include <cg/state/modify.hpp>
 #include <cg/state/query.hpp>
-#include <cg/flow/normal_summon_procedure.hpp>
 
 #include <libassert/assert.hpp>
 
@@ -309,7 +308,7 @@ namespace cg::flow
 		resolving.build();
 
 		// 只暂存连锁 1 已选定、需要等本条连锁结束才进行召唤的怪兽
-		std::vector<NormalSummonChoice> after_chain{};
+		deferred_summons_type deferred_summons{};
 
 		// 逆序结算:效果体 → 确认胜负 → 待办动作 → 下一环
 		result_type<> result{};
@@ -337,7 +336,11 @@ namespace cg::flow
 
 			if (!link.context().pending_actions.empty())
 			{
-				co_await perform_pending_actions(link.context(), after_chain);
+				result = co_await perform_pending_actions(link, deferred_summons);
+				if (!result.has_value())
+				{
+					break;
+				}
 			}
 
 			// 攻击中止后仍需结算整条连锁,后续链环不能恢复这次攻击
@@ -392,90 +395,64 @@ namespace cg::flow
 
 		// 连锁 1 引起的召唤在原魔陷送墓、连锁状态清理后才开放无效窗口
 		// 召唤结果并入本次事件,由调用方统一收集诱发
-		for (const auto& summon: after_chain)
+		for (auto& summon: deferred_summons)
 		{
-			const auto from = summon.card.get().placement();
-			execution::PendingEventList events{};
-			auto tributes = co_await place_additional_normal_summon(summon, events);
-			if (!tributes)
+			if (auto resolved = co_await execute_summon(summon, SummonDeclaration{.windows = windows, .decision = decision});
+				!resolved.has_value() || outcome_.has_value())
 			{
-				continue;
-			}
-
-			windows.break_effect();
-			windows.append_range(events | std::views::as_rvalue);
-			if (summon.position == domain::Position::FACE_DOWN_DEFENSE)
-			{
-				continue;
-			}
-
-			const auto method = tributes->empty() ? domain::SummonMethod::NORMAL : domain::SummonMethod::TRIBUTE;
-			SummonAttempt attempt
-			{
-					.card = summon.card,
-					.method = method,
-					.from = from,
-					.materials = *std::move(tributes),
-					.limit = std::nullopt
-			};
-			if (auto summoned = co_await resolve_summon(std::move(attempt), windows, decision);
-				!summoned || outcome_.has_value())
-			{
-				co_return summoned;
+				co_return resolved;
 			}
 		}
+
 		co_return {};
 	}
 
-	auto Duel::perform_pending_actions(execution::Context& context, std::vector<NormalSummonChoice>& after_chain) noexcept -> execution::Task<void>
+	auto Duel::perform_pending_actions(execution::ChainLink& link, deferred_summons_type& deferred_summons) noexcept -> execution::Task<result_type<>>
 	{
+		auto& context = link.context();
 		for (const auto& action: context.pending_actions)
 		{
-			if (const auto* request = std::get_if<execution::AdditionalNormalSummonRequestAction>(&action))
-			{
-				if (request->consume_turn_limit && (request->player != turn_.turn_player() || turn_state_.normal_summoned))
-				{
-					continue;
-				}
-
-				const NormalSummonProcedure procedure{state_, executor_.state_resolver(), decisions_};
-				const auto choice = co_await procedure.choose(*request);
-				if (!choice)
-				{
-					continue;
-				}
-				if (!context.has_linked_chain())
-				{
-					after_chain.push_back(*choice);
-					continue;
-				}
-
-				// 连锁2以上在前一环处理前完成召唤,成功事件留到整条连锁结束后收集诱发
-				const auto card = choice->card;
-				const auto from = card.get().placement();
-				auto tributes = co_await place_additional_normal_summon(*choice, context.pending_events);
-				if (!tributes || choice->position == domain::Position::FACE_DOWN_DEFENSE)
-				{
-					continue;
-				}
-
-				state::Modify modify{state_};
-				const auto method = tributes->empty() ? domain::SummonMethod::NORMAL : domain::SummonMethod::TRIBUTE;
-				modify.set_summon_record(modify.acquire(card), executor_.state_resolver().card_subtypes(card), choice->player, method, from, std::move(*tributes));
-				context.pending_events.emplace_back(domain::EventCode::NORMAL_SUMMON_SUCCESS, card);
-			}
-			else if (const auto* change = std::get_if<execution::ChangeAttackTargetAction>(&action))
+			if (const auto* change = std::get_if<execution::ChangeAttackTargetAction>(&action))
 			{
 				if (pending_attack_ != nullptr && state::is_monster_zone(change->target.get()))
 				{
 					pending_attack_->attack.target = change->target;
 				}
+
+				continue;
 			}
-			else if (pending_attack_ != nullptr && std::holds_alternative<execution::NegateAttackAction>(action))
+
+			if (std::holds_alternative<execution::NegateAttackAction>(action))
 			{
-				pending_attack_->attack.negated = true;
+				if (pending_attack_ != nullptr)
+				{
+					pending_attack_->attack.negated = true;
+				}
+
+				continue;
+			}
+
+			auto summon = co_await choose_effect_summon(action, link.source_relation());
+			if (!summon.has_value())
+			{
+				continue;
+			}
+
+			if (!context.has_linked_chain())
+			{
+				deferred_summons.push_back(*std::move(summon));
+				continue;
+			}
+
+			// 连锁 2 以上直接完成召唤,不能插入召唤无效窗口或提前收集诱发
+			if (auto result = co_await execute_summon(*summon, std::ref(context.pending_events));
+				!result.has_value())
+			{
+				co_return result;
 			}
 		}
+
+		co_return {};
 	}
 
 	auto Duel::decide_trigger_order(execution::TriggeredEffectList triggered) const noexcept -> execution::Task<std::optional<execution::TriggeredEffectList>>

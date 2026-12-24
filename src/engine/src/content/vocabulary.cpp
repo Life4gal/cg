@@ -256,6 +256,26 @@ namespace cg::content
 			"效果控制者能否以手牌怪兽进行不占次数的通常召唤或盖放,含上级手续"
 		);
 		do_register(
+			"can_synchro_summon",
+			dsl::PrimitiveKind::PREDICATE,
+			{dsl::Phase::REQUIRE},
+			{
+					{.name = "required_material", .kind = dsl::ParamDefinition::Value{.type = type_id("card")}, .required = true},
+			},
+			type_id("bool"),
+			"是否存在必须使用发动来源作为素材的同调手续"
+		);
+		do_register(
+			"synchro_summon_after_resolution",
+			dsl::PrimitiveKind::ACTION,
+			{dsl::Phase::RESOLVE},
+			{
+					{.name = "required_material", .kind = dsl::ParamDefinition::Value{.type = type_id("card")}, .required = true},
+			},
+			type_id("void"),
+			"本环处理后立即进行必须使用发动来源作为素材的同调召唤"
+		);
+		do_register(
 			"meets_revive_limit",
 			dsl::PrimitiveKind::PREDICATE,
 			all_phases,

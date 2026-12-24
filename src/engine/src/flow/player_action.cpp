@@ -3,7 +3,7 @@
 #include <algorithm>
 
 #include <cg/state/query.hpp>
-#include <cg/execution/normal_summon.hpp>
+#include <cg/execution/summon/normal_summon_rules.hpp>
 #include <cg/flow/detail/session.hpp>
 
 namespace cg::flow

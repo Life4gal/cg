@@ -1,0 +1,12 @@
+{
+	"identity": {
+		"monster": {
+			"tags": ["NORMAL"],
+			"attribute": "DARK",
+			"race": "ZOMBIE",
+			"level": 1,
+			"attack": 300,
+			"defense": 200
+		}
+	}
+}

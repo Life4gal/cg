@@ -11,10 +11,18 @@
 						"cards": {
 							"call": "find_cards",
 							"args": {"players": ["SELF"], "zones": ["HAND"], "filter": true}
-						}
+						},
+						"consume_turn_limit": false,
+						"positions": ["FACE_UP_ATTACK", "FACE_DOWN_DEFENSE"]
 					}
 				}
 			]
+		},
+		{
+			"type": "activated",
+			"activation": {"mode": "trigger", "source": {"event": "MONSTER_SET"}, "timing": "IF", "optional": false},
+			"zones": ["GRAVEYARD"],
+			"effect": [{"call": "recover_life", "args": {"players": ["SELF"], "amount": 100}}]
 		}
 	]
 }

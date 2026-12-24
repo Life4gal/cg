@@ -11,7 +11,7 @@
 #include <cg/dsl/vocabulary.hpp>
 
 #include <cg/execution/value.hpp>
-#include <cg/execution/normal_summon_requirement.hpp>
+#include <cg/execution/summon/normal_summon_requirement.hpp>
 
 #include <cg/utility/enum.hpp>
 

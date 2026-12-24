@@ -9,7 +9,7 @@
 #include <cg/dsl/expression.hpp>
 #include <cg/dsl/special_summon.hpp>
 
-#include <cg/execution/synchro.hpp>
+#include <cg/execution/summon/synchro.hpp>
 
 namespace cg::dsl
 {

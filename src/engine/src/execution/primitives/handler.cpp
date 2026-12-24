@@ -66,8 +66,10 @@ namespace cg::execution::primitives
 
 			write(dsl::Primitive::HAS_FREE_MAIN_MONSTER_ZONE, &has_free_main_monster_zone);
 			write(dsl::Primitive::CAN_NORMAL_SUMMON, &can_normal_summon);
+			write(dsl::Primitive::CAN_SYNCHRO_SUMMON, &can_synchro_summon);
 			write(dsl::Primitive::MEETS_REVIVE_LIMIT, &meets_revive_limit);
 			write(dsl::Primitive::GRANT_NORMAL_SUMMON, &grant_normal_summon);
+			write(dsl::Primitive::SYNCHRO_SUMMON_AFTER_RESOLUTION, &synchro_summon_after_resolution);
 			// write(dsl::Primitive::SPECIAL_SUMMON, &special_summon);
 			// write(dsl::Primitive::RITUAL_SUMMON, &ritual_summon);
 			write(dsl::Primitive::NEGATE_SUMMON, &negate_summon);

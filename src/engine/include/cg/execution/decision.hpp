@@ -17,6 +17,7 @@
 #include <cg/execution/effect_source.hpp>
 #include <cg/execution/event.hpp>
 #include <cg/execution/value.hpp>
+#include <cg/execution/summon/synchro.hpp>
 
 namespace cg::execution
 {
@@ -124,6 +125,7 @@ namespace cg::execution
 		ORDINARY,
 		OWN_DECK_SEARCH,
 		OWN_HAND_OR_DECK,
+		OWN_EXTRA_DECK,
 	};
 
 	// 候选由求值方持有,正式待答只借用其中的实例
@@ -160,7 +162,7 @@ namespace cg::execution
 	class MonsterLocationDecision
 	{
 	public:
-		using candidates_type = std::span<const domain::MonsterLocation>;
+		using candidates_type = std::span<const domain::AnyMonsterLocation>;
 
 		domain::Player player;
 		Card card;
@@ -187,6 +189,15 @@ namespace cg::execution
 		candidates_type candidates;
 	};
 
+	// 选额外怪兽后冻结该实例和本次选材约束,只接受完整素材组
+	class SynchroMaterialDecision
+	{
+	public:
+		domain::Player player;
+		state::reference_slot_type card;
+		std::reference_wrapper<const SynchroSelection> selection;
+	};
+
 	// ==========================================================================================================
 	// 玩家决策
 	// ==========================================================================================================
@@ -198,7 +209,8 @@ namespace cg::execution
 				CardSelectionDecision,
 				MonsterLocationDecision,
 				SpellTrapLocationDecision,
-				MonsterPositionDecision
+				MonsterPositionDecision,
+				SynchroMaterialDecision
 			>
 	{
 	public:
@@ -213,6 +225,7 @@ namespace cg::execution
 			MONSTER_LOCATION = utility::variant_index_v<MonsterLocationDecision, Decision>,
 			SPELL_TRAP_LOCATION = utility::variant_index_v<SpellTrapLocationDecision, Decision>,
 			MONSTER_POSITION = utility::variant_index_v<MonsterPositionDecision, Decision>,
+			SYNCHRO_MATERIAL = utility::variant_index_v<SynchroMaterialDecision, Decision>,
 		};
 
 		[[nodiscard]] constexpr auto kind() const noexcept -> Kind

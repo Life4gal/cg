@@ -61,7 +61,7 @@ TEST_CASE("flow::Duel D2 太古的白石在结束阶段逐张另开连锁")
 			return std::nullopt;
 		}
 
-		[[nodiscard]] auto select_monster_location(const execution::MonsterLocationDecision& decision) noexcept -> std::optional<domain::MonsterLocation> override
+		[[nodiscard]] auto select_monster_location(const execution::MonsterLocationDecision& decision) noexcept -> std::optional<domain::AnyMonsterLocation> override
 		{
 			CHECK(decision.card.instance().code() == domain::CardCode{89631139});
 			summoned.push_back(decision.player);

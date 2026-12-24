@@ -50,7 +50,6 @@ namespace cg::flow
 		// 规则指纹按卡密汇总列表区域,重放还需区分同名实例和候选顺序
 		[[nodiscard]] auto order_hash() const noexcept -> std::uint64_t;
 		[[nodiscard]] auto progress() noexcept -> Progress;
-		[[nodiscard]] auto prepare_summon(const NormalSummonAction& summon) noexcept -> result_type<action_task_type>;
 		[[nodiscard]] auto prepare(DuelAction& action) noexcept -> result_type<action_task_type>;
 
 	public:

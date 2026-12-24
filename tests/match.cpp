@@ -365,7 +365,7 @@ TEST_CASE("flow::DuelSession 主动召唤与盖放逐项校验,拒绝后保留�
 					client::Session client{90, player};
 					REQUIRE(client.apply({Status::IDLE, viewer.view().value(), {}, viewer.action_context()}));
 					const bool selected =
-							client.begin_summon(source, type) &&
+							client.begin_normal_summon(source, type) &&
 							std::ranges::all_of(
 								materials,
 								[&](const auto& card)
@@ -521,6 +521,10 @@ TEST_CASE("flow::SpecialSummon 主动特召校验、宣言与成功记账")
 		reject(bad, Reason::NOT_YOUR_TURN);
 		bad = action;
 		bad.route = dsl::EffectRef{alternative, 0};
+		reject(bad);
+		bad = action;
+		// 同调素材不能替代亚白龙的展示输入,拒绝后不支付也不消耗本轮机会
+		bad.parameters = flow::SpecialSummonAction::synchro_materials_type{hand[2], {hand[3]}};
 		reject(bad);
 		bad = action;
 		std::get<flow::SpecialSummonAction::input_type>(bad.parameters).groups = {};
@@ -896,7 +900,7 @@ TEST_CASE("flow::DuelSession C2 满场时按解放后的可用列筛选通常召
 		released.push_back(hand[3]);
 		REQUIRE(checked_status(duel.reply(first, duel.pending()->id, {3})) == Status::WAITING);
 		const auto location = std::get<Request::MonsterLocationDecision>(duel.pending()->payload);
-		CHECK(location.candidates == Request::MonsterLocationDecision::candidates_type{{Column::C4}});
+		CHECK(location.candidates == Request::MonsterLocationDecision::candidates_type{domain::MonsterLocation{Column::C4}});
 		REQUIRE(checked_status(duel.reply(first, duel.pending()->id, {0})) == Status::IDLE);
 		const auto result = duel.snapshot().value();
 		CHECK(result.state.cards.at(summon).summon_record.materials == released);
@@ -1019,7 +1023,7 @@ TEST_CASE("flow::MatchReplay C2 魍魉跋扈满场上级召唤,逐步重放选�
 	REQUIRE(answer({1, 4}) == Status::WAITING);
 	const auto location = std::get<Request::MonsterLocationDecision>(duel.pending()->payload);
 	CHECK(location.card == summon);
-	CHECK(location.candidates == Request::MonsterLocationDecision::candidates_type{{Column::C2}, {Column::C5}});
+	CHECK(location.candidates == Request::MonsterLocationDecision::candidates_type{domain::MonsterLocation{Column::C2}, domain::MonsterLocation{Column::C5}});
 	const auto declaration = !chained && !setting;
 	REQUIRE(answer({1}) == (declaration ? Status::WAITING : Status::IDLE));
 	if (declaration)
@@ -1281,7 +1285,7 @@ TEST_CASE("flow::MatchReplay 巨大老鼠互相战破,重放到第二席选发�
 			REQUIRE(placement.player == player);
 			const auto& location = std::get<Request::MonsterLocationDecision>(placement.payload);
 			CHECK(location.card == choices[1]);
-			REQUIRE(location.candidates.at(0).column == domain::FieldColumn::C1);
+			REQUIRE(domain::column_of(location.candidates.at(0)) == domain::FieldColumn::C1);
 			summoned.push_back(location.card);
 			REQUIRE(checked_status(session.reply(player, placement.id, {0})) == (player == first ? Status::WAITING : Status::IDLE));
 		}
@@ -1439,7 +1443,7 @@ TEST_CASE("flow::Match 玩家主动候选按手牌与场上位置提交,隐藏�
 		const auto source = std::ranges::find(zone->cards, tribute, &flow::PlayerView::Card::code);
 		REQUIRE(source != zone->cards.end());
 		const auto index = static_cast<std::size_t>(source - zone->cards.begin());
-		REQUIRE(client.begin_summon({first, domain::Zone::HAND, {}, index}, domain::NormalSummonType::SET));
+		REQUIRE(client.begin_normal_summon({first, domain::Zone::HAND, {}, index}, domain::NormalSummonType::SET));
 		REQUIRE(client.toggle_tribute({first, domain::Zone::MONSTER, Column::C1, {}}));
 		REQUIRE(client.toggle_tribute({first, domain::Zone::MONSTER, Column::C2, {}}));
 		REQUIRE(client.select_column(Column::C5));

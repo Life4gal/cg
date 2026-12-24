@@ -40,9 +40,16 @@ namespace cg::service
 			if (pending && *pending)
 			{
 				bytes += std::visit(
-					[](const auto& decision)
+					[]<typename Decision>(const Decision& decision)
 					{
-						return storage(decision.candidates);
+						if constexpr (requires { decision.selection.requirement; })
+						{
+							return storage(decision.selection.requirement.candidates);
+						}
+						else
+						{
+							return storage(decision.candidates);
+						}
 					},
 					(*pending)->payload
 				);

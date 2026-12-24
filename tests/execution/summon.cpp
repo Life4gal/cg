@@ -1,3 +1,5 @@
+#include <cg/execution/summon/synchro_summon_rules.hpp>
+
 #include "fixture.hpp"
 
 using namespace cg;
@@ -86,10 +88,11 @@ namespace
 			return TestSelector::select_cards(decision);
 		}
 
-		[[nodiscard]] auto select_monster_location(const execution::MonsterLocationDecision& decision) noexcept -> std::optional<domain::MonsterLocation> override
+		[[nodiscard]] auto select_monster_location(const execution::MonsterLocationDecision& decision) noexcept -> std::optional<domain::AnyMonsterLocation> override
 		{
 			CHECK(decision.player == domain::Player::FIRST);
 			CHECK_FALSE(decision.candidates.empty());
+			CHECK(std::ranges::all_of(decision.candidates, [](const auto& slot) noexcept { return std::holds_alternative<domain::MonsterLocation>(slot); }));
 			monster = &decision.card.instance();
 			++locations;
 			return decision.candidates.empty() ? std::nullopt : std::optional{decision.candidates.back()};
@@ -500,4 +503,54 @@ TEST_CASE("execution::EffectExecutor C4 白色灵龙按建链顺序解放,按结
 		CHECK(success.chain_link == index + 1);
 		CHECK(success.current == (index == 0));
 	}
+}
+
+TEST_CASE("execution::Formula 原来源失去控制、离场或同一实例再出场均不能继续旧手续")
+{
+	constexpr domain::CardCode formula{50091196}, skull{70781052}, star{44508094};
+	constexpr auto player = domain::Player::FIRST;
+	const TestEnvironment environment{std::array{std::filesystem::path{CG_TEST_CARDS_DIR}}};
+	const auto cards = environment.library.build(std::array{formula, skull, star}).value();
+	state::State world{};
+	state::Modify modify{world};
+	TestSelector selector{};
+	execution::EffectExecutor executor{world, g_random, selector.decisions, cards};
+	auto& tuner = world.create_card(player, formula);
+	auto& other = world.create_card(player, skull);
+	auto& target = world.create_card(player, star);
+	const domain::MonsterPlacement place{domain::FieldColumn::C1, domain::Position::FACE_UP_ATTACK};
+	modify.place(tuner, place);
+	modify.place(other, domain::MonsterPlacement{domain::FieldColumn::C2, domain::Position::FACE_UP_ATTACK});
+	modify.move_to_extra_deck(target, {domain::Reason::RULE});
+	const execution::SynchroSummonRules rules{world, cards, executor.state_resolver(), executor.interpreter()};
+	const state::CardRelation source{tuner};
+	REQUIRE(rules.has_available_target(player, source));
+	SUBCASE("效果选额外不能默认取多手续中的一条")
+	{
+		const auto script = read_inline_script(
+			star,
+			R"({
+			"identity":{"monster":{"tags":["SYNCHRO"],"attribute":"WIND","race":"DRAGON","level":8,"attack":2500,"defense":2000}},
+			"summons":[{"method":"synchro","tuner":true,"non_tuner":true},{"method":"synchro","tuner":true,"non_tuner":true,"max_non_tuners":1}]
+		})"
+		);
+		REQUIRE(script);
+		const auto route = execution::SynchroSummonRules::effect_route(*script);
+		REQUIRE_FALSE(route);
+		CHECK(route.error().contains("multiple"));
+		return;
+	}
+	SUBCASE("转移控制")
+	{
+		modify.move_to_monster(tuner, domain::Player::SECOND, {domain::Reason::EFFECT}, place);
+		CHECK(rules.available_targets(player, state::CardRelation{tuner}).empty());
+	}
+	SUBCASE("回额外再出场")
+	{
+		modify.move_to_extra_deck(tuner, {domain::Reason::EFFECT});
+		CHECK(rules.available_targets(player, source).empty());
+		modify.move_to_monster(tuner, player, {domain::Reason::SUMMON}, place);
+		CHECK(rules.available_targets(player, state::CardRelation{tuner}).size() == 1);
+	}
+	CHECK(rules.available_targets(player, source).empty());
 }

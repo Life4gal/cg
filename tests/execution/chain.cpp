@@ -643,6 +643,55 @@ TEST_CASE("execution::EffectExecutor B4 白色灵龙解放自身后仍能被无�
 	CHECK(state::zone_of(summon) == domain::Zone::HAND);
 }
 
+TEST_CASE("execution::EffectExecutor 只按当前链的实例关联与效果限制发动次数")
+{
+	constexpr auto player = domain::Player::FIRST;
+	constexpr domain::CardCode code{50091196};
+	constexpr dsl::EffectRef effect{.code = code, .index = 0};
+	const TestEnvironment environment{std::array{std::filesystem::path{CG_TEST_CARDS_DIR}}};
+	const auto cards = environment.library.build(std::array{code});
+	REQUIRE(cards.has_value());
+	const auto* definition = cards->find_effect(effect);
+	REQUIRE(definition != nullptr);
+	REQUIRE(definition->usage.has_value());
+
+	state::State world{};
+	state::Modify modify{world};
+	TestSelector selector{};
+	execution::EffectExecutor executor{world, g_random, selector.decisions, *cards};
+	auto& source = world.create_card(player, code);
+	auto& other = world.create_card(player, code);
+	constexpr domain::MonsterPlacement placement{.column = domain::FieldColumn::C1, .position = domain::Position::FACE_UP_ATTACK};
+	modify.place(source, placement);
+	modify.place(other, domain::MonsterPlacement{.column = domain::FieldColumn::C2, .position = domain::Position::FACE_UP_ATTACK});
+
+	// 直接走支付前的最终复核,独立于方程式②的素材条件
+	execution::Chain chain{};
+	const auto append = [&]() noexcept
+	{
+		return executor.commit_link(chain, {player, domain::EffectSpeed::QUICK, source, effect, {player, source}});
+	};
+	REQUIRE(append().feasible());
+	CHECK(append().rejected());
+	CHECK(chain.size() == 1);
+	CHECK(source.effect_uses().empty());
+	CHECK(state::Query{world}.can_use(source, *definition));
+	CHECK(chain.allows_activation(other, effect, *definition->usage));
+	CHECK(chain.allows_activation(source, {.code = code, .index = 1}, *definition->usage));
+	CHECK(execution::Chain{}.allows_activation(source, effect, *definition->usage));
+
+	auto twice = *definition->usage;
+	twice.count = 2;
+	CHECK(chain.allows_activation(source, effect, twice));
+	chain.emplace_back(player, domain::EffectSpeed::QUICK, source, effect, execution::Context{player, source});
+	CHECK_FALSE(chain.allows_activation(source, effect, twice));
+	modify.move_to_hand(source, {domain::Reason::EFFECT});
+	modify.place(source, placement);
+	CHECK(append().feasible());
+	executor.finish_uses(chain, true);
+	CHECK(source.effect_uses().empty());
+}
+
 TEST_CASE("execution::EffectExecutor B2 同名诱发在前一环成立后即消耗共享次数")
 {
 	constexpr auto player = domain::Player::FIRST;

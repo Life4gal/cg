@@ -1,5 +1,6 @@
 #include <cg/execution/chain.hpp>
 
+#include <algorithm>
 #include <ranges>
 
 #include <libassert/assert.hpp>
@@ -26,6 +27,20 @@ namespace cg::execution
 		const auto index = chain->link_index - 1 - offset;
 
 		return &chain->chain.get()[index];
+	}
+
+	auto Chain::allows_activation(const state::reference_slot_type source, const dsl::EffectRef effect, const dsl::UsageRestriction& usage) const noexcept -> bool
+	{
+		if (!usage.kind.contains(dsl::UsageKind::CHAIN_PER_CARD))
+		{
+			return true;
+		}
+
+		const auto matches = [&](const ChainLink& link) noexcept -> bool
+		{
+			return link.effect_ref() == effect && link.source() == source && link.source_relation().related();
+		};
+		return std::ranges::count_if(*this, matches) < usage.count;
 	}
 
 	auto Chain::build() noexcept -> void

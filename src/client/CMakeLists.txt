@@ -4,6 +4,7 @@ add_library(
 	${PROJECT_NAME} STATIC
 
 	src/actions.cpp
+	src/summon_field.cpp
 	src/normal_summon.cpp
 	src/special_summon.cpp
 	src/session.cpp
@@ -25,7 +26,7 @@ target_sources(
 	BASE_DIRS include-private
 	FILES
 
-	include-private/cg/client/normal_summon.hpp
+	include-private/cg/client/summon_field.hpp
 )
 
 target_compile_options(${PROJECT_NAME} PRIVATE ${CG_COMPILE_FLAGS})

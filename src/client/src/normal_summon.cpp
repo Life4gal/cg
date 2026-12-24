@@ -1,4 +1,4 @@
-#include <cg/client/normal_summon.hpp>
+#include <cg/client/summon_field.hpp>
 
 #include <algorithm>
 #include <array>
@@ -6,7 +6,7 @@
 
 namespace cg::client
 {
-	auto SummonField::location(const tribute_type& tribute) const noexcept -> flow::CardLocation
+	auto SummonField::tribute_location(const tribute_type& tribute) const noexcept -> flow::CardLocation
 	{
 		const auto controller = tribute.controller == domain::RelativePlayer::SELF ? player_ : domain::opponent_of(player_);
 
@@ -19,12 +19,12 @@ namespace cg::client
 		};
 	}
 
-	auto SummonField::can_place(const domain::FieldColumn column, const std::span<const tribute_type> selected) const noexcept -> bool
+	auto SummonField::can_place_normal_summon(const domain::FieldColumn column, const std::span<const tribute_type> selected) const noexcept -> bool
 	{
 		return execution::can_place_normal_summon(column, !empty_.contains(column), selected);
 	}
 
-	auto SummonField::can_finish(const requirements_type& requirements, const std::span<const tribute_type> selected) const noexcept -> bool
+	auto SummonField::can_complete_normal_summon(const requirements_type& requirements, const std::span<const tribute_type> selected) const noexcept -> bool
 	{
 		std::array<tribute_type, tribute_type::max_count> materials{};
 		std::ranges::copy(selected, materials.begin());
@@ -53,7 +53,7 @@ namespace cg::client
 			const auto complete = std::span{materials}.first(count);
 			const auto available = [this, complete](const domain::FieldColumn column) noexcept -> bool
 			{
-				return can_place(column, complete);
+				return can_place_normal_summon(column, complete);
 			};
 			if (requirement.accepts(complete) && std::ranges::any_of(domain::field_columns, available))
 			{
@@ -64,77 +64,12 @@ namespace cg::client
 		return false;
 	}
 
-	SummonField::SummonField(const flow::PlayerView& view) noexcept
-		: player_{view.viewer}
-	{
-		for (const auto& slot: view.field)
-		{
-			if (!slot.column || (slot.zone != domain::Zone::MONSTER && slot.zone != domain::Zone::EXTRA_MONSTER))
-			{
-				continue;
-			}
-
-			if (!slot.card)
-			{
-				if (slot.player == player_ && slot.zone == domain::Zone::MONSTER && std::ranges::contains(domain::field_columns, *slot.column))
-				{
-					empty_.add_with(*slot.column);
-				}
-
-				continue;
-			}
-
-			if (slot.zone == domain::Zone::EXTRA_MONSTER)
-			{
-				if (slot.card->controller == player_)
-				{
-					occupied_.own_extra.add_with(*slot.column);
-				}
-				else
-				{
-					occupied_.other_extra.add_with(*slot.column);
-				}
-			}
-			else if (slot.player == player_)
-			{
-				occupied_.main.add_with(*slot.column);
-			}
-
-			const tribute_type tribute
-			{
-					.controller = slot.card->controller == player_ ? domain::RelativePlayer::SELF : domain::RelativePlayer::OPPONENT,
-					.zone = slot.zone,
-					.column = slot.column,
-			};
-			if (tribute.source().has_value() && pool_.size() < tribute_type::max_count && !std::ranges::contains(pool_, tribute))
-			{
-				pool_.push_back(tribute);
-			}
-		}
-
-		std::ranges::sort(pool_);
-	}
-
-	auto SummonField::empty_columns() const noexcept -> std::vector<domain::FieldColumn>
-	{
-		std::vector<domain::FieldColumn> columns;
-		for (const auto column: domain::field_columns)
-		{
-			if (empty_.contains(column))
-			{
-				columns.push_back(column);
-			}
-		}
-
-		return columns;
-	}
-
-	auto SummonField::summonable(const flow::ActionContext& actions) const noexcept -> Session::cards_type
+	auto SummonField::normal_summon_candidates(const flow::ActionContext& actions) const noexcept -> Session::cards_type
 	{
 		Session::cards_type cards{};
 		for (const auto [index, requirements]: actions.normal_summons | std::views::enumerate)
 		{
-			if (can_finish(requirements, {}))
+			if (can_complete_normal_summon(requirements, {}))
 			{
 				cards.push_back({.player = player_, .zone = domain::Zone::HAND, .column = std::nullopt, .index = static_cast<std::size_t>(index)});
 			}
@@ -143,7 +78,7 @@ namespace cg::client
 		return cards;
 	}
 
-	auto SummonField::choices(const requirements_type& requirements, NormalSummonDraft& draft) const noexcept -> void
+	auto SummonField::update_normal_summon_choices(const requirements_type& requirements, NormalSummonDraft& draft) const noexcept -> void
 	{
 		draft.candidates.clear();
 		draft.columns.clear();
@@ -151,7 +86,7 @@ namespace cg::client
 		std::vector<tribute_type> selected{};
 		for (const auto& tribute: pool_)
 		{
-			if (std::ranges::contains(draft.tributes, location(tribute)))
+			if (std::ranges::contains(draft.tributes, tribute_location(tribute)))
 			{
 				selected.push_back(tribute);
 			}
@@ -166,7 +101,7 @@ namespace cg::client
 		{
 			for (const auto column: domain::field_columns)
 			{
-				if (can_place(column, selected))
+				if (can_place_normal_summon(column, selected))
 				{
 					draft.columns.push_back(column);
 				}
@@ -181,9 +116,9 @@ namespace cg::client
 			}
 
 			selected.push_back(tribute);
-			if (can_finish(requirements, selected))
+			if (can_complete_normal_summon(requirements, selected))
 			{
-				draft.candidates.push_back(location(tribute));
+				draft.candidates.push_back(tribute_location(tribute));
 			}
 			selected.pop_back();
 		}

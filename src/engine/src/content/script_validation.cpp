@@ -191,6 +191,7 @@ namespace cg::content
 
 			std::vector<binding_type> bindings_;
 			Phase phase_;
+			bool activation_condition_;
 			std::optional<Diagnostic> error_;
 
 			auto fail(const std::string_view path, std::string message) noexcept -> void
@@ -305,7 +306,21 @@ namespace cg::content
 				{
 					fail(path, "$ requires a card candidate");
 				}
+
 				check_arguments(*definition, args, std::format("{}.args", path), element);
+				if (!error_ && (primitive == Primitive::CAN_SYNCHRO_SUMMON || primitive == Primitive::SYNCHRO_SUMMON_AFTER_RESOLUTION))
+				{
+					if (const auto* material = std::get_if<dsl::PrimitiveCall>(&args[0]);
+						!material || material->primitive != Primitive::THIS_CARD)
+					{
+						fail(path, "required_material must be this_card");
+					}
+					// 防止同调素材筛选递归调用可行性查询
+					if (primitive == Primitive::CAN_SYNCHRO_SUMMON && !activation_condition_)
+					{
+						fail(path, "can_synchro_summon requires an activation condition");
+					}
+				}
 				if (!error_ && primitive == Primitive::SPECIAL_SUMMON)
 				{
 					// 常量在加载时检查,链接怪兽等限制仍按实际特殊召唤的卡判断
@@ -452,7 +467,13 @@ namespace cg::content
 				}
 			}
 
-			auto statements(const dsl::StatementList& list, const Phase phase, const std::string_view path, const Selection selection = Selection::INTERACTIVE) noexcept -> void
+			auto statements(
+				const dsl::StatementList& list,
+				const Phase phase,
+				const std::string_view path,
+				const Selection selection = Selection::INTERACTIVE,
+				const bool resolution_body = false
+			) noexcept -> void
 			{
 				phase_ = phase;
 				for (const auto [index, statement]: list | std::views::enumerate)
@@ -465,6 +486,12 @@ namespace cg::content
 					const auto item = std::format("{}[{}]", path, index);
 					if (const auto* action = std::get_if<dsl::ActionCall>(&statement))
 					{
+						if (action->primitive == Primitive::SYNCHRO_SUMMON_AFTER_RESOLUTION &&
+						    (!resolution_body || list.size() != 1 || action->conjunction != dsl::Conjunction::NONE || action->binding))
+						{
+							fail(item, "synchro_summon_after_resolution must be the sole resolution statement");
+							return;
+						}
 						if (selection == Selection::PRESELECTED && action->primitive == Primitive::PICK_COST)
 						{
 							fail(item, "declare special summon selections in inputs");
@@ -686,7 +713,9 @@ namespace cg::content
 						}
 						else if (definition.condition)
 						{
+							activation_condition_ = std::is_same_v<T, dsl::ActivatedEffect>;
 							this->check(*definition.condition, type_boolean_, path + ".condition", passive ? type_card_ : TypeId{});
+							activation_condition_ = false;
 						}
 					},
 					body
@@ -712,7 +741,7 @@ namespace cg::content
 					}
 					statements(activated->cost, Phase::COST, path + ".cost");
 					statements(activated->target, Phase::TARGET, path + ".target");
-					statements(activated->effect, Phase::RESOLVE, path + ".effect");
+					statements(activated->effect, Phase::RESOLVE, path + ".effect", Selection::INTERACTIVE, true);
 				}
 				else if (passive)
 				{
@@ -738,7 +767,8 @@ namespace cg::content
 				  type_card_{vocabulary.types().find("card")->id},
 				  type_group_{vocabulary.types().find("group")->id},
 				  script_{script},
-				  phase_{Phase::REQUIRE} {}
+				  phase_{Phase::REQUIRE},
+				  activation_condition_{false} {}
 
 			auto validate(const std::string_view path) noexcept -> std::optional<Diagnostic>
 			{
@@ -777,6 +807,18 @@ namespace cg::content
 					{
 						fail(item + ".usage", "expected non-empty usage kinds and a positive count");
 					}
+					if (entry.usage && entry.usage->kind.contains(dsl::UsageKind::CHAIN_PER_CARD))
+					{
+						if (const auto* activated = std::get_if<dsl::ActivatedEffect>(&entry.body);
+							!activated ||
+							!std::holds_alternative<dsl::Quick>(activated->activation) ||
+							entry.usage->verb != dsl::RestrictionVerb::ACTIVATE
+						)
+						{
+							fail(item + ".usage", "CHAIN_PER_CARD requires a quick effect and ACTIVATE");
+						}
+					}
+
 					effect(entry.body, item);
 				}
 

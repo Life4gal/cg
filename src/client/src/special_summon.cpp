@@ -1,93 +1,45 @@
-#include <cg/client/normal_summon.hpp>
+#include <cg/client/summon_field.hpp>
 
 #include <algorithm>
 
 namespace cg::client
 {
-	namespace
-	{
-		// 固定已选前缀
-		// 新补的非调整按候选顺序组合,不受此前点选顺序影响
-		[[nodiscard]] auto can_finish_synchro(
-			const execution::ExtraSummonField& field,
-			const execution::SynchroRequirement& requirement,
-			execution::SynchroRequirement::locations_type& selected,
-			const std::size_t sum,
-			const std::size_t start = 0
-		) noexcept -> bool
-		{
-			if (sum >= requirement.level)
-			{
-				return
-						sum == requirement.level &&
-						requirement.accepts(selected) &&
-						!field.destinations(selected).empty();
-			}
-			if (requirement.max_non_tuners && selected.size() > *requirement.max_non_tuners)
-			{
-				return false;
-			}
-
-			const auto& candidates = requirement.candidates;
-			if (selected.size() + candidates.size() - start <= requirement.min_non_tuners)
-			{
-				return false;
-			}
-
-			for (auto index = start; index < candidates.size(); ++index)
-			{
-				const auto& next = candidates[index];
-				if (next.tuner != selected.empty() || std::ranges::contains(selected, next.location))
-				{
-					continue;
-				}
-
-				selected.push_back(next.location);
-				const auto complete = can_finish_synchro(
-					field,
-					requirement,
-					selected,
-					sum + next.level,
-					next.tuner ? 0 : index + 1
-				);
-				selected.pop_back();
-
-				if (complete)
-				{
-					return true;
-				}
-			}
-
-			return false;
-		}
-	}
-
 	auto SummonField::can_special_summon(const flow::SpecialSummonRouteView& route) const noexcept -> bool
 	{
 		if (const auto* synchro = std::get_if<execution::SynchroRequirement>(&route.requirement))
 		{
-			execution::SynchroRequirement::locations_type selected{};
-			return can_finish_synchro(occupied_, *synchro, selected, 0);
+			return synchro->can_complete(occupied_, {});
 		}
 
 		const auto* selection = std::get_if<flow::SpecialSummonRouteView::HandSelection>(&route.requirement);
 		return !empty_.empty() && (!selection || selection->candidates.size() >= selection->min);
 	}
 
-	auto SummonField::special_choices(SpecialSummonDraft& draft) const noexcept -> void
+	auto SummonField::special_summon_candidates(const flow::ActionContext& actions) const noexcept -> Session::cards_type
+	{
+		Session::cards_type result;
+		for (const auto& route: actions.special_summons)
+		{
+			if (!std::ranges::contains(result, route.card) && can_special_summon(route))
+			{
+				result.push_back(route.card);
+			}
+		}
+
+		return result;
+	}
+
+	auto SummonField::update_special_summon_choices(SpecialSummonDraft& draft) const noexcept -> void
 	{
 		const auto& route = draft.routes[*draft.route];
 
 		if (const auto* synchro = std::get_if<execution::SynchroRequirement>(&route.requirement))
 		{
 			execution::SynchroRequirement::locations_type selected;
-			std::size_t sum = 0;
 			for (const auto& card: draft.selected)
 			{
 				const auto slot = *card.monster_slot(player_);
 				selected.push_back(slot);
-
-				sum += std::ranges::find(synchro->candidates, slot, &execution::SynchroCandidate::location)->level;
 			}
 
 			if (synchro->accepts(selected))
@@ -104,7 +56,7 @@ namespace cg::client
 				}
 
 				selected.push_back(candidate.location);
-				if (can_finish_synchro(occupied_, *synchro, selected, sum + candidate.level))
+				if (synchro->can_complete(occupied_, selected))
 				{
 					draft.candidates.push_back(flow::CardLocation::monster(player_, candidate.location));
 				}
@@ -132,27 +84,16 @@ namespace cg::client
 			}
 		}
 
-		for (const auto column: empty_columns())
+		for (const auto column: domain::field_columns)
 		{
-			draft.destinations.emplace_back(domain::MonsterLocation{column});
-		}
-	}
-
-	auto SummonField::special_summonable(const flow::ActionContext& actions) const noexcept -> Session::cards_type
-	{
-		Session::cards_type result;
-		for (const auto& route: actions.special_summons)
-		{
-			if (!std::ranges::contains(result, route.card) && can_special_summon(route))
+			if (empty_.contains(column))
 			{
-				result.push_back(route.card);
+				draft.destinations.emplace_back(domain::MonsterLocation{column});
 			}
 		}
-
-		return result;
 	}
 
-	auto Session::refresh_special_choices(SpecialSummonDraft& draft) const noexcept -> void
+	auto Session::refresh_special_summon_choices(SpecialSummonDraft& draft) const noexcept -> void
 	{
 		draft.candidates.clear();
 		draft.destinations.clear();
@@ -162,11 +103,11 @@ namespace cg::client
 
 		if (draft.route)
 		{
-			SummonField{current_->view}.special_choices(draft);
+			SummonField{current_->view}.update_special_summon_choices(draft);
 		}
 	}
 
-	auto Session::special_summonable() const noexcept -> const cards_type&
+	auto Session::special_summon_candidates() const noexcept -> const cards_type&
 	{
 		return special_summonable_;
 	}
@@ -196,7 +137,7 @@ namespace cg::client
 		if (draft.routes.size() == 1)
 		{
 			draft.route = 0;
-			refresh_special_choices(draft);
+			refresh_special_summon_choices(draft);
 		}
 
 		draft_ = std::move(draft);
@@ -213,7 +154,7 @@ namespace cg::client
 
 		draft->route = index;
 		draft->selected.clear();
-		refresh_special_choices(*draft);
+		refresh_special_summon_choices(*draft);
 
 		return true;
 	}
@@ -249,7 +190,7 @@ namespace cg::client
 			return false;
 		}
 
-		refresh_special_choices(*draft);
+		refresh_special_summon_choices(*draft);
 		return true;
 	}
 

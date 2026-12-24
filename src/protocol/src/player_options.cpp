@@ -53,6 +53,32 @@ namespace cg::flow
 
 			return result;
 		}
+
+		[[nodiscard]] auto synchro_input(const execution::SynchroRequirement& synchro) noexcept -> nlohmann::json
+		{
+			nlohmann::json input;
+
+			input["level"] = synchro.level;
+			input["min"] = synchro.min_non_tuners;
+			if (synchro.max_non_tuners)
+			{
+				input["max"] = *synchro.max_non_tuners;
+			}
+			input["candidates"] = choices(
+				synchro.candidates,
+				[](const execution::SynchroCandidate& candidate) noexcept -> nlohmann::json
+				{
+					return {
+							{"zone", name(domain::zone_of(candidate.location))},
+							{"column", std::to_underlying(*domain::column_of(candidate.location))},
+							{"level", candidate.level},
+							{"tuner", candidate.tuner}
+					};
+				}
+			);
+
+			return input;
+		}
 	}
 
 	auto to_json(nlohmann::json& result, const ActionContext& context) noexcept -> void
@@ -97,26 +123,7 @@ namespace cg::flow
 
 			if (const auto* synchro = std::get_if<execution::SynchroRequirement>(&entry.requirement))
 			{
-				auto& input = value["synchro"];
-
-				input["level"] = synchro->level;
-				input["min"] = synchro->min_non_tuners;
-				if (synchro->max_non_tuners)
-				{
-					input["max"] = *synchro->max_non_tuners;
-				}
-				input["candidates"] = choices(
-					synchro->candidates,
-					[](const execution::SynchroCandidate& candidate) noexcept -> nlohmann::json
-					{
-						return {
-								{"zone", name(domain::zone_of(candidate.location))},
-								{"column", std::to_underlying(*domain::column_of(candidate.location))},
-								{"level", candidate.level},
-								{"tuner", candidate.tuner}
-						};
-					}
-				);
+				value["synchro"] = synchro_input(*synchro);
 			}
 
 			return value;
@@ -465,6 +472,25 @@ namespace cg::flow
 								{"kind", "monster_position"},
 								{"card", decision.card},
 								{"candidates", std::move(positions)}
+						};
+					},
+					[](const PlayerDecisionView::SynchroMaterialDecision& decision) noexcept -> nlohmann::json
+					{
+						const auto& selection = decision.selection;
+						const auto column = [](const auto value) noexcept
+						{
+							return std::to_underlying(value);
+						};
+
+						return
+						{
+								{"kind", "synchro_material"},
+								{"card", decision.card},
+								{"required", selection.required},
+								{"synchro", synchro_input(selection.requirement)},
+								{"main", choices(selection.field.main, column)},
+								{"own_extra", choices(selection.field.own_extra, column)},
+								{"other_extra", choices(selection.field.other_extra, column)}
 						};
 					},
 			},

@@ -119,7 +119,7 @@ namespace cg::state
 		const auto data = get_data();
 		const auto& card_state = get_card_state(card);
 
-		for (const auto kind: effect.usage->kind)
+		for (const auto kind: effect.usage->persistent_kinds())
 		{
 			const auto used = [&]() noexcept -> dsl::UsageRestriction::size_type
 			{

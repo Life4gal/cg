@@ -115,6 +115,8 @@ namespace cg::client
 		std::vector<flow::PlayerAction> choices_;
 		cards_type summonable_;
 		cards_type special_summonable_;
+		// 当前正式选材题的本地答复,换题、同步或页面刷新时重新锁定必选项
+		execution::SynchroSelection::indices_type synchro_materials_;
 		Draft draft_;
 		request_id_type next_request_;
 		// 当前等待结果的本地提交序号,同一时刻最多有一条主动请求在途
@@ -122,8 +124,8 @@ namespace cg::client
 
 		auto refresh_actions() noexcept -> void;
 		[[nodiscard]] auto submit(flow::PlayerAction action) noexcept -> ActionRequest;
-		auto refresh_choices(NormalSummonDraft& draft) const noexcept -> void;
-		auto refresh_special_choices(SpecialSummonDraft& draft) const noexcept -> void;
+		auto refresh_normal_summon_choices(NormalSummonDraft& draft) const noexcept -> void;
+		auto refresh_special_summon_choices(SpecialSummonDraft& draft) const noexcept -> void;
 
 	public:
 		Session(session_type session, domain::Player player) noexcept;
@@ -143,6 +145,14 @@ namespace cg::client
 		[[nodiscard]] auto pending() const noexcept -> const flow::PlayerDecisionView*;
 		[[nodiscard]] auto submitting() const noexcept -> bool;
 
+		// 正式选材待答,与下方两类主动召唤草稿独立
+		[[nodiscard]] auto synchro_material_question() const noexcept -> const flow::PlayerDecisionView::SynchroMaterialDecision*;
+		auto reset_synchro_materials() noexcept -> void;
+		[[nodiscard]] auto synchro_materials() const noexcept -> const execution::SynchroSelection::indices_type&;
+		[[nodiscard]] auto synchro_material_choices() const noexcept -> execution::SynchroSelection::indices_type;
+		[[nodiscard]] auto toggle_synchro_material(std::size_t index) noexcept -> bool;
+		[[nodiscard]] auto synchro_materials_complete() const noexcept -> bool;
+
 		// 是否应对当前正式待答自动提交空答复
 		[[nodiscard]] auto should_pass(Timing timing) const noexcept -> bool;
 		// 抽卡、准备或结束阶段只有推进选项时,建议宿主自动推进
@@ -154,13 +164,13 @@ namespace cg::client
 		[[nodiscard]] auto choose(std::size_t index) noexcept -> std::optional<ActionRequest>;
 
 		// 可通常召唤或盖放的手牌,含无需祭品和解放后才有落点的情况
-		[[nodiscard]] auto summonable() const noexcept -> const cards_type&;
+		[[nodiscard]] auto normal_summon_candidates() const noexcept -> const cards_type&;
 		[[nodiscard]] auto normal_summon_draft() const noexcept -> const NormalSummonDraft*;
-		[[nodiscard]] auto begin_summon(const flow::CardLocation& card, domain::NormalSummonType type) noexcept -> bool;
+		[[nodiscard]] auto begin_normal_summon(const flow::CardLocation& card, domain::NormalSummonType type) noexcept -> bool;
 		[[nodiscard]] auto toggle_tribute(const flow::CardLocation& card) noexcept -> bool;
 
 		// 合并同一张卡的可行路线,手牌和额外卡组各自按本轮位置定位
-		[[nodiscard]] auto special_summonable() const noexcept -> const cards_type&;
+		[[nodiscard]] auto special_summon_candidates() const noexcept -> const cards_type&;
 		[[nodiscard]] auto special_summon_draft() const noexcept -> const SpecialSummonDraft*;
 		[[nodiscard]] auto begin_special_summon(const flow::CardLocation& card) noexcept -> bool;
 		// index对应当前草稿的routes,重新选择路线会清空已选输入
@@ -169,6 +179,7 @@ namespace cg::client
 		[[nodiscard]] auto select_destination(domain::AnyMonsterLocation slot) noexcept -> bool;
 		[[nodiscard]] auto select_position(domain::Position position) noexcept -> bool;
 
+		// 两类主动召唤共用的选区、撤销和提交
 		// 选择主怪兽区列,选择共享格使用select_destination
 		[[nodiscard]] auto select_column(domain::FieldColumn column) noexcept -> bool;
 		// 逆序撤回一步,跳过自动选中的唯一路线,已无步骤可撤回时退出草稿

@@ -171,15 +171,9 @@ namespace cg::content
 
 		const auto& mode = mode_it.value().get_ref<const nlohmann::json::string_t&>();
 
-		if (mode == "activation")
+		utility::EnumMask<domain::Phase> phases{};
+		if (mode == "activation" || mode == "quick")
 		{
-			if (!json::only_specified_keys(activation.value(), {"mode", "source", "condition", "timing", "phases"}))
-			{
-				fail(path, "activation allows only `mode` / `source` / `condition` / `timing` / `phases`");
-				return std::nullopt;
-			}
-
-			dsl::CardActivation card{};
 			if (const auto phases_it = activation.value().find("phases");
 				phases_it != activation.value().end())
 			{
@@ -203,16 +197,26 @@ namespace cg::content
 
 					const auto& text = item.get_ref<const nlohmann::json::string_t&>();
 					const auto phase = utility::from_string<domain::Phase>(text);
-					if (!phase.has_value() || card.phases.contains(*phase))
+					if (!phase.has_value() || phases.contains(*phase))
 					{
 						fail(std::move(item_path), "unknown or duplicate phase");
 						return std::nullopt;
 					}
 
-					card.phases.add_with(*phase);
+					phases.add_with(*phase);
 				}
 			}
+		}
 
+		if (mode == "activation")
+		{
+			if (!json::only_specified_keys(activation.value(), {"mode", "source", "condition", "timing", "phases"}))
+			{
+				fail(path, "activation allows only `mode` / `source` / `condition` / `timing` / `phases`");
+				return std::nullopt;
+			}
+
+			dsl::CardActivation card{.timing = std::nullopt, .phases = phases};
 			if (const auto it = activation.value().find("source");
 				it != activation.value().end())
 			{
@@ -288,13 +292,35 @@ namespace cg::content
 
 		if (mode == "quick")
 		{
-			if (!json::only_specified_keys(activation.value(), {"mode"}))
+			if (!json::only_specified_keys(activation.value(), {"mode", "phases", "turn_player"}))
 			{
-				fail(path, "quick allows only `mode`");
+				fail(path, "quick allows only `mode` / `phases` / `turn_player`");
 				return std::nullopt;
 			}
 
-			return dsl::ActivationKind{dsl::Quick{}};
+			dsl::Quick quick{.phases = phases, .turn_player = std::nullopt};
+			if (const auto it = activation.value().find("turn_player"); it != activation.value().end())
+			{
+				auto turn_player_path = std::format("{}.turn_player", path);
+
+				if (!it.value().is_string())
+				{
+					fail(std::move(turn_player_path), "must be a string");
+					return std::nullopt;
+				}
+
+				const auto& text = it.value().get_ref<const nlohmann::json::string_t&>();
+				const auto turn_player = utility::from_string<domain::RelativePlayer>(text);
+				if (!turn_player.has_value())
+				{
+					fail(std::move(turn_player_path), "expected SELF or OPPONENT");
+					return std::nullopt;
+				}
+
+				quick.turn_player = turn_player;
+			}
+
+			return dsl::ActivationKind{quick};
 		}
 
 		fail(std::move(mode_path), std::format("unknown activation mode `{}`", mode));

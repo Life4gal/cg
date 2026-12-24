@@ -39,6 +39,13 @@ namespace cg::execution
 		Group candidates;
 	};
 
+	// 来源关联由处理待办的原链环提供,不在结算时重新建立
+	class SynchroSummonRequestAction
+	{
+	public:
+		domain::Player player;
+	};
+
 	// 变更进行中攻击的攻击对象(效果行为)
 	class ChangeAttackTargetAction
 	{
@@ -53,6 +60,7 @@ namespace cg::execution
 	// 待执行动作
 	class PendingAction : public std::variant<
 				AdditionalNormalSummonRequestAction,
+				SynchroSummonRequestAction,
 				ChangeAttackTargetAction,
 				NegateAttackAction
 			>

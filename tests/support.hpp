@@ -116,6 +116,30 @@ namespace cg::test
 					{
 						return {0};
 					}
+					else if constexpr (std::same_as<decision_type, execution::SynchroMaterialDecision>)
+					{
+						const auto& selection = decision.selection.get();
+						execution::DecisionWait::indices_type indices;
+						while (!selection.accepts(indices))
+						{
+							const auto count = selection.requirement.candidates.size();
+							std::size_t i = 0;
+							for (; i < count; ++i)
+							{
+								indices.push_back(i);
+								if (selection.can_finish(indices))
+								{
+									break;
+								}
+								indices.pop_back();
+							}
+							if (i == count)
+							{
+								return {};
+							}
+						}
+						return indices;
+					}
 					else if constexpr (std::same_as<decision_type, execution::MonsterLocationDecision>)
 					{
 						const auto choice = selector.select_monster_location(decision);
@@ -187,7 +211,7 @@ namespace cg::test
 			return {candidates.begin(), candidates.begin() + static_cast<std::ptrdiff_t>(count)};
 		}
 
-		[[nodiscard]] virtual auto select_monster_location(const execution::MonsterLocationDecision& decision) noexcept -> std::optional<domain::MonsterLocation>
+		[[nodiscard]] virtual auto select_monster_location(const execution::MonsterLocationDecision& decision) noexcept -> std::optional<domain::AnyMonsterLocation>
 		{
 			return decision.candidates.empty() ? std::nullopt : std::optional{decision.candidates.front()};
 		}

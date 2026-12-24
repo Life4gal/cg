@@ -11,5 +11,30 @@
 	},
 	"summons": [
 		{"method": "synchro", "tuner": true, "non_tuner": true, "max_non_tuners": 1}
+	],
+	"effects": [
+		{
+			"type": "activated",
+			"activation": {"mode": "quick", "phases": ["MAIN_1", "MAIN_2"], "turn_player": "OPPONENT"},
+			"usage": {"kind": "CHAIN_PER_CARD", "count": 1, "verb": "ACTIVATE"},
+			"zones": ["MONSTER", "EXTRA_MONSTER"],
+			"hint_timing": [
+				{"event": "NORMAL_SUMMON_SUCCESS", "side": "OPPONENT"},
+				{"event": "FLIP_SUMMON_SUCCESS", "side": "OPPONENT"},
+				{"event": "SPECIAL_SUMMON_SUCCESS", "side": "OPPONENT"},
+				{"phase": "MAIN_1", "side": "OPPONENT"},
+				{"phase": "MAIN_2", "side": "OPPONENT"}
+			],
+			"condition": {
+				"call": "can_synchro_summon",
+				"args": {"required_material": {"call": "this_card"}}
+			},
+			"effect": [
+				{
+					"call": "synchro_summon_after_resolution",
+					"args": {"required_material": {"call": "this_card"}}
+				}
+			]
+		}
 	]
 }

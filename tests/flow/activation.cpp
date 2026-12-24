@@ -253,12 +253,12 @@ TEST_CASE("flow::Duel 本地操作与权威判定一致")
 	REQUIRE(client.apply(active_update(duel, fixture.cards(), config)));
 	CHECK(client.current()->actions->activations.empty());
 	const auto hand = hand_of(duel, config.first);
-	REQUIRE(client.summonable().size() == hand.size());
+	REQUIRE(client.normal_summon_candidates().size() == hand.size());
 	for (const auto type: {domain::NormalSummonType::SUMMON, domain::NormalSummonType::SET})
 	{
-		for (const auto& card: client.summonable())
+		for (const auto& card: client.normal_summon_candidates())
 		{
-			REQUIRE(client.begin_summon(card, type));
+			REQUIRE(client.begin_normal_summon(card, type));
 			REQUIRE(client.normal_summon_draft()->columns.size() == 5);
 			for (const auto column: client.normal_summon_draft()->columns)
 			{

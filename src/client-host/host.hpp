@@ -46,6 +46,15 @@ namespace cg::host
 		};
 
 	private:
+		// 只在本席宿主保留相邻两题之间的放置预览,刷新页面仍可恢复
+		class PlacementPreview
+		{
+		public:
+			flow::DecisionId location_question;
+			flow::PlayerDecisionView::SelectionCard card;
+			flow::CardLocation destination;
+		};
+
 		Config config_;
 
 		std::reference_wrapper<io_context_type> context_;
@@ -65,7 +74,7 @@ namespace cg::host
 		std::optional<request_type> submission_;
 		// 仅主动动作需要关联操作库的本地提交序号,收到结果时交给Session::resolve
 		std::optional<client::Session::request_id_type> action_request_;
-		std::optional<domain::FieldColumn> placement_;
+		std::optional<PlacementPreview> placement_preview_;
 		std::string notice_;
 
 		// 两条独立连接,页面刷新只替换已认证的页面

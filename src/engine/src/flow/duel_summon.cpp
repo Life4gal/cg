@@ -3,12 +3,9 @@
 #include <algorithm>
 #include <ranges>
 
-#include <cg/utility/enum.hpp>
 #include <cg/utility/scoped_value.hpp>
 #include <cg/state/modify.hpp>
-#include <cg/execution/normal_summon.hpp>
-#include <cg/flow/normal_summon_procedure.hpp>
-#include <cg/flow/special_summon_procedure.hpp>
+#include <cg/execution/summon/normal_summon_rules.hpp>
 
 namespace cg::flow
 {
@@ -59,7 +56,7 @@ namespace cg::flow
 		return {};
 	}
 
-	auto Duel::normal_summon_checks(
+	auto Duel::check_normal_summon(
 		const state::reference_slot_type card,
 		const domain::FieldColumn column,
 		const std::span<const state::reference_slot_type> tributes
@@ -96,81 +93,64 @@ namespace cg::flow
 		return {};
 	}
 
-	auto Duel::place_normal_summon(
-		const state::reference_slot_type card,
-		const domain::FieldColumn column,
-		const domain::NormalSummonType type,
-		state::reference_slots_type tributes
-	) noexcept -> execution::Task<result_type<>>
-	{
-		turn_state_.normal_summoned = true;
-
-		const auto from = card.get().placement();
-		const NormalSummonChoice choice
-		{
-				.player = turn_.turn_player(),
-				.card = card,
-				.position = type == domain::NormalSummonType::SET ? domain::Position::FACE_DOWN_DEFENSE : domain::Position::FACE_UP_ATTACK,
-				.consume_turn_limit = true,
-		};
-
-		const NormalSummonProcedure procedure{state_, executor_.state_resolver(), decisions_};
-		execution::PendingEventList events{};
-		if (!co_await procedure.place(choice, tributes, events, column))
-		{
-			co_return fail(domain::RejectReason::INVALID_TARGET, "failed to place monster");
-		}
-
-		execution::EventWindowList windows{};
-		windows.append_range(events | std::views::as_rvalue);
-		if (type == domain::NormalSummonType::SET)
-		{
-			co_return co_await open_timing(windows, FreeChain::TURN_PLAYER);
-		}
-
-		const auto method = tributes.empty() ? domain::SummonMethod::NORMAL : domain::SummonMethod::TRIBUTE;
-		SummonAttempt attempt
-		{
-				.card = card,
-				.method = method,
-				.from = from,
-				.materials = std::move(tributes),
-				.limit = std::nullopt
-		};
-		co_return co_await finish_summon(std::move(attempt), std::move(windows));
-	}
-
-	auto Duel::prepare_special_summon(const SpecialSummonAction& action) const noexcept -> result_type<SpecialSummonProcedure>
-	{
-		if (auto check = check_summon_phase();
-			!check)
-		{
-			return std::unexpected{std::move(check.error())};
-		}
-
-		const auto player = turn_.turn_player();
-		return SpecialSummonProcedure::prepare(action, player, handles_, state_, executor_, turn_state_.limited_special_summons[std::to_underlying(player)]);
-	}
-
-	auto Duel::place_special_summon(SpecialSummonProcedure procedure) noexcept -> execution::Task<result_type<>>
+	auto Duel::start_summon(SummonPlan plan) noexcept -> execution::Task<result_type<>>
 	{
 		execution::EventWindowList windows{};
-		auto from = procedure.place(state_, executor_, windows);
-		if (!from)
+		result_type<> decision{};
+		if (auto result = co_await execute_summon(plan, SummonDeclaration{.windows = windows, .decision = decision});
+			!result.has_value() || outcome_.has_value())
 		{
-			co_return std::unexpected{std::move(from.error())};
+			co_return result;
 		}
 
-		auto* materials = std::get_if<state::reference_slots_type>(&procedure.preparation);
-		SummonAttempt attempt
+		const auto result = co_await open_timing(windows, FreeChain::TURN_PLAYER);
+		co_return decision ? result : decision;
+	}
+
+	auto Duel::execute_summon(SummonPlan& plan, const SummonTiming timing) noexcept -> execution::Task<result_type<>>
+	{
+		// 连锁中直接追加到本环,保留素材与此前事件的时点关系
+		execution::PendingEventList local_events{};
+		auto* declaration = std::get_if<SummonDeclaration>(&timing);
+		auto& events = declaration ? local_events : std::get<std::reference_wrapper<execution::PendingEventList>>(timing).get();
+		auto placed = co_await place_summon(plan, events);
+		if (!placed.has_value())
 		{
-				.card = procedure.card,
-				.method = procedure.method,
-				.from = *from,
-				.materials = materials ? std::move(*materials) : state::reference_slots_type{},
-				.limit = procedure.limit
-		};
-		co_return co_await finish_summon(std::move(attempt), std::move(windows));
+			co_return std::unexpected{std::move(placed.error())};
+		}
+
+		if (std::holds_alternative<SummonSkipped>(*placed))
+		{
+			co_return {};
+		}
+
+		if (declaration)
+		{
+			// 宣言会统一截断此前事件的时点,盖放则须保留本次 MONSTER_SET
+			if (std::holds_alternative<SummonSet>(*placed))
+			{
+				declaration->windows.get().break_effect();
+			}
+
+			declaration->windows.get().append_range(events | std::views::as_rvalue);
+		}
+
+		// 盖放已经产生了事件,没有召唤宣言和成功记录
+		auto* attempt = std::get_if<SummonAttempt>(&*placed);
+		if (!attempt)
+		{
+			co_return {};
+		}
+
+		if (declaration)
+		{
+			co_return co_await resolve_summon(std::move(*attempt), declaration->windows, declaration->decision);
+		}
+
+		const auto success = record_summon_success(*attempt);
+		events.emplace_back(success, attempt->card);
+
+		co_return {};
 	}
 
 	auto Duel::resolve_summon(SummonAttempt attempt, execution::EventWindowList& windows, result_type<>& decision) noexcept -> execution::Task<result_type<>>
@@ -238,78 +218,50 @@ namespace cg::flow
 			windows.break_effect();
 
 			// 召唤成立后才记录召唤方式与素材,无效时保留此前的正规召唤经历
-			modify.set_summon_record(
-				modify.acquire(card),
-				executor_.state_resolver().card_subtypes(card),
-				card.get().controller(),
-				attempt.method,
-				attempt.from,
-				std::move(attempt.materials)
-			);
-			if (attempt.limit)
-			{
-				const auto player = turn_.turn_player();
-				if (const auto* rule = std::get_if<dsl::SummonProcedureRef>(&*attempt.limit))
-				{
-					turn_state_.limited_special_summons[std::to_underlying(player)].push_back(rule->code);
-				}
-				else
-				{
-					const auto& effect = *executor_.card_set().find_effect(std::get<dsl::EffectRef>(*attempt.limit));
-					modify.record_use(relation, player, effect);
-					modify.finish_use(modify.acquire(card), player, effect, false);
-				}
-			}
+			const auto success = record_summon_success(attempt);
 			const auto flip = attempt.method == domain::SummonMethod::FLIP;
 			if (flip)
 			{
 				windows.emplace_back(domain::EventCode::FLIP, card);
 			}
-			windows.emplace_back(events.success, card).same_batch = flip;
+			windows.emplace_back(success, card).same_batch = flip;
 		}
 
 		co_return {};
 	}
 
-	auto Duel::finish_summon(SummonAttempt attempt, execution::EventWindowList windows) noexcept -> execution::Task<result_type<>>
+	auto Duel::record_summon_success(SummonAttempt& attempt) noexcept -> domain::EventCode
 	{
-		result_type<> decision{};
-		if (auto summoned = co_await resolve_summon(std::move(attempt), windows, decision);
-			!summoned)
-		{
-			co_return summoned;
-		}
-		const auto result = co_await open_timing(windows, FreeChain::TURN_PLAYER);
-		co_return decision ? result : decision;
-	}
+		state::Modify modify{state_};
 
-	auto Duel::place_additional_normal_summon(
-		const NormalSummonChoice& summon,
-		execution::PendingEventList& events
-	) noexcept -> execution::Task<std::optional<state::reference_slots_type>>
-	{
-		// 同一效果可能有多个请求,轮到这次手续时再核对剩余次数
-		if (summon.consume_turn_limit && turn_state_.normal_summoned)
-		{
-			co_return std::nullopt;
-		}
+		const auto card = attempt.card;
+		modify.set_summon_record(
+			modify.acquire(card),
+			executor_.state_resolver().card_subtypes(card),
+			card.get().controller(),
+			attempt.method,
+			attempt.from,
+			std::move(attempt.materials)
+		);
 
-		const NormalSummonProcedure procedure{state_, executor_.state_resolver(), decisions_};
-		auto tributes = co_await procedure.select_tributes(summon);
-		if (!tributes)
+		// 次数只在召唤成立后登记,与是否开放宣言窗口无关
+		if (attempt.limit)
 		{
-			co_return std::nullopt;
-		}
-		if (summon.consume_turn_limit)
-		{
-			turn_state_.normal_summoned = true;
-		}
-		if (!co_await procedure.place(summon, *tributes, events))
-		{
-			co_return std::nullopt;
+			const auto player = turn_.turn_player();
+			if (const auto* rule = std::get_if<dsl::SummonProcedureRef>(&*attempt.limit))
+			{
+				turn_state_.limited_special_summons[std::to_underlying(player)].push_back(rule->code);
+			}
+			else
+			{
+				const auto& effect = *executor_.card_set().find_effect(std::get<dsl::EffectRef>(*attempt.limit));
+
+				modify.record_use(state::CardRelation{card}, player, effect);
+				modify.finish_use(modify.acquire(card), player, effect, false);
+			}
 		}
 
-		co_return tributes;
+		return summon_events(attempt.method).success;
 	}
 
 	auto Duel::change_position_task(const state::reference_slot_type card, const domain::Position position) noexcept -> execution::Task<result_type<>>
@@ -329,24 +281,6 @@ namespace cg::flow
 		co_return co_await open_timing(windows, FreeChain::TURN_PLAYER);
 	}
 
-	auto Duel::flip_summon_task(const state::reference_slot_type card) noexcept -> execution::Task<result_type<>>
-	{
-		state::Modify modify{state_};
-
-		const auto from = card.get().placement();
-		modify.flip_summon(modify.acquire(card));
-		SummonAttempt attempt
-		{
-				.card = card,
-				.method = domain::SummonMethod::FLIP,
-				.from = from,
-				.materials = {},
-				.limit = std::nullopt
-		};
-
-		co_return co_await finish_summon(std::move(attempt));
-	}
-
 	auto Duel::normal_summon_remaining() const noexcept -> bool
 	{
 		return !turn_state_.normal_summoned;
@@ -364,7 +298,7 @@ namespace cg::flow
 
 	auto Duel::can_normal_summon(const state::reference_slot_type card, const domain::FieldColumn column) const noexcept -> result_type<>
 	{
-		return normal_summon_checks(card, column, {});
+		return check_normal_summon(card, column, {});
 	}
 
 	auto Duel::can_tribute_summon(const state::reference_slot_type card, const domain::FieldColumn column, const std::span<const state::reference_slot_type> tributes) const noexcept -> result_type<>
@@ -374,7 +308,7 @@ namespace cg::flow
 			return fail(domain::RejectReason::INVALID_TARGET, "tribute summon requires tributes");
 		}
 
-		return normal_summon_checks(card, column, tributes);
+		return check_normal_summon(card, column, tributes);
 	}
 
 	auto Duel::can_change_position(const state::reference_slot_type card, const domain::Position position) const noexcept -> result_type<>
@@ -468,7 +402,7 @@ namespace cg::flow
 		}
 
 		const auto type = setting ? domain::NormalSummonType::SET : domain::NormalSummonType::SUMMON;
-		return decisions_.run(place_normal_summon(card, column, type, {}));
+		return decisions_.run(start_summon(normal_summon_plan(card, column, type, {})));
 	}
 
 	auto Duel::tribute_summon(
@@ -485,7 +419,7 @@ namespace cg::flow
 		}
 
 		const auto type = setting ? domain::NormalSummonType::SET : domain::NormalSummonType::SUMMON;
-		return decisions_.run(place_normal_summon(card, column, type, {tributes.begin(), tributes.end()}));
+		return decisions_.run(start_summon(normal_summon_plan(card, column, type, {tributes.begin(), tributes.end()})));
 	}
 
 	auto Duel::change_position(const state::reference_slot_type card, const domain::Position position) noexcept -> result_type<>
@@ -507,6 +441,6 @@ namespace cg::flow
 			return check;
 		}
 
-		return decisions_.run(flip_summon_task(card));
+		return decisions_.run(start_summon(FlipSummonPlan{card}));
 	}
 }

@@ -1,0 +1,12 @@
+{
+	"identity": {
+		"monster": {
+			"tags": ["NORMAL", "TUNER"],
+			"attribute": "FIRE",
+			"race": "DRAGON",
+			"level": 1,
+			"attack": 100,
+			"defense": 2000
+		}
+	}
+}

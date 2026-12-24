@@ -344,7 +344,7 @@ TEST_CASE("client::Synchro 两席满场落点逐格与权威请求对照")
 			CHECK_FALSE(waiting.actions);
 			client::Session actor{50, side};
 			REQUIRE(actor.apply(active));
-			REQUIRE(actor.special_summonable().size() == 2);
+			REQUIRE(actor.special_summon_candidates().size() == 2);
 			const auto steps = record.steps.size();
 			REQUIRE(actor.begin_special_summon(target));
 			CHECK(actor.special_summon_draft()->candidates == flow::CardLocations{tuner});
@@ -481,5 +481,470 @@ TEST_CASE("client::Synchro 固定前缀后只给出能补齐等级的下一张,�
 	}
 	client::Session impossible{51, first};
 	REQUIRE(impossible.apply(limited));
-	CHECK(impossible.special_summonable().empty());
+	CHECK(impossible.special_summon_candidates().empty());
+}
+
+TEST_CASE("execution::Formula 必含调整或非调整时前缀搜索与完整组合一致")
+{
+	using Indices = execution::SynchroSelection::indices_type;
+	execution::SynchroSelection selection
+	{
+			.requirement =
+			{
+					.level = 8,
+					.min_non_tuners = 1,
+					.max_non_tuners = 2,
+					.candidates =
+					{
+							{domain::ExtraMonsterLocation{Column::EX1}, 2, true},
+							{domain::MonsterLocation{Column::C1}, 1, true},
+							{domain::MonsterLocation{Column::C2}, 3, false},
+							{domain::MonsterLocation{Column::C3}, 3, false},
+							{domain::MonsterLocation{Column::C4}, 4, false},
+							{domain::MonsterLocation{Column::C5}, 6, false},
+					},
+			},
+			.field = {},
+			.required = 0
+	};
+	const std::array solutions{Indices{0, 5}, Indices{0, 2, 3}, Indices{0, 3, 2}, Indices{1, 2, 4}, Indices{1, 4, 2}, Indices{1, 3, 4}, Indices{1, 4, 3}};
+	for (std::size_t required = 0; required < 6; ++required)
+	{
+		selection.required = required;
+		for (std::size_t tuner = 0; tuner < 2; ++tuner)
+		{
+			for (std::size_t next = 0; next < 6; ++next)
+			{
+				const Indices prefix{tuner, next};
+				const auto possible = std::ranges::any_of(
+					solutions,
+					[&](const auto& group)
+					{
+						return std::ranges::contains(group, required) && std::ranges::starts_with(group, prefix);
+					}
+				);
+				CHECK(selection.can_finish(prefix) == possible);
+			}
+		}
+		for (const auto& group: solutions)
+		{
+			CHECK(selection.accepts(group) == std::ranges::contains(group, required));
+		}
+	}
+}
+
+TEST_CASE("flow::Formula 连锁1清链后选材,同名实例、共享格、非法重试和神宣")
+{
+	using View = flow::PlayerDecisionView;
+	using Indices = flow::DuelSession::indices_type;
+	const test::TestEnvironment environment{std::array{std::filesystem::path{CG_TEST_CARDS_DIR}, std::filesystem::path{CG_CARDS_DIR}}};
+	const auto cards = environment.library.build(std::array{star, formula, skull, white, judgment}).value();
+	auto config = configuration();
+	config.first = second;
+	flow::MatchRecord record;
+	flow::DuelSession duel{121, cards, config, record};
+	REQUIRE(checked_status(duel.initialize()) == Status::IDLE);
+	auto setup = duel.snapshot().value();
+	setup.phase = domain::Phase::MAIN_1;
+	const auto own = hand_then_extra(setup, first);
+	const auto trap = hand_then_extra(setup, second).front();
+	auto& instances = setup.state.cards;
+	instances.at(trap).code = judgment;
+	instances.at(trap).placement = domain::SpellTrapPlacement{Column::C1, Position::FACE_DOWN_DEFENSE};
+	instances.at(own[0]).code = formula;
+	instances.at(own[0]).placement = domain::ExtraMonsterPlacement{Column::EX1, Position::FACE_UP_ATTACK};
+	instances.at(own[1]).code = skull;
+	instances.at(own[1]).placement = domain::MonsterPlacement{Column::C5, Position::FACE_UP_ATTACK};
+	instances.at(own[2]).code = skull;
+	instances.at(own[2]).placement = domain::MonsterPlacement{Column::C2, Position::FACE_UP_ATTACK};
+	for (const auto [index, column]: std::array{Column::C1, Column::C3, Column::C4} | std::views::enumerate)
+	{
+		instances.at(own[3 + index]).placement = domain::MonsterPlacement{column, Position::FACE_UP_ATTACK};
+	}
+	bool negate = false;
+	SUBCASE("主要阶段1成功") {}
+	SUBCASE("主要阶段2无效")
+	{
+		negate = true;
+		setup.turn_id = domain::TurnId{3};
+		setup.phase = domain::Phase::MAIN_2;
+	}
+	REQUIRE(duel.restore(setup));
+	const flow::MatchReplay::Checkpoint checkpoint{record.steps.size() - 1, duel.snapshot().value()};
+	flow::PlayerSession actor{duel, first}, opponent{duel, second};
+	REQUIRE(checked_status(duel.start(flow::AdvancePhaseAction{domain::Phase::END})) == Status::WAITING);
+	CHECK(std::get<View::ChainResponseDecision>(actor.pending().value().value().payload).has_hint);
+	REQUIRE(checked_status(actor.reply(duel.pending()->id, {0})) == Status::WAITING);
+	REQUIRE_FALSE(opponent.pending().value());
+	const auto extra = std::get<Request::CardSelectionDecision>(duel.pending()->payload);
+	REQUIRE(extra.candidates.size() == 2);
+	const auto target = extra.candidates[1];
+	const auto choice = std::get<View::CardSelectionDecision>(actor.pending().value().value().payload);
+	CHECK(std::get<flow::CardLocation>(choice.candidates.at(1)).index == 1);
+	REQUIRE(checked_status(actor.reply(duel.pending()->id, {1})) == Status::WAITING);
+	const auto chosen_step = record.steps.size() - 1;
+	const auto pending = duel.pending().value();
+	const auto& materials = std::get<Request::SynchroMaterialDecision>(pending.payload);
+	CHECK(materials.card == target);
+	const auto& selection = materials.selection;
+	const auto& candidates = selection.requirement.candidates;
+	REQUIRE(candidates.size() == 3);
+	const auto required = selection.required;
+	CHECK(candidates.at(required).location == domain::AnyMonsterLocation{domain::ExtraMonsterLocation{Column::EX1}});
+	CHECK(std::get<View::SynchroMaterialDecision>(actor.pending().value().value().payload).selection == selection);
+	const auto index = [&](const Column column)
+	{
+		const domain::AnyMonsterLocation location = domain::MonsterLocation{column};
+		return static_cast<std::size_t>(std::ranges::find(candidates, location, &execution::SynchroCandidate::location) - candidates.begin());
+	};
+	const auto a = index(Column::C5), b = index(Column::C2);
+	const auto before = duel.hash();
+	for (const auto& invalid: std::array{Indices{}, Indices{a, b}, Indices{required}, Indices{required, a, b}, Indices{required, required}, Indices{required, 99}, Indices{a, required}})
+	{
+		CHECK_FALSE(actor.reply(pending.id, invalid));
+		CHECK(duel.pending()->id == pending.id);
+		CHECK(duel.hash() == before);
+		CHECK(record.steps.size() == chosen_step + 1);
+	}
+	CHECK_FALSE(opponent.reply(pending.id, {required, a}));
+	REQUIRE(checked_status(actor.reply(pending.id, {required, a})) == Status::WAITING);
+	CHECK_FALSE(actor.reply(pending.id, {required, a}));
+	const auto slots = std::get<Request::MonsterLocationDecision>(duel.pending()->payload);
+	CHECK(slots.candidates == Request::MonsterLocationDecision::candidates_type{
+	      domain::MonsterLocation{Column::C5},
+	      domain::ExtraMonsterLocation{Column::EX1},
+	      domain::ExtraMonsterLocation{Column::EX2}});
+	REQUIRE(checked_status(actor.reply(duel.pending()->id, {2})) == Status::WAITING);
+	const auto location_step = record.steps.size() - 1;
+	const auto position = std::get<View::MonsterPositionDecision>(actor.pending().value().value().payload);
+	CHECK(position.candidates == std::vector{Position::FACE_UP_ATTACK, Position::FACE_UP_DEFENSE});
+	REQUIRE(checked_status(actor.reply(duel.pending()->id, {1})) == Status::WAITING);
+	REQUIRE(duel.pending()->player == second);
+	CHECK(std::get<Request::ChainResponseDecision>(duel.pending()->payload).candidates.at(0).source == trap);
+	REQUIRE(checked_status(opponent.reply(duel.pending()->id, negate ? Indices{0} : Indices{})) == Status::IDLE);
+	const auto after = duel.snapshot().value();
+	CHECK(after.phase == setup.phase);
+	CHECK_FALSE(after.normal_summoned);
+	const auto& summoned = after.state.cards.at(target);
+	CHECK(summoned.permanent_flags.contains(state::PermanentFlag::PROPERLY_SUMMONED) == !negate);
+	CHECK(domain::zone_of(summoned.placement) == (negate ? Zone::GRAVEYARD : Zone::EXTRA_MONSTER));
+	if (!negate)
+	{
+		CHECK(summoned.summon_record.method == domain::SummonMethod::SYNCHRO);
+		CHECK(summoned.summon_record.materials == flow::handles_type{own[0], own[1]});
+		CHECK(summoned.controller == first);
+	}
+	for (const auto handle: {own[0], own[1]})
+	{
+		CHECK(domain::zone_of(after.state.cards.at(handle).placement) == Zone::GRAVEYARD);
+		CHECK(after.state.cards.at(handle).move_provenance.reason == utility::EnumMask{domain::Reason::SYNCHRO});
+	}
+
+	CHECK(flow::MatchReplay::run(122, cards, record).value()->hash() == duel.hash());
+	CHECK(flow::MatchReplay::run(123, cards, record, &checkpoint).value()->hash() == duel.hash());
+	for (const auto step: {chosen_step, location_step})
+	{
+		auto changed = record;
+		std::get<flow::MatchRecord::Reply>(changed.steps[step].input).indices = {0};
+		const auto replay = flow::MatchReplay::run(124, cards, changed);
+		REQUIRE_FALSE(replay);
+		// 格位答复由放置协程持有,选完表示真正落场时才改变权威状态
+		CHECK(replay.error().step == (step == location_step ? step + 1 : step));
+		CHECK(replay.error().reason == (step == location_step ? flow::MatchReplay::Mismatch::STATE : flow::MatchReplay::Mismatch::ORDER));
+	}
+}
+
+TEST_CASE("flow::Formula 同链限次按来源实例分别计算,每环重查素材与额外实例")
+{
+	const test::TestEnvironment environment{std::array{std::filesystem::path{CG_TEST_CARDS_DIR}, std::filesystem::path{CG_CARDS_DIR}}};
+	const auto cards = environment.library.build(std::array{star, formula, skull, white, judgment}).value();
+	auto config = configuration();
+	config.first = second;
+	bool spare = true;
+	SUBCASE("两只各自使用一张星尘") {}
+	SUBCASE("非调整用尽")
+	{
+		spare = false;
+	}
+	SUBCASE("额外怪兽用尽")
+	{
+		config.extra_decks[0].resize(1);
+	}
+
+	flow::MatchRecord record;
+	flow::DuelSession duel{125, cards, config, record};
+	REQUIRE(checked_status(duel.initialize()) == Status::IDLE);
+	auto setup = duel.snapshot().value();
+	setup.phase = domain::Phase::MAIN_1;
+	const auto own = hand_then_extra(setup, first);
+	const auto trap = hand_then_extra(setup, second).front();
+	auto& instances = setup.state.cards;
+	instances.at(trap).code = judgment;
+	instances.at(trap).placement = domain::SpellTrapPlacement{Column::C1, Position::FACE_DOWN_DEFENSE};
+	for (std::size_t i = 0; i < (spare ? 4uz : 3uz); ++i)
+	{
+		instances.at(own[i]).code = i % 2 ? skull : formula;
+		instances.at(own[i]).placement = domain::MonsterPlacement{domain::field_columns[i], Position::FACE_UP_ATTACK};
+	}
+	REQUIRE(duel.restore(setup));
+	const auto answer = [&](const std::size_t index)
+	{
+		REQUIRE(duel.pending()->player == first);
+		return checked_status(duel.reply(first, duel.pending()->id, {index}));
+	};
+	REQUIRE(checked_status(duel.start(flow::AdvancePhaseAction{domain::Phase::END})) == Status::WAITING);
+	const auto opening = std::get<Request::ChainResponseDecision>(duel.pending()->payload);
+	REQUIRE(opening.candidates.size() == 2);
+	CHECK(opening.candidates.at(0).source == own[0]);
+	REQUIRE(answer(0) == Status::WAITING);
+	const auto next = std::get<Request::ChainResponseDecision>(duel.pending()->payload);
+	REQUIRE(next.candidates.size() == 1);
+	CHECK(next.candidates.front().source == own[2]);
+	REQUIRE(answer(0) == Status::WAITING);
+
+	const auto perform = [&](const std::size_t tuner, const Column column)
+	{
+		const auto extra = std::get<Request::CardSelectionDecision>(duel.pending()->payload);
+		const auto target = extra.candidates.back();
+		REQUIRE(answer(extra.candidates.size() - 1) == Status::WAITING);
+		const auto question = std::get<Request::SynchroMaterialDecision>(duel.pending()->payload);
+		CHECK(question.card == target);
+		const auto& selection = question.selection;
+		const auto& candidates = selection.requirement.candidates;
+		CHECK(domain::column_of(candidates.at(selection.required).location) == domain::field_columns[tuner]);
+		const auto found = std::ranges::find(candidates, domain::AnyMonsterLocation{domain::MonsterLocation{column}}, &execution::SynchroCandidate::location);
+		REQUIRE(found != candidates.end());
+		const auto index = static_cast<std::size_t>(found - candidates.begin());
+		REQUIRE(checked_status(duel.reply(first, duel.pending()->id, {selection.required, index})) == Status::WAITING);
+		REQUIRE(std::holds_alternative<Request::MonsterLocationDecision>(duel.pending()->payload));
+		REQUIRE(answer(0) == Status::WAITING);
+		REQUIRE(std::holds_alternative<Request::MonsterPositionDecision>(duel.pending()->payload));
+		const auto status = answer(0);
+		return std::pair{target, status};
+	};
+
+	const auto [earlier, status] = perform(2, Column::C2);
+	const auto both = spare && config.extra_decks[0].size() == 2;
+	if (both)
+	{
+		REQUIRE(status == Status::WAITING);
+		const auto [later, waiting] = perform(0, Column::C4);
+		CHECK(later != earlier);
+		REQUIRE(waiting == Status::WAITING);
+		REQUIRE(duel.pending()->player == second);
+		CHECK(std::get<Request::ChainResponseDecision>(duel.pending()->payload).candidates.front().source == trap);
+		REQUIRE(checked_status(duel.reply(second, duel.pending()->id, {})) == Status::IDLE);
+		CHECK(duel.snapshot()->state.cards.at(later).summon_record.materials == flow::handles_type{own[0], own[3]});
+	}
+	else
+	{
+		CHECK(status == Status::IDLE);
+		CHECK(domain::zone_of(duel.snapshot()->state.cards.at(own[0]).placement) == Zone::MONSTER);
+	}
+	CHECK(duel.snapshot()->state.cards.at(earlier).summon_record.materials == flow::handles_type{own[2], own[1]});
+	CHECK(flow::MatchReplay::run(126, cards, record).value()->hash() == duel.hash());
+}
+
+TEST_CASE("flow::Formula 原链抽卡、神宣与素材必发和成功时选发")
+{
+	// 两张测试卡用不同的恢复量标识结果,分别模拟黑蔷薇龙的选发和三眼怪的必发时点
+	constexpr domain::CardCode optional{70500077}, mandatory{70500078}, rock{13039848}, bottle{83968380};
+	const test::TestEnvironment environment{std::array{std::filesystem::path{CG_TEST_CARDS_DIR}, std::filesystem::path{CG_CARDS_DIR}}};
+	const auto cards = environment.library.build(std::array{optional, mandatory, rock, formula, white, judgment, bottle}).value();
+	auto config = configuration();
+	config.first = second;
+	config.extra_decks[0] = {optional};
+	bool linked = false, negate = false;
+	SUBCASE("连锁1放过神宣后可以选发") {}
+	SUBCASE("召唤无效保留素材必发")
+	{
+		negate = true;
+	}
+	SUBCASE("连锁2出场后抽卡,没有神宣和选发")
+	{
+		linked = true;
+	}
+
+	flow::MatchRecord record;
+	flow::DuelSession duel{127, cards, config, record};
+	REQUIRE(checked_status(duel.initialize()) == Status::IDLE);
+	auto setup = duel.snapshot().value();
+	setup.phase = domain::Phase::MAIN_1;
+	const auto own = hand_then_extra(setup, first);
+	const auto other = hand_then_extra(setup, second);
+	auto& instances = setup.state.cards;
+	instances.at(other[0]).code = judgment;
+	instances.at(other[0]).placement = domain::SpellTrapPlacement{Column::C1, Position::FACE_DOWN_DEFENSE};
+	if (linked)
+	{
+		instances.at(other[1]).code = bottle;
+		instances.at(other[1]).placement = domain::SpellTrapPlacement{Column::C2, Position::FACE_DOWN_DEFENSE};
+	}
+	for (const auto [i, code]: std::array{formula, mandatory, rock} | std::views::enumerate)
+	{
+		instances.at(own[i]).code = code;
+		instances.at(own[i]).placement = domain::MonsterPlacement{domain::field_columns[i], Position::FACE_UP_ATTACK};
+	}
+	REQUIRE(duel.restore(setup));
+	const auto start = linked ? flow::DuelAction{flow::ActivateAction{other[1], {bottle, 0}}} : flow::DuelAction{flow::AdvancePhaseAction{domain::Phase::END}};
+	REQUIRE(checked_status(duel.start(start)) == Status::WAITING);
+	CHECK(std::get<Request::ChainResponseDecision>(duel.pending()->payload).length == (linked ? 1 : 0));
+	using Indices = flow::DuelSession::indices_type;
+	const auto answer = [&](Indices indices)
+	{
+		REQUIRE(duel.pending()->player == first);
+		return checked_status(duel.reply(first, duel.pending()->id, std::move(indices)));
+	};
+	REQUIRE(answer({0}) == Status::WAITING);
+	REQUIRE(std::holds_alternative<Request::CardSelectionDecision>(duel.pending()->payload));
+	REQUIRE(answer({0}) == Status::WAITING);
+	REQUIRE(std::holds_alternative<Request::SynchroMaterialDecision>(duel.pending()->payload));
+	REQUIRE(answer({0, 2, 1}) == Status::WAITING);
+	REQUIRE(std::holds_alternative<Request::MonsterLocationDecision>(duel.pending()->payload));
+	REQUIRE(answer({0}) == Status::WAITING);
+	REQUIRE(std::holds_alternative<Request::MonsterPositionDecision>(duel.pending()->payload));
+	auto status = answer({0});
+	if (!linked)
+	{
+		REQUIRE(status == Status::WAITING);
+		CHECK(std::get<Request::ChainResponseDecision>(duel.pending()->payload).candidates.front().source == other[0]);
+		status = checked_status(duel.reply(second, duel.pending()->id, negate ? Indices{0} : Indices{}));
+		if (!negate)
+		{
+			REQUIRE(status == Status::WAITING);
+			const auto trigger = std::get<Request::TriggerOrderDecision>(duel.pending()->payload);
+			CHECK(trigger.optional);
+			CHECK(trigger.candidates.front().source == own.back());
+			status = answer({0});
+		}
+	}
+	REQUIRE(status == Status::IDLE);
+	const auto after = duel.snapshot().value();
+	CHECK(after.state.player_boards[0].life_points == (linked || negate ? 8100 : 9100));
+	CHECK(after.state.player_boards[1].deck_zones.size() + (linked ? 1 : 0) == setup.state.player_boards[1].deck_zones.size());
+	CHECK(after.state.cards.at(own.back()).permanent_flags.contains(state::PermanentFlag::PROPERLY_SUMMONED) == !negate);
+	CHECK(flow::MatchReplay::run(128, cards, record).value()->hash() == duel.hash());
+}
+
+TEST_CASE("flow::Formula 自己主要阶段不响应自己的强欲之瓶")
+{
+	constexpr domain::CardCode bottle{83968380};
+	const test::TestEnvironment environment{std::array{std::filesystem::path{CG_TEST_CARDS_DIR}, std::filesystem::path{CG_CARDS_DIR}}};
+	const auto cards = environment.library.build(std::array{star, formula, skull, white, bottle}).value();
+	flow::DuelSession duel{131, cards, configuration()};
+	REQUIRE(checked_status(duel.initialize()) == Status::IDLE);
+	auto setup = duel.snapshot().value();
+	setup.phase = domain::Phase::MAIN_1;
+	const auto own = hand_then_extra(setup, first);
+	auto& instances = setup.state.cards;
+	instances.at(own[0]).code = formula;
+	instances.at(own[0]).placement = domain::MonsterPlacement{Column::C1, Position::FACE_UP_ATTACK};
+	instances.at(own[1]).code = skull;
+	instances.at(own[1]).placement = domain::MonsterPlacement{Column::C2, Position::FACE_UP_ATTACK};
+	instances.at(own[2]).code = bottle;
+	instances.at(own[2]).placement = domain::SpellTrapPlacement{Column::C1, Position::FACE_DOWN_DEFENSE};
+	REQUIRE(duel.restore(setup));
+	CHECK(checked_status(duel.start(flow::ActivateAction{own[2], {bottle, 0}})) == Status::IDLE);
+	CHECK(duel.snapshot()->state.player_boards[0].deck_zones.size() + 1 == setup.state.player_boards[0].deck_zones.size());
+}
+
+TEST_CASE("flow::Formula 发动条件与月之书连锁后重查")
+{
+	constexpr domain::CardCode moon{14087893};
+	const test::TestEnvironment environment{std::array{std::filesystem::path{CG_TEST_CARDS_DIR}, std::filesystem::path{CG_CARDS_DIR}}};
+	const auto cards = environment.library.build(std::array{star, formula, skull, white, moon}).value();
+	auto config = configuration();
+	config.first = second;
+	flow::MatchRecord record;
+	flow::DuelSession duel{129, cards, config, record};
+	REQUIRE(checked_status(duel.initialize()) == Status::IDLE);
+	auto setup = duel.snapshot().value();
+	setup.phase = domain::Phase::MAIN_1;
+	const auto own = hand_then_extra(setup, first);
+	const auto spell = hand_then_extra(setup, second).front();
+	auto& instances = setup.state.cards;
+	instances.at(own[0]).code = formula;
+	instances.at(own[0]).placement = domain::MonsterPlacement{Column::C1, Position::FACE_UP_ATTACK};
+	instances.at(own[1]).code = skull;
+	instances.at(own[1]).placement = domain::MonsterPlacement{Column::C2, Position::FACE_UP_ATTACK};
+	bool allowed = true, spare = false, twin = false;
+	auto victim = own[0];
+	SUBCASE("发动时无解")
+	{
+		allowed = false;
+		instances.at(own[1]).placement = domain::MonsterPlacement{Column::C2, Position::FACE_DOWN_DEFENSE};
+	}
+	SUBCASE("战斗阶段")
+	{
+		allowed = false;
+		setup.turn_id = domain::TurnId{3};
+		setup.phase = domain::Phase::BATTLE;
+	}
+	SUBCASE("来源被盖") {}
+	SUBCASE("同名卡不能顶替")
+	{
+		twin = true;
+	}
+	SUBCASE("唯一非调整被盖")
+	{
+		victim = own[1];
+	}
+	SUBCASE("可更换其他非调整")
+	{
+		victim = own[1];
+		spare = true;
+	}
+	const flow::AdvancePhaseAction end{setup.phase == domain::Phase::BATTLE ? domain::Phase::MAIN_2 : domain::Phase::END};
+	if (!allowed)
+	{
+		REQUIRE(duel.restore(setup));
+		REQUIRE(checked_status(duel.start(end)) == Status::IDLE);
+		return;
+	}
+	if (twin || spare)
+	{
+		instances.at(own[2]).code = twin ? formula : skull;
+		instances.at(own[2]).placement = domain::MonsterPlacement{Column::C3, Position::FACE_UP_ATTACK};
+	}
+	instances.at(spell).code = moon;
+	instances.at(spell).placement = domain::SpellTrapPlacement{Column::C1, Position::FACE_DOWN_DEFENSE};
+	REQUIRE(duel.restore(setup));
+	REQUIRE(checked_status(duel.start(end)) == Status::WAITING);
+	const auto choose = [&]()
+	{
+		return checked_status(duel.reply(first, duel.pending()->id, {0}));
+	};
+	REQUIRE(choose() == Status::WAITING);
+	REQUIRE(checked_status(duel.reply(second, duel.pending()->id, {0})) == Status::WAITING);
+	const auto options = std::get<Request::CardSelectionDecision>(duel.pending()->payload);
+	const auto it = std::ranges::find(options.candidates, victim);
+	REQUIRE(it != options.candidates.end());
+	auto status = checked_status(duel.reply(second, duel.pending()->id, {static_cast<std::size_t>(it - options.candidates.begin())}));
+	if (twin)
+	{
+		// 另一个实例可独立连锁,但不能代替原来源
+		while (status == Status::WAITING)
+		{
+			const auto response = std::get<Request::ChainResponseDecision>(duel.pending()->payload);
+			REQUIRE(response.candidates.size() == 1);
+			CHECK(response.candidates.front().source == own[2]);
+			status = checked_status(duel.reply(first, duel.pending()->id, {}));
+		}
+	}
+	if (spare)
+	{
+		REQUIRE(status == Status::WAITING);
+		REQUIRE(choose() == Status::WAITING);
+		const auto selection = std::get<Request::SynchroMaterialDecision>(duel.pending()->payload).selection;
+		REQUIRE(selection.requirement.candidates.size() == 2);
+		CHECK(domain::column_of(selection.requirement.candidates.back().location) == Column::C3);
+		REQUIRE(checked_status(duel.reply(first, duel.pending()->id, {0, 1})) == Status::WAITING);
+		REQUIRE(choose() == Status::WAITING);
+		status = choose();
+	}
+	REQUIRE(status == Status::IDLE);
+	const auto after = duel.snapshot().value();
+	CHECK(domain::position_of(after.state.cards.at(victim).placement) == Position::FACE_DOWN_DEFENSE);
+	CHECK(domain::zone_of(after.state.cards.at(own[0]).placement) == (spare ? Zone::GRAVEYARD : Zone::MONSTER));
+	CHECK(flow::MatchReplay::run(130, cards, record).value()->hash() == duel.hash());
 }

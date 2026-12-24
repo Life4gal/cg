@@ -13,9 +13,11 @@
 #include <cg/dsl/trigger_source.hpp>
 
 #include <cg/execution/attack_choice.hpp>
-#include <cg/flow/card_location.hpp>
+#include <cg/execution/summon/synchro.hpp>
 
 #include <cg/flow/input_id.hpp>
+#include <cg/flow/action_context.hpp>
+#include <cg/flow/card_location.hpp>
 
 namespace cg::flow
 {
@@ -65,6 +67,8 @@ namespace cg::flow
 				// 应答玩家可发动的效果,包括己方盖卡
 				dsl::EffectRef effect;
 				domain::EffectSpeed speed;
+
+				[[nodiscard]] auto operator==(const Choice&) const noexcept -> bool = default;
 			};
 
 			using candidates_type = std::vector<Choice>;
@@ -130,13 +134,39 @@ namespace cg::flow
 			candidates_type candidates;
 		};
 
+		class SynchroMaterialDecision
+		{
+		public:
+			CardLocation card;
+			execution::SynchroSelection selection;
+
+			[[nodiscard]] auto valid_for(const PlayerView& view) const noexcept -> bool
+			{
+				if (const auto* source = view.card_at(card);
+					!card.is_extra_deck_card() ||
+					card.player != view.viewer ||
+					!source ||
+					!source->code.has_value() ||
+					source->controller != view.viewer ||
+					source->position != domain::Position::FACE_DOWN_DEFENSE ||
+					!valid_synchro_candidates(view, selection.requirement)
+				)
+				{
+					return false;
+				}
+
+				return selection.field == extra_summon_field(view) && selection.can_finish({});
+			}
+		};
+
 		class Payload : public std::variant<
 					TriggerOrderDecision,
 					ChainResponseDecision,
 					AttackReplayDecision,
 					CardSelectionDecision,
 					FieldLocationDecision,
-					MonsterPositionDecision
+					MonsterPositionDecision,
+					SynchroMaterialDecision
 				>
 		{
 		public:

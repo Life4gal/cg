@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <array>
+#include <ranges>
 
 #include <cg/state/query.hpp>
 #include <cg/state/modify.hpp>
@@ -10,7 +11,8 @@
 #include <cg/execution/context.hpp>
 #include <cg/execution/decision.hpp>
 #include <cg/execution/interpreter.hpp>
-#include <cg/execution/normal_summon.hpp>
+#include <cg/execution/summon/normal_summon_rules.hpp>
+#include <cg/execution/summon/synchro_summon_rules.hpp>
 
 #include <libassert/assert.hpp>
 
@@ -18,6 +20,14 @@ namespace cg::execution::primitives
 {
 	namespace
 	{
+		// 效果特召与仪式只开放主怪兽区,正式选区共用位置类型,不扩大合法落点
+		[[nodiscard]] auto available_main_monster_zones(const state::State& state, const domain::Player player) noexcept -> std::vector<domain::AnyMonsterLocation>
+		{
+			const state::Query query{state};
+
+			return query.collect_monster_empty_zone(player) | std::ranges::to<std::vector<domain::AnyMonsterLocation>>();
+		}
+
 		// 发动条件、结算选卡和实际特殊召唤共用正规召唤经历的检查
 		// 选卡前可能还要送墓场上的对象,此处不能提前要求有空位
 		[[nodiscard]] auto satisfies_revive_limit(const CardStateResolver& resolver, const state::CardInstance& card) noexcept -> bool
@@ -53,8 +63,32 @@ namespace cg::execution::primitives
 			return std::nullopt;
 		}
 
-		const NormalSummonRules rules{call.state, call.card_state_resolver, context.controller};
+		const NormalSummonRules rules
+		{
+				call.state,
+				call.card_state_resolver,
+				context.controller
+		};
 		return Boolean{!rules.legal_material_sets(card->value()).empty()};
+	}
+
+	// ReSharper disable once CppParameterMayBeConstPtrOrRef
+	auto can_synchro_summon(const Call& call, Context& context) noexcept -> std::optional<Value>
+	{
+		const auto* required = call.argument<Card>(0);
+		if (!required)
+		{
+			return std::nullopt;
+		}
+
+		const SynchroSummonRules rules
+		{
+				call.state,
+				call.card_set,
+				call.card_state_resolver,
+				call.interpreter
+		};
+		return Boolean{rules.has_available_target(context.controller, state::CardRelation{required->value()})};
 	}
 
 	auto meets_revive_limit(const Call& call, Context&) noexcept -> std::optional<Value>
@@ -108,11 +142,25 @@ namespace cg::execution::primitives
 		return Void{};
 	}
 
+	auto synchro_summon_after_resolution(const Call& call, Context& context) noexcept -> std::optional<Value>
+	{
+		const auto* required = call.argument<Card>(0);
+		if (!required || required->value() != context.source)
+		{
+			return std::nullopt;
+		}
+
+		context.pending_actions.emplace_back(
+			SynchroSummonRequestAction
+			{
+					.player = context.controller
+			}
+		);
+		return Void{};
+	}
+
 	auto special_summon(const Call& call, Context& context) noexcept -> Task<std::optional<Value>>
 	{
-		const state::Query query{call.state};
-		state::Modify modify{call.state};
-
 		const auto* card = call.argument<Card>(0);
 		const auto* method = call.argument<Integer>(1);
 		const auto* positions = call.argument<EnumMask>(2);
@@ -150,7 +198,7 @@ namespace cg::execution::primitives
 			co_return std::nullopt;
 		}
 
-		const auto candidates = query.collect_monster_empty_zone(context.controller);
+		const auto candidates = available_main_monster_zones(call.state, context.controller);
 		if (candidates.empty())
 		{
 			co_return std::nullopt;
@@ -197,7 +245,14 @@ namespace cg::execution::primitives
 			position = *selected;
 		}
 
-		modify.move_to_monster(modify.acquire(*card), context.controller, {domain::Reason::EFFECT}, domain::MonsterPlacement{.column = location->column, .position = position});
+		state::Modify modify{call.state};
+
+		modify.move_to_monster(
+			modify.acquire(*card),
+			context.controller,
+			{domain::Reason::EFFECT},
+			domain::MonsterPlacement{.column = std::get<domain::MonsterLocation>(*location).column, .position = position}
+		);
 		modify.set_summon_record(modify.acquire(*card), call.card_state_resolver.get().card_subtypes(*card), context.controller, method_value, from, {});
 
 		context.pending_events.emplace_back(domain::EventCode::SPECIAL_SUMMON_SUCCESS, *card);
@@ -207,9 +262,6 @@ namespace cg::execution::primitives
 
 	auto ritual_summon(const Call& call, Context& context) noexcept -> Task<std::optional<Value>>
 	{
-		const state::Query query{call.state};
-		state::Modify modify{call.state};
-
 		const auto* position_value = call.argument<Integer>(0);
 		if (position_value == nullptr)
 		{
@@ -402,7 +454,7 @@ namespace cg::execution::primitives
 			co_return std::nullopt;
 		}
 
-		auto candidates = query.collect_monster_empty_zone(context.controller);
+		const auto candidates = available_main_monster_zones(call.state, context.controller);
 		if (candidates.empty())
 		{
 			co_return std::nullopt;
@@ -426,19 +478,19 @@ namespace cg::execution::primitives
 			co_return std::nullopt;
 		}
 
+		state::Modify modify{call.state};
+
 		const auto from = monster.placement();
 		for (const auto material: *selected_materials)
 		{
-			auto* material_instance = &modify.acquire(material);
-
-			modify.move_to_graveyard(*material_instance, {domain::Reason::RITUAL});
+			modify.move_to_graveyard(modify.acquire(material), {domain::Reason::RITUAL});
 			context.pending_events.emplace_back(domain::EventCode::SENT_TO_GRAVEYARD, material);
 		}
 
 		modify.move_to_monster(
 			modify.acquire(monster),
 			{domain::Reason::EFFECT},
-			{.column = location->column, .position = position}
+			{.column = std::get<domain::MonsterLocation>(*location).column, .position = position}
 		);
 		modify.set_summon_record(
 			modify.acquire(monster),

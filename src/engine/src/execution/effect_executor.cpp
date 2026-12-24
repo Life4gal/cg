@@ -79,6 +79,10 @@ namespace cg::execution
 		{
 			co_return {.verdict = Feasibility::INFEASIBLE, .reason = domain::RejectReason::INVALID_TARGET};
 		}
+		if (definition->usage.has_value() && !chain.allows_activation(link.source(), link.effect_ref(), *definition->usage))
+		{
+			co_return {.verdict = Feasibility::INFEASIBLE, .reason = domain::RejectReason::CANNOT_ACTIVATE};
+		}
 
 		auto& context = link.context();
 		ActivationCheck activated;
@@ -94,7 +98,7 @@ namespace cg::execution
 		// 支付可能使来源离场
 		// 使用建环时保存的关联,下一环立即可见已用次数
 		chain.push_back(std::move(link));
-		if (definition->usage)
+		if (definition->usage.has_value() && !definition->usage->persistent_kinds().empty())
 		{
 			state::Modify modify{state_};
 			modify.record_use(chain.back().source_relation(), chain.back().controller(), *definition);
@@ -425,7 +429,12 @@ namespace cg::execution
 		for (const auto& link: chain | std::views::reverse)
 		{
 			const auto* definition = card_set_.find_effect(link.effect_ref());
-			if (definition == nullptr || !definition->usage || definition->usage->verb == dsl::RestrictionVerb::USE)
+			if (
+				definition == nullptr ||
+				!definition->usage.has_value() ||
+				definition->usage->persistent_kinds().empty() ||
+				definition->usage->verb == dsl::RestrictionVerb::USE
+			)
 			{
 				continue;
 			}

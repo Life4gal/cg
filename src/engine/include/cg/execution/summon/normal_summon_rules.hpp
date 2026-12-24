@@ -9,7 +9,7 @@
 
 #include <cg/state/state.hpp>
 
-#include <cg/execution/normal_summon_requirement.hpp>
+#include <cg/execution/summon/normal_summon_requirement.hpp>
 
 namespace cg::execution
 {

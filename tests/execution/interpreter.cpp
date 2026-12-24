@@ -194,6 +194,74 @@ TEST_CASE("execution::DSL C2 效果通常召唤的发动阶段和表示集合")
 	CHECK_FALSE(read_inline_script(code, json.dump()).has_value());
 }
 
+TEST_CASE("execution::DSL 方程式②的快速效果窗口、必含来源和独立结算语句")
+{
+	constexpr domain::CardCode code{70100006};
+	auto json = nlohmann::json::parse(R"({
+		"identity":{"monster":{"tags":["EFFECT"],"attribute":"LIGHT","race":"MACHINE","level":2,"attack":200,"defense":1500}},
+		"effects":[{"type":"activated","activation":{"mode":"quick","phases":["MAIN_1","MAIN_2"],"turn_player":"OPPONENT"},
+			"usage":{"kind":"CHAIN_PER_CARD","count":1,"verb":"ACTIVATE"},
+			"condition":{"call":"can_synchro_summon","args":{"required_material":{"call":"this_card"}}},
+			"effect":[{"call":"synchro_summon_after_resolution","args":{"required_material":{"call":"this_card"}}}]}]
+	})");
+	auto script = read_inline_script(code, json.dump());
+	REQUIRE(script);
+	const auto& active = std::get<dsl::ActivatedEffect>(script->effects.front().body);
+	const auto& quick = std::get<dsl::Quick>(active.activation);
+	const auto& usage = script->effects.front().usage;
+	REQUIRE(usage.has_value());
+	CHECK(usage->kind.contains(dsl::UsageKind::CHAIN_PER_CARD));
+	CHECK(usage->persistent_kinds().empty());
+	CHECK(usage->verb == dsl::RestrictionVerb::ACTIVATE);
+	CHECK(quick.turn_player == domain::RelativePlayer::OPPONENT);
+	CHECK(quick.phases == utility::EnumMask{domain::Phase::MAIN_1, domain::Phase::MAIN_2});
+
+	auto& effect = json["effects"][0];
+	auto& window = effect["activation"];
+	auto& body = effect["effect"];
+	SUBCASE("重复阶段")
+	{
+		window["phases"] = {"MAIN_1", "MAIN_1"};
+	}
+	SUBCASE("回合方必须是单一相对玩家")
+	{
+		window["turn_player"] = "EVENT_PLAYER";
+	}
+	SUBCASE("不再从快速效果窗口读取次数")
+	{
+		window["once_per_chain"] = true;
+	}
+	SUBCASE("同链只限制发动次数")
+	{
+		effect["usage"]["verb"] = "APPLY";
+	}
+	SUBCASE("不允许零次")
+	{
+		effect["usage"]["count"] = 0;
+	}
+	SUBCASE("起动效果不能声明同链限次")
+	{
+		window = {{"mode", "ignition"}};
+	}
+	SUBCASE("不允许后续处理")
+	{
+		body.push_back(body.front());
+	}
+	SUBCASE("不允许嵌套请求")
+	{
+		body = nlohmann::json::array({{{"if", true}, {"then", body}}});
+	}
+	SUBCASE("不能在代价中请求同调")
+	{
+		effect["cost"] = body;
+	}
+	SUBCASE("不得替换发动来源")
+	{
+		body[0]["args"]["required_material"] = {{"call", "event_card"}};
+	}
+	CHECK_FALSE(read_inline_script(code, json.dump()).has_value());
+}
+
 TEST_CASE("execution::DSL 自由响应提示按来源和方向校验,双方提示只展开方向集合")
 {
 	constexpr domain::CardCode code{70100006};

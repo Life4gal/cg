@@ -90,7 +90,7 @@ namespace cg::flow
 		class MonsterLocationDecision
 		{
 		public:
-			using candidates_type = std::vector<domain::MonsterLocation>;
+			using candidates_type = std::vector<domain::AnyMonsterLocation>;
 
 			Handle card;
 			candidates_type candidates;
@@ -116,6 +116,14 @@ namespace cg::flow
 			candidates_type candidates;
 		};
 
+		// execution::SynchroMaterialDecision
+		class SynchroMaterialDecision
+		{
+		public:
+			Handle card;
+			execution::SynchroSelection selection;
+		};
+
 		// execution::Decision
 		class Payload : public std::variant<
 					TriggerOrderDecision,
@@ -124,7 +132,8 @@ namespace cg::flow
 					CardSelectionDecision,
 					MonsterLocationDecision,
 					SpellTrapLocationDecision,
-					MonsterPositionDecision
+					MonsterPositionDecision,
+					SynchroMaterialDecision
 				>
 		{
 		public:

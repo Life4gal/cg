@@ -53,7 +53,7 @@ TEST_CASE("client::Session 本席手牌按实例选择,确认前可撤销取消,
 	CHECK(initial.second.actions->normal_summons.empty());
 	CHECK_FALSE(client.apply(initial.first));
 	REQUIRE(client.apply(initial.second));
-	CHECK(client.summonable().empty());
+	CHECK(client.normal_summon_candidates().empty());
 	REQUIRE(client.should_advance());
 	CHECK_FALSE(client.choose(1));
 	const auto advance = client.choose(0).value();
@@ -77,10 +77,10 @@ TEST_CASE("client::Session 本席手牌按实例选择,确认前可撤销取消,
 	CHECK_FALSE(driver.reconnect(first).value().actions.has_value());
 	REQUIRE(client.apply(update.second));
 	CHECK_FALSE(client.should_advance());
-	CHECK(client.summonable() == std::vector{hand(0), hand(3), hand(4)});
-	CHECK_FALSE(client.begin_summon(hand(1), Type::SUMMON));
-	CHECK_FALSE(client.begin_summon(hand(2), Type::SET));
-	REQUIRE(client.begin_summon(hand(3), Type::SUMMON));
+	CHECK(client.normal_summon_candidates() == std::vector{hand(0), hand(3), hand(4)});
+	CHECK_FALSE(client.begin_normal_summon(hand(1), Type::SUMMON));
+	CHECK_FALSE(client.begin_normal_summon(hand(2), Type::SET));
+	REQUIRE(client.begin_normal_summon(hand(3), Type::SUMMON));
 	CHECK(client.normal_summon_draft()->columns.size() == 5);
 	CHECK_FALSE(client.confirm().has_value());
 	REQUIRE(client.select_column(Column::C1));
@@ -90,7 +90,7 @@ TEST_CASE("client::Session 本席手牌按实例选择,确认前可撤销取消,
 	CHECK_FALSE(client.confirm().has_value());
 	CHECK(record.steps.size() == 2);
 
-	REQUIRE(client.begin_summon(hand(4), Type::SET));
+	REQUIRE(client.begin_normal_summon(hand(4), Type::SET));
 	REQUIRE(client.select_column(Column::C3));
 	const auto request = client.confirm().value();
 	CHECK(request.id == flow::ActionId{10, actions.id.revision});
@@ -99,7 +99,7 @@ TEST_CASE("client::Session 本席手牌按实例选择,确认前可撤销取消,
 	CHECK_FALSE(client.confirm().has_value());
 	CHECK_FALSE(client.cancel());
 	CHECK_FALSE(client.undo());
-	CHECK_FALSE(client.begin_summon(hand(0), Type::SET));
+	CHECK_FALSE(client.begin_normal_summon(hand(0), Type::SET));
 	CHECK_FALSE(client.select_column(Column::C1));
 	CHECK(client.apply(driver.reconnect(second).value()));
 	CHECK(client.submitting());
@@ -125,12 +125,12 @@ TEST_CASE("client::Session 本席手牌按实例选择,确认前可撤销取消,
 	CHECK_FALSE(driver.start(second, retry.id, retry.action).has_value());
 	REQUIRE(client.resolve(retry.request, {}));
 	CHECK_FALSE(client.resolve(retry.request, rejected));
-	CHECK_FALSE(client.begin_summon(hand(0), Type::SET));
+	CHECK_FALSE(client.begin_normal_summon(hand(0), Type::SET));
 	REQUIRE(client.apply(result.second));
 	CHECK_FALSE(client.submitting());
 	CHECK_FALSE(client.current()->actions->normal_summon_remaining);
 	CHECK(client.current()->actions->normal_summons.empty());
-	CHECK(client.summonable().empty());
+	CHECK(client.normal_summon_candidates().empty());
 	CHECK_FALSE(client.apply(update.second));
 	CHECK(record.steps.size() == 3);
 	const auto final = driver.snapshot().value();
@@ -177,11 +177,11 @@ TEST_CASE("client::Session 满场上级召唤按已选祭品筛选下一步,隐�
 	CHECK(actions.normal_summons.at(4).size() == 1);
 	client::Session client{20, second};
 	REQUIRE(client.apply(update.second));
-	CHECK(client.summonable() == std::vector{hand(0), hand(1), hand(2), hand(4)});
+	CHECK(client.normal_summon_candidates() == std::vector{hand(0), hand(1), hand(2), hand(4)});
 	const auto own2 = monster(second, Column::C2);
 	const auto enemy = monster(first, Column::C2);
 	const flow::CardLocation extra{std::nullopt, domain::Zone::EXTRA_MONSTER, Column::EX1, std::nullopt};
-	REQUIRE(client.begin_summon(hand(2), Type::SET));
+	REQUIRE(client.begin_normal_summon(hand(2), Type::SET));
 	CHECK_FALSE(client.toggle_tribute(extra));
 	CHECK_FALSE(client.toggle_tribute(enemy));
 	REQUIRE(client.toggle_tribute(own2));
@@ -193,7 +193,7 @@ TEST_CASE("client::Session 满场上级召唤按已选祭品筛选下一步,隐�
 	CHECK(client.normal_summon_draft()->tributes.empty());
 	CHECK(client.cancel());
 
-	REQUIRE(client.begin_summon(hand(0), Type::SUMMON));
+	REQUIRE(client.begin_normal_summon(hand(0), Type::SUMMON));
 	const auto candidates = client.normal_summon_draft()->candidates;
 	REQUIRE(candidates.size() == 8);
 	REQUIRE(client.toggle_tribute(enemy));
@@ -220,7 +220,7 @@ TEST_CASE("client::Session 满场上级召唤按已选祭品筛选下一步,隐�
 	CHECK_FALSE(client.submitting());
 	CHECK_FALSE(client.resolve(submission.request, {}));
 	CHECK_FALSE(client.apply(update.second));
-	REQUIRE(client.begin_summon(hand(0), Type::SUMMON));
+	REQUIRE(client.begin_normal_summon(hand(0), Type::SUMMON));
 	CHECK(client.normal_summon_draft()->candidates == candidates);
 	REQUIRE(client.toggle_tribute(enemy));
 	REQUIRE(client.toggle_tribute(own2));
@@ -246,7 +246,7 @@ TEST_CASE("client::Session 满场上级召唤按已选祭品筛选下一步,隐�
 	REQUIRE(driver.start(second, retry.id, retry.action).has_value());
 	CHECK(flow::MatchReplay::run(21, cards, record).value()->hash() == driver.hash());
 	REQUIRE(client.apply(driver.restore(setup).value().second));
-	REQUIRE(client.begin_summon(hand(1), Type::SET));
+	REQUIRE(client.begin_normal_summon(hand(1), Type::SET));
 	REQUIRE(client.toggle_tribute(extra));
 	REQUIRE(client.apply(driver.restore(setup).value().second));
 	CHECK_FALSE(client.normal_summon_draft() != nullptr);
@@ -281,8 +281,8 @@ TEST_CASE("client::Session 召唤进入真实待答时双方失去主动操作,�
 	CHECK_FALSE(other.apply(initial.first));
 	REQUIRE(left.apply(initial.first));
 	REQUIRE(right.apply(initial.second));
-	CHECK(right.summonable().empty());
-	REQUIRE(left.begin_summon(left.summonable().at(0), Type::SUMMON));
+	CHECK(right.normal_summon_candidates().empty());
+	REQUIRE(left.begin_normal_summon(left.normal_summon_candidates().at(0), Type::SUMMON));
 	REQUIRE(left.select_column(Column::C1));
 	const auto request = left.confirm().value();
 	const auto waiting = driver.start(first, request.id, request.action).value();
@@ -295,7 +295,7 @@ TEST_CASE("client::Session 召唤进入真实待答时双方失去主动操作,�
 	CHECK_FALSE(left.resolve(request.request, std::unexpected{service::PlayerError{domain::RejectReason::INVALID_TARGET}}));
 	CHECK_FALSE(left.apply(initial.first));
 	CHECK(left.normal_summon_draft() == nullptr);
-	CHECK(left.summonable().empty());
+	CHECK(left.normal_summon_candidates().empty());
 	const auto& question = right.current()->pending.value().value();
 	CHECK(std::holds_alternative<flow::PlayerDecisionView::ChainResponseDecision>(question.payload));
 	const auto after = driver.reply(second, question.id, {}).value();
@@ -337,7 +337,7 @@ TEST_CASE("client::Session 主动特召按本席实例完成手续,确认后才�
 		instances.at(own[2]).code = judgment;
 		instances.at(own[3]).code = judgment;
 		REQUIRE(actor.apply(driver.restore(setup).value().second));
-		CHECK(actor.special_summonable() == std::vector{hand(4)});
+		CHECK(actor.special_summon_candidates() == std::vector{hand(4)});
 		REQUIRE(actor.begin_special_summon(hand(4)));
 		CHECK(actor.special_summon_draft()->destinations.size() == 5);
 		REQUIRE(actor.select_column(Column::C1));
@@ -357,7 +357,7 @@ TEST_CASE("client::Session 主动特召按本席实例完成手续,确认后才�
 		REQUIRE(actor.apply(driver.restore(setup).value().second));
 		CHECK_FALSE(actor.submitting());
 		CHECK(actor.special_summon_draft() == nullptr);
-		CHECK(actor.special_summonable().empty());
+		CHECK(actor.special_summon_candidates().empty());
 		CHECK_FALSE(driver.start(second, request.id, request.action).has_value());
 	}
 
@@ -366,8 +366,8 @@ TEST_CASE("client::Session 主动特召按本席实例完成手续,确认后才�
 		const auto update = driver.restore(setup).value();
 		REQUIRE_FALSE(update.first.actions.has_value());
 		REQUIRE(actor.apply(update.second));
-		CHECK(actor.summonable().empty());
-		CHECK(actor.special_summonable() == std::vector{hand(0), hand(1), hand(4)});
+		CHECK(actor.normal_summon_candidates().empty());
+		CHECK(actor.special_summon_candidates() == std::vector{hand(0), hand(1), hand(4)});
 		const auto before = driver.hash();
 		CHECK_FALSE(actor.begin_special_summon(hand(2)));
 		REQUIRE(actor.begin_special_summon(hand(1)));
@@ -433,7 +433,7 @@ TEST_CASE("client::Session 主动特召按本席实例完成手续,确认后才�
 		CHECK(opponent.should_pass(client::Timing::OFF));
 		const auto after = driver.reply(first, opponent.pending()->id, {}).value();
 		REQUIRE(actor.apply(after.second));
-		CHECK(actor.special_summonable().empty());
+		CHECK(actor.special_summon_candidates().empty());
 		CHECK(flow::MatchReplay::run(51, cards, record).value()->hash() == driver.hash());
 	}
 }

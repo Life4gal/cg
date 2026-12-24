@@ -21,11 +21,24 @@ namespace cg::execution
 
 	auto DecisionWait::accepts(const indices_type& indices) const noexcept -> bool
 	{
+		// 恢复之前校验整组,错误答复保留同一问题和协程
+		if (const auto* materials = std::get_if<SynchroMaterialDecision>(&*question_))
+		{
+			return materials->selection.get().accepts(indices);
+		}
+
 		// 单选默认恰好一项,连锁可放过,必发组须给出完整顺序
 		const auto count = std::visit(
-			[](const auto& question)
+			[]<typename Decision>(const Decision& decision)
 			{
-				return question.candidates.size();
+				if constexpr (std::is_same_v<Decision, SynchroMaterialDecision>)
+				{
+					return decision.selection.get().requirement.candidates.size();
+				}
+				else
+				{
+					return decision.candidates.size();
+				}
 			},
 			*question_
 		);
@@ -202,7 +215,7 @@ namespace cg::execution
 		return selected;
 	}
 
-	auto DecisionDriver::answer(const MonsterLocationDecision& question) const noexcept -> std::optional<domain::MonsterLocation>
+	auto DecisionDriver::answer(const MonsterLocationDecision& question) const noexcept -> std::optional<domain::AnyMonsterLocation>
 	{
 		return single_choice(question.candidates, wait_.get().answer_);
 	}
@@ -215,6 +228,17 @@ namespace cg::execution
 	auto DecisionDriver::answer(const MonsterPositionDecision& question) const noexcept -> std::optional<domain::Position>
 	{
 		return single_choice(question.candidates, wait_.get().answer_);
+	}
+
+	auto DecisionDriver::answer(const SynchroMaterialDecision& question) const noexcept -> DecisionWait::indices_type
+	{
+		if (const auto& indices = wait_.get().answer_;
+			question.selection.get().accepts(indices))
+		{
+			return indices;
+		}
+
+		return {};
 	}
 
 	DecisionDriver::DecisionDriver(DecisionWait& wait) noexcept

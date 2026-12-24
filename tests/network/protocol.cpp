@@ -17,9 +17,9 @@ namespace
 	constexpr auto second = domain::Player::SECOND;
 }
 
-TEST_CASE("network::protocol v8 精确解析编号,拒绝额外字段和越界输入")
+TEST_CASE("network::protocol v9 精确解析编号,拒绝额外字段和越界输入")
 {
-	const auto answer = decode(R"({"version":8,"type":"reply","request_id":"18446744073709551615","decision":{"session":"9007199254740993","sequence":"1"},"indices":[2,0]})");
+	const auto answer = decode(R"({"version":9,"type":"reply","request_id":"18446744073709551615","decision":{"session":"9007199254740993","sequence":"1"},"indices":[2,0]})");
 	REQUIRE(answer.has_value());
 	const auto& request = std::get<Request>(*answer);
 	CHECK(request.id == UINT64_MAX);
@@ -34,19 +34,19 @@ TEST_CASE("network::protocol v8 精确解析编号,拒绝额外字段和越界�
 	for (const auto text:
 	     {
 			     R"({"v":1,"type":"ack","seq":"1"})",
-			     R"({"version":5,"type":"ack","seq":"1"})",
-			     R"({"version":8,"type":"ack","seq":"1","player":"first"})",
-			     R"({"version":8,"type":"ack","seq":"1","seq":"2"})",
-			     R"({"version":8,"type":"ack","seq":"18446744073709551616"})",
-			     R"({"version":8,"type":"ack","seq":1})",
-			     R"({"version":8,"type":"expand","request_id":"2","action":"unknown"})",
-			     R"({"version":8,"type":"start","request_id":"1","action_id":{"session":"1","revision":"01"},"action":{"kind":"advance_phase","destination":"standby"}})",
-			     R"({"version":8,"type":"start","request_id":"1","action_id":{"session":"1","revision":"1","extra":0},"action":{"kind":"advance_phase","destination":"standby"}})",
-			     R"({"version":8,"type":"reply","request_id":"1","decision":{"session":"3","sequence":2},"indices":[]})",
-			     R"({"version":8,"type":"reply","request_id":"1","decision":{"session":"3","sequence":"2","extra":0},"indices":[]})",
-			     R"({"version":8,"type":"reply","request_id":"1","decision":{"session":"3","sequence":"2"},"indices":[-1]})",
-			     R"({"version":8,"type":"reply","request_id":"1","decision":{"session":"3","sequence":"2"},"indices":[1.5]})",
-			     R"({"version":8,"type":"bind","session":"1","ticket":""})",
+			     R"({"version":8,"type":"ack","seq":"1"})",
+			     R"({"version":9,"type":"ack","seq":"1","player":"first"})",
+			     R"({"version":9,"type":"ack","seq":"1","seq":"2"})",
+			     R"({"version":9,"type":"ack","seq":"18446744073709551616"})",
+			     R"({"version":9,"type":"ack","seq":1})",
+			     R"({"version":9,"type":"expand","request_id":"2","action":"unknown"})",
+			     R"({"version":9,"type":"start","request_id":"1","action_id":{"session":"1","revision":"01"},"action":{"kind":"advance_phase","destination":"standby"}})",
+			     R"({"version":9,"type":"start","request_id":"1","action_id":{"session":"1","revision":"1","extra":0},"action":{"kind":"advance_phase","destination":"standby"}})",
+			     R"({"version":9,"type":"reply","request_id":"1","decision":{"session":"3","sequence":2},"indices":[]})",
+			     R"({"version":9,"type":"reply","request_id":"1","decision":{"session":"3","sequence":"2","extra":0},"indices":[]})",
+			     R"({"version":9,"type":"reply","request_id":"1","decision":{"session":"3","sequence":"2"},"indices":[-1]})",
+			     R"({"version":9,"type":"reply","request_id":"1","decision":{"session":"3","sequence":"2"},"indices":[1.5]})",
+			     R"({"version":9,"type":"bind","session":"1","ticket":""})",
 			     "[[[[]]]]",
 			     "{}",
 			     "{",
@@ -211,7 +211,7 @@ TEST_CASE("network::protocol 从本席同步到完整上级召唤,手牌和共�
 		CHECK_FALSE(decode_output(invalid.dump()).has_value());
 	}
 
-	REQUIRE(client.begin_summon({first, domain::Zone::HAND, {}, 0}, domain::NormalSummonType::SUMMON));
+	REQUIRE(client.begin_normal_summon({first, domain::Zone::HAND, {}, 0}, domain::NormalSummonType::SUMMON));
 	REQUIRE(client.toggle_tribute({{}, domain::Zone::EXTRA_MONSTER, Column::EX1, {}}));
 	REQUIRE(client.toggle_tribute({first, domain::Zone::MONSTER, Column::C1, {}}));
 	REQUIRE(client.select_column(Column::C1));
@@ -278,8 +278,8 @@ TEST_CASE("network::protocol 主动特召按定义提交路线,手牌选项和�
 
 	client::Session client{15, first};
 	REQUIRE(client.apply(output.message.update));
-	REQUIRE(client.special_summonable().size() == 1);
-	REQUIRE(client.begin_special_summon(client.special_summonable().front()));
+	REQUIRE(client.special_summon_candidates().size() == 1);
+	REQUIRE(client.begin_special_summon(client.special_summon_candidates().front()));
 	CHECK_FALSE(client.special_summon_draft()->route);
 	CHECK_FALSE(client.select_route(2));
 	REQUIRE(client.select_route(0));
@@ -300,7 +300,7 @@ TEST_CASE("network::protocol 主动特召按定义提交路线,手牌选项和�
 	const auto& special = message.at("action");
 	CHECK(special.at("route").at("kind") == "rule");
 	CHECK(special.at("route").at("index") == 0);
-	CHECK_FALSE(decode(R"({"version":8,"type":"expand","request_id":"8","action":"special_summon"})"));
+	CHECK_FALSE(decode(R"({"version":9,"type":"expand","request_id":"8","action":"special_summon"})"));
 	for (const auto& [path, value]: std::vector<std::pair<std::string, nlohmann::json>>{
 			     {"/card/index", 256}, {"/card/zone", "graveyard"}, {"/route/kind", "unknown"}, {"/route/index", -1},
 			     {"/inputs/0/0/player", "second"}, {"/inputs/0/1", special.at("inputs")[0][0]}, {"/inputs/1", nlohmann::json::array()},
@@ -549,16 +549,97 @@ TEST_CASE("network::protocol 客户端区分成功、拒绝与连接关闭")
 	CHECK(std::holds_alternative<Closed>(decode_output(closed()).value()));
 	for (const auto text:
 	     {
-			     R"({"version":8,"type":"closed","type":"closed"})",
-			     R"({"version":8,"type":"result","request_id":"1","accepted":true,"reason":"wrong_phase"})",
-			     R"({"version":8,"type":"result","request_id":"1","accepted":false,"reason":"unknown"})",
-			     R"({"version":8,"type":"options","request_id":"01","options":null})",
-			     R"({"version":8,"type":"bound","player":"first","session":"1","seq":"2","acknowledged":"3"})",
-			     R"({"version":8,"type":"bind","session":"1","ticket":"seat"})",
+			     R"({"version":9,"type":"closed","type":"closed"})",
+			     R"({"version":9,"type":"result","request_id":"1","accepted":true,"reason":"wrong_phase"})",
+			     R"({"version":9,"type":"result","request_id":"1","accepted":false,"reason":"unknown"})",
+			     R"({"version":9,"type":"options","request_id":"01","options":null})",
+			     R"({"version":9,"type":"bound","player":"first","session":"1","seq":"2","acknowledged":"3"})",
+			     R"({"version":9,"type":"bind","session":"1","ticket":"seat"})",
 	     }
 	)
 	{
 		CAPTURE(text);
 		CHECK_FALSE(decode_output(text).has_value());
 	}
+}
+
+TEST_CASE("network::protocol Formula 待答同步与重连,校验本席素材和完整落点")
+{
+	using Column = domain::FieldColumn;
+	using Position = domain::Position;
+	using Zone = domain::Zone;
+	constexpr domain::CardCode star{44508094}, formula{50091196}, skull{70781052};
+	const test::TestEnvironment environment{std::array{std::filesystem::path{CG_TEST_CARDS_DIR}}};
+	const auto cards = environment.library.build(std::array{star, formula, skull}).value();
+	flow::DuelConfig config{};
+	for (auto& deck: config.decks)
+	{
+		deck.assign(10, skull);
+	}
+	config.extra_decks[1] = {star, star};
+	service::MatchDriver driver{17, cards, config};
+	REQUIRE(driver.initialize());
+	auto setup = driver.snapshot().value();
+	setup.phase = domain::Phase::MAIN_1;
+	auto hand = setup.state.player_boards[1].selection_order;
+	auto& instances = setup.state.cards;
+	std::erase_if(
+		hand,
+		[&](const auto handle)
+		{
+			return domain::zone_of(instances.at(handle).placement) != Zone::HAND;
+		}
+	);
+	instances.at(hand.at(0)).code = formula;
+	instances.at(hand.at(0)).placement = domain::ExtraMonsterPlacement{Column::EX1, Position::FACE_UP_ATTACK};
+	instances.at(hand.at(1)).placement = domain::MonsterPlacement{Column::C2, Position::FACE_UP_ATTACK};
+	const auto opening = driver.restore(setup).value();
+	auto seats = driver.start(first, opening.first.actions->id, flow::action::AdvancePhase{domain::Phase::END}).value();
+	const auto answer = [&](indices_type indices)
+	{
+		seats = driver.reply(second, seats.second.pending.value()->id, std::move(indices)).value();
+	};
+	answer({0});
+	answer({1});
+	CHECK(update(17, {3, seats.first}).find("44508094") == std::string::npos);
+	REQUIRE_FALSE(seats.first.pending.value());
+	const auto wire = update(17, {3, driver.reconnect(second).value()});
+	const auto output = decode_output(wire);
+	REQUIRE(output);
+	const auto& received = std::get<Update>(*output);
+	CHECK(update(received.session, received.message) == wire);
+	client::Session actor{17, second};
+	REQUIRE(actor.apply(received.message.update));
+	const auto* question = actor.synchro_material_question();
+	REQUIRE(question);
+	CHECK(question->card.index == 1);
+	CHECK(actor.synchro_materials() == indices_type{question->selection.required});
+	CHECK_FALSE(actor.toggle_synchro_material(question->selection.required));
+	CHECK_FALSE(actor.toggle_synchro_material(42));
+	const auto other = actor.synchro_material_choices().at(0);
+	REQUIRE(actor.toggle_synchro_material(other));
+	CHECK(actor.synchro_materials_complete());
+	REQUIRE(actor.apply(driver.reconnect(second).value()));
+	CHECK_FALSE(actor.synchro_materials_complete());
+	REQUIRE(actor.toggle_synchro_material(other));
+	for (const auto& [path, value]: std::vector<std::pair<std::string, nlohmann::json>>{
+			     {"/card/player", "first"}, {"/card/index", 2}, {"/required", 2}, {"/required", -1},
+			     {"/synchro/candidates/0/level", 0}, {"/synchro/candidates/1/column", 3},
+			     {"/main", nlohmann::json::array()}, {"/main", {1, 1}}, {"/own_extra", {1, 1}}, {"/own_extra", {0}}, {"/other_extra", {1}}, {"/unknown", true}})
+	{
+		CAPTURE(path);
+		auto invalid = nlohmann::json::parse(wire);
+		invalid["pending"][nlohmann::json::json_pointer{path}] = value;
+		CHECK_FALSE(decode_output(invalid.dump()));
+	}
+	answer(actor.synchro_materials());
+	answer({6});
+	const auto position = update(17, {5, driver.reconnect(second).value()});
+	REQUIRE(decode_output(position));
+	auto message = nlohmann::json::parse(position);
+	CHECK_FALSE(message["pending"].contains("location"));
+	message["pending"]["location"] = {{"zone", "monster"}, {"column", 3}, {"player", "first"}};
+	CHECK_FALSE(decode_output(message.dump()));
+	answer({1});
+	CHECK(driver.snapshot().has_value());
 }

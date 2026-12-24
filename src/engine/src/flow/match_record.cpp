@@ -67,6 +67,50 @@ namespace cg::flow
 			}
 		}
 
+		// 选定额外实例或格位时卡片可能尚未移动,也要能发现同名换卡或答复顺序偏差
+		if (const auto& pending = wait_.question())
+		{
+			mix(std::to_underlying(pending->kind()));
+			mix(std::to_underlying(pending->player()));
+			const auto slot = [&](const domain::AnyMonsterLocation& location) noexcept
+			{
+				mix(std::to_underlying(domain::zone_of(location)));
+				mix(std::to_underlying(*domain::column_of(location)));
+			};
+			if (const auto* materials = std::get_if<execution::SynchroMaterialDecision>(&*pending))
+			{
+				mix(duel_.handles().handle_of(materials->card).value().raw());
+				const auto& selection = materials->selection.get();
+				mix(selection.required);
+				for (const auto& candidate: selection.requirement.candidates)
+				{
+					slot(candidate.location);
+					mix(candidate.level);
+					mix(candidate.tuner);
+				}
+			}
+			else if (const auto* locations = std::get_if<execution::MonsterLocationDecision>(&*pending))
+			{
+				mix(duel_.handles().handle_of(locations->card).value().raw());
+				for (const auto& location: locations->candidates)
+				{
+					slot(location);
+				}
+			}
+			else if (const auto* position = std::get_if<execution::MonsterPositionDecision>(&*pending))
+			{
+				mix(duel_.handles().handle_of(position->card).value().raw());
+			}
+			else if (const auto* cards = std::get_if<execution::CardSelectionDecision>(&*pending);
+				cards && cards->kind == execution::CardSelectionKind::OWN_EXTRA_DECK)
+			{
+				for (const auto card: cards->candidates)
+				{
+					mix(duel_.handles().handle_of(card).value().raw());
+				}
+			}
+		}
+
 		return result;
 	}
 

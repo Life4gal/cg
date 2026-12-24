@@ -257,8 +257,8 @@ function monsterZone(view, column) {
 	return { player: view.viewer, zone: 'monster', column };
 }
 
-function choosePosition(view, question, column, reply) {
-	const slot = targets.get(locationKey(monsterZone(view, column)));
+function choosePosition(view, question, reply) {
+	const slot = question.location && targets.get(locationKey(question.location));
 	const code = codeAt(view, question.card);
 	const card = face(code);
 	identify(card, code);
@@ -272,7 +272,7 @@ function choosePosition(view, question, column, reply) {
 		card.classList.add('placing');
 		slot.append(card, menu);
 	} else {
-		// 换到另一标签页恢复时，服务端的表示形式问题只包含卡片和候选表示形式。
+		// 先选表示再选落点的手续在操作区显示选项。
 		controls.replaceChildren(element('h2', '', questions.monster_position), card, menu);
 	}
 }
@@ -293,14 +293,38 @@ function chooseResponse(view, candidates, list, reply) {
 	controls.append(confirm, button('放过', () => reply([])));
 }
 
-function prompt(view, question, reply, column) {
+function prompt(view, question, reply, intent) {
 	const { kind, candidates, optional } = question;
+	if (kind === 'synchro_material') {
+		const { required, selected, available, complete } = question;
+		const toggle = index => intent('toggle_material', { index });
+		controls.className = 'summon-draft';
+		controls.append(element('h2', '', '选择同调素材'));
+		targets.get(locationKey(question.card))?.classList.add('summoning');
+		highlight(available.map(index => candidates[index]), index => toggle(available[index]));
+		for (const index of selected) {
+			const card = candidates[index];
+			const slot = targets.get(locationKey(card));
+			slot.classList.add('released');
+			if (index === required) {
+				controls.append(element('span', '', '必选 · ' + describe(view, card)));
+			} else {
+				slot.classList.add('available');
+				slot.onclick = () => toggle(index);
+				controls.append(button('撤回 · ' + describe(view, card), () => toggle(index)));
+			}
+		}
+		const confirm = button('确认素材', () => intent('confirm'), 'primary');
+		confirm.disabled = !complete;
+		controls.append(confirm);
+		return;
+	}
 	if (kind === 'field_location') {
 		highlight(candidates, index => reply([index]));
 		return;
 	}
 	if (kind === 'monster_position') {
-		choosePosition(view, question, column, reply);
+		choosePosition(view, question, reply);
 		return;
 	}
 	const title = element('h2', '', questions[kind]);
@@ -392,7 +416,7 @@ export class Arena {
 
 	render(message, intent) {
 		this.intent = intent;
-		const { view, pending, pending_error, placement, draft, options, summonable = [], special_summonable = [] } = message;
+		const { view, pending, pending_error, draft, options, summonable = [], special_summonable = [] } = message;
 		if (gallery.open && gallery.querySelector('h2').textContent !== '展示卡片') gallery.close();
 		this.phaseNode = drawField(view, this.view);
 		this.view = view;
@@ -408,7 +432,7 @@ export class Arena {
 		} else if (pending_error) {
 			controls.textContent = '当前问题无法显示 · ' + pending_error;
 		} else if (pending) {
-			prompt(view, pending, indices => intent('reply', { indices }), placement);
+			prompt(view, pending, indices => intent('reply', { indices }), intent);
 		} else if (draft) {
 			this.showSummon(draft);
 		} else if (options.length || summonable.length || special_summonable.length) {

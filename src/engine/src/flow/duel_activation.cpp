@@ -218,8 +218,15 @@ namespace cg::flow
 			return fail(domain::RejectReason::CANNOT_ACTIVATE, "effects cannot be activated");
 		}
 
-		// 使用次数:一回合一次 / 卡名一次 / 决斗一次(维度由脚本声明,状态层自己按维度判定)
-		if (!query.can_use(source.get(), *definition))
+		// 持久次数由状态层判断,当前连锁只检查已成立的环
+		if (
+			!query.can_use(source.get(), *definition) ||
+			(
+				definition->usage.has_value() &&
+				chain_window_.has_value() &&
+				!chain_window_->chain.get().allows_activation(source, effect, *definition->usage)
+			)
+		)
 		{
 			return fail(domain::RejectReason::ALREADY_PERFORMED, "effect usage limit reached");
 		}
@@ -282,6 +289,17 @@ namespace cg::flow
 		if (!from_hand && domain::monster_zones.contains(zone) && state::is_face_down(source))
 		{
 			return fail(domain::RejectReason::CANNOT_ACTIVATE, "face-down monster cannot activate its effects");
+		}
+
+		if (const auto* quick = std::get_if<dsl::Quick>(&activated->activation))
+		{
+			if (const auto side = actor == turn_.turn_player() ? domain::RelativePlayer::SELF : domain::RelativePlayer::OPPONENT;
+				(!quick->phases.empty() && !quick->phases.contains(turn_.phase())) ||
+				(quick->turn_player && *quick->turn_player != side)
+			)
+			{
+				return fail(domain::RejectReason::WRONG_PHASE, "quick effect outside its turn or phase");
+			}
 		}
 
 		// 起动效果只能在自己回合的主要阶段发动

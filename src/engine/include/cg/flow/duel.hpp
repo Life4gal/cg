@@ -15,7 +15,7 @@
 
 #include <cg/execution/decision_driver.hpp>
 #include <cg/execution/effect_executor.hpp>
-#include <cg/execution/normal_summon.hpp>
+#include <cg/execution/summon/normal_summon_rules.hpp>
 
 #include <cg/flow/outcome.hpp>
 #include <cg/flow/rejection.hpp>
@@ -27,12 +27,11 @@
 #include <cg/flow/snapshot.hpp>
 #include <cg/flow/observation.hpp>
 #include <cg/flow/duel_config.hpp>
+#include <cg/flow/summon/summon_plan.hpp>
 
 namespace cg::flow
 {
 	class DuelSession;
-	class NormalSummonChoice;
-	class SpecialSummonProcedure;
 	class PlayerSession;
 
 	// 最小决斗驱动:状态 + 回合/阶段/战斗 + 核心动作 + 卡脚本执行
@@ -114,15 +113,19 @@ namespace cg::flow
 			std::vector<state::reference_slot_type> attacked_monsters;
 		};
 
-		// 从宣言到结果确定期间保留出场前的位置、素材和成功后才登记的限次
-		class SummonAttempt
+		using deferred_summons_type = std::vector<SummonPlan>;
+
+		// 时机只由入口决定,可宣言时把响应并入现有窗口,连锁处理中只追加本环事件
+		class SummonDeclaration
 		{
 		public:
-			state::reference_slot_type card;
-			domain::SummonMethod method;
-			domain::Placement from;
-			state::reference_slots_type materials;
-			std::optional<dsl::SpecialSummonRoute> limit;
+			std::reference_wrapper<execution::EventWindowList> windows;
+			std::reference_wrapper<result_type<>> decision;
+		};
+
+		class SummonTiming : public std::variant<SummonDeclaration, std::reference_wrapper<execution::PendingEventList>>
+		{
+			using variant::variant;
 		};
 
 		// 本次发动已通过判定,卡片落场或翻面后才建立链环与卡片关联
@@ -226,26 +229,34 @@ namespace cg::flow
 		// ================================================================
 
 		[[nodiscard]] auto check_summon_phase() const noexcept -> result_type<>;
+
+		// 通常召唤与盖放
 		// 主动召唤额外检查阶段、回合与次数,落点按解放后的局面判断
-		[[nodiscard]] auto normal_summon_checks(state::reference_slot_type card, domain::FieldColumn column, std::span<const state::reference_slot_type> tributes) const noexcept -> result_type<>;
-		// 只执行已经校验的主动召唤,祭品引用由协程保留至召唤结果确定
-		auto place_normal_summon(
+		[[nodiscard]] auto check_normal_summon(state::reference_slot_type card, domain::FieldColumn column, std::span<const state::reference_slot_type> tributes) const noexcept -> result_type<>;
+
+		// 主动输入在执行前完成校验,按权威顺序记录,不再询问玩家
+		[[nodiscard]] auto prepare_summon(const NormalSummonAction& action) const noexcept -> result_type<SummonPlan>;
+		[[nodiscard]] auto prepare_summon(SpecialSummonAction& action) const noexcept -> result_type<SummonPlan>;
+		[[nodiscard]] auto prepare_summon(const FlipSummonAction& action) const noexcept -> result_type<SummonPlan>;
+
+		[[nodiscard]] auto normal_summon_plan(
 			state::reference_slot_type card,
 			domain::FieldColumn column,
 			domain::NormalSummonType type,
 			state::reference_slots_type tributes
-		) noexcept -> execution::Task<result_type<>>;
-		[[nodiscard]] auto prepare_special_summon(const SpecialSummonAction& action) const noexcept -> result_type<SpecialSummonProcedure>;
-		auto place_special_summon(SpecialSummonProcedure procedure) noexcept -> execution::Task<result_type<>>;
-		// 召唤宣言响应和结果处理,成功或无效事件交给调用方统一开时点
+		) const noexcept -> NormalSummonPlan;
+
+		// 效果后先确定目标,轮到手续时再选材
+		auto choose_effect_summon(const execution::PendingAction& action, const state::CardRelation& source) noexcept -> execution::Task<std::optional<SummonPlan>>;
+
+		// 共用执行顺序。主动入口独立开时点,效果后入口复用原连锁的事件。
+		auto start_summon(SummonPlan plan) noexcept -> execution::Task<result_type<>>;
+		auto execute_summon(SummonPlan& plan, SummonTiming timing) noexcept -> execution::Task<result_type<>>;
+		auto place_summon(SummonPlan& plan, execution::PendingEventList& events) noexcept -> execution::Task<result_type<SummonPlacement>>;
+
+		// 召唤之际与最终记账
 		auto resolve_summon(SummonAttempt attempt, execution::EventWindowList& windows, result_type<>& decision) noexcept -> execution::Task<result_type<>>;
-		// 玩家直接进行的召唤,结果确定后立即开时点
-		auto finish_summon(SummonAttempt attempt, execution::EventWindowList windows = {}) noexcept -> execution::Task<result_type<>>;
-		// 放置成功后返回实际解放的祭品,由调用方决定是否开放召唤无效窗口
-		auto place_additional_normal_summon(
-			const NormalSummonChoice& summon,
-			execution::PendingEventList& events
-		) noexcept -> execution::Task<std::optional<state::reference_slots_type>>;
+		[[nodiscard]] auto record_summon_success(SummonAttempt& attempt) noexcept -> domain::EventCode;
 
 		// ================================================================
 		// ---- 魔陷辅助 ----
@@ -279,7 +290,7 @@ namespace cg::flow
 		// decision保留首次响应错误,返回值只报告结算失败
 		auto settle_chain(execution::Chain& resolving, execution::EventWindowList& windows, result_type<>& decision) noexcept -> execution::Task<result_type<>>;
 		// 处理本环的动作,连锁 1 选出的怪兽留到连锁结束后召唤
-		auto perform_pending_actions(execution::Context& context, std::vector<NormalSummonChoice>& after_chain) noexcept -> execution::Task<void>;
+		auto perform_pending_actions(execution::ChainLink& link, deferred_summons_type& deferred_summons) noexcept -> execution::Task<result_type<>>;
 
 		// ================================================================
 		// ---- 战斗辅助 ----
@@ -347,7 +358,6 @@ namespace cg::flow
 		// 同步入口或DuelSession::prepare校验通过后立即启动,任务只负责执行
 		auto advance_phase_task(std::optional<domain::Phase> destination) noexcept -> execution::Task<result_type<>>;
 		auto change_position_task(state::reference_slot_type card, domain::Position position) noexcept -> execution::Task<result_type<>>;
-		auto flip_summon_task(state::reference_slot_type card) noexcept -> execution::Task<result_type<>>;
 		auto activate_task(Activation activation) noexcept -> execution::Task<result_type<>>;
 		auto set_spell_trap_task(state::reference_slot_type card, domain::Placement placement) noexcept -> execution::Task<result_type<>>;
 
@@ -415,18 +425,18 @@ namespace cg::flow
 		// 能否上级召唤:存在与祭品数量/来源匹配的召唤形式,且祭品不重复
 		[[nodiscard]] auto can_tribute_summon(state::reference_slot_type card, domain::FieldColumn column, std::span<const state::reference_slot_type> tributes) const noexcept -> result_type<>;
 
+		// 能否变更表示形式:主阶段、自己的表侧怪兽、本回合未召唤/反转召唤/变更过、未攻击过
+		[[nodiscard]] auto can_change_position(state::reference_slot_type card, domain::Position position) const noexcept -> result_type<>;
+
+		// 能否反转召唤:主阶段、自己的里侧守备怪兽、不是本回合盖放的
+		[[nodiscard]] auto can_flip_summon(state::reference_slot_type card) const noexcept -> result_type<>;
+
 		// 能否宣言直接攻击:战斗阶段、自己场上的表侧攻击怪兽、本回合未攻击过;
 		// 对方空场,或该怪兽有"可以直接攻击"的效果
 		[[nodiscard]] auto can_declare_direct_attack(state::reference_slot_type attacker) const noexcept -> result_type<>;
 
 		// 能否宣言攻击某只怪兽:可攻击;目标必须是对方的怪兽
 		[[nodiscard]] auto can_declare_attack(state::reference_slot_type attacker, state::reference_slot_type target) const noexcept -> result_type<>;
-
-		// 能否变更表示形式:主阶段、自己的表侧怪兽、本回合未召唤/反转召唤/变更过、未攻击过
-		[[nodiscard]] auto can_change_position(state::reference_slot_type card, domain::Position position) const noexcept -> result_type<>;
-
-		// 能否反转召唤:主阶段、自己的里侧守备怪兽、不是本回合盖放的
-		[[nodiscard]] auto can_flip_summon(state::reference_slot_type card) const noexcept -> result_type<>;
 
 		// 能否发动效果
 		// - 来源:自己场上四区,或手牌里的魔法卡

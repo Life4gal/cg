@@ -1,9 +1,8 @@
-#include <cg/execution/normal_summon.hpp>
+#include <cg/execution/summon/normal_summon_rules.hpp>
 
 #include <algorithm>
 #include <array>
 #include <ranges>
-#include <utility>
 
 #include <cg/state/query.hpp>
 #include <cg/execution/card_state_resolver.hpp>
@@ -68,6 +67,35 @@ namespace cg::execution
 		};
 	}
 
+	auto NormalSummonRules::material_sets(const state::reference_slot_type card) const noexcept -> material_sets_type
+	{
+		const state::Query query{state_};
+
+		material_sets_type result{};
+		for (const auto& requirement: resolver_.get().normal_summon_requirements(player_, card))
+		{
+			if (requirement.tributes == 0)
+			{
+				result.emplace_back();
+				continue;
+			}
+
+			state::reference_slots_type pool{};
+			if (requirement.sources.contains(domain::SummonMaterialSource::FIELD))
+			{
+				pool = query.collect_zones_card(player_, domain::monster_zones);
+			}
+			if (requirement.sources.contains(domain::SummonMaterialSource::OPPONENT_FIELD))
+			{
+				pool.append_range(query.collect_zones_card(domain::opponent_of(player_), domain::monster_zones));
+			}
+
+			result.append_range(combinations(pool, requirement.tributes) | std::views::as_rvalue);
+		}
+
+		return result;
+	}
+
 	NormalSummonRules::NormalSummonRules(const state::State& state, const CardStateResolver& resolver, const domain::Player player) noexcept
 		: state_{state},
 		  resolver_{resolver},
@@ -125,34 +153,6 @@ namespace cg::execution
 		}
 
 		return {};
-	}
-
-	auto NormalSummonRules::material_sets(const state::reference_slot_type card) const noexcept -> material_sets_type
-	{
-		const state::Query query{state_};
-
-		material_sets_type result{};
-		for (const auto& requirement: resolver_.get().normal_summon_requirements(player_, card))
-		{
-			if (requirement.tributes == 0)
-			{
-				result.emplace_back();
-				continue;
-			}
-
-			state::reference_slots_type pool{};
-			if (requirement.sources.contains(domain::SummonMaterialSource::FIELD))
-			{
-				pool = query.collect_zones_card(player_, domain::monster_zones);
-			}
-			if (requirement.sources.contains(domain::SummonMaterialSource::OPPONENT_FIELD))
-			{
-				pool.append_range(query.collect_zones_card(domain::opponent_of(player_), domain::monster_zones));
-			}
-
-			result.append_range(combinations(pool, requirement.tributes) | std::views::as_rvalue);
-		}
-		return result;
 	}
 
 	auto NormalSummonRules::legal_material_sets(const state::reference_slot_type card) const noexcept -> material_sets_type

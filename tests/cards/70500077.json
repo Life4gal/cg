@@ -1,0 +1,29 @@
+{
+	"identity": {
+		"monster": {
+			"tags": ["SYNCHRO", "EFFECT"],
+			"attribute": "WIND",
+			"race": "DRAGON",
+			"level": 8,
+			"attack": 2500,
+			"defense": 2000
+		}
+	},
+	"summons": [
+		{"method": "synchro", "tuner": true, "non_tuner": true}
+	],
+	"effects": [
+		{
+			"type": "activated",
+			"activation": {
+				"mode": "trigger",
+				"source": {"event": "SPECIAL_SUMMON_SUCCESS"},
+				"condition": {"eq": [{"call": "event_card"}, {"call": "this_card"}]},
+				"timing": "WHEN",
+				"optional": true
+			},
+			"zones": ["MONSTER", "EXTRA_MONSTER"],
+			"effect": [{"call": "recover_life", "args": {"players": ["SELF"], "amount": 1000}}]
+		}
+	]
+}

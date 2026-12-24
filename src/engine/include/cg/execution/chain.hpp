@@ -2,6 +2,8 @@
 
 #include <cg/domain/effect.hpp>
 
+#include <cg/dsl/effect.hpp>
+
 #include <cg/state/card.hpp>
 
 #include <cg/execution/context.hpp>
@@ -134,6 +136,9 @@ namespace cg::execution
 	{
 	public:
 		using vector::vector;
+
+		// 候选试判与支付前复核共用,不写入卡片或玩家的次数记录
+		[[nodiscard]] auto allows_activation(state::reference_slot_type source, dsl::EffectRef effect, const dsl::UsageRestriction& usage) const noexcept -> bool;
 
 		// 在结算用的链上回填各环位置,结算期间不再移动这条链
 		auto build() noexcept -> void;

@@ -62,6 +62,9 @@ namespace cg::dsl
 	class Quick
 	{
 	public:
+		utility::EnumMask<domain::Phase> phases;
+		std::optional<domain::RelativePlayer> turn_player;
+
 		[[nodiscard]] auto operator==(const Quick&) const -> bool = default;
 	};
 
@@ -81,6 +84,8 @@ namespace cg::dsl
 		TURN_PER_CARD,
 		// 卡名一回合一次(卡密+玩家+效果,使用过后如果控制权发生转移,对方可以使用,切换回合重置)
 		TURN_PER_NAME,
+		// 本条连锁内的同一来源关联与效果,只查已成立的链环
+		CHAIN_PER_CARD,
 		// 同一卡实例只能使用1次(实例+效果,跨区失去关联或翻里侧时重置,控制权转移和切换回合不重置)
 		ONCE_PER_CARD,
 		// 决斗一次(卡密+玩家+效果,使用过后如果控制权发生转移,对方可以使用,且切换回合不重置)
@@ -107,6 +112,12 @@ namespace cg::dsl
 		utility::EnumMask<UsageKind> kind;
 		size_type count;
 		RestrictionVerb verb;
+
+		// 只有这些维度写入决斗状态,同链次数随链本身结束
+		[[nodiscard]] constexpr auto persistent_kinds() const noexcept -> utility::EnumMask<UsageKind>
+		{
+			return kind.subtract(utility::EnumMask{UsageKind::CHAIN_PER_CARD});
+		}
 
 		[[nodiscard]] auto operator==(const UsageRestriction&) const -> bool = default;
 	};

@@ -99,11 +99,13 @@ namespace cg::execution
 		// 空组表示合法放过,空值表示非法答复
 		[[nodiscard]] auto answer(const CardSelectionDecision& question) const noexcept -> std::optional<Group>;
 		// 选怪兽位置
-		[[nodiscard]] auto answer(const MonsterLocationDecision& question) const noexcept -> std::optional<domain::MonsterLocation>;
+		[[nodiscard]] auto answer(const MonsterLocationDecision& question) const noexcept -> std::optional<domain::AnyMonsterLocation>;
 		// 选魔陷位置
 		[[nodiscard]] auto answer(const SpellTrapLocationDecision& question) const noexcept -> std::optional<domain::SpellTrapLocation>;
 		// 选怪兽表示形式
 		[[nodiscard]] auto answer(const MonsterPositionDecision& question) const noexcept -> std::optional<domain::Position>;
+
+		[[nodiscard]] auto answer(const SynchroMaterialDecision& question) const noexcept -> DecisionWait::indices_type;
 
 	public:
 		explicit DecisionDriver(DecisionWait& wait) noexcept;

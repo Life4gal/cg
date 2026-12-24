@@ -30,7 +30,7 @@ namespace cg::flow
 		}
 
 		// 区域下标遵循PlayerViewBuilder的查询顺序,同名卡按实例区分
-		[[nodiscard]] auto locate(const state::Query& query, const domain::Player viewer, const state::reference_slot_type card) noexcept -> std::optional<CardLocation>
+		[[nodiscard]] auto locate(const state::Query& query, const domain::Player viewer, const state::reference_slot_type card, const bool own_extra = false) noexcept -> std::optional<CardLocation>
 		{
 			const auto& instance = card.get();
 			const auto player = instance.controller();
@@ -41,7 +41,16 @@ namespace cg::flow
 				return field_location(card);
 			}
 
-			if (zone != domain::Zone::GRAVEYARD && !(zone == domain::Zone::HAND && player == viewer))
+			if (
+				zone != domain::Zone::GRAVEYARD &&
+				!(
+					player == viewer &&
+					(
+						zone == domain::Zone::HAND ||
+						(own_extra && zone == domain::Zone::EXTRA_DECK)
+					)
+				)
+			)
 			{
 				return std::nullopt;
 			}
@@ -155,7 +164,7 @@ namespace cg::flow
 		{
 			const state::Query query{duel.state()};
 
-			const auto summon_card = [&](const auto& question) noexcept -> std::optional<PlayerDecisionView::SelectionCard>
+			const auto summon_card = [&]<typename Decision>(const Decision& question) noexcept -> std::optional<PlayerDecisionView::SelectionCard>
 			{
 				if (question.card.reveals_deck_card(question.player))
 				{
@@ -164,10 +173,11 @@ namespace cg::flow
 					{
 						return std::nullopt;
 					}
+
 					return PlayerDecisionView::DeckCard{*code};
 				}
 
-				return locate(query, question.player, question.card);
+				return locate(query, question.player, question.card, true);
 			};
 
 			return std::visit<std::optional<PlayerDecisionView::Payload>>(
@@ -300,7 +310,7 @@ namespace cg::flow
 
 							for (const auto card: question.candidates)
 							{
-								const auto location = locate(query, question.player, card);
+								const auto location = locate(query, question.player, card, question.kind == execution::CardSelectionKind::OWN_EXTRA_DECK);
 								if (!location)
 								{
 									return std::nullopt;
@@ -322,7 +332,14 @@ namespace cg::flow
 							return PlayerDecisionView::FieldLocationDecision
 							{
 									.card = *card,
-									.candidates = field_locations(question.player, domain::Zone::MONSTER, question.candidates),
+									.candidates =
+									question.candidates |
+									std::views::transform(
+										[&](const domain::AnyMonsterLocation& slot) noexcept
+										{
+											return CardLocation::monster(question.player, slot);
+										}
+									) | std::ranges::to<std::vector<CardLocation>>(),
 							};
 						},
 						[&](const execution::SpellTrapLocationDecision& question) noexcept -> std::optional<PlayerDecisionView::Payload>
@@ -347,7 +364,21 @@ namespace cg::flow
 								return std::nullopt;
 							}
 
-							return PlayerDecisionView::MonsterPositionDecision{.card = *card, .candidates = {question.candidates.begin(), question.candidates.end()}};
+							return PlayerDecisionView::MonsterPositionDecision
+							{
+									.card = *card,
+									.candidates = {question.candidates.begin(), question.candidates.end()},
+							};
+						},
+						[&](const execution::SynchroMaterialDecision& question) noexcept -> std::optional<PlayerDecisionView::Payload>
+						{
+							const auto card = locate(query, question.player, question.card, true);
+							if (!card)
+							{
+								return std::nullopt;
+							}
+
+							return PlayerDecisionView::SynchroMaterialDecision{.card = *card, .selection = question.selection.get()};
 						},
 				},
 				decision

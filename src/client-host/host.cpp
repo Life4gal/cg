@@ -79,7 +79,6 @@ namespace cg::host
 		if (!result.outcome)
 		{
 			submission_.reset();
-			placement_.reset();
 			notice_ = rejection(result.outcome.error());
 			publish();
 		}
@@ -123,10 +122,22 @@ namespace cg::host
 			throw std::runtime_error{"无法应用本席更新"};
 		}
 
-		if (const auto* question = session_.pending();
-			!question || !std::holds_alternative<flow::PlayerDecisionView::MonsterPositionDecision>(question->payload))
+		// 只为刚答过选区的同一张卡保留预览,相同表示题重发时继续显示
+		if (placement_preview_.has_value())
 		{
-			placement_.reset();
+			const auto* question = session_.pending();
+			const auto* position = question ? std::get_if<flow::PlayerDecisionView::MonsterPositionDecision>(&question->payload) : nullptr;
+			const auto& previous = placement_preview_->location_question;
+			if (
+				!position ||
+				question->id.session != previous.session ||
+				question->id.sequence != previous.sequence + 1 ||
+				position->card != placement_preview_->card ||
+				session_.current()->view.card_at(placement_preview_->destination)
+			)
+			{
+				placement_preview_.reset();
+			}
 		}
 
 		// 同轮同步说明断线前的提交未推进,保留草稿交给玩家重试

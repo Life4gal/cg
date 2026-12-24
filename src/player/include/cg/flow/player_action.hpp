@@ -1,10 +1,13 @@
 #pragma once
 
-#include <cg/flow/card_location.hpp>
 #include <cg/domain/phase.hpp>
+
 #include <cg/dsl/special_summon_route.hpp>
-#include <cg/execution/special_summon_parameters.hpp>
-#include <cg/execution/normal_summon_requirement.hpp>
+
+#include <cg/execution/summon/special_summon_parameters.hpp>
+#include <cg/execution/summon/normal_summon_requirement.hpp>
+
+#include <cg/flow/card_location.hpp>
 
 namespace cg::flow
 {
