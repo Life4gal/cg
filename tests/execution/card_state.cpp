@@ -398,3 +398,95 @@ TEST_CASE("execution::EffectExecutor 持续修饰:到期/离场后失效")
 	modify.move_to_graveyard(source, {domain::Reason::RULE});
 	CHECK(query.lingering_modifiers().empty());
 }
+
+TEST_CASE("execution::Link 无等级和守备力,超量只有阶级,占位效果不提供修饰")
+{
+	constexpr domain::CardCode decode{1861629}, nova{58069384}, ufo{7602840};
+	const TestEnvironment environment{std::array{std::filesystem::path{CG_TEST_CARDS_DIR}}};
+	const auto cards = environment.library.build(std::array{decode, nova, ufo}).value();
+	state::State world{};
+	TestSelector selector{};
+	std::mt19937_64 random{1234};
+	execution::EffectExecutor executor{world, random, selector.decisions, cards};
+	const auto& resolver = executor.state_resolver();
+	const auto& link = world.create_card(domain::Player::FIRST, decode);
+	const auto& xyz = world.create_card(domain::Player::FIRST, nova);
+	const auto& machine = world.create_card(domain::Player::FIRST, ufo);
+	CHECK_FALSE(resolver.origin_level(link));
+	CHECK_FALSE(resolver.level(link));
+	CHECK_FALSE(resolver.origin_rank(link));
+	CHECK_FALSE(resolver.origin_defense(link));
+	CHECK_FALSE(resolver.defense(link));
+	CHECK_FALSE(resolver.origin_is_defense(link, 0));
+	CHECK(resolver.attack(link) == 2300);
+	CHECK(resolver.origin_link_marker(link).size() == 3);
+	CHECK_FALSE(resolver.level(xyz));
+	CHECK_FALSE(resolver.origin_level(xyz));
+	CHECK(resolver.origin_rank(xyz) == 5);
+	CHECK(resolver.defense(xyz) == 1600);
+	CHECK(resolver.level(machine) == 6);
+	CHECK_FALSE(resolver.origin_rank(machine));
+	CHECK(resolver.contains_card_subtype(machine, domain::CardSubtype::EFFECT));
+	CHECK_FALSE(resolver.contains_card_subtype(machine, domain::CardSubtype::NORMAL));
+}
+
+TEST_CASE("execution::Link 混合加成、存在性短路和群体改变表示只作用于适用卡")
+{
+	const TempDirectory directory{"cg-link-properties"};
+	constexpr domain::CardCode decode{1861629}, source{70200030};
+	write_script(
+		directory.path(),
+		"70200030.json",
+		R"({
+			"identity":{"monster":{"attribute":"LIGHT","race":"DRAGON","level":4,"attack":0,"defense":0}},
+			"effects":[
+				{"type":"static","apply_to":true,"modifiers":[
+					{"call":"add_numeric_property","args":{"property":"ATTACK","value":500}},
+					{"call":"add_numeric_property","args":{"property":"DEFENSE","value":500}},
+					{"call":"change_level","args":{"delta":1}}
+				]},
+				{"type":"static","apply_to":{"and":[
+					{"call":"has_level","args":{"card":{"call":"$"}}},
+					{"call":"origin_has_level","args":{"card":{"call":"$"}}},
+					{"call":"has_defense","args":{"card":{"call":"$"}}},
+					{"call":"origin_has_defense","args":{"card":{"call":"$"}}},
+					{"eq":[{"call":"origin_defense","args":{"card":{"call":"$"}}},0]}
+				]},"modifiers":[{"call":"add_numeric_property","args":{"property":"ATTACK","value":100}}]},
+				{"type":"activated","activation":{"mode":"ignition"},"effect":[
+					{"foreach":{"call":"find_cards","args":{"players":["SELF"],"zones":["MONSTER","EXTRA_MONSTER"]}},"as":"target","do":[
+						{"call":"change_position","args":{"card":{"var":"target"},"position":"FACE_UP_DEFENSE"}}
+					]}
+				]}
+			]
+		})"
+	);
+	const TestEnvironment environment{std::array{directory.path(), std::filesystem::path{CG_TEST_CARDS_DIR}}};
+	const auto cards = environment.library.build(std::array{decode, source});
+	REQUIRE_MESSAGE(cards, (cards ? "" : cards.error().front()));
+	state::State world{};
+	state::Modify modify{world};
+	TestSelector selector{};
+	std::mt19937_64 random{1234};
+	execution::EffectExecutor executor{world, random, selector.decisions, *cards};
+	constexpr auto first = domain::Player::FIRST;
+	auto& normal = world.create_card(first, source);
+	auto& link = world.create_card(first, decode);
+	modify.place(normal, domain::MonsterPlacement{domain::FieldColumn::C1, domain::Position::FACE_UP_ATTACK});
+	modify.place(link, domain::ExtraMonsterPlacement{domain::FieldColumn::EX1, domain::Position::FACE_UP_ATTACK});
+	const auto& resolver = executor.state_resolver();
+	CHECK(resolver.origin_is_defense(normal, 0));
+	CHECK(resolver.defense(normal) == 500);
+	CHECK(resolver.attack(normal) == 600);
+	CHECK(resolver.level(normal) == 5);
+	CHECK(resolver.attack(link) == 2800);
+	CHECK_FALSE(resolver.defense(link));
+	CHECK_FALSE(resolver.level(link));
+	execution::Context context{first, normal};
+	const auto& effect = std::get<dsl::ActivatedEffect>(cards->find_effect({source, 2})->body);
+	REQUIRE(executor.execute(effect, context));
+	CHECK(domain::is_face_up_attack(link.placement()));
+	CHECK(domain::position_of(normal.placement()) == domain::Position::FACE_UP_DEFENSE);
+	REQUIRE(context.pending_events.size() == 1);
+	CHECK(context.pending_events.front().code == domain::EventCode::POSITION_CHANGED);
+	CHECK(context.pending_events.front().payload.sole_card() == &normal);
+}

@@ -1,0 +1,14 @@
+{
+	"identity": {
+		"monster": {
+			"attribute": "LIGHT",
+			"race": "CYBERSE",
+			"attack": 1000,
+			"link_marker": ["RIGHT"],
+			"cannot_be_link_material": true
+		}
+	},
+	"effects": [
+		{"type": "static", "apply_to": false, "modifiers": []}
+	]
+}

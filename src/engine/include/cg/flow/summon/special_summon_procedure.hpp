@@ -56,6 +56,9 @@ namespace cg::flow
 			execution::PendingEventList& events
 		) noexcept -> execution::Task<result_type<SummonPlacement>>;
 
+		// 同调和连接先将直接素材同批送墓,再进入放置时点
+		static auto send_materials(state::State& state, const state::reference_slots_type& materials, domain::Reason reason, execution::PendingEventList& events) noexcept -> void;
+
 		// 各类特召支付或处理素材后共用,只移动到已选落点,返回实际出场前的位置
 		[[nodiscard]] static auto place_monster(state::State& state, state::reference_slot_type card, const domain::AnyMonsterPlacement& placement) noexcept -> domain::Placement;
 	};

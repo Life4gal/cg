@@ -18,8 +18,8 @@ namespace cg::flow
 		friend class MatchReplay;
 
 	public:
-		// v10:正式同调选材,顺序校验包含待答时已选的额外实例、必选素材和格位
-		constexpr static std::uint32_t current_version = 11;
+		// v12:独立的连接素材参数,按原格排序,不记录贡献分配和临时场地图
+		constexpr static std::uint32_t current_version = 12;
 
 		class Initialize {};
 

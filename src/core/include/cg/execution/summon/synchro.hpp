@@ -126,8 +126,11 @@ namespace cg::execution
 		// 判断给定的完整素材组,不搜索其他组合
 		[[nodiscard]] constexpr auto accepts(const std::span<const domain::AnyMonsterLocation> selected) const noexcept -> bool
 		{
-			return valid_range() && selected.size() > min_non_tuners &&
-			       (!max_non_tuners || selected.size() - 1 <= *max_non_tuners) && prefix_level(selected) == level;
+			return
+					valid_range() &&
+					selected.size() > min_non_tuners &&
+					(!max_non_tuners || selected.size() - 1 <= *max_non_tuners) &&
+					prefix_level(selected) == level;
 		}
 
 		// 主动操作与正式待答共用前缀搜索。必含素材可以尚未选入。

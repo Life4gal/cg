@@ -10,6 +10,7 @@
 #include <cg/execution/summon/normal_summon_requirement.hpp>
 #include <cg/execution/summon/synchro.hpp>
 #include <cg/execution/summon/xyz.hpp>
+#include <cg/execution/summon/link.hpp>
 
 #include <cg/flow/input_id.hpp>
 #include <cg/flow/player_action.hpp>
@@ -105,7 +106,8 @@ namespace cg::flow
 			NoSelection,
 			HandSelection,
 			execution::SynchroRequirement,
-			execution::XyzRequirement
+			execution::XyzRequirement,
+			execution::LinkRequirement
 		>;
 
 		CardLocation card;
@@ -244,7 +246,8 @@ namespace cg::flow
 
 				if (
 					std::holds_alternative<execution::SynchroRequirement>(it->requirement) ||
-					std::holds_alternative<execution::XyzRequirement>(it->requirement)
+					std::holds_alternative<execution::XyzRequirement>(it->requirement) ||
+					std::holds_alternative<execution::LinkRequirement>(it->requirement)
 				)
 				{
 					if (
@@ -264,6 +267,12 @@ namespace cg::flow
 					}
 					if (const auto* xyz = std::get_if<execution::XyzRequirement>(&it->requirement);
 						xyz && (!xyz->valid_range() || !valid_material_candidates(view, xyz->candidates, std::identity{}))
+					)
+					{
+						return false;
+					}
+					if (const auto* link = std::get_if<execution::LinkRequirement>(&it->requirement);
+						link && (it->allow_defense || !link->valid_range() || !valid_material_candidates(view, link->candidates, std::identity{}))
 					)
 					{
 						return false;

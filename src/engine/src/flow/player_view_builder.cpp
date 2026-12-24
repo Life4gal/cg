@@ -152,6 +152,10 @@ namespace cg::flow
 				{
 					slot.overlays.push_back({.code = *material.get().code(), .owner = material.get().owner()});
 				}
+				if (state::is_monster_zone(*instance) && state::is_face_up(*instance))
+				{
+					slot.link_marker = duel.executor_.state_resolver().origin_link_marker(*instance);
+				}
 			}
 			view.field.push_back(std::move(slot));
 		};

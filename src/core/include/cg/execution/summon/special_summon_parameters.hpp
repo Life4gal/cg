@@ -47,11 +47,25 @@ namespace cg::execution
 		[[nodiscard]] constexpr auto operator==(const XyzMaterials&) const noexcept -> bool = default;
 	};
 
+	// 只提交直接素材,贡献分配由单组规则判定,不随请求或记录保存
+	template<typename Cards>
+	class LinkMaterials
+	{
+	public:
+		using cards_type = Cards;
+		using value_type = typename Cards::value_type;
+
+		cards_type cards;
+
+		[[nodiscard]] constexpr auto operator==(const LinkMaterials&) const noexcept -> bool = default;
+	};
+
 	template<typename Cards>
 	class SpecialSummonParameters : public std::variant<
 				ProcedureInputs<Cards>,
 				SynchroMaterials<Cards>,
-				XyzMaterials<Cards>
+				XyzMaterials<Cards>,
+				LinkMaterials<Cards>
 			>
 	{
 	public:
@@ -59,11 +73,13 @@ namespace cg::execution
 
 		using synchro_materials_type = SynchroMaterials<Cards>;
 		using xyz_materials_type = XyzMaterials<Cards>;
+		using link_materials_type = LinkMaterials<Cards>;
 
 		using std::variant<
 			inputs_type,
 			synchro_materials_type,
-			xyz_materials_type
+			xyz_materials_type,
+			link_materials_type
 		>::variant;
 	};
 }

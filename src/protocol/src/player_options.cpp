@@ -54,6 +54,21 @@ namespace cg::flow
 			return result;
 		}
 
+		[[nodiscard]] auto material_slots(const std::vector<domain::AnyMonsterLocation>& candidates) noexcept -> nlohmann::json
+		{
+			return choices(
+				candidates,
+				[](const domain::AnyMonsterLocation& slot) noexcept -> nlohmann::json
+				{
+					return
+					{
+							{"zone", name(domain::zone_of(slot))},
+							{"column", std::to_underlying(*domain::column_of(slot))}
+					};
+				}
+			);
+		}
+
 		[[nodiscard]] auto synchro_input(const execution::SynchroRequirement& synchro) noexcept -> nlohmann::json
 		{
 			nlohmann::json input;
@@ -125,26 +140,23 @@ namespace cg::flow
 			{
 				value["synchro"] = synchro_input(*synchro);
 			}
+			else if (const auto* link = std::get_if<execution::LinkRequirement>(&entry.requirement))
+			{
+				value["link"] =
+				{
+						{"target", protocol::markers(link->target)},
+						{"min", link->min_materials},
+						{"max", link->max_materials},
+						{"candidates", material_slots(link->candidates)}
+				};
+			}
 			else if (const auto* xyz = std::get_if<execution::XyzRequirement>(&entry.requirement))
 			{
 				value["xyz"] =
 				{
 						{"overlay", xyz->overlay},
 						{"count", xyz->count},
-						{
-								"candidates",
-								choices(
-									xyz->candidates,
-									[](const domain::AnyMonsterLocation& slot) noexcept -> nlohmann::json
-									{
-										return
-										{
-												{"zone", name(domain::zone_of(slot))},
-												{"column", std::to_underlying(*domain::column_of(slot))}
-										};
-									}
-								)
-						}
+						{"candidates", material_slots(xyz->candidates)}
 				};
 			}
 
@@ -298,6 +310,10 @@ namespace cg::flow
 						else if (const auto* xyz = std::get_if<action::SpecialSummon::xyz_materials_type>(&summon.parameters))
 						{
 							value["xyz"] = xyz->cards;
+						}
+						else if (const auto* link = std::get_if<action::SpecialSummon::link_materials_type>(&summon.parameters))
+						{
+							value["link"] = link->cards;
 						}
 						else
 						{

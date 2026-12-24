@@ -144,9 +144,32 @@ namespace cg::protocol
 			};
 		}
 
+		[[nodiscard]] auto read_material_slots(const nlohmann::json& input) noexcept(false) -> std::vector<domain::AnyMonsterLocation>
+		{
+			require(input.at("candidates").size() <= domain::total_field_columns + domain::total_extra_columns);
+
+			return array_of(
+				input.at("candidates"),
+				[](const nlohmann::json& item) noexcept(false) -> domain::AnyMonsterLocation
+				{
+					require(item.size() == 2);
+
+					const auto column = column_of(item.at("column"));
+					if (item.at("zone") == "extra_monster")
+					{
+						require(std::ranges::contains(domain::extra_columns, column));
+						return domain::ExtraMonsterLocation{column};
+					}
+
+					require(item.at("zone") == "monster");
+					return domain::MonsterLocation{column};
+				}
+			);
+		}
+
 		[[nodiscard]] auto read_special_requirement(const nlohmann::json& value) noexcept(false) -> flow::SpecialSummonRouteView
 		{
-			require(value.size() == 3uz + (value.contains("selection") || value.contains("synchro") || value.contains("xyz")));
+			require(value.size() == 3uz + (value.contains("selection") || value.contains("synchro") || value.contains("xyz") || value.contains("link")));
 
 			flow::SpecialSummonRouteView result
 			{
@@ -174,29 +197,26 @@ namespace cg::protocol
 			else if (value.contains("xyz"))
 			{
 				const auto& input = value.at("xyz");
-				require(input.size() == 3 && input.at("candidates").size() <= domain::total_field_columns + domain::total_extra_columns);
+				require(input.size() == 3);
 
 				result.requirement = execution::XyzRequirement
 				{
 						.overlay = input.at("overlay").get<bool>(),
 						.count = number<execution::XyzRequirement::size_type>(input.at("count")),
-						.candidates = array_of(
-							input.at("candidates"),
-							[](const nlohmann::json& item) noexcept(false) -> domain::AnyMonsterLocation
-							{
-								require(item.size() == 2);
+						.candidates = read_material_slots(input)
+				};
+			}
+			else if (value.contains("link"))
+			{
+				const auto& input = value.at("link");
+				require(input.size() == 4);
 
-								const auto column = column_of(item.at("column"));
-								if (item.at("zone") == "extra_monster")
-								{
-									require(std::ranges::contains(domain::extra_columns, column));
-									return domain::ExtraMonsterLocation{column};
-								}
-
-								require(item.at("zone") == "monster");
-								return domain::MonsterLocation{column};
-							}
-						)
+				result.requirement = execution::LinkRequirement
+				{
+						.target = read_markers(input.at("target")),
+						.min_materials = number<execution::LinkRequirement::size_type>(input.at("min")),
+						.max_materials = number<execution::LinkRequirement::size_type>(input.at("max")),
+						.candidates = read_material_slots(input)
 				};
 			}
 
@@ -473,6 +493,15 @@ namespace cg::protocol
 			summon.parameters = flow::action::SpecialSummon::xyz_materials_type
 			{
 					.cards = read_locations(value.at("xyz"))
+			};
+		}
+		else if (value.contains("link"))
+		{
+			require(value.at("link").size() <= domain::total_field_columns + domain::total_extra_columns);
+
+			summon.parameters = flow::action::SpecialSummon::link_materials_type
+			{
+					.cards = read_locations(value.at("link"))
 			};
 		}
 		else

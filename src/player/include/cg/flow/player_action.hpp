@@ -81,11 +81,12 @@ namespace cg::flow
 			using inputs_type = parameters_type::inputs_type;
 			using synchro_materials_type = parameters_type::synchro_materials_type;
 			using xyz_materials_type = parameters_type::xyz_materials_type;
+			using link_materials_type = parameters_type::link_materials_type;
 
 			CardLocation card;
 			// 对应卡片定义中的效果外手续或未分类效果
 			dsl::SpecialSummonRoute route;
-			// 手牌手续输入、同调与超量素材不能混用
+			// 手牌手续输入、同调、超量与连接素材不能混用
 			parameters_type parameters;
 			// 相对召唤玩家而言,怪兽要出场到哪一方的场上
 			domain::RelativePlayer player;
@@ -115,23 +116,23 @@ namespace cg::flow
 					return false;
 				}
 
-				if (const auto* xyz = std::get_if<xyz_materials_type>(&parameters))
+				const auto valid_direct_materials = [&](const auto& cards) noexcept -> bool
 				{
 					if (
 						!card.is_extra_deck_card() ||
 						!std::holds_alternative<dsl::SummonProcedureRef>(route) ||
-						xyz->cards.empty() ||
-						xyz->cards.size() > domain::total_field_columns + domain::total_extra_columns
+						cards.empty() ||
+						cards.size() > domain::total_field_columns + domain::total_extra_columns
 					)
 					{
 						return false;
 					}
 
-					for (auto it = xyz->cards.begin(); it != xyz->cards.end(); ++it)
+					for (auto it = cards.begin(); it != cards.end(); ++it)
 					{
 						if (
 							!it->monster_slot(*card.player) ||
-							std::ranges::find(xyz->cards.begin(), it, *it) != it
+							std::ranges::find(cards.begin(), it, *it) != it
 						)
 						{
 							return false;
@@ -139,8 +140,18 @@ namespace cg::flow
 					}
 
 					return true;
-				}
+				};
 
+				if (const auto* link = std::get_if<link_materials_type>(&parameters))
+				{
+					return
+							domain::position_of(placement) == domain::Position::FACE_UP_ATTACK &&
+							valid_direct_materials(link->cards);
+				}
+				if (const auto* xyz = std::get_if<xyz_materials_type>(&parameters))
+				{
+					return valid_direct_materials(xyz->cards);
+				}
 				if (const auto* materials = std::get_if<synchro_materials_type>(&parameters))
 				{
 					if (
@@ -169,29 +180,33 @@ namespace cg::flow
 
 					return true;
 				}
-
-				const auto& inputs = std::get<inputs_type>(parameters).groups;
-				if (inputs.size() > 1 || !card.is_hand_card() || !main)
+				if (const auto* inputs = std::get_if<inputs_type>(&parameters))
 				{
-					return false;
-				}
-
-				for (const auto& group: inputs)
-				{
-					for (auto it = group.begin(); it != group.end(); ++it)
+					const auto& groups = inputs->groups;
+					if (groups.size() > 1 || !card.is_hand_card() || !main)
 					{
-						if (
-							!it->is_hand_card() ||
-							it->player != card.player ||
-							std::ranges::find(group.begin(), it, *it) != it
-						)
+						return false;
+					}
+
+					for (const auto& group: groups)
+					{
+						for (auto it = group.begin(); it != group.end(); ++it)
 						{
-							return false;
+							if (
+								!it->is_hand_card() ||
+								it->player != card.player ||
+								std::ranges::find(group.begin(), it, *it) != it
+							)
+							{
+								return false;
+							}
 						}
 					}
+
+					return true;
 				}
 
-				return true;
+				std::unreachable();
 			}
 
 			[[nodiscard]] constexpr auto operator==(const SpecialSummon&) const noexcept -> bool = default;

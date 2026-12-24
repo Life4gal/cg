@@ -54,6 +54,19 @@ namespace cg::client
 					continue;
 				}
 
+				if (
+					std::ranges::any_of(
+						view.field,
+						[&](const flow::PlayerView::FieldSlot& slot) noexcept -> bool
+						{
+							return slot.card.has_value() && &*slot.card == card && !slot.link_marker.empty();
+						}
+					)
+				)
+				{
+					continue;
+				}
+
 				if (card->position == FACE_DOWN_DEFENSE)
 				{
 					choices.emplace_back(flow::action::FlipSummon{monster.card});

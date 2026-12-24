@@ -4,6 +4,21 @@
 
 namespace cg::protocol
 {
+	auto read_markers(const nlohmann::json& value) noexcept(false) -> utility::EnumMask<domain::LinkMarker>
+	{
+		require(value.is_array() && !value.empty() && value.size() <= magic_enum::enum_count<domain::LinkMarker>());
+
+		utility::EnumMask<domain::LinkMarker> result{};
+		for (const auto& item: value)
+		{
+			const auto marker = named<domain::LinkMarker>(item);
+			require(!result.contains(marker));
+			result.add_with(marker);
+		}
+
+		return result;
+	}
+
 	namespace
 	{
 		[[nodiscard]] auto read_card(const nlohmann::json& value) noexcept(false) -> flow::PlayerView::Card
@@ -46,8 +61,9 @@ namespace cg::protocol
 					.column = optional_field(value, "column", column_of),
 					.card = std::nullopt,
 					.overlays = {},
+					.link_marker = {},
 			};
-			require(value.size() == 2uz + slot.player.has_value() + slot.column.has_value() + value.contains("overlays"));
+			require(value.size() == 2uz + slot.player.has_value() + slot.column.has_value() + value.contains("overlays") + value.contains("link_marker"));
 
 			check_slot(slot.zone, slot.player, slot.column);
 			if (const auto& card = value.at("card"); !card.is_null())
@@ -72,6 +88,14 @@ namespace cg::protocol
 					}
 				);
 				require(!slot.overlays.empty());
+			}
+
+			if (value.contains("link_marker"))
+			{
+				require(slot.card && slot.card->code && slot.card->position == domain::Position::FACE_UP_ATTACK && domain::monster_zones.contains(slot.zone));
+				require(!slot.player || slot.player == slot.card->controller);
+
+				slot.link_marker = read_markers(value.at("link_marker"));
 			}
 
 			return slot;

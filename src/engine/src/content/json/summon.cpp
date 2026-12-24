@@ -418,9 +418,9 @@ namespace cg::content
 		LIBASSERT_DEBUG_ASSERT(json.contains("method") && json.at("method").is_string() && json.at("method").get_ref<const nlohmann::json::string_t&>() == "link");
 		LIBASSERT_DEBUG_ASSERT(types_.get().contains("bool"));
 
-		if (!json::only_specified_keys(json, {"method", "material", "count"}))
+		if (!json::only_specified_keys(json, {"method", "material", "min_materials", "max_materials"}))
 		{
-			fail(path, "allows only `method` / `material` / `count`");
+			fail(path, "allows only `method` / `material` / `min_materials` / `max_materials`");
 			return std::nullopt;
 		}
 
@@ -438,28 +438,37 @@ namespace cg::content
 			return std::nullopt;
 		}
 
-		dsl::LinkProcedure::size_type count = 0;
-		if (const auto it = json.find("count"); it != json.end())
+		// using size_type = dsl::LinkProcedure::size_type;
+		dsl::LinkProcedure result{.material = *std::move(material), .min_materials = 0, .max_materials = std::nullopt};
+		for (const std::string_view name: {"min_materials", "max_materials"})
 		{
-			auto count_path = std::format("{}.count", path);
-
-			if (!it.value().is_number_unsigned())
+			const auto it = json.find(name);
+			if (it == json.end() && name == "max_materials")
 			{
-				fail(std::move(count_path), "must be an unsigned integer");
+				continue;
+			}
+
+			if (
+				it == json.end() ||
+				!it.value().is_number_unsigned() ||
+				!std::in_range<dsl::LinkProcedure::size_type>(it.value().get<std::uint64_t>())
+			)
+			{
+				fail(std::format("{}.{}", path, name), "invalid material count");
 				return std::nullopt;
 			}
 
-			const auto v = it.value().get<nlohmann::json::number_unsigned_t>();
-			if (v == 0 || v > std::numeric_limits<dsl::LinkProcedure::size_type>::max())
+			if (name == "min_materials")
 			{
-				fail(std::move(count_path), std::format("must greater than 0 and less than {}", std::numeric_limits<dsl::LinkProcedure::size_type>::max()));
-				return std::nullopt;
+				result.min_materials = it.value().get<dsl::LinkProcedure::size_type>();
 			}
-
-			count = static_cast<dsl::LinkProcedure::size_type>(v);
+			else
+			{
+				result.max_materials = it.value().get<dsl::LinkProcedure::size_type>();
+			}
 		}
 
-		return dsl::LinkProcedure{.material = *std::move(material), .count = count};
+		return result;
 	}
 
 	auto CardReaderJson::read_summon_ritual_procedure(const nlohmann::json& json, const std::string_view path) noexcept -> std::optional<dsl::RitualProcedure>

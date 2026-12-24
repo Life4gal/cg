@@ -4,16 +4,108 @@
 
 namespace cg::client
 {
+	auto SummonField::link_choices(const execution::LinkRequirement& requirement, SpecialSummonDraft* draft) const noexcept -> bool
+	{
+		const auto& candidates = requirement.candidates;
+		if (candidates.size() > domain::total_field_columns + domain::total_extra_columns)
+		{
+			return false;
+		}
+
+		// 至多七格,枚举包含已选项的子集,相同素材的不同贡献分配只算一次
+		std::size_t selected = 0;
+		if (draft)
+		{
+			for (const auto& card: draft->selected)
+			{
+				const auto slot = card.monster_slot(player_);
+				if (!slot.has_value())
+				{
+					return false;
+				}
+
+				const auto it = std::ranges::find(candidates, *slot);
+				if (it == candidates.end())
+				{
+					return false;
+				}
+
+				selected |= 1uz << (it - candidates.begin());
+			}
+		}
+
+		std::size_t available = 0;
+		execution::LinkField::locations_type group{};
+		for (auto mask = selected; mask < (1uz << candidates.size()); ++mask)
+		{
+			if ((mask & selected) != selected)
+			{
+				continue;
+			}
+
+			group.clear();
+			for (std::size_t i = 0; i < candidates.size(); ++i)
+			{
+				if (mask & (1uz << i))
+				{
+					group.push_back(candidates[i]);
+				}
+			}
+
+			if (!requirement.accepts(links_, group))
+			{
+				continue;
+			}
+
+			auto destinations = links_.destinations(group, requirement.target);
+			if (destinations.empty())
+			{
+				continue;
+			}
+
+			if (!draft)
+			{
+				return true;
+			}
+
+			// 成组后仍可加选,多移走一只可能同时改变箭头与共享格的可用性
+			if (mask == selected)
+			{
+				draft->destinations = std::move(destinations);
+			}
+
+			available |= mask & ~selected;
+		}
+
+		if (!draft)
+		{
+			return false;
+		}
+
+		for (std::size_t i = 0; i < candidates.size(); ++i)
+		{
+			if (available & (1uz << i))
+			{
+				draft->candidates.push_back(flow::CardLocation::monster(player_, candidates[i]));
+			}
+		}
+
+		return available != 0 || !draft->destinations.empty();
+	}
+
 	auto SummonField::can_special_summon(const flow::SpecialSummonRouteView& route) const noexcept -> bool
 	{
 		if (const auto* synchro = std::get_if<execution::SynchroRequirement>(&route.requirement))
 		{
 			return synchro->can_complete(occupied_, {});
 		}
-
 		if (const auto* xyz = std::get_if<execution::XyzRequirement>(&route.requirement))
 		{
 			return xyz->can_complete({});
+		}
+		if (const auto* link = std::get_if<execution::LinkRequirement>(&route.requirement))
+		{
+			return link_choices(*link, nullptr);
 		}
 
 		const auto* selection = std::get_if<flow::SpecialSummonRouteView::HandSelection>(&route.requirement);
@@ -39,6 +131,11 @@ namespace cg::client
 	{
 		const auto& route = draft.routes[*draft.route];
 
+		if (const auto* link = std::get_if<execution::LinkRequirement>(&route.requirement))
+		{
+			link_choices(*link, &draft);
+			return;
+		}
 
 		if (
 			std::holds_alternative<execution::SynchroRequirement>(route.requirement) ||
@@ -231,6 +328,10 @@ namespace cg::client
 		if (special->routes[*special->route].allow_defense)
 		{
 			special->positions.push_back(domain::Position::FACE_UP_DEFENSE);
+		}
+		else if (std::holds_alternative<execution::LinkRequirement>(special->routes[*special->route].requirement))
+		{
+			special->position = domain::Position::FACE_UP_ATTACK;
 		}
 
 		return true;

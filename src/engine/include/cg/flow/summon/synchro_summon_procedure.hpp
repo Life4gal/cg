@@ -29,9 +29,6 @@ namespace cg::flow
 			const SynchroSummonPlan::Choice& choice
 		) noexcept -> execution::Task<result_type<state::reference_slots_type>>;
 
-		// 两条入口共用的同批送墓
-		static auto send_materials(state::State& state, const state::reference_slots_type& materials, execution::PendingEventList& events) noexcept -> void;
-
 	public:
 		// 主动手续
 		[[nodiscard]] static auto prepare(

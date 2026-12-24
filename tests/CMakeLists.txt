@@ -26,6 +26,7 @@ add_executable(
 	${CMAKE_CURRENT_SOURCE_DIR}/flow/summon.cpp
 	${CMAKE_CURRENT_SOURCE_DIR}/flow/synchro.cpp
 	${CMAKE_CURRENT_SOURCE_DIR}/flow/xyz.cpp
+	${CMAKE_CURRENT_SOURCE_DIR}/flow/link.cpp
 	${CMAKE_CURRENT_SOURCE_DIR}/flow/activation.cpp
 	${CMAKE_CURRENT_SOURCE_DIR}/flow/chain.cpp
 	${CMAKE_CURRENT_SOURCE_DIR}/flow/trigger.cpp

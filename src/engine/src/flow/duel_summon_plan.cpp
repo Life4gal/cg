@@ -9,6 +9,7 @@
 #include <cg/flow/summon/special_summon_procedure.hpp>
 #include <cg/flow/summon/synchro_summon_procedure.hpp>
 #include <cg/flow/summon/xyz_summon_procedure.hpp>
+#include <cg/flow/summon/link_summon_procedure.hpp>
 
 namespace cg::flow
 {
@@ -92,6 +93,10 @@ namespace cg::flow
 					[&](SpecialSummonAction::synchro_materials_type& selection) noexcept -> result_type<SummonPlan>
 					{
 						return SynchroSummonProcedure::prepare(*source, action, selection, handles_, state_, executor_);
+					},
+					[&](SpecialSummonAction::link_materials_type& selection) noexcept -> result_type<SummonPlan>
+					{
+						return LinkSummonProcedure::prepare(*source, action, selection, handles_, state_, executor_);
 					},
 					[&](SpecialSummonAction::xyz_materials_type& selection) noexcept -> result_type<SummonPlan>
 					{
@@ -201,6 +206,11 @@ namespace cg::flow
 		if (auto* xyz = std::get_if<XyzSummonPlan>(&plan))
 		{
 			co_return XyzSummonProcedure::place(*xyz, state_);
+		}
+		// 连接召唤
+		if (auto* link = std::get_if<LinkSummonPlan>(&plan))
+		{
+			co_return LinkSummonProcedure::place(*link, state_, events);
 		}
 
 		co_return fail(domain::RejectReason::INVALID_TARGET, "unsupported summon procedure");

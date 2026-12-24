@@ -24,8 +24,12 @@ namespace cg::execution::primitives
 			write(dsl::Primitive::ORIGIN_IS_RACE, &origin_is_race);
 			write(dsl::Primitive::IS_ARCHETYPE, &is_archetype);
 			write(dsl::Primitive::ORIGIN_IS_ARCHETYPE, &origin_is_archetype);
+			write(dsl::Primitive::HAS_LEVEL, &has_level);
+			write(dsl::Primitive::ORIGIN_HAS_LEVEL, &origin_has_level);
 			write(dsl::Primitive::IS_LEVEL, &is_level);
 			write(dsl::Primitive::ORIGIN_IS_LEVEL, &origin_is_level);
+			write(dsl::Primitive::HAS_DEFENSE, &has_defense);
+			write(dsl::Primitive::ORIGIN_HAS_DEFENSE, &origin_has_defense);
 			write(dsl::Primitive::CAN_CHANGE_TO_FACE_DOWN, &can_change_to_face_down);
 			write(dsl::Primitive::IS_IN_ZONE, &is_in_zone);
 			write(dsl::Primitive::IS_FACE_UP, &is_face_up);

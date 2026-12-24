@@ -28,6 +28,7 @@
 									3000
 								]
 							},
+							{"call": "origin_has_defense", "args": {"card": {"call": "$"}}},
 							{
 								"le": [
 									{"call": "origin_defense", "args": {"card": {"call": "$"}}},
@@ -80,6 +81,7 @@
 										3000
 									]
 								},
+								{"call": "origin_has_defense", "args": {"card": {"call": "$"}}},
 								{
 									"le": [
 										{"call": "origin_defense", "args": {"card": {"call": "$"}}},

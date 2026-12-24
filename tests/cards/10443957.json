@@ -44,5 +44,8 @@
 			},
 			"once_per_turn": true
 		}
+	],
+	"effects": [
+		{"type": "static", "apply_to": false, "modifiers": []}
 	]
 }

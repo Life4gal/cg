@@ -48,6 +48,7 @@ add_library(
 	src/execution/summon/extra_summon_rules.cpp
 	src/execution/summon/synchro_summon_rules.cpp
 	src/execution/summon/xyz_summon_rules.cpp
+	src/execution/summon/link_summon_rules.cpp
 	src/execution/interpreter.cpp
 	src/execution/effect_executor.cpp
 	src/execution/primitives/handler.cpp
@@ -72,6 +73,7 @@ add_library(
 	src/flow/summon/special_summon_procedure.cpp
 	src/flow/summon/synchro_summon_procedure.cpp
 	src/flow/summon/xyz_summon_procedure.cpp
+	src/flow/summon/link_summon_procedure.cpp
 	src/flow/duel_summon_plan.cpp
 	src/flow/duel_summon.cpp
 	src/flow/duel_activation.cpp
@@ -159,6 +161,7 @@ target_sources(
 	include/cg/execution/summon/extra_summon_rules.hpp
 	include/cg/execution/summon/synchro_summon_rules.hpp
 	include/cg/execution/summon/xyz_summon_rules.hpp
+	include/cg/execution/summon/link_summon_rules.hpp
 	include/cg/execution/resolution.hpp
 	include/cg/execution/handler.hpp
 	include/cg/execution/interpreter.hpp
@@ -184,6 +187,7 @@ target_sources(
 	include/cg/flow/summon/special_summon_procedure.hpp
 	include/cg/flow/summon/synchro_summon_procedure.hpp
 	include/cg/flow/summon/xyz_summon_procedure.hpp
+	include/cg/flow/summon/link_summon_procedure.hpp
 	include/cg/flow/duel.hpp
 	include/cg/flow/decision_request.hpp
 	include/cg/flow/duel_session.hpp

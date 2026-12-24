@@ -94,6 +94,10 @@ namespace cg::service
 						{
 							total += storage(xyz->candidates);
 						}
+						else if (const auto* link = std::get_if<execution::LinkRequirement>(&requirement.requirement))
+						{
+							total += storage(link->candidates);
+						}
 
 						return total;
 					}

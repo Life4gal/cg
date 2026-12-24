@@ -92,10 +92,16 @@ namespace cg::flow
 		std::optional<dsl::SpecialSummonRoute> limit;
 	};
 
-	// 后续手续占位,灵摆可能同时放置多只,连接有独立的落点与表示限制
+	// 后续手续占位,灵摆可能同时放置多只
 	class PendulumSummonPlan {};
 
-	class LinkSummonPlan {};
+	class LinkSummonPlan
+	{
+	public:
+		state::reference_slot_type card;
+		domain::AnyMonsterPlacement placement;
+		state::reference_slots_type materials;
+	};
 
 	class SummonPlan : public std::variant<
 				NormalSummonPlan,

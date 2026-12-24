@@ -341,6 +341,11 @@ namespace cg::flow
 			return fail(domain::RejectReason::INVALID_TARGET, "only a face-up monster on the field can change position");
 		}
 
+		if (executor_.state_resolver().origin_has_link_marker(card))
+		{
+			return fail(domain::RejectReason::WRONG_POSITION, "link monsters cannot change position");
+		}
+
 		if (position != domain::Position::FACE_UP_ATTACK && position != domain::Position::FACE_UP_DEFENSE)
 		{
 			return fail(domain::RejectReason::WRONG_POSITION, "position change only supports face-up attack/defense");
@@ -382,7 +387,7 @@ namespace cg::flow
 			return fail(domain::RejectReason::NOT_YOUR_TURN, "not your monster");
 		}
 
-		if (!state::is_monster_zone(card) || !state::is_face_down(card.get()))
+		if (!state::is_monster_zone(card) || !state::is_face_down(card.get()) || executor_.state_resolver().origin_has_link_marker(card))
 		{
 			return fail(domain::RejectReason::INVALID_TARGET, "flip summon requires a face-down monster on the field");
 		}

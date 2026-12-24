@@ -9,14 +9,14 @@ export async function connect(port, session, ticket) {
 	await once(socket, 'open');
 
 	function send(type, fields) {
-		socket.send(JSON.stringify({ version: 10, type, ...fields }));
+		socket.send(JSON.stringify({ version: 11, type, ...fields }));
 	}
 
 	async function receive(type) {
 		const { value, done } = await messages.next();
 		assert.equal(done, false, 'connection closed before ' + type);
 		const message = JSON.parse(value[0].data);
-		assert.equal(message.version, 10);
+		assert.equal(message.version, 11);
 		if (type) {
 			assert.equal(message.type, type, JSON.stringify(message));
 		}

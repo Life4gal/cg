@@ -329,6 +329,11 @@ namespace cg::execution::primitives
 		}
 
 		const auto value = static_cast<domain::Position>(static_cast<std::underlying_type_t<domain::Position>>(*position));
+		// 群体改变表示时跳过不适用者,不能发出虚假的变更或翻转事件
+		if (state::is_monster_zone(*card) && call.card_state_resolver.get().origin_has_link_marker(*card))
+		{
+			return Void{};
+		}
 		if (context.mode == InvokeMode::DRY_RUN || state::is_position_of(*card, value))
 		{
 			return Void{};

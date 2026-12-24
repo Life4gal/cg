@@ -21,7 +21,7 @@ namespace cg::flow
 	namespace
 	{
 		// 恢复前一次核对所有跨实例引用和独占格位,避免重建到一半才发现冲突
-		[[nodiscard]] auto validate_snapshot(const Snapshot::State& state) noexcept -> result_type<>
+		[[nodiscard]] auto validate_snapshot(const Snapshot::State& state, const content::CardSet& card_set) noexcept -> result_type<>
 		{
 			const auto known = [&](const Handle handle) noexcept -> bool
 			{
@@ -106,6 +106,23 @@ namespace cg::flow
 				if (attached(handle) && !materials.contains(handle))
 				{
 					return fail(domain::RejectReason::INVALID_TARGET, "orphan snapshot overlay");
+				}
+			}
+
+			for (const auto& card: state.cards | std::views::values)
+			{
+				if (
+					!card.code.has_value() ||
+					!domain::is_monster_zone(card.placement) ||
+					domain::is_face_up_attack(card.placement)
+				)
+				{
+					continue;
+				}
+
+				if (const auto* identity = card_set.find_script_identity(*card.code); identity && identity->subtypes.contains(domain::CardSubtype::LINK))
+				{
+					return fail(domain::RejectReason::WRONG_POSITION, "invalid link position in snapshot");
 				}
 			}
 
@@ -279,8 +296,8 @@ namespace cg::flow
 
 	auto Duel::restore(const Snapshot& snapshot) noexcept -> result_type<>
 	{
-		if (auto valid = validate_snapshot(snapshot.state);
-			!valid)
+		if (auto valid = validate_snapshot(snapshot.state, executor_.card_set());
+			!valid.has_value())
 		{
 			return valid;
 		}

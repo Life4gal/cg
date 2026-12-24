@@ -8,5 +8,8 @@
 			"attack": 1200,
 			"defense": 1200
 		}
-	}
+	},
+	"effects": [
+		{"type": "static", "apply_to": false, "modifiers": []}
+	]
 }

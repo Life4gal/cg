@@ -2,6 +2,33 @@
 
 namespace cg::protocol
 {
+	[[nodiscard]] auto name(const domain::WinReason reason) noexcept -> std::string_view
+	{
+		switch (reason)
+		{
+			case domain::WinReason::LIFE_POINTS:
+			{
+				return "life_points";
+			}
+			case domain::WinReason::DECK_OUT:
+			{
+				return "deck_out";
+			}
+			case domain::WinReason::EFFECT:
+			{
+				return "effect";
+			}
+			case domain::WinReason::SURRENDER:
+			{
+				return "surrender";
+			}
+			default: // NOLINT(clang-diagnostic-covered-switch-default)
+			{
+				std::unreachable();
+			}
+		}
+	}
+
 	[[nodiscard]] auto name(const domain::Player player) noexcept -> std::string_view
 	{
 		switch (player)
@@ -76,29 +103,6 @@ namespace cg::protocol
 		}
 	}
 
-	[[nodiscard]] auto name(const domain::Position position) noexcept -> std::string_view
-	{
-		switch (position)
-		{
-			case domain::Position::FACE_UP_ATTACK:
-			{
-				return "face_up_attack";
-			}
-			case domain::Position::FACE_UP_DEFENSE:
-			{
-				return "face_up_defense";
-			}
-			case domain::Position::FACE_DOWN_DEFENSE:
-			{
-				return "face_down_defense";
-			}
-			default: // NOLINT(clang-diagnostic-covered-switch-default)
-			{
-				std::unreachable();
-			}
-		}
-	}
-
 	[[nodiscard]] auto name(const domain::Phase phase) noexcept -> std::string_view
 	{
 		switch (phase)
@@ -134,25 +138,41 @@ namespace cg::protocol
 		}
 	}
 
-	[[nodiscard]] auto name(const domain::WinReason value) noexcept -> std::string_view
+
+	[[nodiscard]] auto name(const domain::LinkMarker marker) noexcept -> std::string_view
 	{
-		switch (value)
+		constexpr std::array names{"top", "top_right", "right", "bottom_right", "bottom", "bottom_left", "left", "top_left"};
+		static_assert(names.size() == magic_enum::enum_count<domain::LinkMarker>());
+
+		return names[std::to_underlying(marker)];
+	}
+
+	auto markers(const utility::EnumMask<domain::LinkMarker> arrows) noexcept -> nlohmann::json
+	{
+		auto result = nlohmann::json::array();
+		for (const auto arrow: arrows)
 		{
-			case domain::WinReason::LIFE_POINTS:
+			result.push_back(name(arrow));
+		}
+
+		return result;
+	}
+
+	[[nodiscard]] auto name(const domain::Position position) noexcept -> std::string_view
+	{
+		switch (position)
+		{
+			case domain::Position::FACE_UP_ATTACK:
 			{
-				return "life_points";
+				return "face_up_attack";
 			}
-			case domain::WinReason::DECK_OUT:
+			case domain::Position::FACE_UP_DEFENSE:
 			{
-				return "deck_out";
+				return "face_up_defense";
 			}
-			case domain::WinReason::EFFECT:
+			case domain::Position::FACE_DOWN_DEFENSE:
 			{
-				return "effect";
-			}
-			case domain::WinReason::SURRENDER:
-			{
-				return "surrender";
+				return "face_down_defense";
 			}
 			default: // NOLINT(clang-diagnostic-covered-switch-default)
 			{
@@ -211,6 +231,10 @@ namespace cg::flow
 		if (slot.column)
 		{
 			result["column"] = std::to_underlying(*slot.column);
+		}
+		if (!slot.link_marker.empty())
+		{
+			result["link_marker"] = protocol::markers(slot.link_marker);
 		}
 		if (!slot.overlays.empty())
 		{

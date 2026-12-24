@@ -2,6 +2,7 @@
 
 #include <set>
 
+#include <cg/protocol/message.hpp>
 #include <cg/protocol/fields.hpp>
 
 namespace cg::protocol
@@ -158,6 +159,7 @@ namespace cg::protocol
 		}
 	}
 
+	[[nodiscard]] auto read_markers(const nlohmann::json& value) noexcept(false) -> utility::EnumMask<domain::LinkMarker>;
 	[[nodiscard]] auto read_view(const nlohmann::json& value) noexcept(false) -> flow::PlayerView;
 	[[nodiscard]] auto read_actions(const nlohmann::json& value, session_type session, const flow::PlayerView& view) noexcept(false) -> flow::ActionContext;
 	[[nodiscard]] auto read_action(const nlohmann::json& value) noexcept(false) -> flow::PlayerAction;

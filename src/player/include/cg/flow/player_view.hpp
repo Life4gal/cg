@@ -76,6 +76,8 @@ namespace cg::flow
 			std::optional<Card> card;
 			// 按宿主当前持有的顺序向双方公开,即使本席看不到里侧宿主的卡名也能查看素材
 			std::vector<Overlay> overlays;
+			// 仅表侧怪兽区公开,方向相对于控制者
+			utility::EnumMask<domain::LinkMarker> link_marker;
 		};
 
 		// 生成本视图时对应的玩家

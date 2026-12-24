@@ -177,6 +177,29 @@ namespace cg::execution::primitives
 		return Boolean{call.card_state_resolver.get().origin_has_archetype(*card, id)};
 	}
 
+	auto has_level(const Call& call, Context&) noexcept -> std::optional<Value>
+	{
+		const auto* card = call.argument<Card>(0);
+		if (!card)
+		{
+			return std::nullopt;
+		}
+
+		// 数值修饰不产生原本不存在的属性,适用条件中查询存在性时不递归求修饰
+		return Boolean{call.card_state_resolver.get().origin_level(*card).has_value()};
+	}
+
+	auto origin_has_level(const Call& call, Context&) noexcept -> std::optional<Value>
+	{
+		const auto* card = call.argument<Card>(0);
+		if (!card)
+		{
+			return std::nullopt;
+		}
+
+		return Boolean{call.card_state_resolver.get().origin_level(*card).has_value()};
+	}
+
 	auto is_level(const Call& call, Context&) noexcept -> std::optional<Value>
 	{
 		const auto* card = call.argument<Card>(0);
@@ -211,6 +234,29 @@ namespace cg::execution::primitives
 
 		const auto value = static_cast<std::underlying_type_t<domain::LevelRank>>(*level);
 		return Boolean{call.card_state_resolver.get().origin_is_level(*card, value)};
+	}
+
+	auto has_defense(const Call& call, Context&) noexcept -> std::optional<Value>
+	{
+		const auto* card = call.argument<Card>(0);
+		if (!card)
+		{
+			return std::nullopt;
+		}
+
+		// 数值修饰不产生原本不存在的属性,适用条件中查询存在性时不递归求修饰
+		return Boolean{call.card_state_resolver.get().origin_defense(*card).has_value()};
+	}
+
+	auto origin_has_defense(const Call& call, Context&) noexcept -> std::optional<Value>
+	{
+		const auto* card = call.argument<Card>(0);
+		if (!card)
+		{
+			return std::nullopt;
+		}
+
+		return Boolean{call.card_state_resolver.get().origin_defense(*card).has_value()};
 	}
 
 	auto can_change_to_face_down(const Call& call, Context&) noexcept -> std::optional<Value>
@@ -320,7 +366,12 @@ namespace cg::execution::primitives
 			return std::nullopt;
 		}
 
-		return Integer{call.card_state_resolver.get().level(*card)};
+		if (const auto value = call.card_state_resolver.get().level(*card))
+		{
+			return Integer{*value};
+		}
+
+		return std::nullopt;
 	}
 
 	auto origin_level(const Call& call, Context&) noexcept -> std::optional<Value>
@@ -336,7 +387,12 @@ namespace cg::execution::primitives
 			return std::nullopt;
 		}
 
-		return Integer{call.card_state_resolver.get().origin_level(*card)};
+		if (const auto value = call.card_state_resolver.get().origin_level(*card))
+		{
+			return Integer{*value};
+		}
+
+		return std::nullopt;
 	}
 
 	auto attack(const Call& call, Context&) noexcept -> std::optional<Value>
@@ -386,7 +442,12 @@ namespace cg::execution::primitives
 			return std::nullopt;
 		}
 
-		return Integer{call.card_state_resolver.get().defense(*card)};
+		if (const auto value = call.card_state_resolver.get().defense(*card))
+		{
+			return Integer{*value};
+		}
+
+		return std::nullopt;
 	}
 
 	auto origin_defense(const Call& call, Context&) noexcept -> std::optional<Value>
@@ -402,14 +463,21 @@ namespace cg::execution::primitives
 			return std::nullopt;
 		}
 
-		return Integer{call.card_state_resolver.get().origin_defense(*card)};
+		if (const auto value = call.card_state_resolver.get().origin_defense(*card))
+		{
+			return Integer{*value};
+		}
+
+		return std::nullopt;
 	}
 
+	// ReSharper disable once CppParameterMayBeConstPtrOrRef
 	auto this_card(const Call&, Context& context) noexcept -> std::optional<Value>
 	{
 		return Card{context.source};
 	}
 
+	// ReSharper disable once CppParameterMayBeConstPtrOrRef
 	auto candidate_card(const Call&, Context& context) noexcept -> std::optional<Value>
 	{
 		if (context.frame.element_scopes.empty())
@@ -420,6 +488,7 @@ namespace cg::execution::primitives
 		return Card{context.frame.element_scopes.back()};
 	}
 
+	// ReSharper disable once CppParameterMayBeConstPtrOrRef
 	auto event_card(const Call&, Context& context) noexcept -> std::optional<Value>
 	{
 		if (!context.event.has_value())

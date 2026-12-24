@@ -204,6 +204,20 @@ namespace cg::flow
 						selected.cards.push_back(*handle);
 					}
 				}
+				else if (const auto* link = std::get_if<action::SpecialSummon::link_materials_type>(&summon.parameters))
+				{
+					for (auto& selected = action.parameters.emplace<SpecialSummonAction::link_materials_type>();
+					     const auto& location: link->cards)
+					{
+						const auto handle = source(location);
+						if (!handle.has_value())
+						{
+							return std::unexpected{handle.error()};
+						}
+
+						selected.cards.push_back(*handle);
+					}
+				}
 				else if (const auto* inputs = std::get_if<action::SpecialSummon::inputs_type>(&summon.parameters))
 				{
 					auto& selected_groups = std::get<SpecialSummonAction::input_type>(action.parameters).groups;

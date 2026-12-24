@@ -6,6 +6,7 @@
 #include <cg/execution/effect_executor.hpp>
 #include <cg/execution/summon/synchro_summon_rules.hpp>
 #include <cg/execution/summon/xyz_summon_rules.hpp>
+#include <cg/execution/summon/link_summon_rules.hpp>
 #include <cg/flow/duel.hpp>
 #include <cg/flow/summon/special_summon_procedure.hpp>
 
@@ -157,6 +158,11 @@ namespace cg::flow
 					}
 
 					entry.requirement = execution::XyzSummonRules::build_requirement(card, *xyz, field, resolver, interpreter);
+				}
+				else if (const auto* link = std::get_if<dsl::LinkProcedure>(&procedure))
+				{
+					entry.allow_defense = false;
+					entry.requirement = execution::LinkSummonRules::build_requirement(card, *link, field, resolver, interpreter);
 				}
 				else
 				{

@@ -335,7 +335,12 @@ namespace cg::flow
 
 		const auto& defender = target->get();
 		const auto defender_in_attack = state::is_attack(defender);
-		const auto defender_value = defender_in_attack ? resolver.attack(defender) : resolver.defense(defender);
+		const auto value = defender_in_attack ? resolver.attack(defender) : resolver.defense(defender);
+		if (!value)
+		{
+			return destroyed;
+		}
+		const auto defender_value = *value;
 
 		// 攻击力低:攻击方受差值伤害
 		if (attacker_attack < defender_value)

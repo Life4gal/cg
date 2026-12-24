@@ -20,7 +20,7 @@ namespace cg::execution
 
 		SynchroRequirement requirement
 		{
-				.level = resolver.origin_level(source),
+				.level = resolver.origin_level(source).value_or(0),
 				.min_non_tuners = procedure.min_non_tuners,
 				.max_non_tuners = procedure.max_non_tuners,
 				.candidates = {},
@@ -44,7 +44,7 @@ namespace cg::execution
 			}
 
 			const auto level = resolver.level(card);
-			if (!level || level >= requirement.level)
+			if (!level.has_value() || !*level || *level >= requirement.level)
 			{
 				continue;
 			}
@@ -68,7 +68,7 @@ namespace cg::execution
 			requirement.candidates.push_back(
 				{
 						.location = ExtraSummonRules::slot_of(card),
-						.level = level,
+						.level = *level,
 						.tuner = tuner
 				}
 			);

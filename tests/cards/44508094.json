@@ -11,5 +11,8 @@
 	},
 	"summons": [
 		{"method": "synchro", "tuner": true, "non_tuner": true}
+	],
+	"effects": [
+		{"type": "static", "apply_to": false, "modifiers": []}
 	]
 }

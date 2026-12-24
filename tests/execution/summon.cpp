@@ -313,7 +313,7 @@ TEST_CASE("execution::EffectExecutor D2 死者苏生先决定落点,再由发动
 	write_script(
 		directory.path(),
 		"70200020.json",
-		R"({"identity":{"monster":{"attribute":"EARTH","race":"CYBERSE","level":1,"attack":1000,"defense":0,"link_marker":["BOTTOM"]}},"effects":[]})"
+		R"({"identity":{"monster":{"attribute":"EARTH","race":"CYBERSE","attack":1000,"link_marker":["BOTTOM"]}},"effects":[]})"
 	);
 	const TestEnvironment environment{std::array{directory.path(), std::filesystem::path{CG_CARDS_DIR}}};
 	const auto cards = environment.library.build(std::array{reborn, dragon, link});

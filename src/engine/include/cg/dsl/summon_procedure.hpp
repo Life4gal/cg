@@ -107,7 +107,9 @@ namespace cg::dsl
 		using size_type = MaterialSpec::size_type;
 
 		Expression material;
-		size_type count;
+		// 实际投入的怪兽数,省略上限时由目标的箭头数限定
+		size_type min_materials;
+		std::optional<size_type> max_materials;
 
 		[[nodiscard]] constexpr auto operator==(const LinkProcedure&) const -> bool = default;
 	};

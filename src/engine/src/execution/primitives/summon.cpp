@@ -407,7 +407,10 @@ namespace cg::execution::primitives
 				}
 
 				const auto* instance = &card.get();
-				if (instance->controller() != context.controller)
+				if (
+					instance->controller() != context.controller ||
+					!call.card_state_resolver.get().level(*instance).has_value()
+				)
 				{
 					return true;
 				}
@@ -453,7 +456,13 @@ namespace cg::execution::primitives
 		std::uint64_t total_level{};
 		for (const auto material: *selected_materials)
 		{
-			total_level += static_cast<std::uint64_t>(call.card_state_resolver.get().level(material));
+			const auto level = call.card_state_resolver.get().level(material);
+			if (!level.has_value())
+			{
+				co_return std::nullopt;
+			}
+
+			total_level += *level;
 		}
 
 		if (std::cmp_not_equal(total_level, target_level->value()))

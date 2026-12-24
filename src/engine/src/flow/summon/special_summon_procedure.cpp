@@ -7,6 +7,7 @@
 #include <cg/state/query.hpp>
 #include <cg/execution/context.hpp>
 #include <cg/execution/effect_executor.hpp>
+#include <cg/execution/movement.hpp>
 
 namespace cg::flow
 {
@@ -170,6 +171,19 @@ namespace cg::flow
 				.materials = {},
 				.limit = plan.limit
 		};
+	}
+
+	auto SpecialSummonProcedure::send_materials(state::State& state, const state::reference_slots_type& materials, const domain::Reason reason, execution::PendingEventList& events) noexcept -> void
+	{
+		const auto first = events.size();
+		for (execution::Movement movement{state, events};
+		     const auto material: materials)
+		{
+			movement.send_to_graveyard(material, {reason});
+		}
+
+		events.group_from(first);
+		events.break_effect(events.size());
 	}
 
 	auto SpecialSummonProcedure::place_monster(state::State& state, const state::reference_slot_type card, const domain::AnyMonsterPlacement& placement) noexcept -> domain::Placement

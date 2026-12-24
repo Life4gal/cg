@@ -185,6 +185,26 @@ namespace cg::content
 			"原本卡是否具有指定种族"
 		);
 		do_register(
+			"has_level",
+			dsl::PrimitiveKind::PREDICATE,
+			all_phases,
+			{
+					{.name = "card", .kind = dsl::ParamDefinition::Value{.type = type_id("card")}, .required = true},
+			},
+			type_id("bool"),
+			"是否有等级"
+		);
+		do_register(
+			"origin_has_level",
+			dsl::PrimitiveKind::PREDICATE,
+			all_phases,
+			{
+					{.name = "card", .kind = dsl::ParamDefinition::Value{.type = type_id("card")}, .required = true},
+			},
+			type_id("bool"),
+			"原本是否有等级"
+		);
+		do_register(
 			"is_level",
 			dsl::PrimitiveKind::PREDICATE,
 			all_phases,
@@ -205,6 +225,26 @@ namespace cg::content
 			},
 			type_id("bool"),
 			"原本是否为指定等级/阶级的怪兽"
+		);
+		do_register(
+			"has_defense",
+			dsl::PrimitiveKind::PREDICATE,
+			all_phases,
+			{
+					{.name = "card", .kind = dsl::ParamDefinition::Value{.type = type_id("card")}, .required = true},
+			},
+			type_id("bool"),
+			"是否有守备力"
+		);
+		do_register(
+			"origin_has_defense",
+			dsl::PrimitiveKind::PREDICATE,
+			all_phases,
+			{
+					{.name = "card", .kind = dsl::ParamDefinition::Value{.type = type_id("card")}, .required = true},
+			},
+			type_id("bool"),
+			"原本是否有守备力"
 		);
 		do_register(
 			"can_change_to_face_down",

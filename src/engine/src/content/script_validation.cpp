@@ -146,6 +146,22 @@ namespace cg::content
 			{
 				return Diagnostic{.path = std::move(location), .message = "tag `LINK` requires `link_marker` data"};
 			}
+			if (monster->link_marker)
+			{
+				if (
+					monster->link_marker->empty() ||
+					monster->level.has_value() ||
+					monster->defense.has_value() ||
+					!tags.intersect({CardSubtype::FUSION, CardSubtype::SYNCHRO, CardSubtype::XYZ, CardSubtype::RITUAL, CardSubtype::PENDULUM}).empty()
+				)
+				{
+					return Diagnostic{.path = std::move(location), .message = "invalid link monster identity"};
+				}
+			}
+			else if (!monster->level.has_value() || !monster->defense.has_value())
+			{
+				return Diagnostic{.path = std::move(location), .message = "missing monster level or defense"};
+			}
 			if (!script.effects.empty() && tags.contains(CardSubtype::NORMAL))
 			{
 				return Diagnostic{.path = std::move(location), .message = "monster with effects must not have `NORMAL` tag"};
@@ -598,9 +614,10 @@ namespace cg::content
 								if (
 									!monster ||
 									!identity.subtypes.contains(domain::CardSubtype::SYNCHRO) ||
-									!std::to_underlying(monster->level) ||
+									!monster->level.has_value() ||
+									!std::to_underlying(*monster->level) ||
 									identity.subtypes.contains(domain::CardSubtype::XYZ) ||
-									monster->link_marker
+									monster->link_marker.has_value()
 								)
 								{
 									fail(path, "synchro requires a SYNCHRO monster with a level");
@@ -626,7 +643,8 @@ namespace cg::content
 									!identity.subtypes.contains(domain::CardSubtype::XYZ) ||
 									identity.subtypes.contains(domain::CardSubtype::SYNCHRO) ||
 									identity.subtypes.contains(domain::CardSubtype::LINK) ||
-									!std::to_underlying(monster->level) ||
+									!monster->level.has_value() ||
+									!std::to_underlying(*monster->level) ||
 									monster->link_marker.has_value() ||
 									(standard && (!std::to_underlying(standard->level) || !standard->count))
 								)
@@ -638,6 +656,28 @@ namespace cg::content
 							},
 							[&](const dsl::LinkProcedure& body) noexcept -> void
 							{
+								const auto* monster = std::get_if<dsl::CardIdentity::Monster>(&script_.get().identity.kind);
+								if (!monster || !monster->link_marker.has_value())
+								{
+									fail(path, "link requires a link monster");
+									return;
+								}
+
+								if (const auto rating = monster->link_marker->size();
+									!body.min_materials ||
+									body.min_materials > rating ||
+									(
+										body.max_materials &&
+										(
+											*body.max_materials < body.min_materials ||
+											*body.max_materials > rating
+										)
+									)
+								)
+								{
+									fail(path, "invalid link material count range");
+								}
+
 								check(body.material, type_boolean_, path + ".material", type_card_);
 							},
 							[&](const dsl::RitualProcedure& body) noexcept -> void

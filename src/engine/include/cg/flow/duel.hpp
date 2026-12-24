@@ -33,6 +33,7 @@ namespace cg::flow
 {
 	class DuelSession;
 	class PlayerSession;
+	class PlayerViewBuilder;
 
 	// 最小决斗驱动:状态 + 回合/阶段/战斗 + 核心动作 + 卡脚本执行
 	// - 引擎内部一律用state::reference_slot_type;Handle只在边界(投影/快照)
@@ -41,6 +42,7 @@ namespace cg::flow
 	{
 		friend DuelSession;
 		friend PlayerSession;
+		friend PlayerViewBuilder;
 
 	public:
 		// 没有诱发入链时的快速效果发动机会

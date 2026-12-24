@@ -59,6 +59,7 @@ namespace cg::flow
 		using input_type = parameters_type::inputs_type;
 		using synchro_materials_type = parameters_type::synchro_materials_type;
 		using xyz_materials_type = parameters_type::xyz_materials_type;
+		using link_materials_type = parameters_type::link_materials_type;
 
 		Handle card;
 		dsl::SpecialSummonRoute route;

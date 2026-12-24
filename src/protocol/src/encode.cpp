@@ -1,5 +1,7 @@
 #include <cg/protocol/fields.hpp>
 
+#include <cg/protocol/message.hpp>
+
 namespace cg::protocol
 {
 	[[nodiscard]] auto name(const flow::SessionStatus status) noexcept -> std::string_view

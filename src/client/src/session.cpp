@@ -375,7 +375,7 @@ namespace cg::client
 		{
 			return cancel();
 		}
-		if (special->position)
+		if (special->position && !std::holds_alternative<execution::LinkRequirement>(special->routes[*special->route].requirement))
 		{
 			special->position.reset();
 			return true;
@@ -460,6 +460,13 @@ namespace cg::client
 		else if (std::holds_alternative<execution::XyzRequirement>(route.requirement))
 		{
 			action.parameters = flow::action::SpecialSummon::xyz_materials_type
+			{
+					.cards = special->selected
+			};
+		}
+		else if (std::holds_alternative<execution::LinkRequirement>(route.requirement))
+		{
+			action.parameters = flow::action::SpecialSummon::link_materials_type
 			{
 					.cards = special->selected
 			};

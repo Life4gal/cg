@@ -3,7 +3,6 @@
 #include <array>
 #include <string_view>
 
-#include <cg/protocol/message.hpp>
 #include <cg/protocol/player_json.hpp>
 
 #include <magic_enum/magic_enum.hpp>
@@ -85,6 +84,8 @@ namespace cg::protocol
 	[[nodiscard]] auto name(domain::Player player) noexcept -> std::string_view;
 	[[nodiscard]] auto name(domain::Zone zone) noexcept -> std::string_view;
 	[[nodiscard]] auto name(domain::Phase phase) noexcept -> std::string_view;
+	[[nodiscard]] auto name(domain::LinkMarker marker) noexcept -> std::string_view;
+	[[nodiscard]] auto markers(utility::EnumMask<domain::LinkMarker> arrows) noexcept -> nlohmann::json;
 }
 
 namespace cg::flow

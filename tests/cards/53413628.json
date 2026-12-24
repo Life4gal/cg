@@ -1,0 +1,24 @@
+{
+	"identity": {
+		"monster": {
+			"attribute": "DARK",
+			"race": "CYBERSE",
+			"attack": 1300,
+			"link_marker": ["TOP", "BOTTOM"]
+		}
+	},
+	"summons": [
+		{
+			"method": "link",
+			"min_materials": 2,
+			"max_materials": 2,
+			"material": {
+				"call": "is_card_subtype",
+				"args": {"card": {"call": "$"}, "subtype": "EFFECT"}
+			}
+		}
+	],
+	"effects": [
+		{"type": "static", "apply_to": false, "modifiers": []}
+	]
+}

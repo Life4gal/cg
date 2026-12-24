@@ -99,8 +99,12 @@ namespace cg::execution::primitives
 	handler_type origin_is_race;
 	handler_type is_archetype;
 	handler_type origin_is_archetype;
+	handler_type has_level;
+	handler_type origin_has_level;
 	handler_type is_level;
 	handler_type origin_is_level;
+	handler_type has_defense;
+	handler_type origin_has_defense;
 	handler_type can_change_to_face_down;
 	handler_type is_in_zone;
 	handler_type is_face_up;

@@ -561,7 +561,7 @@ export class Arena {
 		const standard = routes.findIndex(route => route.method === 'xyz');
 		const firstMaterial = overlay >= 0 && !draft.selected.length &&
 			(routes.length === 1 || (routes.length === 2 && standard >= 0));
-		const labels = { rule: '召唤手续', effect: '自身效果', synchro: '同调召唤', xyz: '超量召唤', xyz_overlay: '叠放超量召唤' };
+		const labels = { rule: '召唤手续', effect: '自身效果', synchro: '同调召唤', xyz: '超量召唤', xyz_overlay: '叠放超量召唤', link: '连接召唤' };
 		const selectRoute = index => this.intent('select_route', { index });
 		controls.className = 'summon-draft';
 		controls.append(element('h2', '', firstMaterial ? '选择超量素材' : labels[method] ?? actions[action]));
@@ -572,6 +572,8 @@ export class Arena {
 			for (const [index, route] of routes.entries()) {
 				controls.append(button(labels[route.method] + ' · ' + (index + 1), () => selectRoute(index)));
 			}
+		} else if (method === 'link' && draft.destination) {
+			controls.append(element('span', '', '表侧攻击表示'), button('确认连接召唤', () => this.intent('confirm'), 'primary'));
 		} else if (draft.destination) {
 			const menu = element('div', 'positions');
 			for (const [index, name] of draft.positions.entries()) {
@@ -584,6 +586,11 @@ export class Arena {
 		} else {
 			let prompt = special ? '选择手牌' : '选择祭品';
 			if (method === 'synchro') prompt = draft.selected.length ? '选择非调整' : '选择调整';
+			if (method === 'link') {
+				const count = draft.min === draft.max ? draft.min : draft.min + '–' + draft.max;
+				controls.append(element('span', '', 'LINK-' + draft.rating + ' · 已选 ' + draft.selected.length + ' / ' + count + ' 只'));
+				prompt = '选择连接素材';
+			}
 			if (method === 'xyz') prompt = '选择超量素材 · ' + draft.selected.length + ' / ' + draft.count;
 			if (method === 'xyz_overlay') prompt = '选择要叠放的怪兽';
 			controls.append(element('span', '', candidates.length ? prompt + (destinations.length ? '或落点' : '') : '选择落点'));

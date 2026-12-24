@@ -5,7 +5,6 @@
 #include <ranges>
 
 #include <cg/state/query.hpp>
-#include <cg/execution/movement.hpp>
 #include <cg/execution/effect_executor.hpp>
 #include <cg/flow/summon/special_summon_procedure.hpp>
 
@@ -60,18 +59,6 @@ namespace cg::flow
 
 		execution::ExtraSummonRules::order_materials(std::span{materials}.subspan(1));
 		co_return materials;
-	}
-
-	auto SynchroSummonProcedure::send_materials(state::State& state, const state::reference_slots_type& materials, execution::PendingEventList& events) noexcept -> void
-	{
-		const auto first = events.size();
-		for (execution::Movement movement{state, events};
-		     const auto material: materials)
-		{
-			movement.send_to_graveyard(material, {domain::Reason::SYNCHRO});
-		}
-
-		events.group_from(first);
 	}
 
 	auto SynchroSummonProcedure::prepare(
@@ -245,8 +232,7 @@ namespace cg::flow
 			materials = *std::move(selected);
 		}
 
-		send_materials(state, materials, events);
-		events.break_effect(events.size());
+		SpecialSummonProcedure::send_materials(state, materials, domain::Reason::SYNCHRO, events);
 
 		// 主动提交已按腾位后的局面检查过落点,效果后必须等素材实际离场再询问
 		if (!placement)

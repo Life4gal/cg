@@ -115,14 +115,17 @@ namespace cg::host
 
 				const auto method = [](const flow::SpecialSummonRouteView& entry) noexcept -> std::string_view
 				{
+					if (std::holds_alternative<execution::SynchroRequirement>(entry.requirement))
+					{
+						return "synchro";
+					}
 					if (const auto* xyz = std::get_if<execution::XyzRequirement>(&entry.requirement))
 					{
 						return xyz->overlay ? "xyz_overlay" : "xyz";
 					}
-
-					if (std::holds_alternative<execution::SynchroRequirement>(entry.requirement))
+					if (std::holds_alternative<execution::LinkRequirement>(entry.requirement))
 					{
-						return "synchro";
+						return "link";
 					}
 
 					return std::holds_alternative<dsl::SummonProcedureRef>(entry.route) ? "rule" : "effect";
@@ -156,6 +159,12 @@ namespace cg::host
 					if (const auto* xyz = std::get_if<execution::XyzRequirement>(&selected.requirement))
 					{
 						value["count"] = xyz->count;
+					}
+					else if (const auto* link = std::get_if<execution::LinkRequirement>(&selected.requirement))
+					{
+						value["min"] = link->min_materials;
+						value["max"] = link->max_materials;
+						value["rating"] = link->target.size();
 					}
 				}
 				for (const auto& slot: special->destinations)

@@ -34,16 +34,18 @@ namespace cg::dsl
 			// 种族
 			domain::Race race;
 			// 等级/阶级
-			domain::LevelRank level;
+			std::optional<domain::LevelRank> level;
 			// 攻击力
 			domain::AttackDefense attack;
 			// 守备力
-			domain::AttackDefense defense;
+			std::optional<domain::AttackDefense> defense;
 
 			// 灵摆刻度 -- 如果是怪兽卡且是灵摆怪兽
 			std::optional<PendulumScale> pendulum_scale;
 			// 连接箭头 -- 如果是怪兽卡且是连接怪兽
 			std::optional<utility::EnumMask<domain::LinkMarker>> link_marker;
+			// 印刷的无条件素材限制,与效果是否无效无关
+			bool cannot_be_link_material;
 
 			[[nodiscard]] constexpr auto operator==(const Monster&) const -> bool = default;
 		};
@@ -75,7 +77,6 @@ namespace cg::dsl
 		// 卡类型
 		Kind kind;
 		// 子类型
-		// TODO: 不单独定义subtypes字段,而是在各自Kind子类型中指定CardSubtype,意义更加明确
 		utility::EnumMask<domain::CardSubtype> subtypes;
 
 		// 系列/字段

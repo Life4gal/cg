@@ -144,14 +144,14 @@ namespace cg::execution
 		// ---- 等级 / 攻守 ----
 		// =======================
 
-		// 获取等级/阶级 = 印刷值 + 静态修饰
-		[[nodiscard]] auto level(const state::CardInstance& card) const noexcept -> std::underlying_type_t<domain::LevelRank>;
+		// 获取等级 = 印刷值 + 静态修饰,超量和连接无等级
+		[[nodiscard]] auto level(const state::CardInstance& card) const noexcept -> std::optional<std::underlying_type_t<domain::LevelRank>>;
 
 		// 获取攻击力 = 印刷值 + 静态修饰
 		[[nodiscard]] auto attack(const state::CardInstance& card) const noexcept -> std::underlying_type_t<domain::AttackDefense>;
 
 		// 获取守备力 = 印刷值 + 静态修饰
-		[[nodiscard]] auto defense(const state::CardInstance& card) const noexcept -> std::underlying_type_t<domain::AttackDefense>;
+		[[nodiscard]] auto defense(const state::CardInstance& card) const noexcept -> std::optional<std::underlying_type_t<domain::AttackDefense>>;
 
 		// =======================
 		// ---- 系列 / 防护 ----
@@ -192,6 +192,9 @@ namespace cg::execution
 		[[nodiscard]] auto origin_is_spell_card(const state::CardInstance& card) const noexcept -> bool;
 		[[nodiscard]] auto origin_is_trap_card(const state::CardInstance& card) const noexcept -> bool;
 
+		// 未知卡和非怪兽没有怪兽定义
+		[[nodiscard]] auto origin_monster(const state::CardInstance& card) const noexcept -> const dsl::CardIdentity::Monster*;
+
 		// 卡牌子类型
 		[[nodiscard]] auto origin_card_subtypes(const state::CardInstance& card) const noexcept -> utility::EnumMask<domain::CardSubtype>;
 
@@ -207,16 +210,16 @@ namespace cg::execution
 		[[nodiscard]] auto origin_race(const state::CardInstance& card) const noexcept -> domain::Race;
 		[[nodiscard]] auto origin_is_race(const state::CardInstance& card, domain::Race race) const noexcept -> bool;
 
-		// 等级/阶级 -- 假定是怪兽卡
-		[[nodiscard]] auto origin_level(const state::CardInstance& card) const noexcept -> std::underlying_type_t<domain::LevelRank>;
+		[[nodiscard]] auto origin_rank(const state::CardInstance& card) const noexcept -> std::optional<std::underlying_type_t<domain::LevelRank>>;
+		[[nodiscard]] auto origin_level(const state::CardInstance& card) const noexcept -> std::optional<std::underlying_type_t<domain::LevelRank>>;
 		[[nodiscard]] auto origin_is_level(const state::CardInstance& card, std::underlying_type_t<domain::LevelRank> level) const noexcept -> bool;
 
 		// 攻击力 -- 假定是怪兽卡
 		[[nodiscard]] auto origin_attack(const state::CardInstance& card) const noexcept -> std::underlying_type_t<domain::AttackDefense>;
 		[[nodiscard]] auto origin_is_attack(const state::CardInstance& card, std::underlying_type_t<domain::AttackDefense> attack) const noexcept -> bool;
 
-		// 守备力 -- 假定是怪兽卡
-		[[nodiscard]] auto origin_defense(const state::CardInstance& card) const noexcept -> std::underlying_type_t<domain::AttackDefense>;
+		// 原本守备力,连接无此值,与守备力0区分
+		[[nodiscard]] auto origin_defense(const state::CardInstance& card) const noexcept -> std::optional<std::underlying_type_t<domain::AttackDefense>>;
 		[[nodiscard]] auto origin_is_defense(const state::CardInstance& card, std::underlying_type_t<domain::AttackDefense> defense) const noexcept -> bool;
 
 		// 灵摆刻度 -- 假定是灵摆怪兽

@@ -572,7 +572,7 @@ TEST_CASE("content::CardReaderJson 灵摆/连接自动带上标签且互斥")
 	SUBCASE("有 link_marker 即自动带 LINK")
 	{
 		const auto result = read_card(nlohmann::json::parse(
-			R"({"identity":{"monster":{"attribute":"DARK","race":"CYBERSE","level":2,"attack":1000,"defense":1000,"link_marker":["LEFT","RIGHT"]}},"effects":[{"type":"activated","activation":{"mode":"activation"},"effect":[]}]})"
+			R"({"identity":{"monster":{"attribute":"DARK","race":"CYBERSE","attack":1000,"link_marker":["LEFT","RIGHT"]}},"effects":[{"type":"activated","activation":{"mode":"activation"},"effect":[]}]})"
 		));
 
 		REQUIRE(result.script.has_value());
@@ -583,7 +583,7 @@ TEST_CASE("content::CardReaderJson 灵摆/连接自动带上标签且互斥")
 	SUBCASE("同时给出 pendulum 与 link_marker")
 	{
 		const auto result = read_card(nlohmann::json::parse(
-			R"({"identity":{"monster":{"attribute":"DARK","race":"CYBERSE","level":2,"attack":1000,"defense":1000,"pendulum":{"left":5,"right":5},"link_marker":["LEFT"]}},"effects":[]})"
+			R"({"identity":{"monster":{"attribute":"DARK","race":"CYBERSE","attack":1000,"pendulum":{"left":5,"right":5},"link_marker":["LEFT"]}},"effects":[]})"
 		));
 
 		CHECK_FALSE(result.script.has_value());
@@ -679,7 +679,7 @@ TEST_CASE("content::CardReaderJson 标签与事实双向一致")
 	SUBCASE("PENDULUM 与 LINK 标签同时出现")
 	{
 		const auto result = read_card(nlohmann::json::parse(
-			R"({"identity":{"monster":{"tags":["PENDULUM","LINK"],"attribute":"DARK","race":"CYBERSE","level":2,"attack":1000,"defense":1000,"pendulum":{"left":5,"right":5},"link_marker":["LEFT"]}},"effects":[]})"
+			R"({"identity":{"monster":{"tags":["PENDULUM","LINK"],"attribute":"DARK","race":"CYBERSE","attack":1000,"pendulum":{"left":5,"right":5},"link_marker":["LEFT"]}},"effects":[]})"
 		));
 
 		CHECK_FALSE(result.script.has_value());
@@ -794,4 +794,40 @@ TEST_CASE("dsl::Xyz 两类手续独立,拒绝未指定、越界、混用及目�
 	}
 	json["identity"]["monster"]["tags"] = {"SYNCHRO"};
 	CHECK_FALSE(read_card(json).script);
+}
+
+TEST_CASE("content::Link 箭头、张数和效果身份独立校验")
+{
+	const auto valid = nlohmann::json::parse(
+		R"({"identity":{"monster":{"attribute":"DARK","race":"CYBERSE","attack":2300,"link_marker":["TOP","BOTTOM_LEFT","BOTTOM_RIGHT"]}},"summons":[{"method":"link","material":true,"min_materials":2}],"effects":[{"type":"static","apply_to":false,"modifiers":[]}]})"
+	);
+	const auto read = read_card(valid);
+	REQUIRE(read.script);
+	CHECK(read.script->identity.subtypes.contains(domain::CardSubtype::EFFECT));
+	CHECK(read.script->identity.subtypes.contains(domain::CardSubtype::LINK));
+	const auto& link = std::get<dsl::LinkProcedure>(read.script->summons.front());
+	CHECK(link.min_materials == 2);
+	CHECK_FALSE(link.max_materials);
+	for (const auto& [path, value]: std::vector<std::pair<std::string, nlohmann::json>>{
+			     {"/identity/monster/level", 3}, {"/identity/monster/level", "not-a-number"}, {"/identity/monster/defense", 0}, {"/identity/monster/link_marker", nlohmann::json::array()},
+			     {"/identity/monster/link_marker/1", "TOP"}, {"/identity/monster/link_marker/1", "UP"}, {"/identity/monster/tags", {"XYZ"}},
+			     {"/identity/monster/tags", {"NORMAL"}}, {"/identity/monster/cannot_be_link_material", 1},
+			     {"/summons/0/min_materials", 0}, {"/summons/0/min_materials", 4}, {"/summons/0/max_materials", 1},
+			     {"/summons/0/max_materials", 4}, {"/summons/0/count", 2}, {"/summons/0/material", 2}})
+	{
+		CAPTURE(path);
+		auto invalid = valid;
+		invalid[nlohmann::json::json_pointer{path}] = value;
+		CHECK_FALSE(read_card(invalid).script);
+	}
+	auto missing = valid;
+	missing["summons"][0].erase("min_materials");
+	CHECK_FALSE(read_card(missing).script);
+	auto normal = valid;
+	normal.erase("effects");
+	const auto result = read_card(normal);
+	REQUIRE(result.script);
+	CHECK(result.script->identity.subtypes.contains(domain::CardSubtype::NORMAL));
+	normal["identity"]["monster"]["tags"] = {"EFFECT"};
+	CHECK_FALSE(read_card(normal).script);
 }

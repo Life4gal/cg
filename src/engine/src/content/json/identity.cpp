@@ -132,6 +132,7 @@ namespace cg::content
 		auto defense_path = std::format("{}.defense", monster_path);
 		auto pendulum_scale_path = std::format("{}.pendulum", monster_path);
 		auto link_marker_path = std::format("{}.link_marker", monster_path);
+		auto cannot_be_link_material_path = std::format("{}.cannot_be_link_material", monster_path);
 
 		if (!monster.value().is_object())
 		{
@@ -139,7 +140,7 @@ namespace cg::content
 			return std::nullopt;
 		}
 
-		if (!json::only_specified_keys(monster.value(), {"tags", "attribute", "race", "level", "attack", "defense", "pendulum", "link_marker"}))
+		if (!json::only_specified_keys(monster.value(), {"tags", "attribute", "race", "level", "attack", "defense", "pendulum", "link_marker", "cannot_be_link_material"}))
 		{
 			fail(std::move(monster_path), "invalid monster block");
 			return std::nullopt;
@@ -185,19 +186,20 @@ namespace cg::content
 			return std::nullopt;
 		}
 
-		const auto level_it = monster.value().find("level");
-		if (level_it == monster.value().end() || !level_it.value().is_number_unsigned())
+		std::optional<domain::LevelRank> level = std::nullopt;
+		if (const auto it = monster.value().find("level");
+			it != monster.value().end() && it.value().is_number_unsigned())
 		{
-			fail(std::move(level_path), "must be a unsigned integer");
-			return std::nullopt;
-		}
-		const auto level = level_it.value().get<nlohmann::json::number_unsigned_t>();
-		// 等级 => 12
-		// 阶级 => 13
-		if (level > 13)
-		{
-			fail(std::move(level_path), "cannot greater than 13");
-			return std::nullopt;
+			// 等级 => 12
+			// 阶级 => 13
+			const auto value = it.value().get<std::uint64_t>();
+			if (value > 13)
+			{
+				fail(std::move(level_path), "cannot greater than 13");
+				return std::nullopt;
+			}
+
+			level = static_cast<domain::LevelRank>(value);
 		}
 
 		const auto attack_it = monster.value().find("attack");
@@ -241,22 +243,55 @@ namespace cg::content
 		if (const auto it = monster.value().find("link_marker");
 			it != monster.value().end())
 		{
+			if (monster.value().contains("level") || monster.value().contains("defense"))
+			{
+				fail(monster_path, "link monsters have neither level nor defense");
+				return std::nullopt;
+			}
+
 			link_marker = read_identity_monster_link_marker(it, link_marker_path);
 			if (!link_marker.has_value())
 			{
 				return std::nullopt;
 			}
 		}
+		else
+		{
+			if (!level.has_value())
+			{
+				fail(std::move(level_path), "must be a unsigned integer");
+				return std::nullopt;
+			}
+			if (defense_it == monster.value().end())
+			{
+				fail(std::move(defense_path), "must be a unsigned integer");
+				return std::nullopt;
+			}
+		}
+
+		bool cannot_be_link_material = false;
+		if (const auto it = monster.value().find("cannot_be_link_material");
+			it != monster.value().end())
+		{
+			if (!it.value().is_boolean())
+			{
+				fail(std::move(cannot_be_link_material_path), "expected a boolean");
+				return std::nullopt;
+			}
+
+			cannot_be_link_material = it.value().get<bool>();
+		}
 
 		return dsl::CardIdentity::Monster
 		{
 				.attribute = *attribute,
 				.race = *race,
-				.level = static_cast<domain::LevelRank>(static_cast<std::underlying_type_t<domain::LevelRank>>(level)),
+				.level = level,
 				.attack = static_cast<domain::AttackDefense>(static_cast<std::underlying_type_t<domain::AttackDefense>>(attack)),
-				.defense = static_cast<domain::AttackDefense>(static_cast<std::underlying_type_t<domain::AttackDefense>>(defense)),
+				.defense = link_marker.has_value() ? std::nullopt : std::optional{static_cast<domain::AttackDefense>(defense)},
 				.pendulum_scale = pendulum_scale,
 				.link_marker = link_marker,
+				.cannot_be_link_material = cannot_be_link_material,
 		};
 	}
 
@@ -317,18 +352,16 @@ namespace cg::content
 		const std::string_view path
 	) noexcept -> std::optional<utility::EnumMask<domain::LinkMarker>>
 	{
-		auto link_marker_path = std::format("{}.link_marker", path);
-
 		if (!link_marker.value().is_array())
 		{
-			fail(std::move(link_marker_path), "must be an array");
+			fail(path, "must be an array");
 			return std::nullopt;
 		}
 
 		utility::EnumMask<domain::LinkMarker> markers{};
 		for (const auto [index, item]: link_marker.value() | std::views::enumerate)
 		{
-			auto item_path = std::format("{}[{}]", link_marker_path, index);
+			auto item_path = std::format("{}[{}]", path, index);
 
 			if (!item.is_string())
 			{
@@ -341,6 +374,11 @@ namespace cg::content
 			if (!marker.has_value())
 			{
 				fail(std::move(item_path), std::format("unknown link marker `{}`", text));
+				return std::nullopt;
+			}
+			if (markers.contains(*marker))
+			{
+				fail(std::move(item_path), "duplicate link marker");
 				return std::nullopt;
 			}
 

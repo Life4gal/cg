@@ -23,6 +23,7 @@
 										"race": "WARRIOR"
 									}
 								},
+								{"call": "origin_has_level", "args": {"card": {"call": "$"}}},
 								{
 									"le": [
 										{"call": "origin_level", "args": {"card": {"call": "$"}}},
