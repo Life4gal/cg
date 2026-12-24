@@ -15,6 +15,7 @@ const preview = document.querySelector('#preview');
 const controls = document.querySelector('#controls');
 const gallery = document.querySelector('#gallery');
 const galleryActions = document.querySelector('#gallery-actions');
+const overlayConfirm = document.querySelector('#overlay-confirm');
 const texts = new Map();
 
 function element(tag, className, text = '') {
@@ -151,6 +152,21 @@ function describe(view, location) {
 	const side = location.player && location.player !== view.viewer ? '对方' : '';
 	const index = location.column ?? location.index;
 	return side + zones[location.zone] + (index === undefined ? '' : ' ' + (index + 1));
+}
+
+// 名称只取自本席当前可见的卡片,同名实例仍按原格位撤回
+function cardName(view, location) {
+	const code = codeAt(view, location);
+	const label = element('span', 'card-name', describe(view, location));
+	if (code) cardText(code).then(data => label.textContent = data.name ?? String(code));
+	return label;
+}
+
+function undoCard(view, location, click) {
+	const node = button('撤回 · ', click);
+	node.append(cardName(view, location));
+	node.title = describe(view, location);
+	return node;
 }
 
 function slotNode(slot, previous) {
@@ -331,11 +347,13 @@ function prompt(view, question, reply, intent) {
 			const slot = targets.get(locationKey(card));
 			slot.classList.add('released');
 			if (index === required) {
-				controls.append(element('span', '', '必选 · ' + describe(view, card)));
+				const requiredLabel = element('span', '', '必选 · ');
+				requiredLabel.append(cardName(view, card));
+				controls.append(requiredLabel);
 			} else {
 				slot.classList.add('available');
 				slot.onclick = () => toggle(index);
-				controls.append(button('撤回 · ' + describe(view, card), () => toggle(index)));
+				controls.append(undoCard(view, card, () => toggle(index)));
 			}
 		}
 		const confirm = button('确认素材', () => intent('confirm'), 'primary');
@@ -344,6 +362,12 @@ function prompt(view, question, reply, intent) {
 		return;
 	}
 	if (kind === 'field_location') {
+		const code = codeAt(view, question.card);
+		const card = face(code);
+		identify(card, code);
+		controls.className = 'placement';
+		controls.append(element('h2', '', '选择落点'), card, cardName(view, question.card));
+		targets.get(locationKey(question.card))?.classList.add('summoning');
 		highlight(candidates, index => reply([index]));
 		return;
 	}
@@ -412,6 +436,51 @@ function showAttack({ attacker, target }) {
 	setTimeout(() => arrow.remove(), 850);
 }
 
+function confirmOverlay(view, host, card, overlay, standard) {
+	const title = overlayConfirm.querySelector('h2');
+	title.replaceChildren('在「', cardName(view, host), '」上叠放召唤「', cardName(view, card), '」？');
+	const choose = action => () => {
+		overlayConfirm.close();
+		action();
+	};
+	const menu = overlayConfirm.querySelector('div');
+	menu.replaceChildren(button('确认叠放', choose(overlay), 'primary'));
+	if (standard) menu.append(button('作为普通素材', choose(standard)));
+	menu.append(button('返回选材', () => overlayConfirm.close()));
+	overlayConfirm.showModal();
+}
+
+// 两条路线的首张素材按完整格位合并。选择之后改用操作库重新计算的候选。
+function chooseXyzMaterial(view, draft, standard, overlay, intent) {
+	const choices = new Map();
+	const add = (route, kind) => {
+		const materials = draft.routes.length === 1 ? draft.candidates : draft.routes[route].candidates;
+		for (const [index, location] of materials.entries()) {
+			const key = locationKey(location);
+			if (!choices.has(key)) choices.set(key, { location });
+			choices.get(key)[kind] = draft.routes.length === 1
+				? () => intent('toggle_input', { index, selected: false })
+				: () => intent('select_route', { index: route, material: index });
+		}
+	};
+	if (standard >= 0) add(standard, 'standard');
+	add(overlay, 'overlay');
+	const cards = [...choices.values()];
+	highlight(cards.map(item => item.location), index => {
+		const choice = cards[index];
+		if (choice.overlay) confirmOverlay(view, choice.location, draft.card, choice.overlay, choice.standard);
+		else choice.standard();
+	});
+	for (const { location, overlay, standard } of cards) {
+		if (!overlay) continue;
+		const slot = targets.get(locationKey(location));
+		slot.classList.add('overlay-candidate');
+		slot.append(element('span', 'overlay-label', standard ? '叠放 / 普通' : '可叠放'));
+	}
+	if (standard >= 0) controls.append(element('span', 'standard-hint', '普通素材 · 选 ' + draft.routes[standard].count + ' 只'));
+	controls.append(element('span', 'overlay-hint', '叠放 · 选 1 只'));
+}
+
 export class Arena {
 	constructor() {
 		// 没有进入本席候选时不会提交请求，不能把它当作权威端拒绝。
@@ -424,7 +493,7 @@ export class Arena {
 			galleryActions.textContent = card.pile.classList.contains('extra_deck') ? this.extraDeckHint : '';
 		}, true);
 		document.addEventListener('click', event => {
-			if (controls.contains(event.target) || event.target.closest('#timing, #gallery, #preview, #guide, .overlays')) return;
+			if (controls.contains(event.target) || event.target.closest('#timing, #gallery, #preview, #guide, #overlay-confirm, .overlays')) return;
 			if (controls.matches('.summon-draft') && !event.target.closest('.available')) {
 				this.intent('cancel');
 				return;
@@ -436,6 +505,7 @@ export class Arena {
 
 	lock(locked) {
 		controls.inert = field.inert = galleryActions.inert = locked;
+		if (locked && overlayConfirm.open) overlayConfirm.close();
 	}
 
 	reveal(disclosures) {
@@ -449,6 +519,7 @@ export class Arena {
 
 	render(message, intent) {
 		this.intent = intent;
+		if (overlayConfirm.open) overlayConfirm.close();
 		const { view, pending, pending_error, draft, options, summonable = [], special_summonable = [] } = message;
 		if (gallery.open && gallery.querySelector('h2').textContent !== '展示卡片') gallery.close();
 		this.phaseNode = drawField(view, this.view);
@@ -486,23 +557,20 @@ export class Arena {
 		const destinations = draft.destinations ?? draft.columns.map(column => monsterZone(this.view, column));
 		const special = action === 'special_summon';
 		const { method, routes = [] } = draft;
-		const overlay = routes.indexOf('xyz_overlay');
-		const standard = routes.indexOf('xyz');
-		const dual = routes.length === 2 && overlay >= 0 && standard >= 0;
+		const overlay = routes.findIndex(route => route.method === 'xyz_overlay');
+		const standard = routes.findIndex(route => route.method === 'xyz');
+		const firstMaterial = overlay >= 0 && !draft.selected.length &&
+			(routes.length === 1 || (routes.length === 2 && standard >= 0));
 		const labels = { rule: '召唤手续', effect: '自身效果', synchro: '同调召唤', xyz: '超量召唤', xyz_overlay: '叠放超量召唤' };
 		const selectRoute = index => this.intent('select_route', { index });
 		controls.className = 'summon-draft';
-		controls.append(element('h2', '', labels[method] ?? actions[action]));
+		controls.append(element('h2', '', firstMaterial ? '选择超量素材' : labels[method] ?? actions[action]));
 		targets.get(locationKey(card)).classList.add('summoning');
-		if (routes.length && !method) {
-			if (dual) {
-				controls.append(element('span', '', '是否使用叠放手续？'),
-					button('是 · 叠放召唤', () => selectRoute(overlay), 'primary'),
-					button('否 · 按卡文选材', () => selectRoute(standard)));
-			} else {
-				for (const [index, kind] of routes.entries()) {
-					controls.append(button(labels[kind] + ' · ' + (index + 1), () => selectRoute(index)));
-				}
+		if (firstMaterial) {
+			chooseXyzMaterial(this.view, draft, standard, overlay, this.intent);
+		} else if (routes.length && !method) {
+			for (const [index, route] of routes.entries()) {
+				controls.append(button(labels[route.method] + ' · ' + (index + 1), () => selectRoute(index)));
 			}
 		} else if (draft.destination) {
 			const menu = element('div', 'positions');
@@ -521,12 +589,12 @@ export class Arena {
 			controls.append(element('span', '', candidates.length ? prompt + (destinations.length ? '或落点' : '') : '选择落点'));
 		}
 		const toggle = (index, selected) => this.intent(special ? 'toggle_input' : 'toggle_tribute', { index, selected });
-		highlight(candidates, index => toggle(index, false), special ? 'available' : 'tribute');
+		if (!firstMaterial) highlight(candidates, index => toggle(index, false), special ? 'available' : 'tribute');
 		for (const [index, location] of (draft.selected ?? draft.tributes).entries()) {
 			const slot = targets.get(locationKey(location));
 			slot.classList.add('available', 'released');
 			slot.onclick = () => toggle(index, true);
-			controls.append(button('撤回 · ' + describe(this.view, location), () => toggle(index, true)));
+			controls.append(undoCard(this.view, location, () => toggle(index, true)));
 		}
 		// 素材腾出的格可直接点选,撤回仍可在右侧进行。共享格不按同列主区定位。
 		for (const [index, destination] of destinations.entries()) {
@@ -535,10 +603,7 @@ export class Arena {
 			if (draft.destination && locationKey(destination) === locationKey(draft.destination)) slot.classList.add('chosen');
 			slot.onclick = () => this.intent(special ? 'select_destination' : 'select_column', { index });
 		}
-		if (dual && method === 'xyz_overlay') {
-			controls.append(button('放弃叠放，按卡文选材', () => selectRoute(standard)));
-		}
-		if (!routes.length || method) controls.append(button('上一步', () => this.intent('undo')));
+		if (!firstMaterial && (!routes.length || method)) controls.append(button('上一步', () => this.intent('undo')));
 		controls.append(button('取消', () => this.intent('cancel')));
 	}
 

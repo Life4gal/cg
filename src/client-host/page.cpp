@@ -130,7 +130,23 @@ namespace cg::host
 
 				for (const auto& entry: special->routes)
 				{
-					value["routes"].push_back(method(entry));
+					nlohmann::json route
+					{
+							{"method", method(entry)}
+					};
+
+					// 草稿只包含可完成的路线,尚未选材时,可用首张素材直接确定超量手续
+					if (const auto* xyz = std::get_if<execution::XyzRequirement>(&entry.requirement);
+						xyz && special->routes.size() > 1 && special->selected.empty())
+					{
+						route["count"] = xyz->count;
+						for (const auto& slot: xyz->candidates)
+						{
+							route["candidates"].push_back(flow::CardLocation::monster(session_.current()->view.viewer, slot));
+						}
+					}
+
+					value["routes"].push_back(std::move(route));
 				}
 				if (special->route)
 				{
@@ -345,7 +361,27 @@ namespace cg::host
 		{
 			if (kind == "select_route")
 			{
-				return session_.select_route(index);
+				if (!message.contains("material"))
+				{
+					return session_.select_route(index);
+				}
+
+				// 先校验当前帧中的路线和素材下标,非法选择不能清空原草稿
+				if (special->routes.size() < 2 || index >= special->routes.size() || !special->selected.empty())
+				{
+					return false;
+				}
+
+				const auto* xyz = std::get_if<execution::XyzRequirement>(&special->routes[index].requirement);
+				const auto& material = message.at("material");
+				if (!xyz || !material.is_number_unsigned() || material >= xyz->candidates.size())
+				{
+					return false;
+				}
+
+				const auto& slot = xyz->candidates[material.get<std::size_t>()];
+				const auto card = flow::CardLocation::monster(session_.current()->view.viewer, slot);
+				return session_.select_route(index) && session_.toggle_input(card);
 			}
 			if (kind == "toggle_input")
 			{

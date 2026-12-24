@@ -157,9 +157,13 @@ async function checkInfinity(left, right, opening, waiting, second) {
 	await respond([]);
 	const pick = await right.receive(question('card_selection'));
 	assert.equal(pick.pending.candidates.length, 5);
-	right.intent(pick, 'reply', { indices: [0, 1, 2, 3, 4] });
-	for (let i = 0; i < 5; ++i) {
-		right.intent(await right.receive(question('field_location')), 'reply', { indices: [0] });
+	const codeAt = (state, card) => card.code ?? state.view.zones.find(zone => zone.player === card.player && zone.zone === card.zone).cards[card.index].code;
+	const order = [4, 1, 3, 2, 0];
+	right.intent(pick, 'reply', { indices: order });
+	for (const index of order) {
+		const location = await right.receive(question('field_location'));
+		assert.equal(codeAt(location, location.pending.card), codeAt(pick, pick.pending.candidates[index]));
+		right.intent(location, 'reply', { indices: [0] });
 	}
 
 	async function edit(state, kind, fields) {
@@ -187,18 +191,37 @@ async function checkInfinity(left, right, opening, waiting, second) {
 	assert.equal(both.special_summonable.length, 2);
 	const start = await edit(both, 'begin_special_summon', { index: 1 });
 	assert.equal(start.draft.card.index, 1);
-	assert.deepEqual(start.draft.routes, ['xyz', 'xyz_overlay']);
+	const routes = start.draft.routes.map(route => route.method);
+	assert.deepEqual(routes, ['xyz', 'xyz_overlay']);
 	assert.equal(start.draft.method, undefined);
-	const overlay = await edit(start, 'select_route', { index: start.draft.routes.indexOf('xyz_overlay') });
-	const selected = await select(overlay, 1);
-	const standard = await edit(selected, 'select_route', { index: start.draft.routes.indexOf('xyz') });
-	assert.deepEqual(standard.draft.selected, []);
-	assert.deepEqual(standard.draft.destinations, []);
-	const cancelled = await edit(standard, 'cancel');
+	const overlay = routes.indexOf('xyz_overlay'), standard = routes.indexOf('xyz');
+	const regular = start.draft.routes[standard];
+	const hosts = start.draft.routes[overlay];
+	assert.equal(regular.count, 3);
+	assert.equal(regular.candidates.length, 3);
+	assert.equal(hosts.candidates.length, 1);
+	const host = both.view.field.find(slot => slot.card?.code === nova);
+	assert.equal(hosts.candidates[0].column, host.column);
+	right.intent(start, 'select_route', { index: overlay, material: 1 });
+	const rejected = await right.receive();
+	assert.ok(rejected.notice);
+	assert.deepEqual(rejected.draft, start.draft);
+	const selected = await edit(rejected, 'select_route', { index: overlay, material: 0 });
+	assert.deepEqual(selected.draft.selected, hosts.candidates);
+	assert.ok(selected.draft.destinations.length);
+	const undone = await edit(selected, 'undo');
+	assert.deepEqual(undone.draft.routes, start.draft.routes);
+	const first = await edit(undone, 'select_route', { index: standard, material: 2 });
+	assert.deepEqual(first.draft.selected, [regular.candidates[2]]);
+	assert.deepEqual(first.draft.candidates, regular.candidates.slice(0, 2));
+	assert.deepEqual(first.draft.destinations, []);
+	const reset = await edit(first, 'toggle_input', { selected: true, index: 0 });
+	assert.deepEqual(reset.draft.routes, start.draft.routes);
+	const cancelled = await edit(reset, 'cancel');
 	assert.equal(cancelled.draft, null);
 	assert.deepEqual(cancelled.view, both.view);
 	const again = await edit(cancelled, 'begin_special_summon', { index: 0 });
-	await submit(await select(await edit(again, 'select_route', { index: again.draft.routes.indexOf('xyz') }), 3));
+	await submit(await select(await edit(again, 'select_route', { index: standard, material: 0 }), 2));
 	await respond([0]);
 	const retry = await right.receive(main);
 	const remaining = await edit(retry, 'begin_special_summon', { index: 0 });
