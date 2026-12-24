@@ -114,6 +114,18 @@ main::before {
 	transition: transform .2s, filter .2s;
 }
 .card img { width: 100%; height: 100%; display: block; border-radius: inherit; font-size: 10px; }
+.card .missing-picture {
+	position: absolute; inset: 5%; display: grid; align-content: center;
+	text-align: center; font-size: 12px; overflow-wrap: anywhere; color: var(--gold);
+}
+#guide {
+	position: absolute; top: 2%; left: 1%; z-index: 4; max-width: min(380px, 85vw);
+	border: 1px solid #cdae7370; background: var(--panel); font-size: 13px; line-height: 1.65;
+}
+#guide summary { padding: 6px 12px; cursor: pointer; color: var(--gold); }
+#guide ol { max-height: 60vh; overflow: auto; margin: 0 12px 12px 0; padding-left: 2.5em; }
+#guide li + li { margin-top: 6px; }
+#guide li::marker { color: var(--jade); }
 .card.defense { transform: rotate(90deg); }
 .back {
 	border: 2px solid #a7804b;
@@ -249,6 +261,11 @@ dialog { max-width: 78vw; }
 dialog::backdrop { background: #010713b8; }
 dialog div { display: flex; justify-content: center; flex-wrap: wrap; gap: 10px; margin: 15px; }
 dialog .card { height: min(32vh, 25vw); }
+#gallery .inspected { outline: 3px solid var(--gold); outline-offset: 2px; }
+#gallery-actions:not(:empty) {
+	display: flex; justify-content: center; align-items: center; gap: 8px;
+	min-height: 44px; color: var(--jade); font-size: 14px; line-height: 1.6;
+}
 .damage { position: absolute; top: 0; color: #ff957a; font-size: 30px; animation: float 1.6s forwards; }
 .arrival { animation: pulse .8s; }
 .arrival::after {
@@ -271,6 +288,7 @@ dialog .card { height: min(32vh, 25vw); }
 @media (max-aspect-ratio: 6/5) {
 	:root { --tile: min(12.3vw, 9vh); --column: 12.3vw; }
 	#field { top: 40%; }
+	#guide { top: 10%; }
 	#controls, #preview { top: auto; bottom: 1%; max-height: 25%; transform: none; width: 47%; padding: 6px; }
 	#controls { gap: 4px; }
 	#controls h2 { font-size: 12px; }

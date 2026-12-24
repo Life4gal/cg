@@ -11,6 +11,7 @@ add_executable(
 
 	main.cpp
 	serve.mjs
+	scenarios.mjs
 	client.mjs
 	arena.mjs
 	index.html

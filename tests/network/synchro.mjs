@@ -3,6 +3,7 @@ import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { createInterface } from 'node:readline';
 import { attach } from './seat.mjs';
+import { scenarios } from '../../src/render/web/scenarios.mjs';
 
 const options = { windowsHide: true, stdio: ['pipe', 'pipe', 'inherit'] };
 const server = spawn(process.argv[2], [], options);
@@ -11,14 +12,10 @@ const children = [server, ...hosts];
 const stopped = Promise.all(children.map(child => once(child, 'exit')));
 const output = createInterface({ input: server.stdout })[Symbol.asyncIterator]();
 const tuner = 87979586, other = 43096270, star = 44508094;
-const deck = [tuner, other, tuner, other, tuner, other];
 const effect = process.argv[5] === 'formula';
 const guard = 21615956, servant = 32274490, rock = 13039848, formula = 50091196;
-const materials = [guard, servant, rock, rock, guard, servant, rock, rock];
-const room = effect ? {
-	session: 1, tickets: ['left', 'right'], seed: 42,
-	decks: [materials, Array(10).fill(rock)], extra_decks: [[formula, star, star], []],
-} : { session: 1, tickets: ['left', 'right'], seed: 42, decks: [deck, deck], extra_decks: [[star, star], [star]] };
+const { decks, extra_decks } = scenarios.get(effect ? 'formula' : 'synchro');
+const room = { session: 1, tickets: ['left', 'right'], seed: 42, decks, extra_decks };
 const zone = (state, name, player = 'first') => state.view.zones.find(z => z.player === player && z.zone === name);
 const main = player => state => !state.locked && state.view.turn_player === player && state.view.phase === 'main_1';
 
@@ -40,10 +37,13 @@ function end(page, state) {
 async function active(left, right, seat) {
 	const opening = await left.receive(main('first'));
 	assert.deepEqual(opening.special_summonable, []);
-	end(left, await summon(left, opening, tuner));
+	const oneMaterial = await summon(left, opening, tuner);
+	assert.deepEqual(oneMaterial.special_summonable, []);
+	assert.equal(oneMaterial.notice, '');
+	end(left, oneMaterial);
 	end(right, await right.receive(main('second')));
 	const before = await summon(left, await left.receive(main('first')), other);
-	assert.equal(before.special_summonable.length, 2);
+	assert.deepEqual(before.special_summonable.map(card => card.index), [0, 1]);
 	const waiting = await right.receive(state => !state.locked && state.view.field.filter(slot => slot.card).length === 2);
 	assert.deepEqual(zone(waiting, 'extra_deck').cards, []);
 	const begin = { index: 1 };

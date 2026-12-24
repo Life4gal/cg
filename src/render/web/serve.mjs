@@ -6,23 +6,28 @@ import { createServer } from 'node:http';
 import { dirname, resolve } from 'node:path';
 import { createInterface } from 'node:readline';
 import { parseArgs } from 'node:util';
+import { scenarios } from './scenarios.mjs';
 
 // 本机双人演练。只有宿主持有完整开局配置，网页各自绑定一个席位。
 const { positionals, values } = parseArgs({
 	allowPositionals: true,
-	options: { 'client-host': { type: 'string' }, launcher: { type: 'boolean' }, 'no-browser': { type: 'boolean' } },
+	options: {
+		scenario: { type: 'string', default: 'default' },
+		'client-host': { type: 'string' }, launcher: { type: 'boolean' }, 'no-browser': { type: 'boolean' },
+	},
 });
+const scenario = scenarios.get(values.scenario);
+if (!scenario) {
+	console.error('可选对局 ' + [...scenarios.keys()].join(' | '));
+	process.exit(1);
+}
 const root = resolve(import.meta.dirname, '../../..');
 const assets = resolve(positionals[1] ?? resolve(root, 'tests/assets'));
 const cardTexts = JSON.parse(await readFile(resolve(assets, 'cards.zh-CN.json'), 'utf8'));
 const executable = resolve(positionals[0] ?? resolve(root, 'out/build/x64-Debug/src/server/cg-server.exe'));
 const hostExecutable = values['client-host'] ?? resolve(dirname(executable), '../client-host/cg-client-host.exe');
-const deck = [8240199, 71039903, 2295440, 97017120, 55144522, 89631139, 83764718, 33508719,
-	97017120, 8240199, 71039903, 2295440, 89631139, 97017120, 71039903, 8240199];
-const room = {
-	session: 1, tickets: [randomUUID(), randomUUID()], seed: 42,
-	decks: [deck, deck], extra_decks: [[23995346], [23995346]],
-};
+const { cards, decks, extra_decks, guide } = scenario;
+const room = { session: 1, tickets: [randomUUID(), randomUUID()], seed: 42, decks, extra_decks };
 
 // 只接受卡密与固定的客户端资源名，不向浏览器提供目录访问或房间配置。
 const files = new Map([
@@ -33,7 +38,9 @@ const web = createServer(async (request, response) => {
 	const file = files.get(request.url);
 	const card = /^\/cards\/(\d{1,10})\.(jpg|json)$/.exec(request.url);
 	try {
-		if (file) {
+		if (request.url === '/guide.json') {
+			response.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify(guide ?? null));
+		} else if (file) {
 			const data = await readFile(resolve(import.meta.dirname, file[0]));
 			response.writeHead(200, { 'Content-Type': file[1] + '; charset=utf-8' }).end(data);
 		} else if (card?.[2] === 'jpg') {
@@ -103,7 +110,7 @@ async function startSeat(port, origin, ticket, seat) {
 	throw new Error('操作客户端未返回端口');
 }
 
-server.stdin.write(JSON.stringify({ rooms: [room] }) + '\n');
+server.stdin.write(JSON.stringify({ cards: resolve(root, cards), rooms: [room] }) + '\n');
 const lines = createInterface({ input: server.stdout });
 lines.on('line', line => {
 	const { port } = JSON.parse(line);
@@ -120,6 +127,7 @@ lines.on('line', line => {
 			if (stopping) return;
 			console.log('先手', links[0]);
 			console.log('后手', links[1]);
+			if (guide) console.log(guide.title, ...guide.steps);
 			console.log('输入 stop 结束并核对重放。');
 			if (values.launcher && !values['no-browser']) openSeats(links);
 		} catch (error) {

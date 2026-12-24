@@ -14,6 +14,7 @@ const field = document.querySelector('#field');
 const preview = document.querySelector('#preview');
 const controls = document.querySelector('#controls');
 const gallery = document.querySelector('#gallery');
+const galleryActions = document.querySelector('#gallery-actions');
 const texts = new Map();
 
 function element(tag, className, text = '') {
@@ -41,6 +42,9 @@ function face(code) {
 	if (code) {
 		const image = new Image();
 		image.alt = String(code);
+		image.onerror = () => {
+			cardText(code).then(data => image.replaceWith(element('span', 'missing-picture', data.name ?? String(code))));
+		};
 		image.src = '/cards/' + code + '.jpg';
 		node.append(image);
 	}
@@ -65,7 +69,7 @@ function identify(node, code) {
 }
 
 document.addEventListener('click', event => {
-	if (preview.contains(event.target)) return;
+	if (preview.contains(event.target) || event.target.closest('#guide')) return;
 	const card = event.target.closest('[data-code]');
 	if (card) inspect(Number(card.dataset.code));
 	else preview.hidden = true;
@@ -78,7 +82,9 @@ gallery.addEventListener('close', () => {
 	}
 });
 
-function showCards(title, cards) {
+function showCards(title, cards, hint = '') {
+	galleryActions.textContent = hint;
+	for (const card of cards) card.classList.remove('inspected');
 	preview.hidden = true;
 	gallery.append(preview);
 	const list = gallery.querySelector('div');
@@ -171,7 +177,7 @@ function pile(view, player, name) {
 			return card;
 		});
 		node.classList.add('inspectable');
-		node.onclick = () => showCards(zones[name], faces);
+		node.onclick = () => showCards(zones[name], faces, name === 'extra_deck' ? '点选卡片查看详情和可用操作' : '');
 	}
 	return node;
 }
@@ -390,8 +396,17 @@ function showAttack({ attacker, target }) {
 
 export class Arena {
 	constructor() {
+		// 没有进入本席候选时不会提交请求，不能把它当作权威端拒绝。
+		gallery.addEventListener('click', event => {
+			const card = event.target.closest('[data-code]');
+			if (!card?.pile) return;
+			gallery.querySelector('.inspected')?.classList.remove('inspected');
+			card.classList.add('inspected');
+			if (card.onclick) return;
+			galleryActions.textContent = card.pile.classList.contains('extra_deck') ? this.extraDeckHint : '';
+		}, true);
 		document.addEventListener('click', event => {
-			if (controls.contains(event.target) || event.target.closest('#timing, #gallery, #preview')) return;
+			if (controls.contains(event.target) || event.target.closest('#timing, #gallery, #preview, #guide')) return;
 			if (controls.matches('.summon-draft') && !event.target.closest('.available')) {
 				this.intent('cancel');
 				return;
@@ -402,7 +417,7 @@ export class Arena {
 	}
 
 	lock(locked) {
-		controls.inert = field.inert = locked;
+		controls.inert = field.inert = galleryActions.inert = locked;
 	}
 
 	reveal(disclosures) {
@@ -420,6 +435,11 @@ export class Arena {
 		if (gallery.open && gallery.querySelector('h2').textContent !== '展示卡片') gallery.close();
 		this.phaseNode = drawField(view, this.view);
 		this.view = view;
+		if (pending || draft) this.extraDeckHint = '这张卡不在当前可选范围内，请先完成当前选择。';
+		else if (view.outcome) this.extraDeckHint = '对局已结束，只能查看卡片。';
+		else if (message.status === 'waiting' || view.turn_player !== view.viewer) this.extraDeckHint = '正在等待对方操作，当前只能查看卡片。';
+		else if (!['main_1', 'main_2'].includes(view.phase)) this.extraDeckHint = '当前为' + phases[view.phase] + '，无法主动特殊召唤这张卡。';
+		else this.extraDeckHint = '当前无法特殊召唤这张卡。请检查召唤条件、场上素材和可用区域。';
 		this.sources = new Map();
 		preview.hidden = true;
 		controls.className = '';
@@ -544,23 +564,26 @@ export class Arena {
 				target.classList.add('action-available');
 				for (const action of choices.keys()) target.classList.add('action-' + action);
 			}
-			node.onclick = () => {
-				if (gallery.open) gallery.close();
-				this.showActions(node, choices);
-			};
+			node.onclick = () => this.showActions(node, choices);
 		}
 	}
 
 	showActions(node, choices) {
-		controls.className = 'card-menu';
-		const bounds = (node.pile ?? node).getBoundingClientRect();
-		controls.style.setProperty('--anchor', (bounds.left + bounds.width / 2) + 'px');
-		controls.replaceChildren();
+		const menu = node.pile ? galleryActions : controls;
+		if (!node.pile) {
+			controls.className = 'card-menu';
+			const bounds = node.getBoundingClientRect();
+			controls.style.setProperty('--anchor', (bounds.left + bounds.width / 2) + 'px');
+		}
+		menu.replaceChildren();
 		for (const [action, entries] of choices) {
 			const attack = action === 'declare_attack';
 			const immediate = entries.length === 1 && !destination(entries[0].item);
 			const select = immediate ? entries[0].submit : () => this.showChoices(action, entries);
-			controls.append(button(attack && immediate ? '直接攻击' : actions[action], select, 'action-' + action));
+			menu.append(button(attack && immediate ? '直接攻击' : actions[action], () => {
+				if (gallery.open) gallery.close();
+				select();
+			}, 'action-' + action));
 		}
 	}
 

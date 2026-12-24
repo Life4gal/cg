@@ -20,10 +20,18 @@
 			<option value="on">全时点</option>
 			<option value="off">关闭时点</option>
 		</select>
+		<details id="guide" hidden>
+			<summary></summary>
+			<ol></ol>
+		</details>
 		<aside id="preview" hidden></aside>
 		<section id="controls" aria-live="polite"></section>
 		<section id="notice" role="status">连接中…</section>
-		<dialog id="gallery" closedby="any" aria-labelledby="gallery-title"><h2 id="gallery-title"></h2><div></div></dialog>
+		<dialog id="gallery" closedby="any" aria-labelledby="gallery-title">
+			<h2 id="gallery-title"></h2>
+			<div></div>
+			<footer id="gallery-actions" aria-live="polite"></footer>
+		</dialog>
 	</main>
 </body>
 </html>

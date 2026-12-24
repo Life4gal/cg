@@ -71,6 +71,13 @@ if(CG_NODE_WEBSOCKET STREQUAL "function")
 			COMMAND "${CG_NODE_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/web.mjs" $<TARGET_FILE:cg-web>
 		)
 		set_tests_properties(web_launch PROPERTIES TIMEOUT 30)
+		foreach(scenario IN ITEMS special synchro formula)
+			add_test(
+				NAME web_${scenario}
+				COMMAND "${CG_NODE_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/web.mjs" $<TARGET_FILE:cg-web> ${scenario}
+			)
+			set_tests_properties(web_${scenario} PROPERTIES TIMEOUT 30)
+		endforeach()
 	endif()
 else()
 	message(STATUS "Node.js 22+ required for websocket_match and websocket_trigger")

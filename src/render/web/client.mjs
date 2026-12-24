@@ -5,6 +5,19 @@ const port = Number(params.get('port'));
 const token = params.get('token');
 const displayKey = 'shown:' + token;
 const arena = new Arena();
+const guide = document.querySelector('#guide');
+fetch('/guide.json').then(response => response.json()).then(data => {
+	if (!data) return;
+	guide.querySelector('summary').textContent = '演练 · ' + data.title;
+	const list = guide.querySelector('ol');
+	for (const text of data.steps) {
+		const step = document.createElement('li');
+		step.textContent = text;
+		list.append(step);
+	}
+	guide.hidden = false;
+}).catch(error => console.warn('无法加载演练说明', error));
+
 const notice = document.querySelector('#notice');
 const timing = document.querySelector('#timing');
 let socket;
@@ -45,6 +58,8 @@ function present(state) {
 	timing.value = state.timing;
 	lock(state.locked);
 	status(state.notice);
+	if (state.notice && !state.locked) console.warn('本席操作反馈', state.notice);
+	if (state.pending_error) console.error('无法显示当前待答', state.pending_error);
 	if (!state.view || keepSelection) return;
 	document.title = (state.view.viewer === 'first' ? '先手' : '后手') + ' · 星轨双人决斗';
 	arena.render(state, intent);
