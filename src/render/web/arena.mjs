@@ -40,13 +40,19 @@ function cardText(code) {
 function face(code) {
 	const node = element('span', code ? 'card' : 'card back');
 	if (code) {
-		const image = new Image();
-		image.alt = String(code);
-		image.onerror = () => {
-			cardText(code).then(data => image.replaceWith(element('span', 'missing-picture', data.name ?? String(code))));
-		};
-		image.src = '/cards/' + code + '.jpg';
-		node.append(image);
+		cardText(code).then(data => {
+			const name = data.name ?? String(code);
+			const label = () => element('span', 'missing-picture', name);
+			if (data.fixture) {
+				node.prepend(label());
+				return;
+			}
+			const image = new Image();
+			image.alt = name;
+			image.onerror = () => image.replaceWith(label());
+			image.src = '/cards/' + code + '.jpg';
+			node.prepend(image);
+		});
 	}
 	return node;
 }
@@ -159,6 +165,18 @@ function slotNode(slot, previous) {
 		if (previous && !findSlot(previous, slot)?.card) node.classList.add('arrival');
 		identify(node, card.code);
 		node.append(image);
+		if (slot.overlays?.length) {
+			const inspectMaterials = event => {
+				event.stopPropagation();
+				showCards('超量素材', slot.overlays.map(({ code, owner }) => {
+					const material = face(code);
+					identify(material, code);
+					material.append(element('span', 'count', owner === 'first' ? '持有者 · 先手' : '持有者 · 后手'));
+					return material;
+				}));
+			};
+			node.append(button('素材 ' + slot.overlays.length, inspectMaterials, 'count overlays'));
+		}
 	}
 	return node;
 }
@@ -406,7 +424,7 @@ export class Arena {
 			galleryActions.textContent = card.pile.classList.contains('extra_deck') ? this.extraDeckHint : '';
 		}, true);
 		document.addEventListener('click', event => {
-			if (controls.contains(event.target) || event.target.closest('#timing, #gallery, #preview, #guide')) return;
+			if (controls.contains(event.target) || event.target.closest('#timing, #gallery, #preview, #guide, .overlays')) return;
 			if (controls.matches('.summon-draft') && !event.target.closest('.available')) {
 				this.intent('cancel');
 				return;
@@ -466,15 +484,25 @@ export class Arena {
 	showSummon(draft) {
 		const { card, action, candidates, position } = draft;
 		const destinations = draft.destinations ?? draft.columns.map(column => monsterZone(this.view, column));
-		const synchro = card.zone === 'extra_deck';
 		const special = action === 'special_summon';
+		const { method, routes = [] } = draft;
+		const overlay = routes.indexOf('xyz_overlay');
+		const standard = routes.indexOf('xyz');
+		const dual = routes.length === 2 && overlay >= 0 && standard >= 0;
+		const labels = { rule: '召唤手续', effect: '自身效果', synchro: '同调召唤', xyz: '超量召唤', xyz_overlay: '叠放超量召唤' };
+		const selectRoute = index => this.intent('select_route', { index });
 		controls.className = 'summon-draft';
-		controls.append(element('h2', '', synchro ? '同调召唤' : actions[action]));
+		controls.append(element('h2', '', labels[method] ?? actions[action]));
 		targets.get(locationKey(card)).classList.add('summoning');
-		if (draft.routes?.length) {
-			for (const [index, kind] of draft.routes.entries()) {
-				const label = kind === 'rule' ? '召唤手续' : '自身效果';
-				controls.append(button(label + ' · ' + (index + 1), () => this.intent('select_route', { index })));
+		if (routes.length && !method) {
+			if (dual) {
+				controls.append(element('span', '', '是否使用叠放手续？'),
+					button('是 · 叠放召唤', () => selectRoute(overlay), 'primary'),
+					button('否 · 按卡文选材', () => selectRoute(standard)));
+			} else {
+				for (const [index, kind] of routes.entries()) {
+					controls.append(button(labels[kind] + ' · ' + (index + 1), () => selectRoute(index)));
+				}
 			}
 		} else if (draft.destination) {
 			const menu = element('div', 'positions');
@@ -486,7 +514,10 @@ export class Arena {
 			controls.append(element('span', '', '选择表示形式'), menu);
 			if (position) controls.append(button('确认特殊召唤', () => this.intent('confirm'), 'primary'));
 		} else {
-			const prompt = synchro ? (draft.selected.length ? '选择非调整' : '选择调整') : special ? '选择手牌' : '选择祭品';
+			let prompt = special ? '选择手牌' : '选择祭品';
+			if (method === 'synchro') prompt = draft.selected.length ? '选择非调整' : '选择调整';
+			if (method === 'xyz') prompt = '选择超量素材 · ' + draft.selected.length + ' / ' + draft.count;
+			if (method === 'xyz_overlay') prompt = '选择要叠放的怪兽';
 			controls.append(element('span', '', candidates.length ? prompt + (destinations.length ? '或落点' : '') : '选择落点'));
 		}
 		const toggle = (index, selected) => this.intent(special ? 'toggle_input' : 'toggle_tribute', { index, selected });
@@ -504,7 +535,11 @@ export class Arena {
 			if (draft.destination && locationKey(destination) === locationKey(draft.destination)) slot.classList.add('chosen');
 			slot.onclick = () => this.intent(special ? 'select_destination' : 'select_column', { index });
 		}
-		controls.append(button('上一步', () => this.intent('undo')), button('取消', () => this.intent('cancel')));
+		if (dual && method === 'xyz_overlay') {
+			controls.append(button('放弃叠放，按卡文选材', () => selectRoute(standard)));
+		}
+		if (!routes.length || method) controls.append(button('上一步', () => this.intent('undo')));
+		controls.append(button('取消', () => this.intent('cancel')));
 	}
 
 	offer(options, summonable, specialSummonable) {

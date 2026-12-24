@@ -457,6 +457,13 @@ namespace cg::client
 					.non_tuners = {selected.begin() + 1, selected.end()}
 			};
 		}
+		else if (std::holds_alternative<execution::XyzRequirement>(route.requirement))
+		{
+			action.parameters = flow::action::SpecialSummon::xyz_materials_type
+			{
+					.cards = special->selected
+			};
+		}
 		else if (std::holds_alternative<flow::SpecialSummonRouteView::HandSelection>(route.requirement))
 		{
 			action.parameters = flow::action::SpecialSummon::inputs_type

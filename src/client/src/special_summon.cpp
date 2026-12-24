@@ -11,6 +11,11 @@ namespace cg::client
 			return synchro->can_complete(occupied_, {});
 		}
 
+		if (const auto* xyz = std::get_if<execution::XyzRequirement>(&route.requirement))
+		{
+			return xyz->can_complete({});
+		}
+
 		const auto* selection = std::get_if<flow::SpecialSummonRouteView::HandSelection>(&route.requirement);
 		return !empty_.empty() && (!selection || selection->candidates.size() >= selection->min);
 	}
@@ -18,6 +23,7 @@ namespace cg::client
 	auto SummonField::special_summon_candidates(const flow::ActionContext& actions) const noexcept -> Session::cards_type
 	{
 		Session::cards_type result;
+		// 按完整来源位置合并同一实例的多条路线,额外卡组中同名的不同实例仍可分别点选
 		for (const auto& route: actions.special_summons)
 		{
 			if (!std::ranges::contains(result, route.card) && can_special_summon(route))
@@ -33,34 +39,50 @@ namespace cg::client
 	{
 		const auto& route = draft.routes[*draft.route];
 
-		if (const auto* synchro = std::get_if<execution::SynchroRequirement>(&route.requirement))
+
+		if (
+			std::holds_alternative<execution::SynchroRequirement>(route.requirement) ||
+			std::holds_alternative<execution::XyzRequirement>(route.requirement)
+		)
 		{
-			execution::SynchroRequirement::locations_type selected;
+			std::vector<domain::AnyMonsterLocation> selected;
 			for (const auto& card: draft.selected)
 			{
-				const auto slot = *card.monster_slot(player_);
-				selected.push_back(slot);
+				selected.push_back(*card.monster_slot(player_));
 			}
 
-			if (synchro->accepts(selected))
+			const auto* synchro = std::get_if<execution::SynchroRequirement>(&route.requirement);
+			const auto* xyz = std::get_if<execution::XyzRequirement>(&route.requirement);
+
+			if (synchro ? synchro->accepts(selected) : xyz->accepts(selected))
 			{
 				draft.destinations = occupied_.destinations(selected);
 				return;
 			}
 
-			for (const auto& candidate: synchro->candidates)
+			// 临时加入一格,只向玩家展示选中后仍能完成整组的候选
+			const auto offer = [&](const domain::AnyMonsterLocation& slot) noexcept -> void
 			{
-				if (candidate.tuner != selected.empty() || std::ranges::contains(selected, candidate.location))
+				selected.push_back(slot);
+				if (synchro ? synchro->can_complete(occupied_, selected) : xyz->can_complete(selected))
 				{
-					continue;
-				}
-
-				selected.push_back(candidate.location);
-				if (synchro->can_complete(occupied_, selected))
-				{
-					draft.candidates.push_back(flow::CardLocation::monster(player_, candidate.location));
+					draft.candidates.push_back(flow::CardLocation::monster(player_, slot));
 				}
 				selected.pop_back();
+			};
+			if (synchro)
+			{
+				for (const auto& candidate: synchro->candidates)
+				{
+					offer(candidate.location);
+				}
+			}
+			else
+			{
+				for (const auto& slot: xyz->candidates)
+				{
+					offer(slot);
+				}
 			}
 
 			return;
@@ -152,6 +174,7 @@ namespace cg::client
 			return false;
 		}
 
+		// index 只在当前草稿的可行路线中有效,提交时使用对应的脚本引用
 		draft->route = index;
 		draft->selected.clear();
 		refresh_special_summon_choices(*draft);

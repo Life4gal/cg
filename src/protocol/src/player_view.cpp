@@ -65,6 +65,10 @@ namespace cg::protocol
 			{
 				return "field_spell";
 			}
+			case domain::Zone::OVERLAY:
+			{
+				return "overlay";
+			}
 			default: // NOLINT(clang-diagnostic-covered-switch-default)
 			{
 				std::unreachable();
@@ -199,6 +203,7 @@ namespace cg::flow
 				{"zone", name(slot.zone)},
 				{"card", slot.card ? nlohmann::json(*slot.card) : nlohmann::json(nullptr)}
 		};
+
 		if (slot.player)
 		{
 			result["player"] = name(*slot.player);
@@ -206,6 +211,20 @@ namespace cg::flow
 		if (slot.column)
 		{
 			result["column"] = std::to_underlying(*slot.column);
+		}
+		if (!slot.overlays.empty())
+		{
+			auto& overlays = result["overlays"];
+
+			for (const auto& material: slot.overlays)
+			{
+				overlays.push_back(
+					{
+							{"code", std::to_underlying(material.code)},
+							{"owner", name(material.owner)}
+					}
+				);
+			}
 		}
 	}
 

@@ -357,12 +357,7 @@ namespace cg::state
 		place(card, card.controller(), placement, rdp);
 	}
 
-	auto Modify::move_to(
-		CardInstance& card,
-		const domain::Player controller,
-		const utility::EnumMask<domain::Reason> reason,
-		const domain::Placement placement
-	) noexcept -> void
+	auto Modify::record_move(CardInstance& card, const utility::EnumMask<domain::Reason> reason) noexcept -> void
 	{
 		const auto data = get_data();
 		const auto turn_id = data.turn_id.get();
@@ -377,8 +372,56 @@ namespace cg::state
 				.placement = card.placement(),
 				.effect = std::nullopt
 		};
+	}
 
+	auto Modify::place_in_graveyard(CardInstance& card, const utility::EnumMask<domain::Reason> reason) noexcept -> void
+	{
+		record_move(card, reason);
+
+		const auto data = get_data();
+		const auto& field = data.field.get();
+
+		const auto index = field.count_zone_card(card.owner(), domain::Zone::GRAVEYARD);
+		const domain::GraveyardPlacement placement{.index = static_cast<domain::GraveyardPlacement::size_type>(index)};
+		place(card, card.owner(), placement, domain::ReturnDeckPlacement::BOTTOM);
+	}
+
+	auto Modify::release_overlays(CardInstance& card) noexcept -> void
+	{
+		auto& card_state = get_card_state(card);
+		auto& overlays = card_state.overlays;
+
+		if (overlays.empty() || is_monster_zone(card))
+		{
+			return;
+		}
+
+		// 附属卡不占场地槽位,逐张放入墓地时宿主的列表保持不变
+		for (const auto material: overlays)
+		{
+			place_in_graveyard(acquire(material), {domain::Reason::RULE});
+		}
+
+		overlays.clear();
+	}
+
+	auto Modify::move_to(
+		CardInstance& card,
+		const domain::Player controller,
+		const utility::EnumMask<domain::Reason> reason,
+		const domain::Placement placement
+	) noexcept -> bool
+	{
+		if (zone_of(card) == domain::Zone::OVERLAY)
+		{
+			return false;
+		}
+
+		record_move(card, reason);
 		this->place(card, controller, placement);
+
+		release_overlays(card);
+		return true;
 	}
 
 	auto Modify::move_to(
@@ -387,36 +430,31 @@ namespace cg::state
 		const utility::EnumMask<domain::Reason> reason,
 		const domain::AnyBagPlacement placement,
 		const domain::ReturnDeckPlacement rdp
-	) noexcept -> void
+	) noexcept -> bool
 	{
-		const auto data = get_data();
-		const auto turn_id = data.turn_id.get();
-
-		auto& card_state = get_card_state(card);
-
-		card_state.move_provenance =
+		if (zone_of(card) == domain::Zone::OVERLAY)
 		{
-				.controller = card.controller(),
-				.reason = reason,
-				.turn_id = turn_id,
-				.placement = card.placement(),
-				.effect = std::nullopt
-		};
+			return false;
+		}
 
+		record_move(card, reason);
 		this->place(card, controller, placement, rdp);
+
+		release_overlays(card);
+		return true;
 	}
 
-	auto Modify::move_to_deck(CardInstance& card, const utility::EnumMask<domain::Reason> reason) noexcept -> void
+	auto Modify::move_to_deck(CardInstance& card, const utility::EnumMask<domain::Reason> reason) noexcept -> bool
 	{
-		move_to(card, card.owner(), reason, domain::DeckPlacement{}, domain::ReturnDeckPlacement::BOTTOM);
+		return move_to(card, card.owner(), reason, domain::DeckPlacement{}, domain::ReturnDeckPlacement::BOTTOM);
 	}
 
-	auto Modify::move_to_deck_top(CardInstance& card, const utility::EnumMask<domain::Reason> reason) noexcept -> void
+	auto Modify::move_to_deck_top(CardInstance& card, const utility::EnumMask<domain::Reason> reason) noexcept -> bool
 	{
-		move_to(card, card.owner(), reason, domain::DeckPlacement{}, domain::ReturnDeckPlacement::TOP);
+		return move_to(card, card.owner(), reason, domain::DeckPlacement{}, domain::ReturnDeckPlacement::TOP);
 	}
 
-	auto Modify::move_to_extra_deck(CardInstance& card, const utility::EnumMask<domain::Reason> reason, const domain::Position position) noexcept -> void
+	auto Modify::move_to_extra_deck(CardInstance& card, const utility::EnumMask<domain::Reason> reason, const domain::Position position) noexcept -> bool
 	{
 		const auto data = get_data();
 		const auto& field = data.field.get();
@@ -424,10 +462,10 @@ namespace cg::state
 		const auto index = field.count_zone_card(card.owner(), domain::Zone::EXTRA_DECK);
 		const domain::ExtraDeckPlacement placement{.index = static_cast<domain::ExtraDeckPlacement::size_type>(index), .position = position};
 
-		move_to(card, card.owner(), reason, placement);
+		return move_to(card, card.owner(), reason, placement);
 	}
 
-	auto Modify::move_to_hand(CardInstance& card, const utility::EnumMask<domain::Reason> reason, const domain::Position position) noexcept -> void
+	auto Modify::move_to_hand(CardInstance& card, const utility::EnumMask<domain::Reason> reason, const domain::Position position) noexcept -> bool
 	{
 		const auto data = get_data();
 		const auto& field = data.field.get();
@@ -435,21 +473,22 @@ namespace cg::state
 		const auto index = field.count_zone_card(card.owner(), domain::Zone::HAND);
 		const domain::HandPlacement placement{.index = static_cast<domain::HandPlacement::size_type>(index), .position = position};
 
-		move_to(card, card.owner(), reason, placement);
+		return move_to(card, card.owner(), reason, placement);
 	}
 
-	auto Modify::move_to_graveyard(CardInstance& card, const utility::EnumMask<domain::Reason> reason) noexcept -> void
+	auto Modify::move_to_graveyard(CardInstance& card, const utility::EnumMask<domain::Reason> reason) noexcept -> bool
 	{
-		const auto data = get_data();
-		const auto& field = data.field.get();
+		if (zone_of(card) == domain::Zone::OVERLAY)
+		{
+			return false;
+		}
 
-		const auto index = field.count_zone_card(card.owner(), domain::Zone::GRAVEYARD);
-		const domain::GraveyardPlacement placement{.index = static_cast<domain::GraveyardPlacement::size_type>(index)};
-
-		move_to(card, card.owner(), reason, placement, domain::ReturnDeckPlacement::BOTTOM);
+		place_in_graveyard(card, reason);
+		release_overlays(card);
+		return true;
 	}
 
-	auto Modify::move_to_banished(CardInstance& card, const utility::EnumMask<domain::Reason> reason, const domain::Position position) noexcept -> void
+	auto Modify::move_to_banished(CardInstance& card, const utility::EnumMask<domain::Reason> reason, const domain::Position position) noexcept -> bool
 	{
 		const auto data = get_data();
 		const auto& field = data.field.get();
@@ -457,12 +496,12 @@ namespace cg::state
 		const auto index = field.count_zone_card(card.owner(), domain::Zone::BANISHED);
 		const domain::BanishedPlacement placement{.index = static_cast<domain::BanishedPlacement::size_type>(index), .position = position};
 
-		move_to(card, card.owner(), reason, placement);
+		return move_to(card, card.owner(), reason, placement);
 	}
 
-	auto Modify::move_to_monster(CardInstance& card, const utility::EnumMask<domain::Reason> reason, const domain::MonsterPlacement placement) noexcept -> void
+	auto Modify::move_to_monster(CardInstance& card, const utility::EnumMask<domain::Reason> reason, const domain::MonsterPlacement placement) noexcept -> bool
 	{
-		move_to(card, card.controller(), reason, placement);
+		return move_to(card, card.controller(), reason, placement);
 	}
 
 	auto Modify::move_to_monster(
@@ -470,24 +509,24 @@ namespace cg::state
 		const domain::Player controller,
 		const utility::EnumMask<domain::Reason> reason,
 		const domain::MonsterPlacement placement
-	) noexcept -> void
+	) noexcept -> bool
 	{
-		move_to(card, controller, reason, placement);
+		return move_to(card, controller, reason, placement);
 	}
 
-	auto Modify::move_to_extra_monster(CardInstance& card, const utility::EnumMask<domain::Reason> reason, const domain::ExtraMonsterPlacement placement) noexcept -> void
+	auto Modify::move_to_extra_monster(CardInstance& card, const utility::EnumMask<domain::Reason> reason, const domain::ExtraMonsterPlacement placement) noexcept -> bool
 	{
-		move_to(card, card.controller(), reason, placement);
+		return move_to(card, card.controller(), reason, placement);
 	}
 
-	auto Modify::move_to_spell_trap(CardInstance& card, const utility::EnumMask<domain::Reason> reason, const domain::SpellTrapPlacement placement) noexcept -> void
+	auto Modify::move_to_spell_trap(CardInstance& card, const utility::EnumMask<domain::Reason> reason, const domain::SpellTrapPlacement placement) noexcept -> bool
 	{
-		move_to(card, card.controller(), reason, placement);
+		return move_to(card, card.controller(), reason, placement);
 	}
 
-	auto Modify::move_to_field_spell(CardInstance& card, const utility::EnumMask<domain::Reason> reason, const domain::FieldSpellPlacement placement) noexcept -> void
+	auto Modify::move_to_field_spell(CardInstance& card, const utility::EnumMask<domain::Reason> reason, const domain::FieldSpellPlacement placement) noexcept -> bool
 	{
-		move_to(card, card.controller(), reason, placement);
+		return move_to(card, card.controller(), reason, placement);
 	}
 
 	auto Modify::restore(CardInstance& card, CardState new_state) noexcept -> void
@@ -626,18 +665,56 @@ namespace cg::state
 		card_state.turn_flags.add_with(TurnFlag::ATTACKED);
 	}
 
-	auto Modify::add_overlay(CardInstance& card, const CardInstance& material) noexcept -> void
+	auto Modify::attach_overlays(CardInstance& host, const reference_slots_type& materials) noexcept -> bool
 	{
-		auto& card_state = get_card_state(card);
+		const auto data = get_data();
+		const auto& instances = data.instances.get();
+		const auto& field = data.field.get();
 
-		card_state.overlays.emplace_back(std::ref(material));
-	}
+		if (
+			materials.empty() ||
+			!std::ranges::contains(instances, host) ||
+			(!is_monster_zone(host) && domain::zone_of(host.placement()) != domain::Zone::EXTRA_DECK)
+		)
+		{
+			return false;
+		}
 
-	auto Modify::remove_overlay(CardInstance& card, const CardInstance& material) noexcept -> void
-	{
-		auto& card_state = get_card_state(card);
+		for (auto it = materials.begin(); it != materials.end(); ++it)
+		{
+			const auto& card = it->get();
+			if (
+				&card == &host ||
+				!card.code().has_value() ||
+				!is_monster_zone(card) ||
+				field.select_location_card(card.controller(), domain::location_of(card.placement())) != &card ||
+				std::ranges::find(materials.begin(), it, *it) != it
+			)
+			{
+				return false;
+			}
+		}
 
-		std::erase(card_state.overlays, std::ref(material));
+		auto& card_state = get_card_state(host);
+		auto& overlays = card_state.overlays;
+
+		for (const auto material: materials)
+		{
+			auto& material_card_state = get_card_state(acquire(material));
+			auto& material_overlays = material_card_state.overlays;
+
+			// 先转移旧素材,否则原宿主离开怪兽区时 move_to 会将这些素材按规则送墓
+			if (!material_overlays.empty())
+			{
+				overlays.append_range(material_overlays);
+				material_overlays.clear();
+			}
+			move_to(acquire(material), material.get().owner(), {domain::Reason::XYZ}, domain::OverlayPlacement{});
+
+			overlays.push_back(material);
+		}
+
+		return true;
 	}
 
 	auto Modify::set_summon_record(

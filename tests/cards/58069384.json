@@ -1,0 +1,26 @@
+{
+	"identity": {
+		"monster": {
+			"tags": ["XYZ"],
+			"attribute": "LIGHT",
+			"race": "MACHINE",
+			"level": 5,
+			"attack": 2100,
+			"defense": 1600
+		}
+	},
+	"summons": [
+		{
+			"method": "xyz",
+			"level": 5,
+			"count": 2,
+			"material": {
+				"call": "is_race",
+				"args": {
+					"card": {"call": "$"},
+					"race": "MACHINE"
+				}
+			}
+		}
+	]
+}

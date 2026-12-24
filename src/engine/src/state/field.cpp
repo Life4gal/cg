@@ -138,6 +138,7 @@ namespace cg::state
 			case domain::Zone::HAND:
 			case domain::Zone::GRAVEYARD:
 			case domain::Zone::BANISHED:
+			case domain::Zone::OVERLAY:
 			{
 				return 0;
 			}
@@ -199,6 +200,10 @@ namespace cg::state
 			{
 				return board.monster_zones.total_count();
 			}
+			case domain::Zone::EXTRA_MONSTER:
+			{
+				return shared_zone_.total_count();
+			}
 			case domain::Zone::SPELL_TRAP:
 			{
 				return board.spell_trap_zones.total_count();
@@ -207,9 +212,9 @@ namespace cg::state
 			{
 				return board.field_spell_zone.empty() ? 0 : 1;
 			}
-			case domain::Zone::EXTRA_MONSTER:
+			case domain::Zone::OVERLAY:
 			{
-				return shared_zone_.total_count();
+				return 0;
 			}
 			default: // NOLINT(clang-diagnostic-covered-switch-default)
 			{
@@ -300,6 +305,7 @@ namespace cg::state
 			case domain::Zone::HAND:
 			case domain::Zone::GRAVEYARD:
 			case domain::Zone::BANISHED:
+			case domain::Zone::OVERLAY:
 			{
 				break;
 			}
@@ -453,6 +459,10 @@ namespace cg::state
 				}
 				break;
 			}
+			case domain::Zone::OVERLAY:
+			{
+				break;
+			}
 			default: // NOLINT(clang-diagnostic-covered-switch-default)
 			{
 				std::unreachable();
@@ -555,6 +565,10 @@ namespace cg::state
 					{
 						return board.field_spell_zone.select();
 					},
+					[&](const domain::OverlayLocation&) noexcept -> optional_slot_type
+					{
+						return nullptr;
+					},
 			},
 			location
 		);
@@ -612,9 +626,13 @@ namespace cg::state
 					{
 						return board.spell_trap_zones.exchange(l.column, &card);
 					},
-					[&]([[maybe_unused]] const domain::FieldSpellLocation& l) noexcept -> optional_slot_type
+					[&](const domain::FieldSpellLocation&) noexcept -> optional_slot_type
 					{
 						return board.field_spell_zone.exchange(&card);
+					},
+					[&](const domain::OverlayLocation&) noexcept -> optional_slot_type
+					{
+						return nullptr;
 					},
 			},
 			location
@@ -736,6 +754,10 @@ namespace cg::state
 					[&]([[maybe_unused]] const domain::FieldSpellLocation& l) noexcept -> bool
 					{
 						return board.field_spell_zone.exchange(nullptr);
+					},
+					[&](const domain::OverlayLocation&) noexcept -> bool
+					{
+						return true;
 					},
 			},
 			location

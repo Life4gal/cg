@@ -22,8 +22,6 @@ namespace cg::flow
 		//
 
 	private:
-		static auto order_materials(state::reference_slots_type& materials) noexcept -> void;
-
 		// 空组表示已无法同调,非法答复独立报告执行错误
 		[[nodiscard]] static auto select_materials(
 			const execution::SynchroSummonRules& rules,

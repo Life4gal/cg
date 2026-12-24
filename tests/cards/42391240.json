@@ -1,0 +1,12 @@
+{
+	"identity": {
+		"monster": {
+			"tags": [],
+			"attribute": "LIGHT",
+			"race": "MACHINE",
+			"level": 6,
+			"attack": 2400,
+			"defense": 900
+		}
+	}
+}

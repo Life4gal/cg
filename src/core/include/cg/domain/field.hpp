@@ -35,6 +35,8 @@ namespace cg::domain
 		SPELL_TRAP,
 		// 场地魔法区
 		FIELD_SPELL,
+		// 超量素材区,直属于卡牌实例,不在场地区域
+		OVERLAY,
 	};
 
 	// 卡牌在场地上的位置
@@ -197,6 +199,13 @@ namespace cg::domain
 		[[nodiscard]] constexpr auto operator==(const FieldSpellLocation& other) const noexcept -> bool = default;
 	};
 
+	// 超量区
+	class OverlayLocation
+	{
+	public:
+		[[nodiscard]] constexpr auto operator==(const OverlayLocation&) const noexcept -> bool = default;
+	};
+
 	class Location : public std::variant<
 				// 不存在区域
 				NotExistLocation,
@@ -217,7 +226,9 @@ namespace cg::domain
 				// 魔陷区
 				SpellTrapLocation,
 				// 场地魔法区
-				FieldSpellLocation
+				FieldSpellLocation,
+				// 超量区
+				OverlayLocation
 				//
 			>
 	{
@@ -387,6 +398,13 @@ namespace cg::domain
 		[[nodiscard]] constexpr auto operator==(const FieldSpellPlacement& other) const noexcept -> bool = default;
 	};
 
+	// 超量区
+	class OverlayPlacement
+	{
+	public:
+		[[nodiscard]] constexpr auto operator==(const OverlayPlacement&) const noexcept -> bool = default;
+	};
+
 	class Placement : public std::variant<
 				// 不存在区域
 				NotExistPlacement,
@@ -407,7 +425,9 @@ namespace cg::domain
 				// 魔陷区域
 				SpellTrapPlacement,
 				// 场地魔法区
-				FieldSpellPlacement
+				FieldSpellPlacement,
+				// 超量区
+				OverlayPlacement
 				//
 			>
 	{
@@ -465,7 +485,7 @@ namespace cg::domain
 	// 常量
 	// ==================================================================================================================================================================================
 
-	// 所有区域
+	// 可独立枚举的区域,超量素材只能从其宿主读取
 	constexpr utility::EnumMask zones
 	{
 			Zone::DECK,
@@ -1114,7 +1134,7 @@ namespace cg::domain
 				{
 					return location_type{.column = p.column};
 				}
-				else if constexpr (std::is_same_v<T, FieldSpellPlacement>)
+				else if constexpr (std::is_same_v<T, FieldSpellPlacement> || std::is_same_v<T, OverlayPlacement>)
 				{
 					return location_type{};
 				}

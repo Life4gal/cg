@@ -767,3 +767,31 @@ TEST_CASE("dsl::Synchro 调整和非调整分别筛选,非调整数量范围由�
 	json["identity"]["monster"]["tags"] = {"XYZ"};
 	CHECK_FALSE(read_card(json).script);
 }
+
+TEST_CASE("dsl::Xyz 两类手续独立,拒绝未指定、越界、混用及目标不匹配")
+{
+	auto json = nlohmann::json::parse(R"({
+		"identity":{"monster":{"tags":["XYZ"],"attribute":"LIGHT","race":"MACHINE","level":6,"attack":2100,"defense":1600}},
+		"summons":[{"method":"xyz","level":6,"count":3,"material":true},{"method":"xyz_overlay","material":true,"once_per_turn":true}]
+	})");
+	const auto read = read_card(json);
+	REQUIRE(read.script);
+	CHECK_FALSE(dsl::limited_per_turn(read.script->summons[0]));
+	CHECK(dsl::limited_per_turn(read.script->summons[1]));
+	for (const auto key: {"level", "count", "material"})
+	{
+		auto invalid = json;
+		invalid["summons"][0].erase(key);
+		CHECK_FALSE(read_card(invalid).script);
+	}
+	for (const auto& [path, value]: std::vector<std::pair<std::string, nlohmann::json>>{
+			     {"/0/count", 0u}, {"/0/count", 256u}, {"/0/level", 0u}, {"/0/level", -1},
+			     {"/0/once_per_turn", false}, {"/1/count", 1u}, {"/1/level", 5u}, {"/1/once_per_turn", 1u}, {"/1/material", 5u}})
+	{
+		auto invalid = json;
+		invalid["summons"][nlohmann::json::json_pointer{path}] = value;
+		CHECK_FALSE(read_card(invalid).script);
+	}
+	json["identity"]["monster"]["tags"] = {"SYNCHRO"};
+	CHECK_FALSE(read_card(json).script);
+}

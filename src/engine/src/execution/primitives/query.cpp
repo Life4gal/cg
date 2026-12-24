@@ -192,7 +192,7 @@ namespace cg::execution::primitives
 		}
 
 		const auto value = static_cast<std::underlying_type_t<domain::LevelRank>>(*level);
-		return Boolean{call.card_state_resolver.get().level(*card) == value};
+		return Boolean{value && call.card_state_resolver.get().level(*card) == value};
 	}
 
 	auto origin_is_level(const Call& call, Context&) noexcept -> std::optional<Value>
@@ -210,7 +210,7 @@ namespace cg::execution::primitives
 		}
 
 		const auto value = static_cast<std::underlying_type_t<domain::LevelRank>>(*level);
-		return Boolean{call.card_state_resolver.get().origin_level(*card) == value};
+		return Boolean{call.card_state_resolver.get().origin_is_level(*card, value)};
 	}
 
 	auto can_change_to_face_down(const Call& call, Context&) noexcept -> std::optional<Value>

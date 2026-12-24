@@ -80,13 +80,12 @@ namespace cg::flow
 
 			using inputs_type = parameters_type::inputs_type;
 			using synchro_materials_type = parameters_type::synchro_materials_type;
-
-			using materials_type = synchro_materials_type;
+			using xyz_materials_type = parameters_type::xyz_materials_type;
 
 			CardLocation card;
 			// 对应卡片定义中的效果外手续或未分类效果
 			dsl::SpecialSummonRoute route;
-			// 手牌手续输入与同调素材不能混用
+			// 手牌手续输入、同调与超量素材不能混用
 			parameters_type parameters;
 			// 相对召唤玩家而言,怪兽要出场到哪一方的场上
 			domain::RelativePlayer player;
@@ -106,13 +105,43 @@ namespace cg::flow
 				const auto slot = domain::direct_location_of(placement);
 				const auto* main = std::get_if<domain::MonsterLocation>(&slot);
 				if (
-					main ? !std::ranges::contains(domain::field_columns, main->column) : !std::ranges::contains(domain::extra_columns, std::get<domain::ExtraMonsterLocation>(slot).column)
+					main
+						? //
+						!std::ranges::contains(domain::field_columns, main->column)
+						: //
+						!std::ranges::contains(domain::extra_columns, std::get<domain::ExtraMonsterLocation>(slot).column)
 				)
 				{
 					return false;
 				}
 
-				if (const auto* materials = std::get_if<materials_type>(&parameters))
+				if (const auto* xyz = std::get_if<xyz_materials_type>(&parameters))
+				{
+					if (
+						!card.is_extra_deck_card() ||
+						!std::holds_alternative<dsl::SummonProcedureRef>(route) ||
+						xyz->cards.empty() ||
+						xyz->cards.size() > domain::total_field_columns + domain::total_extra_columns
+					)
+					{
+						return false;
+					}
+
+					for (auto it = xyz->cards.begin(); it != xyz->cards.end(); ++it)
+					{
+						if (
+							!it->monster_slot(*card.player) ||
+							std::ranges::find(xyz->cards.begin(), it, *it) != it
+						)
+						{
+							return false;
+						}
+					}
+
+					return true;
+				}
+
+				if (const auto* materials = std::get_if<synchro_materials_type>(&parameters))
 				{
 					if (
 						!card.is_extra_deck_card() ||

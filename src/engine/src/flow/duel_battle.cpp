@@ -7,6 +7,7 @@
 #include <cg/utility/scoped_value.hpp>
 #include <cg/state/modify.hpp>
 #include <cg/state/query.hpp>
+#include <cg/execution/movement.hpp>
 
 namespace cg::flow
 {
@@ -366,7 +367,7 @@ namespace cg::flow
 
 	auto Duel::apply_battle_destruction(const std::span<const state::CardRelation> destroyed, execution::EventWindowList& windows) noexcept -> void
 	{
-		for (state::Modify modify{state_};
+		for (execution::Movement movement{state_, windows};
 		     const auto& relation: destroyed)
 		{
 			const auto card = relation.card();
@@ -375,11 +376,7 @@ namespace cg::flow
 				continue;
 			}
 
-			modify.move_to_graveyard(modify.acquire(card), {domain::Reason::BATTLE, domain::Reason::BATTLE_DESTROY});
-
-			windows.emplace_back(domain::EventCode::BATTLE_DESTROYED, card);
-			windows.emplace_back(domain::EventCode::DESTROYED, card);
-			windows.emplace_back(domain::EventCode::SENT_TO_GRAVEYARD, card);
+			movement.battle_destroy(card);
 		}
 	}
 

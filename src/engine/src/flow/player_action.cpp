@@ -173,7 +173,7 @@ namespace cg::flow
 				if (const auto* materials = std::get_if<action::SpecialSummon::synchro_materials_type>(&summon.parameters))
 				{
 					const auto tuner = source(materials->tuner);
-					if (!tuner)
+					if (!tuner.has_value())
 					{
 						return std::unexpected{tuner.error()};
 					}
@@ -182,12 +182,26 @@ namespace cg::flow
 					     const auto& location: materials->non_tuners)
 					{
 						const auto handle = source(location);
-						if (!handle)
+						if (!handle.has_value())
 						{
 							return std::unexpected{handle.error()};
 						}
 
 						selected.non_tuners.push_back(*handle);
+					}
+				}
+				else if (const auto* xyz = std::get_if<action::SpecialSummon::xyz_materials_type>(&summon.parameters))
+				{
+					for (auto& selected = action.parameters.emplace<SpecialSummonAction::xyz_materials_type>();
+					     const auto& location: xyz->cards)
+					{
+						const auto handle = source(location);
+						if (!handle.has_value())
+						{
+							return std::unexpected{handle.error()};
+						}
+
+						selected.cards.push_back(*handle);
 					}
 				}
 				else if (const auto* inputs = std::get_if<action::SpecialSummon::inputs_type>(&summon.parameters))

@@ -28,22 +28,30 @@ namespace cg::flow
 				return state.cards.contains(handle);
 			};
 
+			const auto attached = [&](const Handle handle) noexcept -> bool
+			{
+				return domain::zone_of(state.cards.at(handle).placement) == domain::Zone::OVERLAY;
+			};
+
 			std::set<Handle> ordered;
 			for (const auto& board: state.player_boards)
 			{
-				if (!std::ranges::all_of(board.deck_zones, known))
+				if (!std::ranges::all_of(board.deck_zones, known) || std::ranges::any_of(board.deck_zones, attached))
 				{
-					return fail(domain::RejectReason::INVALID_TARGET, "snapshot deck references unknown handle");
+					return fail(domain::RejectReason::INVALID_TARGET, "invalid snapshot deck membership");
 				}
+
 				for (const auto handle: board.selection_order)
 				{
-					if (!known(handle) || !ordered.insert(handle).second)
+					if (!known(handle) || attached(handle) || !ordered.insert(handle).second)
 					{
 						return fail(domain::RejectReason::INVALID_TARGET, "invalid snapshot selection order");
 					}
 				}
 			}
 
+			// 只对当前附属关系检查唯一归属,召唤记录中的素材可能已经转移给其他宿主
+			std::set<Handle> materials;
 			std::set<std::tuple<domain::Zone, std::optional<domain::Player>, std::optional<domain::FieldColumn>>> occupied;
 			for (const auto& card: state.cards | std::views::values)
 			{
@@ -65,9 +73,17 @@ namespace cg::flow
 					}
 				}
 
-				if (!std::ranges::all_of(card.overlays, known))
+				for (const auto material: card.overlays)
 				{
-					return fail(domain::RejectReason::INVALID_TARGET, "snapshot overlay unresolved");
+					if (
+						!domain::is_monster_zone(card.placement) ||
+						!attached(material) ||
+						!state.cards.at(material).code.has_value() ||
+						!materials.insert(material).second
+					)
+					{
+						return fail(domain::RejectReason::INVALID_TARGET, "invalid snapshot overlay membership");
+					}
 				}
 
 				if (!std::ranges::all_of(card.summon_record.materials, known))
@@ -85,6 +101,14 @@ namespace cg::flow
 				}
 			}
 
+			for (const auto handle: state.cards | std::views::keys)
+			{
+				if (attached(handle) && !materials.contains(handle))
+				{
+					return fail(domain::RejectReason::INVALID_TARGET, "orphan snapshot overlay");
+				}
+			}
+
 			for (const auto& modifier: state.lingering_modifiers)
 			{
 				if (!known(modifier.source) || !known(modifier.target))
@@ -92,6 +116,7 @@ namespace cg::flow
 					return fail(domain::RejectReason::INVALID_TARGET, "snapshot lingering modifier unresolved");
 				}
 			}
+
 			return {};
 		}
 	}
@@ -268,14 +293,7 @@ namespace cg::flow
 				if (const auto* script = executor_.card_set().find_script(code);
 					!script ||
 					!seen.insert(code).second ||
-					!std::ranges::any_of(
-						script->summons,
-						[](const dsl::SummonProcedure& procedure) noexcept -> bool
-						{
-							const auto* rule = std::get_if<dsl::RuleSpecialProcedure>(&procedure);
-							return rule && rule->once_per_turn;
-						}
-					)
+					!std::ranges::any_of(script->summons, dsl::limited_per_turn)
 				)
 				{
 					return fail(domain::RejectReason::INVALID_TARGET, "invalid special summon limit in snapshot");
@@ -359,9 +377,10 @@ namespace cg::flow
 			}
 		}
 		// 场上、牌组以及未记录顺序的旧快照沿用句柄顺序
+		// 附属卡跳过普通放置,等所有实例建立后再按宿主记录的顺序恢复引用
 		for (const auto& [handle, record]: snapshot.state.cards)
 		{
-			if (!placed.contains(handle))
+			if (!placed.contains(handle) && domain::zone_of(record.placement) != domain::Zone::OVERLAY)
 			{
 				place(handle, record);
 			}

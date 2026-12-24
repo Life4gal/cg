@@ -3,6 +3,7 @@
 #include <cg/state/query.hpp>
 #include <cg/state/modify.hpp>
 #include <cg/execution/context.hpp>
+#include <cg/execution/movement.hpp>
 #include <cg/execution/card_state_resolver.hpp>
 
 namespace cg::execution::primitives
@@ -17,8 +18,6 @@ namespace cg::execution::primitives
 
 	auto discard(const Call& call, Context& context) noexcept -> std::optional<Value>
 	{
-		state::Modify modify{call.state};
-
 		const auto* cards = call.argument<Group>(0);
 		if (cards == nullptr)
 		{
@@ -31,12 +30,10 @@ namespace cg::execution::primitives
 			return Void{};
 		}
 
-		for (const auto card: *cards)
+		for (Movement movement{call.state, context.pending_events};
+		     const auto card: *cards)
 		{
-			modify.move_to_graveyard(modify.acquire(card), {move_reason(context), domain::Reason::DISCARD});
-
-			context.pending_events.emplace_back(domain::EventCode::DISCARDED, card);
-			context.pending_events.emplace_back(domain::EventCode::SENT_TO_GRAVEYARD, card);
+			movement.discard(card, move_reason(context));
 		}
 
 		return Void{};
@@ -89,8 +86,6 @@ namespace cg::execution::primitives
 
 	auto send_to_graveyard(const Call& call, Context& context) noexcept -> std::optional<Value>
 	{
-		state::Modify modify{call.state};
-
 		const auto* cards = call.argument<Group>(0);
 		if (cards == nullptr)
 		{
@@ -103,11 +98,10 @@ namespace cg::execution::primitives
 			return Void{};
 		}
 
-		for (const auto card: *cards)
+		for (Movement movement{call.state, context.pending_events};
+		     const auto card: *cards)
 		{
-			modify.move_to_graveyard(modify.acquire(card), {move_reason(context)});
-
-			context.pending_events.emplace_back(domain::EventCode::SENT_TO_GRAVEYARD, card);
+			movement.send_to_graveyard(card, {move_reason(context)});
 		}
 
 		return Void{};
@@ -144,21 +138,12 @@ namespace cg::execution::primitives
 		}
 
 		std::vector<domain::Player> owners{};
-		for (const auto card: *cards)
+		const auto placement = top ? domain::ReturnDeckPlacement::TOP : domain::ReturnDeckPlacement::BOTTOM;
+		for (Movement movement{call.state, context.pending_events};
+		     const auto card: *cards)
 		{
 			const auto owner = card.get().owner();
-			if (top)
-			{
-				modify.move_to_deck_top(modify.acquire(card), {move_reason(context)});
-			}
-			else
-			{
-				modify.move_to_deck(modify.acquire(card), {move_reason(context)});
-			}
-
-			context.pending_events.emplace_back(domain::EventCode::RETURNED_TO_DECK, card);
-
-			if (!std::ranges::contains(owners, owner))
+			if (movement.return_to_deck(card, move_reason(context), placement) && !std::ranges::contains(owners, owner))
 			{
 				owners.push_back(owner);
 			}
@@ -202,8 +187,6 @@ namespace cg::execution::primitives
 
 	auto release(const Call& call, Context& context) noexcept -> std::optional<Value>
 	{
-		state::Modify modify{call.state};
-
 		const auto* cards = call.argument<Group>(0);
 		if (cards == nullptr)
 		{
@@ -216,12 +199,10 @@ namespace cg::execution::primitives
 			return Void{};
 		}
 
-		for (const auto card: *cards)
+		for (Movement movement{call.state, context.pending_events};
+		     const auto card: *cards)
 		{
-			modify.move_to_graveyard(modify.acquire(card), {move_reason(context), domain::Reason::RELEASE});
-
-			context.pending_events.emplace_back(domain::EventCode::RELEASED, card);
-			context.pending_events.emplace_back(domain::EventCode::SENT_TO_GRAVEYARD, card);
+			movement.release(card, {move_reason(context)});
 		}
 
 		return Void{};
@@ -276,8 +257,6 @@ namespace cg::execution::primitives
 
 	auto add_to_hand(const Call& call, Context& context) noexcept -> std::optional<Value>
 	{
-		state::Modify modify{call.state};
-
 		const auto* cards = call.argument<Group>(0);
 		if (cards == nullptr)
 		{
@@ -290,20 +269,18 @@ namespace cg::execution::primitives
 			return Void{};
 		}
 
-		for (const auto card: *cards)
+		for (Movement movement{call.state, context.pending_events};
+		     const auto card: *cards)
 		{
-			// 额外卡组怪兽可以成为回收对象,实际回额外卡组,不产生加入手牌事件
+			// 额外卡组怪兽回收时回到额外卡组
 			if (call.card_state_resolver.get().origin_is_card_subtypes(card, extra_deck_subtypes))
 			{
-				modify.move_to_extra_deck(modify.acquire(card), {domain::Reason::EFFECT});
-
-				context.pending_events.emplace_back(domain::EventCode::SENT_TO_EXTRA_DECK, card);
-				continue;
+				movement.return_to_extra_deck(card, domain::Reason::EFFECT);
 			}
-
-			modify.move_to_hand(modify.acquire(card), {domain::Reason::EFFECT}, domain::Position::FACE_DOWN_DEFENSE);
-
-			context.pending_events.emplace_back(domain::EventCode::RETURNED_TO_HAND, card);
+			else
+			{
+				movement.return_to_hand(card, domain::Reason::EFFECT);
+			}
 		}
 
 		return Void{};
@@ -311,8 +288,6 @@ namespace cg::execution::primitives
 
 	auto banish(const Call& call, Context& context) noexcept -> std::optional<Value>
 	{
-		state::Modify modify{call.state};
-
 		const auto* cards = call.argument<Group>(0);
 		const auto* face_down = call.argument<Boolean>(1);
 		if (cards == nullptr || face_down == nullptr)
@@ -328,11 +303,10 @@ namespace cg::execution::primitives
 			return Void{};
 		}
 
-		for (const auto card: *cards)
+		for (Movement movement{call.state, context.pending_events};
+		     const auto card: *cards)
 		{
-			modify.move_to_banished(modify.acquire(card), {move_reason(context)}, position);
-
-			context.pending_events.emplace_back(domain::EventCode::BANISHED, card);
+			movement.banish(card, move_reason(context), position);
 		}
 
 		return Void{};

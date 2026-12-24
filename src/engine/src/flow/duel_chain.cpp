@@ -7,6 +7,7 @@
 #include <cg/utility/scoped_value.hpp>
 #include <cg/state/modify.hpp>
 #include <cg/state/query.hpp>
+#include <cg/execution/movement.hpp>
 
 #include <libassert/assert.hpp>
 
@@ -363,7 +364,8 @@ namespace cg::flow
 
 		// 使用后的魔陷同批送墓,不截断最后一个效果的响应时点
 		const auto cleanup = windows.size();
-		for (const auto& link: resolving)
+		for (execution::Movement movement{state_, windows};
+		     const auto& link: resolving)
 		{
 			const auto card = link.source();
 
@@ -382,9 +384,7 @@ namespace cg::flow
 				continue;
 			}
 
-			modify.move_to_graveyard(modify.acquire(card), {domain::Reason::RULE});
-
-			windows.emplace_back(domain::EventCode::SENT_TO_GRAVEYARD, card);
+			movement.send_to_graveyard(card, {domain::Reason::RULE});
 		}
 
 		windows.group_from(cleanup);

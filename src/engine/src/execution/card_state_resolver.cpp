@@ -541,10 +541,15 @@ namespace cg::execution
 
 	auto CardStateResolver::level(const state::CardInstance& card) const noexcept -> std::underlying_type_t<domain::LevelRank>
 	{
+		const auto origin = origin_level(card);
+		if (!origin)
+		{
+			return 0;
+		}
+
 		Context context{card.controller(), card};
 
 		const auto bonus = static_level_bonus(card, context);
-		const auto origin = origin_level(card);
 		return static_cast<std::underlying_type_t<domain::LevelRank>>(origin + bonus);
 	}
 
@@ -845,12 +850,18 @@ namespace cg::execution
 			return {};
 		}
 
+		// LevelRank共用印刷栏位,没有等级的怪兽不参与等级计算
+		if (!identity->subtypes.intersect({domain::CardSubtype::XYZ, domain::CardSubtype::LINK}).empty())
+		{
+			return 0;
+		}
+
 		return std::to_underlying(monster->level);
 	}
 
 	auto CardStateResolver::origin_is_level(const state::CardInstance& card, const std::underlying_type_t<domain::LevelRank> level) const noexcept -> bool
 	{
-		return origin_level(card) == level;
+		return level && origin_level(card) == level;
 	}
 
 	auto CardStateResolver::origin_attack(const state::CardInstance& card) const noexcept -> std::underlying_type_t<domain::AttackDefense>

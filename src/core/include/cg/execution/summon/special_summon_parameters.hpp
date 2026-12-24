@@ -11,6 +11,7 @@ namespace cg::execution
 	{
 	public:
 		using cards_type = Cards;
+		using value_type = typename Cards::value_type;
 
 		using groups_type = std::vector<Cards>;
 
@@ -25,7 +26,6 @@ namespace cg::execution
 	{
 	public:
 		using cards_type = Cards;
-
 		using value_type = typename Cards::value_type;
 
 		value_type tuner;
@@ -34,20 +34,36 @@ namespace cg::execution
 		[[nodiscard]] constexpr auto operator==(const SynchroMaterials&) const noexcept -> bool = default;
 	};
 
+	// 两种超量手续都只提交直接素材,例如无限叠放在新星上时只选新星,其原有素材由状态层承接
+	template<typename Cards>
+	class XyzMaterials
+	{
+	public:
+		using cards_type = Cards;
+		using value_type = typename Cards::value_type;
+
+		cards_type cards;
+
+		[[nodiscard]] constexpr auto operator==(const XyzMaterials&) const noexcept -> bool = default;
+	};
+
 	template<typename Cards>
 	class SpecialSummonParameters : public std::variant<
 				ProcedureInputs<Cards>,
-				SynchroMaterials<Cards>
+				SynchroMaterials<Cards>,
+				XyzMaterials<Cards>
 			>
 	{
 	public:
 		using inputs_type = ProcedureInputs<Cards>;
 
 		using synchro_materials_type = SynchroMaterials<Cards>;
+		using xyz_materials_type = XyzMaterials<Cards>;
 
 		using std::variant<
 			inputs_type,
-			synchro_materials_type
+			synchro_materials_type,
+			xyz_materials_type
 		>::variant;
 	};
 }

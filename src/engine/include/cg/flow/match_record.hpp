@@ -19,7 +19,7 @@ namespace cg::flow
 
 	public:
 		// v10:正式同调选材,顺序校验包含待答时已选的额外实例、必选素材和格位
-		constexpr static std::uint32_t current_version = 10;
+		constexpr static std::uint32_t current_version = 11;
 
 		class Initialize {};
 

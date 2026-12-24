@@ -150,6 +150,7 @@ namespace cg::protocol
 			case HAND:
 			case GRAVEYARD:
 			case BANISHED:
+			case OVERLAY:
 			default: // NOLINT(clang-diagnostic-covered-switch-default)
 			{
 				throw InvalidMessage{};

@@ -145,7 +145,15 @@ namespace cg::flow
 				);
 			}
 
-			view.field.push_back(PlayerView::FieldSlot{.player = player, .zone = zone, .column = column, .card = card_view});
+			PlayerView::FieldSlot slot{.player = player, .zone = zone, .column = column, .card = card_view};
+			if (instance != nullptr)
+			{
+				for (const auto material: instance->overlays())
+				{
+					slot.overlays.push_back({.code = *material.get().code(), .owner = material.get().owner()});
+				}
+			}
+			view.field.push_back(std::move(slot));
 		};
 
 		for (const auto player: {domain::Player::FIRST, domain::Player::SECOND})

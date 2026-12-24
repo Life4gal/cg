@@ -7,6 +7,7 @@
 #include <cg/state/query.hpp>
 #include <cg/state/modify.hpp>
 #include <cg/content/card_set.hpp>
+#include <cg/execution/movement.hpp>
 #include <cg/execution/card_state_resolver.hpp>
 #include <cg/execution/context.hpp>
 #include <cg/execution/decision.hpp>
@@ -193,7 +194,13 @@ namespace cg::execution::primitives
 		const auto method_value = static_cast<domain::SummonMethod>(static_cast<std::underlying_type_t<domain::SummonMethod>>(*method));
 		const auto from = static_cast<const state::CardInstance&>(*card).placement();
 		const auto source_zone = state::zone_of(*card);
-		if (source_zone != domain::Zone::MONSTER && source_zone != domain::Zone::EXTRA_MONSTER && !satisfies_revive_limit(call.card_state_resolver, *card))
+		if (
+			source_zone == domain::Zone::OVERLAY ||
+			(
+				!state::is_monster_zone(*card) &&
+				!satisfies_revive_limit(call.card_state_resolver, *card)
+			)
+		)
 		{
 			co_return std::nullopt;
 		}
@@ -481,10 +488,10 @@ namespace cg::execution::primitives
 		state::Modify modify{call.state};
 
 		const auto from = monster.placement();
-		for (const auto material: *selected_materials)
+		for (Movement movement{call.state, context.pending_events};
+		     const auto material: *selected_materials)
 		{
-			modify.move_to_graveyard(modify.acquire(material), {domain::Reason::RITUAL});
-			context.pending_events.emplace_back(domain::EventCode::SENT_TO_GRAVEYARD, material);
+			movement.send_to_graveyard(material, {domain::Reason::RITUAL});
 		}
 
 		modify.move_to_monster(

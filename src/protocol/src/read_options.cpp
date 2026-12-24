@@ -146,7 +146,7 @@ namespace cg::protocol
 
 		[[nodiscard]] auto read_special_requirement(const nlohmann::json& value) noexcept(false) -> flow::SpecialSummonRouteView
 		{
-			require(value.size() == 3uz + (value.contains("selection") || value.contains("synchro")));
+			require(value.size() == 3uz + (value.contains("selection") || value.contains("synchro") || value.contains("xyz")));
 
 			flow::SpecialSummonRouteView result
 			{
@@ -170,6 +170,34 @@ namespace cg::protocol
 			else if (value.contains("synchro"))
 			{
 				result.requirement = read_synchro(value.at("synchro"));
+			}
+			else if (value.contains("xyz"))
+			{
+				const auto& input = value.at("xyz");
+				require(input.size() == 3 && input.at("candidates").size() <= domain::total_field_columns + domain::total_extra_columns);
+
+				result.requirement = execution::XyzRequirement
+				{
+						.overlay = input.at("overlay").get<bool>(),
+						.count = number<execution::XyzRequirement::size_type>(input.at("count")),
+						.candidates = array_of(
+							input.at("candidates"),
+							[](const nlohmann::json& item) noexcept(false) -> domain::AnyMonsterLocation
+							{
+								require(item.size() == 2);
+
+								const auto column = column_of(item.at("column"));
+								if (item.at("zone") == "extra_monster")
+								{
+									require(std::ranges::contains(domain::extra_columns, column));
+									return domain::ExtraMonsterLocation{column};
+								}
+
+								require(item.at("zone") == "monster");
+								return domain::MonsterLocation{column};
+							}
+						)
+				};
 			}
 
 			return result;
@@ -436,6 +464,15 @@ namespace cg::protocol
 			{
 					.tuner = read_location(selected.at("tuner")),
 					.non_tuners = read_locations(selected.at("non_tuners"))
+			};
+		}
+		else if (value.contains("xyz"))
+		{
+			require(value.at("xyz").size() <= domain::total_field_columns + domain::total_extra_columns);
+
+			summon.parameters = flow::action::SpecialSummon::xyz_materials_type
+			{
+					.cards = read_locations(value.at("xyz"))
 			};
 		}
 		else

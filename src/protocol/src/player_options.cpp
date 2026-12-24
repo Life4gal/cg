@@ -125,6 +125,28 @@ namespace cg::flow
 			{
 				value["synchro"] = synchro_input(*synchro);
 			}
+			else if (const auto* xyz = std::get_if<execution::XyzRequirement>(&entry.requirement))
+			{
+				value["xyz"] =
+				{
+						{"overlay", xyz->overlay},
+						{"count", xyz->count},
+						{
+								"candidates",
+								choices(
+									xyz->candidates,
+									[](const domain::AnyMonsterLocation& slot) noexcept -> nlohmann::json
+									{
+										return
+										{
+												{"zone", name(domain::zone_of(slot))},
+												{"column", std::to_underlying(*domain::column_of(slot))}
+										};
+									}
+								)
+						}
+				};
+			}
 
 			return value;
 		};
@@ -272,6 +294,10 @@ namespace cg::flow
 									{"tuner", materials->tuner},
 									{"non_tuners", materials->non_tuners}
 							};
+						}
+						else if (const auto* xyz = std::get_if<action::SpecialSummon::xyz_materials_type>(&summon.parameters))
+						{
+							value["xyz"] = xyz->cards;
 						}
 						else
 						{

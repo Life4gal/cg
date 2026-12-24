@@ -39,12 +39,15 @@ add_library(
 
 	src/execution/value.cpp
 	src/execution/event.cpp
+	src/execution/movement.cpp
 	src/execution/frame.cpp
 	src/execution/decision_driver.cpp
 	src/execution/chain.cpp
 	src/execution/card_state_resolver.cpp
 	src/execution/summon/normal_summon_rules.cpp
+	src/execution/summon/extra_summon_rules.cpp
 	src/execution/summon/synchro_summon_rules.cpp
+	src/execution/summon/xyz_summon_rules.cpp
 	src/execution/interpreter.cpp
 	src/execution/effect_executor.cpp
 	src/execution/primitives/handler.cpp
@@ -68,6 +71,7 @@ add_library(
 	src/flow/summon/normal_summon_procedure.cpp
 	src/flow/summon/special_summon_procedure.cpp
 	src/flow/summon/synchro_summon_procedure.cpp
+	src/flow/summon/xyz_summon_procedure.cpp
 	src/flow/duel_summon_plan.cpp
 	src/flow/duel_summon.cpp
 	src/flow/duel_activation.cpp
@@ -142,6 +146,7 @@ target_sources(
 	include/cg/execution/effect_source.hpp
 	include/cg/execution/effect.hpp
 	include/cg/execution/event.hpp
+	include/cg/execution/movement.hpp
 	include/cg/execution/action.hpp
 	include/cg/execution/frame.hpp
 	include/cg/execution/decision.hpp
@@ -151,7 +156,9 @@ target_sources(
 	include/cg/execution/chain.hpp
 	include/cg/execution/card_state_resolver.hpp
 	include/cg/execution/summon/normal_summon_rules.hpp
+	include/cg/execution/summon/extra_summon_rules.hpp
 	include/cg/execution/summon/synchro_summon_rules.hpp
+	include/cg/execution/summon/xyz_summon_rules.hpp
 	include/cg/execution/resolution.hpp
 	include/cg/execution/handler.hpp
 	include/cg/execution/interpreter.hpp
@@ -176,6 +183,7 @@ target_sources(
 	include/cg/flow/summon/normal_summon_procedure.hpp
 	include/cg/flow/summon/special_summon_procedure.hpp
 	include/cg/flow/summon/synchro_summon_procedure.hpp
+	include/cg/flow/summon/xyz_summon_procedure.hpp
 	include/cg/flow/duel.hpp
 	include/cg/flow/decision_request.hpp
 	include/cg/flow/duel_session.hpp

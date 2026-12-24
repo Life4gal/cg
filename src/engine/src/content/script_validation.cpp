@@ -618,6 +618,22 @@ namespace cg::content
 							},
 							[&](const dsl::XyzProcedure& body) noexcept -> void
 							{
+								const auto& identity = script_.get().identity;
+								const auto* monster = std::get_if<dsl::CardIdentity::Monster>(&identity.kind);
+								const auto* standard = std::get_if<dsl::XyzProcedure::Standard>(&body.method);
+								if (
+									!monster ||
+									!identity.subtypes.contains(domain::CardSubtype::XYZ) ||
+									identity.subtypes.contains(domain::CardSubtype::SYNCHRO) ||
+									identity.subtypes.contains(domain::CardSubtype::LINK) ||
+									!std::to_underlying(monster->level) ||
+									monster->link_marker.has_value() ||
+									(standard && (!std::to_underlying(standard->level) || !standard->count))
+								)
+								{
+									fail(path, "invalid XYZ monster or material requirement");
+								}
+
 								check(body.material, type_boolean_, path + ".material", type_card_);
 							},
 							[&](const dsl::LinkProcedure& body) noexcept -> void

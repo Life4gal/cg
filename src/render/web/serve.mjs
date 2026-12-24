@@ -6,7 +6,7 @@ import { createServer } from 'node:http';
 import { dirname, resolve } from 'node:path';
 import { createInterface } from 'node:readline';
 import { parseArgs } from 'node:util';
-import { scenarios } from './scenarios.mjs';
+import { scenarios, fixtures } from './scenarios.mjs';
 
 // 本机双人演练。只有宿主持有完整开局配置，网页各自绑定一个席位。
 const { positionals, values } = parseArgs({
@@ -47,7 +47,7 @@ const web = createServer(async (request, response) => {
 			const data = await readFile(resolve(assets, 'pics', card[1] + '.jpg'));
 			response.writeHead(200, { 'Content-Type': 'image/jpeg' }).end(data);
 		} else if (card) {
-			response.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify(cardTexts[card[1]] ?? {}));
+			response.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify(fixtures.get(Number(card[1])) ?? cardTexts[card[1]] ?? {}));
 		} else {
 			response.writeHead(404).end();
 		}
@@ -110,7 +110,7 @@ async function startSeat(port, origin, ticket, seat) {
 	throw new Error('操作客户端未返回端口');
 }
 
-server.stdin.write(JSON.stringify({ cards: resolve(root, cards), rooms: [room] }) + '\n');
+server.stdin.write(JSON.stringify({ cards: [cards].flat().map(path => resolve(root, path)), rooms: [room] }) + '\n');
 const lines = createInterface({ input: server.stdout });
 lines.on('line', line => {
 	const { port } = JSON.parse(line);

@@ -32,7 +32,7 @@ namespace cg::protocol
 					.count = number<std::size_t>(value.at("count")),
 					.cards = array_of(value.at("cards"), read_card),
 			};
-			require(zone.cards.size() <= zone.count);
+			require(zone.zone != domain::Zone::OVERLAY && zone.cards.size() <= zone.count);
 
 			return zone;
 		}
@@ -45,14 +45,33 @@ namespace cg::protocol
 					.zone = named<domain::Zone>(value.at("zone")),
 					.column = optional_field(value, "column", column_of),
 					.card = std::nullopt,
+					.overlays = {},
 			};
-			require(value.size() == 2uz + slot.player.has_value() + slot.column.has_value());
+			require(value.size() == 2uz + slot.player.has_value() + slot.column.has_value() + value.contains("overlays"));
 
 			check_slot(slot.zone, slot.player, slot.column);
 			if (const auto& card = value.at("card"); !card.is_null())
 			{
 				slot.card = read_card(card);
 				slot.card->column = slot.column;
+			}
+
+			if (value.contains("overlays"))
+			{
+				require(slot.card && (slot.zone == domain::Zone::MONSTER || slot.zone == domain::Zone::EXTRA_MONSTER));
+				slot.overlays = array_of(
+					value.at("overlays"),
+					[](const nlohmann::json& material) noexcept(false) -> flow::PlayerView::Overlay
+					{
+						require(material.size() == 2);
+						return
+						{
+								.code = code_of(material.at("code")),
+								.owner = named<domain::Player>(material.at("owner"))
+						};
+					}
+				);
+				require(!slot.overlays.empty());
 			}
 
 			return slot;

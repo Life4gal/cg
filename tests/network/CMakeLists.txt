@@ -71,7 +71,7 @@ if(CG_NODE_WEBSOCKET STREQUAL "function")
 			COMMAND "${CG_NODE_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/web.mjs" $<TARGET_FILE:cg-web>
 		)
 		set_tests_properties(web_launch PROPERTIES TIMEOUT 30)
-		foreach(scenario IN ITEMS special synchro formula)
+		foreach(scenario IN ITEMS special synchro formula infinity)
 			add_test(
 				NAME web_${scenario}
 				COMMAND "${CG_NODE_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/web.mjs" $<TARGET_FILE:cg-web> ${scenario}

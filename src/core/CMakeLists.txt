@@ -56,6 +56,7 @@ target_sources(
 	include/cg/execution/summon/normal_summon_requirement.hpp
 	include/cg/execution/summon/extra_summon_field.hpp
 	include/cg/execution/summon/synchro.hpp
+	include/cg/execution/summon/xyz.hpp
 	include/cg/execution/summon/special_summon_parameters.hpp
 )
 

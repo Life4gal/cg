@@ -7,6 +7,7 @@
 #include <cg/utility/scoped_value.hpp>
 #include <cg/state/modify.hpp>
 #include <cg/state/query.hpp>
+#include <cg/execution/movement.hpp>
 
 #include <libassert/assert.hpp>
 
@@ -184,15 +185,11 @@ namespace cg::flow
 				co_return fail(domain::RejectReason::INVALID_TARGET, "hand limit discard selection rejected");
 			}
 
-			state::Modify modify{state_};
-
 			execution::EventWindowList windows{};
-			for (const auto card: *chosen)
+			for (execution::Movement movement{state_, windows};
+			     const auto card: *chosen)
 			{
-				modify.move_to_graveyard(modify.acquire(card), {domain::Reason::DISCARD, domain::Reason::RULE});
-
-				windows.emplace_back(domain::EventCode::DISCARDED, card);
-				windows.emplace_back(domain::EventCode::SENT_TO_GRAVEYARD, card);
+				movement.discard(card, domain::Reason::RULE);
 			}
 
 			windows.group_from(0);

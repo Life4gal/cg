@@ -8,49 +8,6 @@
 
 namespace cg::execution
 {
-	namespace
-	{
-		[[nodiscard]] auto slot_of(const state::reference_slot_type card) noexcept -> domain::AnyMonsterLocation
-		{
-			const auto column = *domain::column_of(card.get().placement());
-			if (state::zone_of(card) == domain::Zone::EXTRA_MONSTER)
-			{
-				return domain::ExtraMonsterLocation{column};
-			}
-
-			return domain::MonsterLocation{column};
-		}
-	}
-
-	auto SynchroSummonRules::collect_field_occupancy(const state::State& state, const domain::Player player) noexcept -> ExtraSummonField
-	{
-		const state::Query query{state};
-
-		ExtraSummonField result{};
-		for (const auto card: query.collect_zone_card(player, domain::Zone::MONSTER))
-		{
-			result.main.add_with(*domain::column_of(card.get().placement()));
-		}
-
-		for (const auto column: domain::extra_columns)
-		{
-			if (const auto* card = query.select_location_card(player, domain::ExtraMonsterLocation{column}))
-			{
-				if (const auto controller = card->controller();
-					controller == player)
-				{
-					result.own_extra.add_with(column);
-				}
-				else
-				{
-					result.other_extra.add_with(column);
-				}
-			}
-		}
-
-		return result;
-	}
-
 	auto SynchroSummonRules::build_requirement(
 		const state::reference_slot_type source,
 		const dsl::SynchroProcedure& procedure,
@@ -71,13 +28,7 @@ namespace cg::execution
 
 		for (const auto card: candidates)
 		{
-			if (
-				!state::is_monster_zone(card) ||
-				!state::is_face_up(card) ||
-				card.get().controller() != player ||
-				!card.get().code() ||
-				!resolver.contains_card_type(card, domain::CardType::MONSTER)
-			)
+			if (!ExtraSummonRules::eligible_material(card, player, resolver))
 			{
 				continue;
 			}
@@ -114,7 +65,13 @@ namespace cg::execution
 				continue;
 			}
 
-			requirement.candidates.push_back({.location = slot_of(card), .level = level, .tuner = tuner});
+			requirement.candidates.push_back(
+				{
+						.location = ExtraSummonRules::slot_of(card),
+						.level = level,
+						.tuner = tuner
+				}
+			);
 		}
 
 		return requirement;
@@ -218,14 +175,14 @@ namespace cg::execution
 
 		const auto field = query.collect_zones_card(player, domain::monster_zones);
 		auto rules = build_requirement(card, *procedure, field, resolver_, interpreter_);
-		const auto found = std::ranges::find(rules.candidates, slot_of(required_card), &SynchroCandidate::location);
+		const auto found = std::ranges::find(rules.candidates, ExtraSummonRules::slot_of(required_card), &SynchroCandidate::location);
 		if (found == rules.candidates.end())
 		{
 			return std::nullopt;
 		}
 
 		const auto index = static_cast<std::size_t>(found - rules.candidates.begin());
-		SynchroSelection result{.requirement = std::move(rules), .field = collect_field_occupancy(state_, player), .required = index};
+		SynchroSelection result{.requirement = std::move(rules), .field = ExtraSummonRules::collect_field_occupancy(state_, player), .required = index};
 		if (!result.can_finish({}))
 		{
 			return std::nullopt;

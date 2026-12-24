@@ -90,7 +90,7 @@ namespace cg::state
 		domain::TurnId turn_id;
 		// 召唤前的位置
 		domain::Placement from;
-		// 召唤使用的素材
+		// 召唤成立时直接使用的素材(如果是叠放超量召唤,例如无限叠放在新星上时只记录新星)
 		reference_slots_type materials;
 	};
 
@@ -170,7 +170,8 @@ namespace cg::state
 		// 本回合的状态标记
 		utility::EnumMask<TurnFlag> turn_flags;
 
-		// 当前持有的超量素材
+		// 当前附属的全部素材,包括从原宿主承接的素材,按叠放顺序保存
+		// 每张附属卡只出现在一个宿主的列表中,转移归属时保留原有的召唤记录
 		reference_slots_type overlays;
 
 		// 跨区域后即使回到原位置也不能恢复旧关联,翻面和同类场区内移动保留关联

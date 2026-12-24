@@ -48,10 +48,14 @@ try {
 	if (scenario) {
 		assert.deepEqual(Object.keys(guide).sort(), ['steps', 'title']);
 		assert.ok(guide.steps.length >= 3);
-		const extra = { special: [], synchro: [44508094, 44508094], formula: [50091196, 44508094, 44508094] };
+		const extra = { special: [], infinity: [], synchro: [44508094, 44508094], formula: [50091196, 44508094, 44508094] };
 		const cards = state => state.view.zones.find(zone => zone.zone === 'extra_deck' && zone.player === 'first').cards;
 		assert.deepEqual(cards(opening).map(card => card.code), extra[scenario]);
-		assert.deepEqual(cards(await right.receive()), []);
+		const waiting = await right.receive();
+		assert.deepEqual(cards(waiting), []);
+		if (scenario === 'infinity') {
+			await checkInfinity(left, right, opening, waiting, second);
+		}
 		const texts = JSON.parse(await readFile(new URL('../assets/cards.zh-CN.json', import.meta.url), 'utf8'));
 		const codes = opening.view.zones.flatMap(zone => zone.cards.map(card => card.code)).filter(Boolean);
 		for (const code of new Set(codes)) {
@@ -86,7 +90,7 @@ try {
 	}
 	assert.equal((await stopped)[0], 0);
 	await Promise.all([closed, right.closed, current.closed]);
-	assert.deepEqual(replay, { session: 1, steps: scenario ? 3 : 8, errors: 0 });
+	assert.deepEqual(replay, { session: 1, steps: scenario === 'infinity' ? 22 : scenario ? 3 : 8, errors: 0 });
 	await assert.rejects(fetch(first.origin));
 } finally {
 	clearTimeout(deadline);
@@ -131,4 +135,85 @@ async function checkDefault(left, right, opening, first, second) {
 	assert.equal(monster(opponent.view).code, undefined);
 	assert.equal(monster(opponent.view).position, 'face_down_defense');
 	return refreshed;
+}
+
+async function checkInfinity(left, right, opening, waiting, second) {
+	const nova = 58069384, infinity = 10443957, cyber = 70095154;
+	const extra = state => state.view.zones.find(zone => zone.zone === 'extra_deck' && zone.player === 'second').cards;
+	const main = state => !state.locked && state.view.turn_player === 'second' && state.view.phase === 'main_1' && state.options.length;
+	const question = kind => state => !state.locked && state.pending?.kind === kind;
+	const choose = (seat, state, predicate) => {
+		const index = state.options.findIndex(predicate);
+		assert.ok(index >= 0);
+		seat.intent(state, 'choose', { index });
+	};
+	const respond = async indices => left.intent(await left.receive(question('chain_response')), 'reply', { indices });
+	assert.deepEqual(extra(opening), []);
+	assert.deepEqual(extra(waiting).map(card => card.code), [nova, infinity, infinity]);
+	choose(left, opening, item => item.kind === 'set_spell_trap');
+	choose(left, await left.receive(), item => item.kind === 'advance_phase' && item.destination === 'end');
+	choose(right, await right.receive(main), item => item.kind === 'activate');
+	right.intent(await right.receive(question('field_location')), 'reply', { indices: [0] });
+	await respond([]);
+	const pick = await right.receive(question('card_selection'));
+	assert.equal(pick.pending.candidates.length, 5);
+	right.intent(pick, 'reply', { indices: [0, 1, 2, 3, 4] });
+	for (let i = 0; i < 5; ++i) {
+		right.intent(await right.receive(question('field_location')), 'reply', { indices: [0] });
+	}
+
+	async function edit(state, kind, fields) {
+		right.intent(state, kind, fields);
+		const next = await right.receive();
+		assert.equal(next.notice, '');
+		return next;
+	}
+	async function select(state, count) {
+		for (let i = 0; i < count; ++i) state = await edit(state, 'toggle_input', { selected: false, index: 0 });
+		return state;
+	}
+	async function submit(state) {
+		state = await edit(state, 'select_destination', { index: 0 });
+		state = await edit(state, 'select_position', { index: 0 });
+		right.intent(state, 'confirm');
+	}
+	const board = await right.receive(main);
+	assert.deepEqual(board.special_summonable.map(item => extra(board)[item.index].code), [nova, infinity, infinity]);
+	const initial = await edit(board, 'begin_special_summon', { index: 0 });
+	assert.equal(initial.draft.method, 'xyz');
+	await submit(await select(initial, 2));
+	await respond([]);
+	const both = await right.receive(main);
+	assert.equal(both.special_summonable.length, 2);
+	const start = await edit(both, 'begin_special_summon', { index: 1 });
+	assert.equal(start.draft.card.index, 1);
+	assert.deepEqual(start.draft.routes, ['xyz', 'xyz_overlay']);
+	assert.equal(start.draft.method, undefined);
+	const overlay = await edit(start, 'select_route', { index: start.draft.routes.indexOf('xyz_overlay') });
+	const selected = await select(overlay, 1);
+	const standard = await edit(selected, 'select_route', { index: start.draft.routes.indexOf('xyz') });
+	assert.deepEqual(standard.draft.selected, []);
+	assert.deepEqual(standard.draft.destinations, []);
+	const cancelled = await edit(standard, 'cancel');
+	assert.equal(cancelled.draft, null);
+	assert.deepEqual(cancelled.view, both.view);
+	const again = await edit(cancelled, 'begin_special_summon', { index: 0 });
+	await submit(await select(await edit(again, 'select_route', { index: again.draft.routes.indexOf('xyz') }), 3));
+	await respond([0]);
+	const retry = await right.receive(main);
+	const remaining = await edit(retry, 'begin_special_summon', { index: 0 });
+	assert.equal(remaining.draft.method, 'xyz_overlay');
+	await submit(await select(remaining, 1));
+
+	const landed = state => state.view.field.some(slot => slot.card?.code === infinity && slot.overlays?.at(-1)?.code === nova);
+	const actor = await right.receive(state => main(state) && landed(state));
+	const observer = await left.receive(landed);
+	const refreshed = await attach(second);
+	await right.closed;
+	for (const state of [actor, observer, await refreshed.receive()]) {
+		const host = state.view.field.find(slot => slot.card?.code === infinity);
+		assert.deepEqual(host.overlays, [cyber, cyber, nova].map(code => ({ code, owner: 'second' })));
+	}
+	refreshed.close();
+	await refreshed.closed;
 }

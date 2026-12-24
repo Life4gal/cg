@@ -5,6 +5,7 @@
 #include <cg/state/query.hpp>
 #include <cg/execution/effect_executor.hpp>
 #include <cg/execution/summon/synchro_summon_rules.hpp>
+#include <cg/execution/summon/xyz_summon_rules.hpp>
 #include <cg/flow/duel.hpp>
 #include <cg/flow/summon/special_summon_procedure.hpp>
 
@@ -120,7 +121,7 @@ namespace cg::flow
 				!code.has_value() ||
 				!state::is_face_down(card) ||
 				card.get().controller() != player ||
-				!resolver.contains_card_subtype(card, domain::CardSubtype::SYNCHRO)
+				card.get().owner() != player
 			)
 			{
 				continue;
@@ -134,23 +135,35 @@ namespace cg::flow
 
 			for (std::size_t i = 0; i < script->summons.size(); ++i)
 			{
-				if (const auto* procedure = std::get_if<dsl::SynchroProcedure>(&script->summons[i]))
+				const auto& procedure = script->summons[i];
+				const dsl::SummonProcedureRef route{.code = *code, .index = i};
+				SpecialSummonRouteView entry
 				{
-					result.push_back(
-						{
-								.card =
-								{
-										.player = player,
-										.zone = domain::Zone::EXTRA_DECK,
-										.column = std::nullopt,
-										.index = index
-								},
-								.route = dsl::SummonProcedureRef{.code = *code, .index = i},
-								.allow_defense = true,
-								.requirement = execution::SynchroSummonRules::build_requirement(card, *procedure, field, resolver, duel.executor_.interpreter()),
-						}
-					);
+						.card = {.player = player, .zone = domain::Zone::EXTRA_DECK, .column = std::nullopt, .index = index},
+						.route = route,
+						.allow_defense = true,
+						.requirement = {}
+				};
+
+				if (const auto* synchro = std::get_if<dsl::SynchroProcedure>(&procedure))
+				{
+					entry.requirement = execution::SynchroSummonRules::build_requirement(card, *synchro, field, resolver, interpreter);
 				}
+				else if (const auto* xyz = std::get_if<dsl::XyzProcedure>(&procedure))
+				{
+					if (!SpecialSummonProcedure::check_script_limit(*script, route, card, query, used))
+					{
+						continue;
+					}
+
+					entry.requirement = execution::XyzSummonRules::build_requirement(card, *xyz, field, resolver, interpreter);
+				}
+				else
+				{
+					continue;
+				}
+
+				result.push_back(std::move(entry));
 			}
 		}
 

@@ -112,8 +112,13 @@ namespace
 				codes.append_range(deck);
 			}
 			auto cards = library.build(codes);
-			if (!cards)
+			if (!cards.has_value())
 			{
+				for (const auto& error: cards.error())
+				{
+					std::cerr << error << '\n';
+				}
+
 				return std::nullopt;
 			}
 
@@ -189,7 +194,18 @@ try
 		environment.library.remove_root(root);
 	}
 
-	environment.library.add_root(settings.value("cards", "cards"));
+	// 演练可组合测试夹具与正式卡库,按配置顺序查找同一卡密
+	if (const auto roots = settings.find("cards"); roots != settings.end() && roots->is_array())
+	{
+		for (const auto& root: *roots)
+		{
+			environment.library.add_root(root.get<std::string>());
+		}
+	}
+	else
+	{
+		environment.library.add_root(settings.value("cards", "cards"));
+	}
 
 	network::Server server{};
 	if (!server.setup(configure(settings)))

@@ -113,12 +113,33 @@ namespace cg::host
 						{"routes", nlohmann::json::array()}
 				};
 
-				if (!special->route)
+				const auto method = [](const flow::SpecialSummonRouteView& entry) noexcept -> std::string_view
 				{
-					for (const auto& requirement: special->routes)
+					if (const auto* xyz = std::get_if<execution::XyzRequirement>(&entry.requirement))
 					{
-						const auto rule = std::holds_alternative<dsl::SummonProcedureRef>(requirement.route);
-						value["routes"].push_back(rule ? "rule" : "effect");
+						return xyz->overlay ? "xyz_overlay" : "xyz";
+					}
+
+					if (std::holds_alternative<execution::SynchroRequirement>(entry.requirement))
+					{
+						return "synchro";
+					}
+
+					return std::holds_alternative<dsl::SummonProcedureRef>(entry.route) ? "rule" : "effect";
+				};
+
+				for (const auto& entry: special->routes)
+				{
+					value["routes"].push_back(method(entry));
+				}
+				if (special->route)
+				{
+					const auto& selected = special->routes[*special->route];
+					value["method"] = method(selected);
+
+					if (const auto* xyz = std::get_if<execution::XyzRequirement>(&selected.requirement))
+					{
+						value["count"] = xyz->count;
 					}
 				}
 				for (const auto& slot: special->destinations)

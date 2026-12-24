@@ -5,6 +5,7 @@
 
 #include <cg/utility/scoped_value.hpp>
 #include <cg/state/modify.hpp>
+#include <cg/execution/movement.hpp>
 #include <cg/execution/summon/normal_summon_rules.hpp>
 
 namespace cg::flow
@@ -204,12 +205,14 @@ namespace cg::flow
 					}
 				);
 
-		state::Modify modify{state_};
 		if (still_present && failed)
 		{
 			// 只无效而未移走时才按规则送墓,保留效果破坏的原因和事件
-			modify.move_to_graveyard(modify.acquire(card), {domain::Reason::RULE});
-			windows.emplace_back(domain::EventCode::SENT_TO_GRAVEYARD, card);
+			execution::Movement movement{state_, windows};
+
+			const auto first = windows.size();
+			movement.send_to_graveyard(card, {domain::Reason::RULE});
+			windows.group_from(first);
 		}
 		else if (still_present)
 		{

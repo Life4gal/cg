@@ -18,7 +18,7 @@ namespace cg::protocol
 	using identifier_type = std::uint64_t;
 	using request_id_type = identifier_type;
 
-	constexpr std::uint32_t version = 9;
+	constexpr std::uint32_t version = 10;
 	constexpr std::size_t max_ticket_bytes = 256;
 	constexpr std::size_t max_message_bytes = 1024uz * 1024;
 

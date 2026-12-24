@@ -4,27 +4,13 @@
 #include <array>
 #include <ranges>
 
-#include <cg/state/modify.hpp>
 #include <cg/state/query.hpp>
+#include <cg/execution/movement.hpp>
 #include <cg/execution/effect_executor.hpp>
 #include <cg/flow/summon/special_summon_procedure.hpp>
 
 namespace cg::flow
 {
-	auto SynchroSummonProcedure::order_materials(state::reference_slots_type& materials) noexcept -> void
-	{
-		// 调整居首,非调整按投入前区域和列固定顺序,点选顺序不影响墓地和重放
-		std::ranges::sort(
-			materials.begin() + 1,
-			materials.end(),
-			{},
-			[](const state::reference_slot_type card) noexcept -> auto
-			{
-				return std::pair{state::zone_of(card), domain::column_of(card.get().placement())};
-			}
-		);
-	}
-
 	auto SynchroSummonProcedure::select_materials(
 		const execution::SynchroSummonRules& rules,
 		const execution::DecisionDriver& decisions,
@@ -72,19 +58,17 @@ namespace cg::flow
 			materials.emplace_back(*material);
 		}
 
-		order_materials(materials);
+		execution::ExtraSummonRules::order_materials(std::span{materials}.subspan(1));
 		co_return materials;
 	}
 
 	auto SynchroSummonProcedure::send_materials(state::State& state, const state::reference_slots_type& materials, execution::PendingEventList& events) noexcept -> void
 	{
-		state::Modify modify{state};
-
 		const auto first = events.size();
-		for (const auto material: materials)
+		for (execution::Movement movement{state, events};
+		     const auto material: materials)
 		{
-			modify.move_to_graveyard(modify.acquire(material), {domain::Reason::SYNCHRO});
-			events.emplace_back(domain::EventCode::SENT_TO_GRAVEYARD, material);
+			movement.send_to_graveyard(material, {domain::Reason::SYNCHRO});
 		}
 
 		events.group_from(first);
@@ -161,14 +145,14 @@ namespace cg::flow
 			return fail(domain::RejectReason::WRONG_POSITION, "invalid synchro position");
 		}
 
-		if (const auto destinations = execution::SynchroSummonRules::collect_field_occupancy(state, player).destinations(selected);
+		if (const auto destinations = execution::ExtraSummonRules::collect_field_occupancy(state, player).destinations(selected);
 			!std::ranges::contains(destinations, domain::direct_location_of(action.placement)))
 		{
 			return fail(domain::RejectReason::INVALID_TARGET, "unavailable synchro destination");
 		}
 
 		// 主动请求写入记录时已经需要稳定的素材顺序
-		order_materials(materials);
+		execution::ExtraSummonRules::order_materials(std::span{materials}.subspan(1));
 		for (std::size_t index = 1; index < materials.size(); ++index)
 		{
 			selection.non_tuners[index - 1] = *handles.handle_of(materials[index]);
@@ -268,7 +252,7 @@ namespace cg::flow
 		if (!placement)
 		{
 			const auto player = card.get().controller();
-			const auto slots = execution::SynchroSummonRules::collect_field_occupancy(state, player).destinations({});
+			const auto slots = execution::ExtraSummonRules::collect_field_occupancy(state, player).destinations({});
 			if (slots.empty())
 			{
 				co_return fail(domain::RejectReason::RESOLUTION_FAILED, "no synchro destination after sending materials");

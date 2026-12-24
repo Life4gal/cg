@@ -8,6 +8,7 @@
 #include <cg/flow/summon/normal_summon_procedure.hpp>
 #include <cg/flow/summon/special_summon_procedure.hpp>
 #include <cg/flow/summon/synchro_summon_procedure.hpp>
+#include <cg/flow/summon/xyz_summon_procedure.hpp>
 
 namespace cg::flow
 {
@@ -91,6 +92,11 @@ namespace cg::flow
 					[&](SpecialSummonAction::synchro_materials_type& selection) noexcept -> result_type<SummonPlan>
 					{
 						return SynchroSummonProcedure::prepare(*source, action, selection, handles_, state_, executor_);
+					},
+					[&](SpecialSummonAction::xyz_materials_type& selection) noexcept -> result_type<SummonPlan>
+					{
+						const auto& used = turn_state_.limited_special_summons[std::to_underlying(player)];
+						return XyzSummonProcedure::prepare(*source, action, selection, handles_, state_, executor_, used);
 					}
 			},
 			action.parameters
@@ -158,11 +164,13 @@ namespace cg::flow
 
 	auto Duel::place_summon(SummonPlan& plan, execution::PendingEventList& events) noexcept -> execution::Task<result_type<SummonPlacement>>
 	{
+		// 通常召唤
 		if (auto* normal = std::get_if<NormalSummonPlan>(&plan))
 		{
 			const NormalSummonProcedure procedure{state_, executor_.state_resolver(), decisions_};
 			co_return co_await procedure.place(*normal, turn_state_.normal_summoned, events);
 		}
+		// 反转召唤
 		if (const auto* flip = std::get_if<FlipSummonPlan>(&plan))
 		{
 			state::Modify modify{state_};
@@ -179,13 +187,20 @@ namespace cg::flow
 					.limit = std::nullopt
 			};
 		}
+		// 规则特招
 		if (auto* script = std::get_if<ScriptSpecialSummonPlan>(&plan))
 		{
 			co_return co_await SpecialSummonProcedure::place(*script, state_, executor_, events);
 		}
+		// 同调召唤
 		if (auto* synchro = std::get_if<SynchroSummonPlan>(&plan))
 		{
 			co_return co_await SynchroSummonProcedure::place(*synchro, state_, executor_, decisions_, events);
+		}
+		// 超量召唤
+		if (auto* xyz = std::get_if<XyzSummonPlan>(&plan))
+		{
+			co_return XyzSummonProcedure::place(*xyz, state_);
 		}
 
 		co_return fail(domain::RejectReason::INVALID_TARGET, "unsupported summon procedure");

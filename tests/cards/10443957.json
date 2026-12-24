@@ -1,0 +1,48 @@
+{
+	"identity": {
+		"monster": {
+			"tags": ["XYZ"],
+			"attribute": "LIGHT",
+			"race": "MACHINE",
+			"level": 6,
+			"attack": 2100,
+			"defense": 1600
+		}
+	},
+	"summons": [
+		{
+			"method": "xyz",
+			"level": 6,
+			"count": 3,
+			"material": {
+				"and": [
+					{
+						"call": "is_race",
+						"args": {
+							"card": {"call": "$"},
+							"race": "MACHINE"
+						}
+					},
+					{
+						"call": "is_attribute",
+						"args": {
+							"card": {"call": "$"},
+							"attribute": "LIGHT"
+						}
+					}
+				]
+			}
+		},
+		{
+			"method": "xyz_overlay",
+			"material": {
+				"call": "is_code",
+				"args": {
+					"card": {"call": "$"},
+					"code": 58069384
+				}
+			},
+			"once_per_turn": true
+		}
+	]
+}

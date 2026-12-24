@@ -242,8 +242,13 @@ namespace cg::execution
 
 			const auto zone = state::zone_of(instance);
 
-			// 卡组/额外卡组中的卡不会发动效果
-			if (zone == domain::Zone::DECK || zone == domain::Zone::EXTRA_DECK || zone == domain::Zone::NOT_EXIST)
+			// 卡组/额外卡组/超量素材中的卡不会发动效果
+			if (
+				zone == domain::Zone::DECK ||
+				zone == domain::Zone::EXTRA_DECK ||
+				zone == domain::Zone::OVERLAY ||
+				zone == domain::Zone::NOT_EXIST
+			)
 			{
 				continue;
 			}

@@ -1,0 +1,63 @@
+{
+	"identity": {
+		"spell": {
+			"tags": [
+				"NORMAL"
+			]
+		}
+	},
+	"effects": [
+		{
+			"type": "activated",
+			"activation": {
+				"mode": "activation"
+			},
+			"effect": [
+				{
+					"call": "pick_resolution",
+					"args": {
+						"players": [
+							"SELF"
+						],
+						"zones": [
+							"HAND",
+							"DECK"
+						],
+						"min": 5,
+						"max": 5,
+						"filter": {
+							"call": "is_card_type",
+							"args": {
+								"card": {
+									"call": "$"
+								},
+								"card_type": "MONSTER"
+							}
+						}
+					},
+					"bind": "monsters"
+				},
+				{
+					"foreach": {
+						"var": "monsters"
+					},
+					"as": "monster",
+					"do": [
+						{
+							"call": "special_summon",
+							"args": {
+								"card": {
+									"var": "monster"
+								},
+								"method": "EFFECT_SPECIAL",
+								"positions": [
+									"FACE_UP_ATTACK"
+								]
+							}
+						}
+					]
+				}
+			]
+		}
+	]
+}

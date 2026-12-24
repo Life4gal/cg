@@ -81,10 +81,18 @@ namespace cg::flow
 		input_type input;
 	};
 
-	// 后续手续占位,超量要处理叠放,灵摆可能同时放置多只,连接有独立的落点与表示限制
-	// 尚无合法的准备入口
-	class XyzSummonPlan {};
+	class XyzSummonPlan
+	{
+	public:
+		state::reference_slot_type card;
+		domain::AnyMonsterPlacement placement;
+		// 仅本次直接使用的素材,承接的附属实例由状态层转移
+		state::reference_slots_type materials;
+		// 仅需在成功时登记次数的路线有值,放置时尚未占用次数
+		std::optional<dsl::SpecialSummonRoute> limit;
+	};
 
+	// 后续手续占位,灵摆可能同时放置多只,连接有独立的落点与表示限制
 	class PendulumSummonPlan {};
 
 	class LinkSummonPlan {};

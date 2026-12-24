@@ -63,6 +63,7 @@ namespace cg::state
 			case domain::Zone::EXTRA_MONSTER:
 			case domain::Zone::SPELL_TRAP:
 			case domain::Zone::FIELD_SPELL:
+			case domain::Zone::OVERLAY:
 			{
 				return 0;
 			}

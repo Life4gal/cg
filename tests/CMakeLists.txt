@@ -12,6 +12,7 @@ add_executable(
 	${CMAKE_CURRENT_SOURCE_DIR}/execution/fixture.hpp
 	${CMAKE_CURRENT_SOURCE_DIR}/execution/interpreter.cpp
 	${CMAKE_CURRENT_SOURCE_DIR}/execution/effects.cpp
+	${CMAKE_CURRENT_SOURCE_DIR}/execution/movement.cpp
 	${CMAKE_CURRENT_SOURCE_DIR}/execution/summon.cpp
 	${CMAKE_CURRENT_SOURCE_DIR}/execution/chain.cpp
 	${CMAKE_CURRENT_SOURCE_DIR}/execution/activation.cpp
@@ -24,6 +25,7 @@ add_executable(
 	${CMAKE_CURRENT_SOURCE_DIR}/flow/turn.cpp
 	${CMAKE_CURRENT_SOURCE_DIR}/flow/summon.cpp
 	${CMAKE_CURRENT_SOURCE_DIR}/flow/synchro.cpp
+	${CMAKE_CURRENT_SOURCE_DIR}/flow/xyz.cpp
 	${CMAKE_CURRENT_SOURCE_DIR}/flow/activation.cpp
 	${CMAKE_CURRENT_SOURCE_DIR}/flow/chain.cpp
 	${CMAKE_CURRENT_SOURCE_DIR}/flow/trigger.cpp

@@ -157,41 +157,51 @@ namespace cg::state
 		auto place(CardInstance& card, domain::AnyBagPlacement placement, domain::ReturnDeckPlacement rdp) noexcept -> void;
 
 	private:
+		auto record_move(CardInstance& card, utility::EnumMask<domain::Reason> reason) noexcept -> void;
+
+		auto place_in_graveyard(CardInstance& card, utility::EnumMask<domain::Reason> reason) noexcept -> void;
+
+		auto release_overlays(CardInstance& card) noexcept -> void;
+
 		template<typename P>
 			requires(utility::variant_index_v<P, domain::Placement> != utility::invalid_variant_index)
-		auto move_to(CardInstance& card, const domain::Player controller, const utility::EnumMask<domain::Reason> reason, const P placement) noexcept -> void
+		auto move_to(CardInstance& card, const domain::Player controller, const utility::EnumMask<domain::Reason> reason, const P placement) noexcept -> bool
 		{
-			this->move_to(card, controller, reason, domain::Placement{placement});
+			return this->move_to(card, controller, reason, domain::Placement{placement});
 		}
 
-		auto move_to(CardInstance& card, domain::Player controller, utility::EnumMask<domain::Reason> reason, domain::Placement placement) noexcept -> void;
+		auto move_to(CardInstance& card, domain::Player controller, utility::EnumMask<domain::Reason> reason, domain::Placement placement) noexcept -> bool;
 
-		auto move_to(CardInstance& card, domain::Player controller, utility::EnumMask<domain::Reason> reason, domain::AnyBagPlacement placement, domain::ReturnDeckPlacement rdp) noexcept -> void;
+		auto move_to(CardInstance& card, domain::Player controller, utility::EnumMask<domain::Reason> reason, domain::AnyBagPlacement placement, domain::ReturnDeckPlacement rdp) noexcept -> bool;
 
 	public:
+		// move_to_xxx系列返回是否执行了移动,包括同一区域内的重排
+		// 直接移动附属卡时返回false
+		// 宿主离开怪兽区时自动清算素材,建局和恢复用的place不执行清算
+
 		// 将卡牌实例移动到其持有者的卡组`底部`
-		auto move_to_deck(CardInstance& card, utility::EnumMask<domain::Reason> reason) noexcept -> void;
+		auto move_to_deck(CardInstance& card, utility::EnumMask<domain::Reason> reason) noexcept -> bool;
 		// 将卡牌实例移动到其持有者的卡组`顶部`
-		auto move_to_deck_top(CardInstance& card, utility::EnumMask<domain::Reason> reason) noexcept -> void;
+		auto move_to_deck_top(CardInstance& card, utility::EnumMask<domain::Reason> reason) noexcept -> bool;
 		// 将卡牌实例移动到其持有者的额外卡组`底部`
-		auto move_to_extra_deck(CardInstance& card, utility::EnumMask<domain::Reason> reason, domain::Position position = domain::Position::FACE_DOWN_DEFENSE) noexcept -> void;
+		auto move_to_extra_deck(CardInstance& card, utility::EnumMask<domain::Reason> reason, domain::Position position = domain::Position::FACE_DOWN_DEFENSE) noexcept -> bool;
 		// 将卡牌实例移动到其持有者的手牌`底部`
-		auto move_to_hand(CardInstance& card, utility::EnumMask<domain::Reason> reason, domain::Position position = domain::Position::FACE_DOWN_DEFENSE) noexcept -> void;
+		auto move_to_hand(CardInstance& card, utility::EnumMask<domain::Reason> reason, domain::Position position = domain::Position::FACE_DOWN_DEFENSE) noexcept -> bool;
 		// 将卡牌实例移动到其持有者的墓地`底部`
-		auto move_to_graveyard(CardInstance& card, utility::EnumMask<domain::Reason> reason) noexcept -> void;
+		auto move_to_graveyard(CardInstance& card, utility::EnumMask<domain::Reason> reason) noexcept -> bool;
 		// 将卡牌实例移动到其持有者的除外区`底部`
-		auto move_to_banished(CardInstance& card, utility::EnumMask<domain::Reason> reason, domain::Position position = domain::Position::FACE_UP_ATTACK) noexcept -> void;
+		auto move_to_banished(CardInstance& card, utility::EnumMask<domain::Reason> reason, domain::Position position = domain::Position::FACE_UP_ATTACK) noexcept -> bool;
 
 		// 将卡牌实例移动到其控制者的指定位置
-		auto move_to_monster(CardInstance& card, utility::EnumMask<domain::Reason> reason, domain::MonsterPlacement placement) noexcept -> void;
+		auto move_to_monster(CardInstance& card, utility::EnumMask<domain::Reason> reason, domain::MonsterPlacement placement) noexcept -> bool;
 		// 将卡牌实例移动到指定控制者的指定位置
-		auto move_to_monster(CardInstance& card, domain::Player controller, utility::EnumMask<domain::Reason> reason, domain::MonsterPlacement placement) noexcept -> void;
+		auto move_to_monster(CardInstance& card, domain::Player controller, utility::EnumMask<domain::Reason> reason, domain::MonsterPlacement placement) noexcept -> bool;
 		// 将卡牌实例移动到其控制者的指定位置
-		auto move_to_extra_monster(CardInstance& card, utility::EnumMask<domain::Reason> reason, domain::ExtraMonsterPlacement placement) noexcept -> void;
+		auto move_to_extra_monster(CardInstance& card, utility::EnumMask<domain::Reason> reason, domain::ExtraMonsterPlacement placement) noexcept -> bool;
 		// 将卡牌实例移动到其控制者的指定位置
-		auto move_to_spell_trap(CardInstance& card, utility::EnumMask<domain::Reason> reason, domain::SpellTrapPlacement placement) noexcept -> void;
+		auto move_to_spell_trap(CardInstance& card, utility::EnumMask<domain::Reason> reason, domain::SpellTrapPlacement placement) noexcept -> bool;
 		// 将卡牌实例移动到其控制者的指定位置
-		auto move_to_field_spell(CardInstance& card, utility::EnumMask<domain::Reason> reason, domain::FieldSpellPlacement placement) noexcept -> void;
+		auto move_to_field_spell(CardInstance& card, utility::EnumMask<domain::Reason> reason, domain::FieldSpellPlacement placement) noexcept -> bool;
 
 		// ==================================================================================
 		// 卡牌实例状态变换
@@ -243,10 +253,8 @@ namespace cg::state
 		// 超量素材
 		// =======================
 
-		// 添加卡牌实例的超量素材
-		auto add_overlay(CardInstance& card, const CardInstance& material) noexcept -> void;
-		// 移除卡牌实例的超量素材
-		auto remove_overlay(CardInstance& card, const CardInstance& material) noexcept -> void;
+		// 整批检查后按给定顺序附着,叠放时先承接原素材,再附着原宿主
+		[[nodiscard]] auto attach_overlays(CardInstance& host, const reference_slots_type& materials) noexcept -> bool;
 
 		// =======================
 		// 召唤记录

@@ -52,6 +52,16 @@ namespace cg::flow
 			std::vector<Card> cards;
 		};
 
+		// 素材独立公开,不提供可用于普通选卡的位置
+		class Overlay
+		{
+		public:
+			domain::CardCode code;
+			domain::Player owner;
+
+			[[nodiscard]] constexpr auto operator==(const Overlay&) const noexcept -> bool = default;
+		};
+
 		// 一个场上格位,空格也会出现在视图中
 		class FieldSlot
 		{
@@ -64,6 +74,8 @@ namespace cg::flow
 			std::optional<domain::FieldColumn> column;
 			// 格位中的卡片,为空表示该格当前空置
 			std::optional<Card> card;
+			// 按宿主当前持有的顺序向双方公开,即使本席看不到里侧宿主的卡名也能查看素材
+			std::vector<Overlay> overlays;
 		};
 
 		// 生成本视图时对应的玩家

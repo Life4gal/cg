@@ -5,6 +5,7 @@
 
 #include <cg/state/modify.hpp>
 #include <cg/state/query.hpp>
+#include <cg/execution/movement.hpp>
 #include <cg/execution/summon/normal_summon_rules.hpp>
 #include <cg/execution/decision_driver.hpp>
 
@@ -206,11 +207,10 @@ namespace cg::flow
 		state::Modify modify{state_};
 
 		const auto first = events.size();
-		for (const auto tribute: tributes)
+		for (execution::Movement movement{state_, events};
+		     const auto tribute: tributes)
 		{
-			modify.move_to_graveyard(modify.acquire(tribute), {domain::Reason::RELEASE});
-			events.emplace_back(domain::EventCode::RELEASED, tribute);
-			events.emplace_back(domain::EventCode::SENT_TO_GRAVEYARD, tribute);
+			movement.release(tribute);
 		}
 		events.group_from(first);
 		events.break_effect(events.size());

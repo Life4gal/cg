@@ -1,6 +1,7 @@
 #include <cg/execution/handler.hpp>
 
-#include <cg/state/modify.hpp>
+#include <cg/state/zones.hpp>
+#include <cg/execution/movement.hpp>
 #include <cg/execution/chain.hpp>
 #include <cg/execution/card_state_resolver.hpp>
 #include <cg/content/card_set.hpp>
@@ -40,8 +41,12 @@ namespace cg::execution::primitives
 			for (const auto card: cards)
 			{
 				if (const auto zone = state::zone_of(card);
-					// 墓地/除外区的卡牌无法被破坏
-					zone == domain::Zone::GRAVEYARD || zone == domain::Zone::BANISHED || zone == domain::Zone::NOT_EXIST)
+					// 墓地/除外/超量素材区的卡牌无法被破坏
+					zone == domain::Zone::GRAVEYARD ||
+					zone == domain::Zone::BANISHED ||
+					zone == domain::Zone::OVERLAY ||
+					zone == domain::Zone::NOT_EXIST
+				)
 				{
 					continue;
 				}
@@ -65,21 +70,10 @@ namespace cg::execution::primitives
 				}
 			}
 
-			for (state::Modify modify{call.state};
+			for (Movement movement{call.state, context.pending_events};
 			     const auto card: destroyed)
 			{
-				modify.move_to_graveyard(modify.acquire(card), reasons);
-
-				if (battle)
-				{
-					context.pending_events.emplace_back(domain::EventCode::BATTLE_DESTROYED, card);
-				}
-				context.pending_events.emplace_back(domain::EventCode::DESTROYED, card);
-				if (effect)
-				{
-					context.pending_events.emplace_back(domain::EventCode::EFFECT_DESTROYED, card);
-				}
-				context.pending_events.emplace_back(domain::EventCode::SENT_TO_GRAVEYARD, card);
+				movement.destroy(card, reasons);
 			}
 		}
 

@@ -103,6 +103,9 @@ main::before {
 	border: 1px solid #ac915a70;
 	white-space: nowrap;
 }
+.slot .overlays { z-index: 1; border-radius: 5px; color: var(--gold); padding: 3px 8px; font-size: 12px; }
+.slot.rival .overlays { transform: rotate(180deg); }
+.summon-draft { overflow-y: auto; scrollbar-width: thin; }
 .rival .count { transform: rotate(180deg); top: 4%; bottom: auto; }
 .card {
 	display: block; position: relative;

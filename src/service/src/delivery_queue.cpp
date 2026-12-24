@@ -29,6 +29,14 @@ namespace cg::service
 				}
 			);
 			bytes += std::ranges::fold_left(
+				view.field,
+				size_type{0},
+				[](const size_type total, const flow::PlayerView::FieldSlot& slot) noexcept -> size_type
+				{
+					return total + storage(slot.overlays);
+				}
+			);
+			bytes += std::ranges::fold_left(
 				view.disclosures,
 				size_type{0},
 				[](const size_type total, const execution::Disclosure& disclosure) noexcept -> size_type
@@ -81,6 +89,10 @@ namespace cg::service
 						else if (const auto* synchro = std::get_if<execution::SynchroRequirement>(&requirement.requirement))
 						{
 							total += storage(synchro->candidates);
+						}
+						else if (const auto* xyz = std::get_if<execution::XyzRequirement>(&requirement.requirement))
+						{
+							total += storage(xyz->candidates);
 						}
 
 						return total;

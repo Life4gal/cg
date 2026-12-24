@@ -22,7 +22,7 @@ namespace cg::flow
 
 		if (const auto* rule = std::get_if<dsl::SummonProcedureRef>(&route))
 		{
-			const auto limited = std::get<dsl::RuleSpecialProcedure>(script.summons[rule->index]).once_per_turn;
+			const auto limited = dsl::limited_per_turn(script.summons[rule->index]);
 			if (limited && std::ranges::contains(used, rule->code))
 			{
 				return fail(ALREADY_PERFORMED, "special summon limit reached");

@@ -4,6 +4,13 @@ const deck = [8240199, 71039903, 2295440, 97017120, 55144522, 89631139, 83764718
 const judgment = 41420027, rat = 97017120, alternative = 38517737, blue = 89631139, cyber = 70095154;
 const tuner = 87979586, dragon = 43096270, star = 44508094;
 const guard = 21615956, servant = 32274490, rock = 13039848, formula = 50091196;
+const setup = 70500079, ufo = 7602840, antares = 42391240, nova = 58069384, infinity = 10443957;
+
+// 自制演练卡与实卡分开,不占用原版数据库中的卡文或卡图
+export const fixtures = new Map([
+	[setup, { name: '超量演练 · 铺场', desc: '仅供演练的通常魔法。从手牌、卡组选择 5 只怪兽，依次表侧攻击表示特殊召唤。', fixture: true }],
+]);
+
 const synchro = [tuner, dragon, tuner, dragon, tuner, dragon];
 
 export const scenarios = new Map([
@@ -42,6 +49,20 @@ export const scenarios = new Map([
 				'先手用炎狱护卫龙和白骨同调召唤方程式同调士，选额外怪兽区，结束回合。',
 				'后手直接进入结束阶段。先手在响应提示中发动方程式②，选星尘龙并确认。本局未实现方程式①和星尘龙的效果。',
 				'方程式已锁定。选两只岩石巨兵，确认素材后选格。可刷新页面核对高亮，再选表示。',
+			],
+		},
+	}],
+	['infinity', {
+		cards: ['tests/cards', 'cards'],
+		decks: [Array(8).fill(judgment), [setup, setup, setup, setup, setup, cyber, cyber, ufo, ufo, antares]],
+		extra_decks: [[], [nova, infinity, infinity]],
+		guide: {
+			title: '电子龙·无限 · 双路线超量',
+			steps: [
+				'先手盖放一张神之宣告，结束回合。后手发动“超量演练 · 铺场”。先手在魔法和新星召唤时均放过。',
+				'后手选齐 5 只怪兽，确认后依次点亮起的空格。用两只电子龙超量召唤新星，放在素材原格。',
+				'点选额外卡组的一张无限。可先选叠放，再放弃叠放改选三只 6 星怪兽。也可整次取消后重选。',
+				'先手可用神之宣告无效无限，再用另一张无限试剩余路线。点场上素材数量查看归属。本局只测试超量手续，不实现新星、无限等怪兽的其他效果。',
 			],
 		},
 	}],

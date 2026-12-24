@@ -12,6 +12,7 @@
 #include <cg/state/state.hpp>
 
 #include <cg/execution/summon/synchro.hpp>
+#include <cg/execution/summon/extra_summon_rules.hpp>
 
 namespace cg::dsl
 {
@@ -45,8 +46,6 @@ namespace cg::execution
 			state::reference_slot_type card;
 			dsl::SummonProcedureRef route;
 		};
-
-		[[nodiscard]] static auto collect_field_occupancy(const state::State& state, domain::Player player) noexcept -> ExtraSummonField;
 
 		[[nodiscard]] static auto build_requirement(
 			state::reference_slot_type source,

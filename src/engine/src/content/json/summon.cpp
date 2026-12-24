@@ -83,7 +83,7 @@ namespace cg::content
 			return do_read_procedure(&CardReaderJson::read_summon_synchro_procedure);
 		}
 
-		if (method_text == "xyz")
+		if (method_text == "xyz" || method_text == "xyz_overlay")
 		{
 			return do_read_procedure(&CardReaderJson::read_summon_xyz_procedure);
 		}
@@ -313,13 +313,27 @@ namespace cg::content
 	auto CardReaderJson::read_summon_xyz_procedure(const nlohmann::json& json, const std::string_view path) noexcept -> std::optional<dsl::XyzProcedure>
 	{
 		LIBASSERT_DEBUG_ASSERT(json.is_object());
-		LIBASSERT_DEBUG_ASSERT(json.contains("method") && json.at("method").is_string() && json.at("method").get_ref<const nlohmann::json::string_t&>() == "xyz");
+		LIBASSERT_DEBUG_ASSERT(json.contains("method") && json.at("method").is_string());
+		LIBASSERT_DEBUG_ASSERT(json.at("method").get_ref<const nlohmann::json::string_t&>() == "xyz" || json.at("method").get_ref<const nlohmann::json::string_t&>() == "xyz_overlay");
 		LIBASSERT_DEBUG_ASSERT(types_.get().contains("bool"));
 
-		if (!json::only_specified_keys(json, {"method", "material", "count"}))
+		const auto is_overlay = json.at("method") == "xyz_overlay";
+
+		if (is_overlay)
 		{
-			fail(path, "allows only `method` / `material` / `count`");
-			return std::nullopt;
+			if (!json::only_specified_keys(json, {"method", "material", "once_per_turn"}))
+			{
+				fail(path, "allows only `method` / `material` / `once_per_turn`");
+				return std::nullopt;
+			}
+		}
+		else
+		{
+			if (!json::only_specified_keys(json, {"method", "material", "level", "count"}))
+			{
+				fail(path, "allows only `method` / `material` / `level` / `count`");
+				return std::nullopt;
+			}
 		}
 
 		const auto material_path = std::format("{}.material", path);
@@ -336,29 +350,66 @@ namespace cg::content
 			return std::nullopt;
 		}
 
-		dsl::XyzProcedure::size_type count = 0;
-		if (const auto it = json.find("count");
-			it != json.end())
+		// 叠放超量
+		if (is_overlay)
 		{
-			auto count_path = std::format("{}.count", path);
-
-			if (!it.value().is_number_unsigned())
+			bool once_per_turn = true;
+			if (const auto it = json.find("once_per_turn");
+				it != json.end())
 			{
-				fail(std::move(count_path), "must be an unsigned integer");
-				return std::nullopt;
+				if (!it.value().is_boolean())
+				{
+					fail(path, "once_per_turn must be a boolean");
+					return std::nullopt;
+				}
+
+				once_per_turn = it.value().get<bool>();
 			}
 
-			const auto v = it.value().get<nlohmann::json::number_unsigned_t>();
-			if (v == 0 || v > std::numeric_limits<dsl::XyzProcedure::size_type>::max())
+			return dsl::XyzProcedure
 			{
-				fail(std::move(count_path), std::format("must greater than 0 and less than {}", std::numeric_limits<dsl::XyzProcedure::size_type>::max()));
-				return std::nullopt;
-			}
-
-			count = static_cast<dsl::XyzProcedure::size_type>(v);
+					.material = *std::move(material),
+					.method = dsl::XyzProcedure::Overlay{.once_per_turn = once_per_turn}
+			};
 		}
 
-		return dsl::XyzProcedure{.material = *std::move(material), .count = count};
+		// 常规超量
+		std::underlying_type_t<domain::LevelRank> level;
+		dsl::XyzProcedure::size_type count;
+
+		if (const auto it = json.find("level");
+			it == json.end() ||
+			!it.value().is_number_unsigned() ||
+			!std::in_range<std::underlying_type_t<domain::LevelRank>>(it.value().get<std::uint64_t>())
+		)
+		{
+			fail(path, "xyz requires positive level");
+			return std::nullopt;
+		}
+		else
+		{
+			level = it.value().get<std::underlying_type_t<domain::LevelRank>>();
+		}
+
+		if (const auto it = json.find("count");
+			it == json.end() ||
+			!it.value().is_number_unsigned() ||
+			!std::in_range<dsl::XyzProcedure::size_type>(it.value().get<std::uint64_t>())
+		)
+		{
+			fail(path, "xyz requires positive count");
+			return std::nullopt;
+		}
+		else
+		{
+			count = it.value().get<dsl::XyzProcedure::size_type>();
+		}
+
+		return dsl::XyzProcedure
+		{
+				.material = *std::move(material),
+				.method = dsl::XyzProcedure::Standard{.level = static_cast<domain::LevelRank>(level), .count = count}
+		};
 	}
 
 	auto CardReaderJson::read_summon_link_procedure(const nlohmann::json& json, const std::string_view path) noexcept -> std::optional<dsl::LinkProcedure>

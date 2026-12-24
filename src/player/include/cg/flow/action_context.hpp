@@ -1,6 +1,7 @@
 #pragma once
 
 #include <algorithm>
+#include <functional>
 #include <optional>
 #include <vector>
 
@@ -8,6 +9,7 @@
 
 #include <cg/execution/summon/normal_summon_requirement.hpp>
 #include <cg/execution/summon/synchro.hpp>
+#include <cg/execution/summon/xyz.hpp>
 
 #include <cg/flow/input_id.hpp>
 #include <cg/flow/player_action.hpp>
@@ -40,28 +42,42 @@ namespace cg::flow
 	}
 
 	// 主动路线和正式选材题只允许使用本席场上表侧怪兽的可见事实
-	[[nodiscard]] constexpr auto valid_synchro_candidates(const PlayerView& view, const execution::SynchroRequirement& requirement) noexcept -> bool
+	template<typename Candidates, typename LocationOf>
+		requires std::is_invocable_r_v<domain::AnyMonsterLocation, LocationOf, typename Candidates::value_type>
+	[[nodiscard]] constexpr auto valid_material_candidates(const PlayerView& view, const Candidates& candidates, LocationOf location_of) noexcept -> bool
 	{
-		const auto& candidates = requirement.candidates;
 		for (auto candidate = candidates.begin(); candidate != candidates.end(); ++candidate)
 		{
-			const auto location = CardLocation::monster(view.viewer, candidate->location);
+			const auto& slot = std::invoke(location_of, *candidate);
+			const auto location = CardLocation::monster(view.viewer, slot);
 			const auto* material = view.card_at(location);
 			if (
-				!candidate->level ||
 				!location.monster_slot(view.viewer) ||
 				!material ||
 				!material->code ||
 				material->controller != view.viewer ||
 				(material->position != domain::Position::FACE_UP_ATTACK && material->position != domain::Position::FACE_UP_DEFENSE) ||
-				std::ranges::find(candidates.begin(), candidate, candidate->location, &execution::SynchroCandidate::location) != candidate
+				std::ranges::find(candidates.begin(), candidate, slot, location_of) != candidate
 			)
 			{
 				return false;
 			}
 		}
 
-		return requirement.valid_range();
+		return true;
+	}
+
+	[[nodiscard]] constexpr auto valid_synchro_candidates(const PlayerView& view, const execution::SynchroRequirement& requirement) noexcept -> bool
+	{
+		const auto valid_candidate = [](const execution::SynchroCandidate& candidate) noexcept -> bool
+		{
+			return candidate.level != 0;
+		};
+
+		return
+				requirement.valid_range() &&
+				std::ranges::all_of(requirement.candidates, valid_candidate) &&
+				valid_material_candidates(view, requirement.candidates, std::mem_fn(&execution::SynchroCandidate::location));
 	}
 
 	// 本席可见的一条主动特召路线,同一实例可以对应多条定义
@@ -85,12 +101,19 @@ namespace cg::flow
 			[[nodiscard]] constexpr auto operator==(const HandSelection&) const noexcept -> bool = default;
 		};
 
+		using requirement_type = std::variant<
+			NoSelection,
+			HandSelection,
+			execution::SynchroRequirement,
+			execution::XyzRequirement
+		>;
+
 		CardLocation card;
 		dsl::SpecialSummonRoute route;
 		// 是否允许选择表侧守备表示
 		bool allow_defense;
 		// 空表示手续无需选卡,即使min为0,有选卡要求的路线也要提交对应的输入组
-		std::variant<NoSelection, HandSelection, execution::SynchroRequirement> requirement;
+		requirement_type requirement;
 
 		[[nodiscard]] constexpr auto operator==(const SpecialSummonRouteView&) const noexcept -> bool = default;
 	};
@@ -219,13 +242,28 @@ namespace cg::flow
 					return false;
 				}
 
-				if (const auto* synchro = std::get_if<execution::SynchroRequirement>(&it->requirement))
+				if (
+					std::holds_alternative<execution::SynchroRequirement>(it->requirement) ||
+					std::holds_alternative<execution::XyzRequirement>(it->requirement)
+				)
 				{
 					if (
 						!it->card.is_extra_deck_card() ||
 						source->position != domain::Position::FACE_DOWN_DEFENSE ||
-						!std::holds_alternative<dsl::SummonProcedureRef>(it->route) ||
-						!valid_synchro_candidates(view, *synchro)
+						!std::holds_alternative<dsl::SummonProcedureRef>(it->route)
+					)
+					{
+						return false;
+					}
+
+					if (const auto* synchro = std::get_if<execution::SynchroRequirement>(&it->requirement);
+						synchro && !valid_synchro_candidates(view, *synchro)
+					)
+					{
+						return false;
+					}
+					if (const auto* xyz = std::get_if<execution::XyzRequirement>(&it->requirement);
+						xyz && (!xyz->valid_range() || !valid_material_candidates(view, xyz->candidates, std::identity{}))
 					)
 					{
 						return false;
