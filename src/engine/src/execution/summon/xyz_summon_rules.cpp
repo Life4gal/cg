@@ -26,13 +26,13 @@ namespace cg::execution
 		for (const auto card: candidates)
 		{
 			if (!ExtraSummonRules::eligible_material(card, player, resolver) ||
-			    resolver.contains_card_subtype(card, domain::CardSubtype::TOKEN_MONSTER))
+			    resolver.effective_contains_subtype(card, domain::CardSubtype::TOKEN_MONSTER))
 			{
 				continue;
 			}
 
 			// 印刷手续只接受有等级的素材,叠放手续不要求宿主已有素材
-			if (standard && (resolver.level(card) != std::to_underlying(standard->level) || !card.get().overlays().empty()))
+			if (standard && (resolver.effective_monster_level(card) != std::to_underlying(standard->level) || !card.get().overlays().empty()))
 			{
 				continue;
 			}

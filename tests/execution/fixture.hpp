@@ -93,11 +93,14 @@ namespace cg::test::execution_tests
 		{
 				.attribute = domain::Attribute::EARTH,
 				.race = domain::Race::DRAGON,
-				.level = domain::LevelRank{4},
-				.attack = domain::AttackDefense{1000},
-				.defense = domain::AttackDefense{1000},
-				.pendulum_scale = std::nullopt,
-				.link_marker = std::nullopt,
+				.attack = dsl::CardIdentity::PrintedValue<domain::AttackDefense>{domain::AttackDefense{1000}},
+				.cannot_be_link_material = false,
+				.character = dsl::CardIdentity::Monster::LeveledMonster
+				{
+						.level = domain::LevelRank{4},
+						.defense = domain::AttackDefense{1000},
+						.pendulum_scale = std::nullopt,
+				},
 		};
 	}
 }

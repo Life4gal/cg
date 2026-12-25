@@ -18,7 +18,7 @@ namespace cg::execution
 			{
 				const auto slot = ExtraSummonRules::slot_of(card);
 				const auto controller = card.get().controller();
-				const auto link_markers = state::is_face_up(card) ? resolver.origin_link_marker(card) : LinkField::markers_type{};
+				const auto link_markers = state::is_face_up(card) ? resolver.origin_monster_link_marker(card) : LinkField::markers_type{};
 
 				result.add(slot, controller, link_markers);
 			}
@@ -36,7 +36,7 @@ namespace cg::execution
 	) noexcept -> LinkRequirement
 	{
 		const auto player = source.get().controller();
-		const auto target = resolver.origin_link_marker(source);
+		const auto target = resolver.origin_monster_link_marker(source);
 		LinkRequirement result
 		{
 				.target = target,
@@ -47,11 +47,11 @@ namespace cg::execution
 
 		for (const auto card: candidates)
 		{
-			if (const auto* monster = resolver.origin_monster(card);
+			if (const auto* monster = resolver.origin_monster_kind(card);
 				!ExtraSummonRules::eligible_material(card, player, resolver) ||
-				!monster || monster->cannot_be_link_material ||
-				resolver.contains_card_subtype(card, domain::CardSubtype::TOKEN_MONSTER) ||
-				resolver.contains_card_subtype(card, domain::CardSubtype::PENDULUM)
+				!monster ||
+				monster->cannot_be_link_material ||
+				resolver.effective_contains_any_subtypes(card, {domain::CardSubtype::TOKEN_MONSTER, domain::CardSubtype::PENDULUM})
 			)
 			{
 				continue;

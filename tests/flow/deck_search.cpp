@@ -228,8 +228,12 @@ TEST_CASE("flow::DuelSession 龙觉醒旋律允许选择两张同名卡,拒绝�
 	using Status = flow::SessionStatus;
 	constexpr domain::CardCode melody{48800175}, dragon{89631139}, alternative{38517737};
 	constexpr auto first = domain::Player::FIRST;
-	const TestEnvironment environment{std::array{std::filesystem::path{CG_CARDS_DIR}}};
-	const auto cards = environment.library.build(std::array{melody, dragon, alternative});
+	const TempDirectory directory{"cg-melody-unknown"};
+	constexpr domain::CardCode unknown_attack{70200042}, unknown_defense{70200043};
+	write_script(directory.path(), "70200042.json", R"({"identity":{"monster":{"attribute":"LIGHT","race":"DRAGON","level":8,"attack":"?","defense":0}}})");
+	write_script(directory.path(), "70200043.json", R"({"identity":{"monster":{"attribute":"LIGHT","race":"DRAGON","level":8,"attack":3000,"defense":"?"}}})");
+	const TestEnvironment environment{std::array{directory.path(), std::filesystem::path{CG_CARDS_DIR}}};
+	const auto cards = environment.library.build(std::array{melody, dragon, alternative, unknown_attack, unknown_defense});
 	REQUIRE(cards.has_value());
 	flow::DuelConfig config{};
 	config.decks[0] = make_deck(10, dragon);
@@ -245,6 +249,15 @@ TEST_CASE("flow::DuelSession 龙觉醒旋律允许选择两张同名卡,拒绝�
 	REQUIRE(deck.size() >= 3);
 	std::ranges::sort(deck, std::greater{});
 	setup.state.cards.at(deck.back()).code = alternative;
+	std::size_t excluded = 0;
+	SUBCASE("只有合法候选") {}
+	SUBCASE("跳过问号攻击力或守备力，继续检索其他龙族")
+	{
+		REQUIRE(deck.size() >= 5);
+		setup.state.cards.at(deck[0]).code = unknown_attack;
+		setup.state.cards.at(deck[1]).code = unknown_defense;
+		excluded = 2;
+	}
 	flow::DuelSession session{77, *cards, config};
 	flow::PlayerSession participant{session, first};
 	REQUIRE(session.restore(setup).has_value());
@@ -255,7 +268,7 @@ TEST_CASE("flow::DuelSession 龙觉醒旋律允许选择两张同名卡,拒绝�
 	const auto prompt = participant.pending().value().value();
 	const auto& search = std::get<flow::PlayerDecisionView::CardSelectionDecision>(prompt.payload);
 	REQUIRE(search.max == 2);
-	REQUIRE(search.candidates.size() == deck.size());
+	REQUIRE(search.candidates.size() == deck.size() - excluded);
 	CHECK(std::get<flow::PlayerDecisionView::DeckCard>(search.candidates.front()).code == alternative);
 	CHECK(std::get<flow::PlayerDecisionView::DeckCard>(search.candidates[1]).code == dragon);
 	CHECK(std::get<flow::PlayerDecisionView::DeckCard>(search.candidates[2]).code == dragon);

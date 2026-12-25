@@ -85,7 +85,7 @@ namespace cg::flow
 			state::zone_of(source) != domain::Zone::EXTRA_DECK ||
 			source.get().owner() != player ||
 			!state::is_face_down(source) ||
-			!executor.state_resolver().contains_card_subtype(source, domain::CardSubtype::SYNCHRO)
+			!executor.state_resolver().effective_contains_subtype(source, domain::CardSubtype::SYNCHRO)
 		)
 		{
 			return fail(domain::RejectReason::INVALID_TARGET, "invalid synchro source or route");

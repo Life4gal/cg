@@ -12,7 +12,11 @@
 
 namespace cg::execution
 {
-	class Void {};
+	class Void
+	{
+	public:
+		[[nodiscard]] constexpr auto operator==(const Void&) const noexcept -> bool = default;
+	};
 
 	class Boolean
 	{
@@ -214,6 +218,12 @@ namespace cg::execution
 		[[nodiscard]] constexpr auto value() const noexcept -> value_type
 		{
 			return *this;
+		}
+
+		template<typename T>
+		[[nodiscard]] constexpr auto to() const noexcept -> utility::EnumMask<T>
+		{
+			return utility::EnumMask<T>{static_cast<typename utility::EnumMask<T>::value_type>(value_)};
 		}
 
 		[[nodiscard]] constexpr auto operator==(const EnumMask&) const noexcept -> bool = default;

@@ -32,6 +32,7 @@
 									"call": "is_card_subtype",
 									"args": {"card": {"call": "$"}, "subtype": "TUNER"}
 								},
+								{"not": {"call": "is_printed_unknown", "args": {"card": {"call": "$"}, "property": "ATTACK"}}},
 								{
 									"le": [
 										{"call": "origin_attack", "args": {"card": {"call": "$"}}},

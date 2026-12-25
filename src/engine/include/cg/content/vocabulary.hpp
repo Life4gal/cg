@@ -55,7 +55,7 @@ namespace cg::content
 		// 查询
 		// ----------------------------------------------------------------
 
-		// 全部原语定义(下标即dsl::Primitive)
+		// 全部原语定义(按dsl::Primitive值排序,下标即dsl::Primitive)
 		[[nodiscard]] auto definitions() const noexcept -> const dsl::PrimitiveDefinitions&;
 
 		// 基于原语ID查询对应原语定义

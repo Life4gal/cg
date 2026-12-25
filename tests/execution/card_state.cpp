@@ -41,23 +41,23 @@ TEST_CASE("execution::CardStateResolver 叠加静态修饰并保留印刷值")
 	const auto& resolver = executor.state_resolver();
 
 	// 当前值 = 原本值 + 静态修饰
-	CHECK(resolver.attack(target) == 1500);
-	CHECK(resolver.level(target) == 5);
-	CHECK(resolver.contains_attribute(target, domain::Attribute::WIND));
-	CHECK(resolver.contains_attribute(target, domain::Attribute::EARTH));
+	CHECK(resolver.effective_monster_attack(target) == 1500);
+	CHECK(resolver.effective_monster_level(target) == 5);
+	CHECK(resolver.effective_monster_contains_attribute(target, domain::Attribute::WIND));
+	CHECK(resolver.effective_monster_contains_attribute(target, domain::Attribute::EARTH));
 
-	// 原本值不受修饰影响
-	CHECK(resolver.origin_attack(target) == 1000);
-	CHECK(resolver.origin_level(target) == 4);
-	CHECK_FALSE(resolver.origin_is_attribute(target, domain::Attribute::WIND));
-	CHECK(resolver.origin_is_attribute(target, domain::Attribute::EARTH));
+	// 原本值不受当前值增量影响
+	CHECK(resolver.origin_monster_attack(target) == 1000);
+	CHECK(resolver.origin_monster_level(target) == 4);
+	CHECK_FALSE(resolver.origin_monster_attribute(target) == domain::Attribute::WIND);
+	CHECK(resolver.origin_monster_attribute(target) == domain::Attribute::EARTH);
 
 	// 印刷原型仍然可见
 	CHECK(resolver.origin_kind(target) == domain::CardType::MONSTER);
-	CHECK(resolver.contains_card_types(target, {domain::CardType::MONSTER}));
-	CHECK_FALSE(resolver.contains_card_types(target, {domain::CardType::SPELL}));
+	CHECK(resolver.effective_contains_kind(target, {domain::CardType::MONSTER}));
+	CHECK_FALSE(resolver.effective_contains_kind(target, {domain::CardType::SPELL}));
 	// 多个类型按"任一命中"
-	CHECK(resolver.contains_card_types(target, {domain::CardType::SPELL, domain::CardType::MONSTER}));
+	CHECK(resolver.effective_contains_any_kind(target, {domain::CardType::SPELL, domain::CardType::MONSTER}));
 
 	// 两局共享同一份静态效果定义。apply_to 内的 is_code 会再次查询有效属性。
 	state::State other_world{};
@@ -71,13 +71,13 @@ TEST_CASE("execution::CardStateResolver 叠加静态修饰并保留印刷值")
 	other_modify.move_to_hand(other_source, {domain::Reason::RULE});
 	other_modify.place(other_target, domain::MonsterPlacement{.column = domain::FieldColumn::C2, .position = domain::Position::FACE_UP_ATTACK});
 	const auto& other_resolver = other.state_resolver();
-	CHECK(other_resolver.attack(other_target) == 1000);
-	CHECK(resolver.attack(target) == 1500);
+	CHECK(other_resolver.effective_monster_attack(other_target) == 1000);
+	CHECK(resolver.effective_monster_attack(target) == 1500);
 	modify.move_to_hand(source, {domain::Reason::EFFECT});
 	other_modify.place(other_source, domain::MonsterPlacement{.column = domain::FieldColumn::C1, .position = domain::Position::FACE_UP_ATTACK});
-	CHECK(other_resolver.attack(other_target) == 1500);
-	CHECK(other_resolver.origin_attack(other_target) == 1000);
-	CHECK(resolver.attack(target) == 1000);
+	CHECK(other_resolver.effective_monster_attack(other_target) == 1500);
+	CHECK(other_resolver.origin_monster_attack(other_target) == 1000);
+	CHECK(resolver.effective_monster_attack(target) == 1000);
 }
 
 TEST_CASE("execution::ENV 两份脚本声明同一玩家状态,只在当前对局生效")
@@ -377,24 +377,24 @@ TEST_CASE("execution::EffectExecutor 持续修饰:到期/离场后失效")
 	REQUIRE(effect != nullptr);
 
 	const auto& resolver = executor.state_resolver();
-	CHECK(resolver.attack(source) == 1000);
+	CHECK(resolver.effective_monster_attack(source) == 1000);
 
 	// 授予:攻击力 +1000,直到回合结束
 	execution::Context context{domain::Player::FIRST, source};
 	REQUIRE(executor.execute(*effect, context));
 	CHECK(query.lingering_modifiers().size() == 1);
-	CHECK(resolver.attack(source) == 2000);
+	CHECK(resolver.effective_monster_attack(source) == 2000);
 
 	// 回合结束:持续修饰失效
 	const auto hash_with_modifier = world.hash();
 	modify.clear_turn_flags();
 	CHECK(query.lingering_modifiers().empty());
-	CHECK(resolver.attack(source) == 1000);
+	CHECK(resolver.effective_monster_attack(source) == 1000);
 	CHECK(world.hash() != hash_with_modifier);
 
 	// 再授予一次,离场:失效
 	REQUIRE(executor.execute(*effect, context));
-	CHECK(resolver.attack(source) == 2000);
+	CHECK(resolver.effective_monster_attack(source) == 2000);
 	modify.move_to_graveyard(source, {domain::Reason::RULE});
 	CHECK(query.lingering_modifiers().empty());
 }
@@ -412,22 +412,162 @@ TEST_CASE("execution::Link 无等级和守备力,超量只有阶级,占位效果
 	const auto& link = world.create_card(domain::Player::FIRST, decode);
 	const auto& xyz = world.create_card(domain::Player::FIRST, nova);
 	const auto& machine = world.create_card(domain::Player::FIRST, ufo);
-	CHECK_FALSE(resolver.origin_level(link));
-	CHECK_FALSE(resolver.level(link));
-	CHECK_FALSE(resolver.origin_rank(link));
-	CHECK_FALSE(resolver.origin_defense(link));
-	CHECK_FALSE(resolver.defense(link));
-	CHECK_FALSE(resolver.origin_is_defense(link, 0));
-	CHECK(resolver.attack(link) == 2300);
-	CHECK(resolver.origin_link_marker(link).size() == 3);
-	CHECK_FALSE(resolver.level(xyz));
-	CHECK_FALSE(resolver.origin_level(xyz));
-	CHECK(resolver.origin_rank(xyz) == 5);
-	CHECK(resolver.defense(xyz) == 1600);
-	CHECK(resolver.level(machine) == 6);
-	CHECK_FALSE(resolver.origin_rank(machine));
-	CHECK(resolver.contains_card_subtype(machine, domain::CardSubtype::EFFECT));
-	CHECK_FALSE(resolver.contains_card_subtype(machine, domain::CardSubtype::NORMAL));
+	CHECK_FALSE(resolver.origin_monster_level(link).has_value());
+	CHECK_FALSE(resolver.effective_monster_level(link).has_value());
+	CHECK_FALSE(resolver.origin_monster_rank(link).has_value());
+	CHECK_FALSE(resolver.origin_monster_defense(link).has_value());
+	CHECK_FALSE(resolver.effective_monster_defense(link).has_value());
+	CHECK_FALSE(resolver.origin_monster_defense(link) == 0);
+	CHECK(resolver.effective_monster_attack(link) == 2300);
+	CHECK(resolver.origin_monster_link_marker(link).size() == 3);
+	CHECK_FALSE(resolver.effective_monster_level(xyz).has_value());
+	CHECK_FALSE(resolver.origin_monster_level(xyz).has_value());
+	CHECK(resolver.origin_monster_rank(xyz) == 5);
+	CHECK(resolver.effective_monster_defense(xyz) == 1600);
+	CHECK(resolver.effective_monster_level(machine) == 6);
+	CHECK_FALSE(resolver.origin_monster_rank(machine).has_value());
+	CHECK(resolver.effective_contains_subtype(machine, domain::CardSubtype::EFFECT));
+	CHECK_FALSE(resolver.effective_contains_subtype(machine, domain::CardSubtype::NORMAL));
+}
+
+TEST_CASE("execution::CardIdentity 问号、零和不适用分别处理，原本守备力可被设置")
+{
+	const TempDirectory directory{"cg-printed-unknown"};
+	constexpr domain::CardCode unknown_code{70200040}, link_code{70200041};
+	write_script(
+		directory.path(),
+		"70200040.json",
+		R"({
+			"identity":{"monster":{"tags":["TOKEN_MONSTER"],"attribute":"EARTH","race":"DRAGON","level":1,"attack":"?","defense":"?"}},
+			"effects":[
+				{"type":"static","apply_to":{"and":[
+					{"call":"has_level","args":{"card":{"call":"$"}}},
+					{"call":"has_defense","args":{"card":{"call":"$"}}},
+					{"call":"is_printed_unknown","args":{"card":{"call":"$"},"property":"DEFENSE"}},
+					{"not":{"call":"is_printed_unknown","args":{"card":{"call":"$"},"property":"LEVEL"}}}
+				]},"modifiers":[
+					{"call":"set_base_numeric_property","args":{"property":"DEFENSE","value":400}},
+					{"call":"set_base_numeric_property","args":{"property":"DEFENSE","value":800}},
+					{"call":"add_numeric_property","args":{"property":"DEFENSE","value":200}}
+				]},
+				{"type":"activated","activation":{"mode":"ignition"},
+				 "condition":{"and":[
+					{"call":"has_defense","args":{"card":{"call":"this_card"}}},
+					{"call":"origin_has_defense","args":{"card":{"call":"this_card"}}}
+				 ]},"effect":[
+					{"call":"grant_base_numeric_property","args":{
+						"cards":{"call":"find_cards","args":{"players":["SELF"],"zones":["MONSTER","EXTRA_MONSTER"]}},
+						"property":"DEFENSE","amount":1200,"lifetime":"UNTIL_END_OF_TURN"}}
+				]}
+			]
+		})"
+	);
+	write_script(directory.path(), "70200041.json", R"({"identity":{"monster":{"attribute":"DARK","race":"CYBERSE","attack":"?","link_marker":["LEFT"]}}})");
+	const TestEnvironment environment{std::array{directory.path()}};
+	const auto cards = environment.library.build(std::array{unknown_code, link_code});
+	REQUIRE_MESSAGE(cards, (cards ? "" : cards.error().front()));
+	state::State world{};
+	state::Modify modify{world};
+	TestSelector selector{};
+	std::mt19937_64 random{1234};
+	execution::EffectExecutor executor{world, random, selector.decisions, *cards};
+	constexpr auto first = domain::Player::FIRST;
+	auto& unknown = world.create_card(first, unknown_code);
+	auto& link = world.create_card(first, link_code);
+	modify.place(unknown, domain::MonsterPlacement{domain::FieldColumn::C1, domain::Position::FACE_UP_ATTACK});
+	modify.place(link, domain::ExtraMonsterPlacement{domain::FieldColumn::EX1, domain::Position::FACE_UP_ATTACK});
+	const auto& resolver = executor.state_resolver();
+	CHECK(resolver.origin_monster_level(unknown).has_value());
+	CHECK(resolver.origin_monster_defense(unknown).has_value());
+	CHECK(resolver.origin_monster_level(unknown) == 1);
+	CHECK(resolver.effective_monster_level(unknown) == 1);
+	CHECK_FALSE(resolver.printed_monster_attack(unknown).has_value());
+	CHECK(resolver.origin_monster_attack(unknown) == 0);
+	CHECK(resolver.effective_monster_attack(unknown) == 0);
+	CHECK_FALSE(resolver.printed_monster_defense(unknown).has_value());
+	CHECK(resolver.origin_monster_defense(unknown) == 800);
+	CHECK(resolver.effective_monster_defense(unknown) == 1000);
+	CHECK_FALSE(resolver.origin_monster_level(link).has_value());
+	CHECK_FALSE(resolver.origin_monster_defense(link).has_value());
+
+	execution::Context context{first, unknown};
+	const auto& effect = std::get<dsl::ActivatedEffect>(cards->find_effect({unknown_code, 1})->body);
+	REQUIRE(executor.execute(effect, context));
+	CHECK(resolver.origin_monster_defense(unknown) == 1200);
+	CHECK(resolver.effective_monster_defense(unknown) == 1400);
+	CHECK_FALSE(resolver.printed_monster_defense(unknown).has_value());
+	CHECK_FALSE(resolver.origin_monster_defense(link).has_value());
+	CHECK_FALSE(resolver.effective_monster_defense(link).has_value());
+	modify.clear_lingerings(dsl::StateLifetime::UNTIL_END_OF_TURN);
+	CHECK(resolver.origin_monster_defense(unknown) == 800);
+	CHECK(resolver.effective_monster_defense(unknown) == 1000);
+
+	modify.move_to_graveyard(unknown, {domain::Reason::RULE});
+	CHECK_FALSE(resolver.origin_monster_defense(unknown).has_value());
+	CHECK_FALSE(resolver.effective_monster_defense(unknown).has_value());
+	REQUIRE(effect.condition.has_value());
+	const auto has_defense = executor.interpreter().evaluate(*effect.condition, context);
+	REQUIRE(has_defense.has_value());
+	CHECK(static_cast<bool>(std::get<execution::Boolean>(*has_defense)));
+}
+
+TEST_CASE("execution::召命之神弓按实际素材张数设定原本攻击力，当前增量单独结算")
+{
+	const TempDirectory directory{"cg-apollousa"};
+	constexpr domain::CardCode code{4280258};
+	write_script(
+		directory.path(),
+		"4280258.json",
+		R"({
+			"identity":{"monster":{"attribute":"WIND","race":"FAIRY","attack":"?","link_marker":["TOP","BOTTOM_LEFT","BOTTOM","BOTTOM_RIGHT"]}},
+			"effects":[
+				{"type":"static","apply_to":{"eq":[{"call":"$"},{"call":"this_card"}]},"modifiers":[
+					{"call":"set_base_numeric_property","args":{"property":"ATTACK","value":{
+						"mul":[{"call":"summon_material_count","args":{"card":{"call":"this_card"}}},800]}}}
+				]},
+				{"type":"static","apply_to":{"and":[
+					{"call":"is_printed_unknown","args":{"card":{"call":"$"},"property":"ATTACK"}},
+					{"not":{"call":"is_printed_unknown","args":{"card":{"call":"$"},"property":"DEFENSE"}}},
+					{"gt":[{"call":"origin_attack","args":{"card":{"call":"$"}}},0]}
+				]},"modifiers":[{"call":"add_numeric_property","args":{"property":"ATTACK","value":-800}}]}
+			]
+		})"
+	);
+	const TestEnvironment environment{std::array{directory.path()}};
+	const auto cards = environment.library.build(std::array{code});
+	REQUIRE_MESSAGE(cards, (cards ? "" : cards.error().front()));
+	state::State world{};
+	state::Modify modify{world};
+	TestSelector selector{};
+	std::mt19937_64 random{1234};
+	execution::EffectExecutor executor{world, random, selector.decisions, *cards};
+	const auto& resolver = executor.state_resolver();
+	constexpr auto first = domain::Player::FIRST;
+	auto& bow = world.create_card(first, code);
+	modify.place(bow, domain::ExtraMonsterPlacement{domain::FieldColumn::EX1, domain::Position::FACE_UP_ATTACK});
+	state::reference_slots_type materials{};
+	for (int count = 1; count <= 4; ++count)
+	{
+		materials.emplace_back(world.create_card(first, code));
+		if (count < 2)
+		{
+			continue;
+		}
+		modify.set_summon_record(bow, {domain::CardSubtype::LINK}, first, domain::SummonMethod::LINK, domain::ExtraDeckPlacement{}, materials);
+		CHECK_FALSE(resolver.printed_monster_attack(bow).has_value());
+		CHECK(resolver.origin_monster_attack(bow) == count * 800);
+		CHECK(resolver.effective_monster_attack(bow) == count * 800 - 800);
+		CHECK_FALSE(resolver.effective_monster_defense(bow).has_value());
+	}
+	modify.add_lingering_modifier({.source = bow, .target = bow, .primitive = dsl::Primitive::NEGATE_EFFECTS, .lifetime = dsl::StateLifetime::UNTIL_END_OF_TURN, .args = {}});
+	CHECK(resolver.origin_monster_attack(bow) == 0);
+	CHECK(resolver.effective_monster_attack(bow) == 0);
+	modify.clear_lingerings(dsl::StateLifetime::UNTIL_END_OF_TURN);
+	CHECK(resolver.origin_monster_attack(bow) == 3200);
+	modify.move_to_graveyard(bow, {domain::Reason::RULE});
+	CHECK_FALSE(resolver.origin_monster_attack(bow).has_value());
+	CHECK_FALSE(resolver.effective_monster_attack(bow).has_value());
+	CHECK_FALSE(resolver.origin_monster_attack(bow) == 0);
 }
 
 TEST_CASE("execution::Link 混合加成、存在性短路和群体改变表示只作用于适用卡")
@@ -440,6 +580,14 @@ TEST_CASE("execution::Link 混合加成、存在性短路和群体改变表示�
 		R"({
 			"identity":{"monster":{"attribute":"LIGHT","race":"DRAGON","level":4,"attack":0,"defense":0}},
 			"effects":[
+				{"type":"static","apply_to":{"and":[
+					{"call":"has_level","args":{"card":{"call":"$"}}},
+					{"eq":[{"call":"printed_level","args":{"card":{"call":"$"}}},4]},
+					{"eq":[{"call":"printed_defense","args":{"card":{"call":"$"}}},0]},
+					{"eq":[{"call":"printed_attack","args":{"card":{"call":"$"}}},0]}
+				]},"modifiers":[
+					{"call":"set_base_numeric_property","args":{"property":"ATTACK","value":800}}
+				]},
 				{"type":"static","apply_to":true,"modifiers":[
 					{"call":"add_numeric_property","args":{"property":"ATTACK","value":500}},
 					{"call":"add_numeric_property","args":{"property":"DEFENSE","value":500}},
@@ -474,19 +622,73 @@ TEST_CASE("execution::Link 混合加成、存在性短路和群体改变表示�
 	modify.place(normal, domain::MonsterPlacement{domain::FieldColumn::C1, domain::Position::FACE_UP_ATTACK});
 	modify.place(link, domain::ExtraMonsterPlacement{domain::FieldColumn::EX1, domain::Position::FACE_UP_ATTACK});
 	const auto& resolver = executor.state_resolver();
-	CHECK(resolver.origin_is_defense(normal, 0));
-	CHECK(resolver.defense(normal) == 500);
-	CHECK(resolver.attack(normal) == 600);
-	CHECK(resolver.level(normal) == 5);
-	CHECK(resolver.attack(link) == 2800);
-	CHECK_FALSE(resolver.defense(link));
-	CHECK_FALSE(resolver.level(link));
+	CHECK(resolver.origin_monster_defense(normal) == 0);
+	CHECK(resolver.printed_monster_attack(normal) == 0);
+	CHECK(resolver.origin_monster_attack(normal) == 800);
+	CHECK(resolver.effective_monster_defense(normal) == 500);
+	CHECK(resolver.effective_monster_attack(normal) == 1400);
+	CHECK(resolver.effective_monster_level(normal) == 5);
+	CHECK(resolver.effective_monster_attack(link) == 2800);
+	CHECK_FALSE(resolver.effective_monster_defense(link).has_value());
+	CHECK_FALSE(resolver.effective_monster_level(link).has_value());
 	execution::Context context{first, normal};
-	const auto& effect = std::get<dsl::ActivatedEffect>(cards->find_effect({source, 2})->body);
+	const auto& effect = std::get<dsl::ActivatedEffect>(cards->find_effect({source, 3})->body);
 	REQUIRE(executor.execute(effect, context));
 	CHECK(domain::is_face_up_attack(link.placement()));
 	CHECK(domain::position_of(normal.placement()) == domain::Position::FACE_UP_DEFENSE);
 	REQUIRE(context.pending_events.size() == 1);
 	CHECK(context.pending_events.front().code == domain::EventCode::POSITION_CHANGED);
 	CHECK(context.pending_events.front().payload.sole_card() == &normal);
+}
+
+TEST_CASE("execution::CardStateResolver 静态参数使用效果来源，嵌套读取跳过正在计算的效果")
+{
+	const TempDirectory directory{"cg-static-source"};
+	constexpr domain::CardCode source_code{70200044}, target_code{70200045}, alias{70200046}, spell_code{70200047};
+	write_script(directory.path(), "70200044.json", R"({
+		"identity":{"monster":{"attribute":"EARTH","race":"DRAGON","level":2,"attack":0,"defense":0}},
+		"effects":[{"type":"static","apply_to":true,"modifiers":[
+			{"call":"change_name","args":{"card":{"call":"this_card"}}},
+			{"call":"change_level","args":{"delta":{"call":"level","args":{"card":{"call":"this_card"}}}}},
+			{"call":"set_base_numeric_property","args":{"property":"ATTACK","value":2147483648}},
+			{"call":"add_numeric_property","args":{"property":"ATTACK","value":-1}},
+			{"call":"add_numeric_property","args":{"property":"DEFENSE","value":9223372036854775807}}
+		]}]
+	})");
+	write_script(directory.path(), "70200045.json", R"({
+		"identity":{"monster":{"attribute":"LIGHT","race":"DRAGON","level":4,"attack":0,"defense":1},"code_list":[70200046]}
+	})");
+	write_script(directory.path(), "70200047.json", R"({
+		"identity":{"spell":{"tags":["NORMAL"]}},
+		"effects":[{"type":"activated","activation":{"mode":"activation"},"effect":[]}]
+	})");
+	const TestEnvironment environment{std::array{directory.path()}};
+	const auto cards = environment.library.build(std::array{source_code, target_code, spell_code});
+	REQUIRE_MESSAGE(cards, (cards ? "" : cards.error().front()));
+	state::State world{};
+	state::Modify modify{world};
+	TestSelector selector{};
+	std::mt19937_64 random{1234};
+	execution::EffectExecutor executor{world, random, selector.decisions, *cards};
+	const auto& resolver = executor.state_resolver();
+	constexpr auto first = domain::Player::FIRST;
+	auto& source = world.create_card(first, source_code);
+	auto& target = world.create_card(first, target_code);
+	auto& spell = world.create_card(first, spell_code);
+	modify.place(source, domain::MonsterPlacement{domain::FieldColumn::C1, domain::Position::FACE_UP_ATTACK});
+	modify.place(target, domain::MonsterPlacement{domain::FieldColumn::C2, domain::Position::FACE_UP_ATTACK});
+
+	CHECK(resolver.effective_monster_level(target) == 6);
+	CHECK(resolver.effective_monster_level(source) == 4);
+	CHECK(resolver.printed_contains_code(target, target_code));
+	CHECK(resolver.origin_contains_all_codes(target, std::array{target_code, alias}));
+	CHECK(resolver.effective_code(target) == source_code);
+	CHECK(resolver.effective_contains_all_codes(target, std::array{source_code, alias}));
+	CHECK(resolver.effective_contains_any_codes(target, std::array{source_code}));
+	CHECK_FALSE(resolver.effective_contains_code(target, target_code));
+	CHECK(resolver.origin_monster_attack(target) == 2147483647);
+	CHECK(resolver.effective_monster_attack(target) == 2147483646);
+	CHECK(resolver.effective_monster_defense(target) == 2147483647);
+	CHECK_FALSE(resolver.effective_monster_attack(spell).has_value());
+	CHECK_FALSE(resolver.effective_monster_defense(spell).has_value());
 }

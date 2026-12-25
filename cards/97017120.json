@@ -33,6 +33,7 @@
 								"and": [
 									{"call": "meets_revive_limit", "args": {"card": {"call": "$"}}},
 									{"call": "is_attribute", "args": {"card": {"call": "$"}, "attribute": "EARTH"}},
+									{"not": {"call": "is_printed_unknown", "args": {"card": {"call": "$"}, "property": "ATTACK"}}},
 									{"le": [{"call": "origin_attack", "args": {"card": {"call": "$"}}}, 1500]}
 								]
 							}
@@ -53,6 +54,7 @@
 							"and": [
 								{"call": "meets_revive_limit", "args": {"card": {"call": "$"}}},
 								{"call": "is_attribute", "args": {"card": {"call": "$"}, "attribute": "EARTH"}},
+								{"not": {"call": "is_printed_unknown", "args": {"card": {"call": "$"}, "property": "ATTACK"}}},
 								{"le": [{"call": "origin_attack", "args": {"card": {"call": "$"}}}, 1500]}
 							]
 						}

@@ -1021,7 +1021,7 @@ TEST_CASE("execution::EffectExecutor C4 同环的同时处理、后续处理与�
 	REQUIRE(activated != nullptr);
 	execution::Context context{player, source};
 	REQUIRE(executor.resolve_effect(*activated, context).has_value());
-	CHECK(executor.state_resolver().attack(source) == (increased ? 2000 : 1000));
+	CHECK(executor.state_resolver().effective_monster_attack(source) == (increased ? 2000 : 1000));
 	const execution::EventWindowList windows{context.pending_events.begin(), context.pending_events.end()};
 	REQUIRE(windows.size() == (second_draw ? 2 : 1));
 	CHECK(windows.front().current == current);

@@ -478,9 +478,9 @@ namespace cg::flow
 		for (const auto [index, card]: hand | std::views::enumerate)
 		{
 			auto& zone = context.set_zones.emplace_back();
-			if (resolver.origin_is_spell_card(card) || resolver.origin_is_trap_card(card))
+			if (resolver.origin_is_kind(card, domain::CardType::SPELL) || resolver.origin_is_kind(card, domain::CardType::TRAP))
 			{
-				zone = resolver.card_subtypes(card).contains(domain::CardSubtype::FIELD) ? domain::Zone::FIELD_SPELL : domain::Zone::SPELL_TRAP;
+				zone = resolver.effective_contains_subtype(card, domain::CardSubtype::FIELD) ? domain::Zone::FIELD_SPELL : domain::Zone::SPELL_TRAP;
 				collect_effects(
 					card,
 					{

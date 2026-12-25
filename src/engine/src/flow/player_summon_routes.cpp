@@ -33,7 +33,7 @@ namespace cg::flow
 			}
 
 			const auto* script = duel.executor_.card_set().find_script(*code);
-			if (script == nullptr || !resolver.contains_card_type(card, domain::CardType::MONSTER))
+			if (script == nullptr || !resolver.effective_contains_kind(card, domain::CardType::MONSTER))
 			{
 				continue;
 			}
@@ -56,7 +56,7 @@ namespace cg::flow
 								.index = index
 						},
 						.route = route,
-						.allow_defense = !resolver.contains_card_subtype(card, domain::CardSubtype::LINK),
+						.allow_defense = !resolver.effective_contains_subtype(card, domain::CardSubtype::LINK),
 						.requirement = SpecialSummonRouteView::NoSelection{}
 				};
 				if (spec->inputs.empty())

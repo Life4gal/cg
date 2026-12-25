@@ -6,11 +6,15 @@
 #include <cg/content/state_registry.hpp>
 #include <cg/execution/context.hpp>
 
+#include <libassert/assert.hpp>
+
 namespace cg::execution::primitives
 {
 	// ReSharper disable once CppParameterMayBeConstPtrOrRef
 	auto has_state(const Call& call, [[maybe_unused]] Context& context) noexcept -> std::optional<Value>
 	{
+		LIBASSERT_DEBUG_ASSERT(call.primitive == dsl::Primitive::HAS_STATE);
+
 		const auto* card = call.argument<Card>(0);
 		const auto* key = call.argument<Integer>(1);
 		if (card == nullptr || key == nullptr)
@@ -27,6 +31,8 @@ namespace cg::execution::primitives
 	// ReSharper disable once CppParameterMayBeConstPtrOrRef
 	auto card_state(const Call& call, [[maybe_unused]] Context& context) noexcept -> std::optional<Value>
 	{
+		LIBASSERT_DEBUG_ASSERT(call.primitive == dsl::Primitive::STATE);
+
 		const auto* card = call.argument<Card>(0);
 		const auto* key = call.argument<Integer>(1);
 		if (card == nullptr || key == nullptr)
@@ -43,6 +49,8 @@ namespace cg::execution::primitives
 	// ReSharper disable once CppParameterMayBeConstPtrOrRef
 	auto state_card(const Call& call, [[maybe_unused]] Context& context) noexcept -> std::optional<Value>
 	{
+		LIBASSERT_DEBUG_ASSERT(call.primitive == dsl::Primitive::STATE_CARD);
+
 		const auto* card = call.argument<Card>(0);
 		const auto* key = call.argument<Integer>(1);
 		const auto* target = call.argument<Card>(2);
@@ -60,6 +68,8 @@ namespace cg::execution::primitives
 	// ReSharper disable once CppParameterMayBeConstPtrOrRef
 	auto has_player_state(const Call& call, [[maybe_unused]] Context& context) noexcept -> std::optional<Value>
 	{
+		LIBASSERT_DEBUG_ASSERT(call.primitive == dsl::Primitive::HAS_PLAYER_STATE);
+
 		const auto* player = call.argument<Integer>(0);
 		const auto* key = call.argument<Integer>(1);
 		if (player == nullptr || key == nullptr)
@@ -77,6 +87,8 @@ namespace cg::execution::primitives
 	// ReSharper disable once CppParameterMayBeConstPtrOrRef
 	auto player_state(const Call& call, [[maybe_unused]] Context& context) noexcept -> std::optional<Value>
 	{
+		LIBASSERT_DEBUG_ASSERT(call.primitive == dsl::Primitive::PLAYER_STATE);
+
 		const auto* player = call.argument<Integer>(0);
 		const auto* key = call.argument<Integer>(1);
 		if (player == nullptr || key == nullptr)
@@ -94,6 +106,8 @@ namespace cg::execution::primitives
 	// ReSharper disable once CppParameterMayBeConstPtrOrRef
 	auto set_state(const Call& call, Context& context) noexcept -> std::optional<Value>
 	{
+		LIBASSERT_DEBUG_ASSERT(call.primitive == dsl::Primitive::SET_STATE);
+
 		state::Modify modify{call.state};
 
 		const auto* card = call.argument<Card>(0);
@@ -126,6 +140,8 @@ namespace cg::execution::primitives
 	// ReSharper disable once CppParameterMayBeConstPtrOrRef
 	auto set_state_card(const Call& call, Context& context) noexcept -> std::optional<Value>
 	{
+		LIBASSERT_DEBUG_ASSERT(call.primitive == dsl::Primitive::SET_STATE_CARD);
+
 		state::Modify modify{call.state};
 
 		const auto* card = call.argument<Card>(0);
@@ -157,6 +173,8 @@ namespace cg::execution::primitives
 	// ReSharper disable once CppParameterMayBeConstPtrOrRef
 	auto set_player_state(const Call& call, Context& context) noexcept -> std::optional<Value>
 	{
+		LIBASSERT_DEBUG_ASSERT(call.primitive == dsl::Primitive::SET_PLAYER_STATE);
+
 		state::Modify modify{call.state};
 
 		const auto* player = call.argument<Integer>(0);
@@ -186,53 +204,73 @@ namespace cg::execution::primitives
 		return Void{};
 	}
 
+	namespace
+	{
+		auto grant_property(const Call& call, const Context& context, const dsl::Primitive modifier) noexcept -> std::optional<Value>
+		{
+			if (call.arguments.size() != 4)
+			{
+				return std::nullopt;
+			}
+
+			const auto* cards = call.argument<Group>(0);
+			const auto* property = call.argument<Integer>(1);
+			const auto* amount = call.argument<Integer>(2);
+			const auto* lifetime = call.argument<Integer>(3);
+			if (cards == nullptr || property == nullptr || amount == nullptr || lifetime == nullptr)
+			{
+				return std::nullopt;
+			}
+
+			if (context.mode == InvokeMode::DRY_RUN)
+			{
+				return Void{};
+			}
+
+			state::Modify modify{call.state};
+
+			for (const auto card: *cards)
+			{
+				const auto property_value = static_cast<state::LingeringModifier::value_type>(*property);
+				const auto amount_value = static_cast<state::LingeringModifier::value_type>(*amount);
+				const auto lifetime_value = static_cast<dsl::StateLifetime>(static_cast<std::underlying_type_t<dsl::StateLifetime>>(*lifetime));
+
+				modify.add_lingering_modifier(
+					{
+							.source = context.source,
+							.target = card,
+							.primitive = modifier,
+							.lifetime = lifetime_value,
+							.args = {property_value, amount_value},
+					}
+				);
+			}
+
+			return Void{};
+		}
+	}
+
+	// ReSharper disable once CppParameterMayBeConstPtrOrRef
+	auto grant_base_numeric_property(const Call& call, Context& context) noexcept -> std::optional<Value>
+	{
+		LIBASSERT_DEBUG_ASSERT(call.primitive == dsl::Primitive::GRANT_BASE_NUMERIC_PROPERTY);
+
+		return grant_property(call, context, dsl::Primitive::SET_BASE_NUMERIC_PROPERTY);
+	}
+
 	// ReSharper disable once CppParameterMayBeConstPtrOrRef
 	auto grant_numeric_property(const Call& call, Context& context) noexcept -> std::optional<Value>
 	{
-		state::Modify modify{call.state};
+		LIBASSERT_DEBUG_ASSERT(call.primitive == dsl::Primitive::GRANT_NUMERIC_PROPERTY);
 
-		if (call.arguments.size() != 4)
-		{
-			return std::nullopt;
-		}
-
-		const auto* cards = call.argument<Group>(0);
-		const auto* property = call.argument<Integer>(1);
-		const auto* amount = call.argument<Integer>(2);
-		const auto* lifetime = call.argument<Integer>(3);
-		if (cards == nullptr || property == nullptr || amount == nullptr || lifetime == nullptr)
-		{
-			return std::nullopt;
-		}
-
-		if (context.mode == InvokeMode::DRY_RUN)
-		{
-			return Void{};
-		}
-
-		for (const auto card: *cards)
-		{
-			const auto property_value = static_cast<state::LingeringModifier::value_type>(*property);
-			const auto amount_value = static_cast<state::LingeringModifier::value_type>(*amount);
-			const auto lifetime_value = static_cast<dsl::StateLifetime>(static_cast<std::underlying_type_t<dsl::StateLifetime>>(*lifetime));
-
-			modify.add_lingering_modifier(
-				{
-						.source = context.source,
-						.target = card,
-						.primitive = dsl::Primitive::ADD_NUMERIC_PROPERTY,
-						.lifetime = lifetime_value,
-						.args = {property_value, amount_value},
-				}
-			);
-		}
-
-		return Void{};
+		return grant_property(call, context, dsl::Primitive::ADD_NUMERIC_PROPERTY);
 	}
 
 	// ReSharper disable once CppParameterMayBeConstPtrOrRef
 	auto negate_effects(const Call& call, Context& context) noexcept -> std::optional<Value>
 	{
+		LIBASSERT_DEBUG_ASSERT(call.primitive == dsl::Primitive::NEGATE_EFFECTS);
+
 		state::Modify modify{call.state};
 
 		if (call.arguments.size() != 2)
@@ -273,6 +311,8 @@ namespace cg::execution::primitives
 	// ReSharper disable once CppParameterMayBeConstPtrOrRef
 	auto cannot_activate_effects(const Call& call, Context& context) noexcept -> std::optional<Value>
 	{
+		LIBASSERT_DEBUG_ASSERT(call.primitive == dsl::Primitive::CANNOT_ACTIVATE_EFFECTS);
+
 		state::Modify modify{call.state};
 
 		if (call.arguments.size() != 2)
@@ -313,6 +353,8 @@ namespace cg::execution::primitives
 	// ReSharper disable once CppParameterMayBeConstPtrOrRef
 	auto prevent_attack_this_turn(const Call& call, Context& context) noexcept -> std::optional<Value>
 	{
+		LIBASSERT_DEBUG_ASSERT(call.primitive == dsl::Primitive::PREVENT_ATTACK_THIS_TURN);
+
 		state::Modify modify{call.state};
 
 		const auto* card = call.argument<Card>(0);

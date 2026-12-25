@@ -88,43 +88,112 @@ namespace cg::execution::primitives
 	[[nodiscard]] auto find_action_handler(dsl::Primitive primitive) noexcept -> action_handler_type*;
 	[[nodiscard]] auto find_interactive_handler(dsl::Primitive primitive) noexcept -> interactive_handler_type*;
 
-	handler_type is_code;
-	handler_type is_card_type;
-	handler_type origin_is_card_type;
-	handler_type is_card_subtype;
-	handler_type origin_is_card_subtype;
-	handler_type is_attribute;
-	handler_type origin_is_attribute;
-	handler_type is_race;
-	handler_type origin_is_race;
-	handler_type is_archetype;
-	handler_type origin_is_archetype;
-	handler_type has_level;
-	handler_type origin_has_level;
-	handler_type is_level;
-	handler_type origin_is_level;
-	handler_type has_defense;
-	handler_type origin_has_defense;
-	handler_type can_change_to_face_down;
-	handler_type is_in_zone;
-	handler_type is_face_up;
-	handler_type sent_to_graveyard_this_turn;
-	handler_type summoned_from_hand;
-	handler_type level;
-	handler_type origin_level;
-	handler_type attack;
-	handler_type origin_attack;
-	handler_type defense;
-	handler_type origin_defense;
-	handler_type this_card;
-	handler_type candidate_card;
-	handler_type event_card;
-	handler_type event_cards;
-	handler_type event_amount;
-	handler_type event_player;
-	handler_type group_size;
-	handler_type sole_card;
-	handler_type equipped_card;
+	// ---------------- PREDICATE ----------------
+
+	[[nodiscard]] handler_type can_change_to_face_down;
+	[[nodiscard]] handler_type can_normal_summon;
+	[[nodiscard]] handler_type can_synchro_summon;
+	[[nodiscard]] handler_type has_defense;
+	[[nodiscard]] handler_type has_free_main_monster_zone;
+	[[nodiscard]] handler_type has_level;
+	[[nodiscard]] handler_type has_player_state;
+	[[nodiscard]] handler_type has_state;
+	[[nodiscard]] handler_type is_archetype;
+	[[nodiscard]] handler_type is_attribute;
+	[[nodiscard]] handler_type is_card_subtype;
+	[[nodiscard]] handler_type is_card_type;
+	[[nodiscard]] handler_type is_code;
+	[[nodiscard]] handler_type is_face_up;
+	[[nodiscard]] handler_type is_in_zone;
+	[[nodiscard]] handler_type is_level;
+	[[nodiscard]] handler_type is_printed_unknown;
+	[[nodiscard]] handler_type is_race;
+	[[nodiscard]] handler_type meets_revive_limit;
+	[[nodiscard]] handler_type origin_has_defense;
+	[[nodiscard]] handler_type origin_has_level;
+	[[nodiscard]] handler_type origin_is_archetype;
+	[[nodiscard]] handler_type origin_is_attribute;
+	[[nodiscard]] handler_type origin_is_card_subtype;
+	[[nodiscard]] handler_type origin_is_card_type;
+	[[nodiscard]] handler_type origin_is_level;
+	[[nodiscard]] handler_type origin_is_race;
+	[[nodiscard]] handler_type sent_to_graveyard_this_turn;
+	[[nodiscard]] handler_type state_card;
+	[[nodiscard]] handler_type summoned_from_hand;
+
+	// ---------------- QUERY ----------------
+
+	[[nodiscard]] handler_type attack;
+	[[nodiscard]] handler_type candidate_card;
+	[[nodiscard]] handler_type chain_exists;
+	[[nodiscard]] handler_type chain_is_card_activation;
+	[[nodiscard]] handler_type defense;
+	[[nodiscard]] handler_type equipped_card;
+	[[nodiscard]] handler_type event_amount;
+	[[nodiscard]] handler_type event_card;
+	[[nodiscard]] handler_type event_cards;
+	[[nodiscard]] handler_type event_player;
+	[[nodiscard]] handler_type exists_matching;
+	[[nodiscard]] handler_type find_cards;
+	[[nodiscard]] handler_type group_size;
+	[[nodiscard]] handler_type level;
+	[[nodiscard]] handler_type origin_attack;
+	[[nodiscard]] handler_type origin_defense;
+	[[nodiscard]] handler_type origin_level;
+	[[nodiscard]] handler_type player_state;
+	[[nodiscard]] handler_type printed_attack;
+	[[nodiscard]] handler_type printed_defense;
+	[[nodiscard]] handler_type printed_level;
+	[[nodiscard]] handler_type printed_rank;
+	[[nodiscard]] handler_type sole_card;
+	[[nodiscard]] handler_type card_state;
+	[[nodiscard]] handler_type summon_material_count;
+	[[nodiscard]] handler_type this_card;
+
+	// ---------------- SELECT ----------------
+
+	[[nodiscard]] interactive_handler_type pick_cost;
+	[[nodiscard]] interactive_handler_type pick_resolution;
+	[[nodiscard]] interactive_handler_type pick_target;
+
+	// ---------------- ACTION ----------------
+
+	[[nodiscard]] handler_type add_to_hand;
+	[[nodiscard]] handler_type banish;
+	[[nodiscard]] handler_type cannot_activate_effects;
+	[[nodiscard]] handler_type change_attack_target;
+	[[nodiscard]] handler_type change_position;
+	[[nodiscard]] handler_type destroy;
+	[[nodiscard]] handler_type discard;
+	[[nodiscard]] action_handler_type draw;
+	[[nodiscard]] action_handler_type effect_damage;
+	[[nodiscard]] handler_type grant_base_numeric_property;
+	[[nodiscard]] handler_type grant_normal_summon;
+	[[nodiscard]] handler_type grant_numeric_property;
+	[[nodiscard]] handler_type negate_activation;
+	[[nodiscard]] handler_type negate_activation_and_destroy;
+	[[nodiscard]] handler_type negate_attack;
+	[[nodiscard]] handler_type negate_effect;
+	[[nodiscard]] handler_type negate_effect_and_destroy;
+	[[nodiscard]] handler_type negate_effects;
+	[[nodiscard]] handler_type negate_summon;
+	[[nodiscard]] handler_type pay_half_life;
+	[[nodiscard]] handler_type pay_life;
+	[[nodiscard]] handler_type prevent_attack_this_turn;
+	[[nodiscard]] handler_type recover_life;
+	[[nodiscard]] handler_type release;
+	[[nodiscard]] handler_type return_to_deck;
+	[[nodiscard]] handler_type reveal;
+	[[nodiscard]] interactive_handler_type ritual_summon;
+	[[nodiscard]] handler_type send_to_graveyard;
+	[[nodiscard]] handler_type set_player_state;
+	[[nodiscard]] handler_type set_state;
+	[[nodiscard]] handler_type set_state_card;
+	[[nodiscard]] handler_type shuffle_deck;
+	[[nodiscard]] interactive_handler_type special_summon;
+	[[nodiscard]] handler_type synchro_summon_after_resolution;
+
+	// ---------------- SELECT ----------------
 
 	[[nodiscard]] auto selection_options(const Call& call, Context& context) noexcept -> std::optional<CardSelectionOptions>;
 	// 复核已选实例,只对本次提交的组求值筛选条件
@@ -134,64 +203,7 @@ namespace cg::execution::primitives
 	[[nodiscard]] auto collect(const state::State& state, std::span<const domain::Player> players, utility::EnumMask<domain::Zone> zones) noexcept -> Group;
 	[[nodiscard]] auto select(const DecisionDriver& decisions, InvokeMode mode, CardSelectionDecision decision) noexcept -> Task<std::optional<Group>>;
 
-	handler_type find_cards;
-	handler_type exists_matching;
-	interactive_handler_type pick;
-
-	handler_type discard;
-	handler_type reveal;
-	handler_type send_to_graveyard;
-	handler_type return_to_deck;
-	handler_type shuffle_deck;
-	handler_type release;
-	action_handler_type draw;
-	handler_type add_to_hand;
-	handler_type banish;
-	handler_type change_position;
-
-	handler_type has_free_main_monster_zone;
-	handler_type can_normal_summon;
-	handler_type can_synchro_summon;
-	handler_type meets_revive_limit;
-	handler_type grant_normal_summon;
-	handler_type synchro_summon_after_resolution;
-	interactive_handler_type special_summon;
-	interactive_handler_type ritual_summon;
-	handler_type negate_summon;
-
-	handler_type chain_exists;
-	handler_type chain_is_card_activation;
-	handler_type destroy;
-	handler_type negate_activation;
-	handler_type negate_activation_and_destroy;
-	handler_type negate_effect;
-	handler_type negate_effect_and_destroy;
-	handler_type change_attack_target;
-	handler_type negate_attack;
-
-	action_handler_type effect_damage;
-	handler_type recover_life;
-	handler_type pay_life;
-	handler_type pay_half_life;
-
-	handler_type has_state;
-	handler_type card_state;
-	handler_type state_card;
-	handler_type has_player_state;
-	handler_type player_state;
-	handler_type set_state;
-	handler_type set_state_card;
-	handler_type set_player_state;
-	handler_type grant_numeric_property;
-	handler_type negate_effects;
-	handler_type cannot_activate_effects;
-	handler_type prevent_attack_this_turn;
-
-	template<typename T>
-	[[nodiscard]] auto to_enum_mask(const EnumMask mask) noexcept -> utility::EnumMask<T>
-	{
-		return utility::EnumMask<T>{static_cast<typename utility::EnumMask<T>::value_type>(mask)};
-	}
+	// ----------------  ----------------
 
 	constexpr utility::EnumMask extra_deck_subtypes
 	{

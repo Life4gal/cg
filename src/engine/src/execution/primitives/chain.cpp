@@ -6,6 +6,8 @@
 #include <cg/execution/card_state_resolver.hpp>
 #include <cg/content/card_set.hpp>
 
+#include <libassert/assert.hpp>
+
 namespace cg::execution::primitives
 {
 	namespace
@@ -51,7 +53,7 @@ namespace cg::execution::primitives
 					continue;
 				}
 
-				if (const auto protections = call.card_state_resolver.get().protections(card);
+				if (const auto protections = call.card_state_resolver.get().effective_protections(card);
 					!protections.empty())
 				{
 					if (battle && protections.contains(domain::Protection::BATTLE))
@@ -96,7 +98,10 @@ namespace cg::execution::primitives
 			// 来源卡失去关联后仍可无效该环,不再读取移动后卡片的抗性
 			if (
 				context.mode == InvokeMode::DRY_RUN ||
-				(link->source_relation().related() && immune_to_effect(link->source(), call.card_state_resolver.get().protections(link->source()), context))
+				(
+					link->source_relation().related() &&
+					immune_to_effect(link->source(), call.card_state_resolver.get().effective_protections(link->source()), context)
+				)
 			)
 			{
 				return false;
@@ -134,14 +139,18 @@ namespace cg::execution::primitives
 	} // namespace
 
 	// ReSharper disable once CppParameterMayBeConstPtrOrRef
-	auto chain_exists(const Call&, Context& context) noexcept -> std::optional<Value>
+	auto chain_exists([[maybe_unused]] const Call& call, Context& context) noexcept -> std::optional<Value>
 	{
+		LIBASSERT_DEBUG_ASSERT(call.primitive == dsl::Primitive::CHAIN_EXISTS);
+
 		return Boolean{context.has_linked_chain()};
 	}
 
 	// ReSharper disable once CppParameterMayBeConstPtrOrRef
 	auto chain_is_card_activation(const Call& call, Context& context) noexcept -> std::optional<Value>
 	{
+		LIBASSERT_DEBUG_ASSERT(call.primitive == dsl::Primitive::CHAIN_IS_CARD_ACTIVATION);
+
 		const auto* previous_link = context.previous_link();
 		if (previous_link == nullptr)
 		{
@@ -166,6 +175,8 @@ namespace cg::execution::primitives
 
 	auto destroy(const Call& call, Context& context) noexcept -> std::optional<Value>
 	{
+		LIBASSERT_DEBUG_ASSERT(call.primitive == dsl::Primitive::DESTROY);
+
 		const auto* cards = call.argument<Group>(0);
 		const auto* reason = call.argument<Integer>(1);
 		if (cards == nullptr || reason == nullptr)
@@ -187,6 +198,8 @@ namespace cg::execution::primitives
 
 	auto negate_activation(const Call& call, Context& context) noexcept -> std::optional<Value>
 	{
+		LIBASSERT_DEBUG_ASSERT(call.primitive == dsl::Primitive::NEGATE_ACTIVATION);
+
 		if (const auto negated = try_negate(call, context, ChainLink::Flag::ACTIVATION_NEGATED);
 			!negated.has_value())
 		{
@@ -198,6 +211,8 @@ namespace cg::execution::primitives
 
 	auto negate_activation_and_destroy(const Call& call, Context& context) noexcept -> std::optional<Value>
 	{
+		LIBASSERT_DEBUG_ASSERT(call.primitive == dsl::Primitive::NEGATE_ACTIVATION_AND_DESTROY);
+
 		const auto negated = try_negate(call, context, ChainLink::Flag::ACTIVATION_NEGATED);
 		if (!negated.has_value())
 		{
@@ -216,6 +231,8 @@ namespace cg::execution::primitives
 
 	auto negate_effect(const Call& call, Context& context) noexcept -> std::optional<Value>
 	{
+		LIBASSERT_DEBUG_ASSERT(call.primitive == dsl::Primitive::NEGATE_EFFECT);
+
 		if (const auto negated = try_negate(call, context, ChainLink::Flag::EFFECT_NEGATED);
 			!negated.has_value())
 		{
@@ -227,6 +244,8 @@ namespace cg::execution::primitives
 
 	auto negate_effect_and_destroy(const Call& call, Context& context) noexcept -> std::optional<Value>
 	{
+		LIBASSERT_DEBUG_ASSERT(call.primitive == dsl::Primitive::NEGATE_EFFECT_AND_DESTROY);
+
 		const auto negated = try_negate(call, context, ChainLink::Flag::EFFECT_NEGATED);
 		if (!negated.has_value())
 		{
@@ -245,6 +264,8 @@ namespace cg::execution::primitives
 
 	auto change_attack_target(const Call& call, Context& context) noexcept -> std::optional<Value>
 	{
+		LIBASSERT_DEBUG_ASSERT(call.primitive == dsl::Primitive::CHANGE_ATTACK_TARGET);
+
 		const auto* card = call.argument<Card>(0);
 		if (card == nullptr)
 		{
@@ -262,8 +283,10 @@ namespace cg::execution::primitives
 		return Void{};
 	}
 
-	auto negate_attack(const Call&, Context& context) noexcept -> std::optional<Value>
+	auto negate_attack([[maybe_unused]] const Call& call, Context& context) noexcept -> std::optional<Value>
 	{
+		LIBASSERT_DEBUG_ASSERT(call.primitive == dsl::Primitive::NEGATE_ATTACK);
+
 		// 干跑:不产生动作
 		if (context.mode == InvokeMode::DRY_RUN)
 		{

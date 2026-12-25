@@ -34,13 +34,15 @@ namespace cg::execution::primitives
 		[[nodiscard]] auto satisfies_revive_limit(const CardStateResolver& resolver, const state::CardInstance& card) noexcept -> bool
 		{
 			constexpr auto restricted = extra_deck_subtypes.add(domain::CardSubtype::RITUAL).add(domain::CardSubtype::SPECIAL_SUMMON);
-			return card.properly_summoned() || !resolver.contains_card_subtypes(card, restricted);
+			return card.properly_summoned() || !resolver.effective_contains_any_subtypes(card, restricted);
 		}
 	}
 
 	// ReSharper disable once CppParameterMayBeConstPtrOrRef
 	auto has_free_main_monster_zone(const Call& call, Context& context) noexcept -> std::optional<Value>
 	{
+		LIBASSERT_DEBUG_ASSERT(call.primitive == dsl::Primitive::HAS_FREE_MAIN_MONSTER_ZONE);
+
 		const state::Query query{call.state};
 
 		// 与实际落点使用相同的主怪兽区,只需找到一个空位
@@ -58,6 +60,8 @@ namespace cg::execution::primitives
 	// ReSharper disable once CppParameterMayBeConstPtrOrRef
 	auto can_normal_summon(const Call& call, Context& context) noexcept -> std::optional<Value>
 	{
+		LIBASSERT_DEBUG_ASSERT(call.primitive == dsl::Primitive::CAN_NORMAL_SUMMON);
+
 		const auto* card = call.argument<Card>(0);
 		if (card == nullptr)
 		{
@@ -76,6 +80,8 @@ namespace cg::execution::primitives
 	// ReSharper disable once CppParameterMayBeConstPtrOrRef
 	auto can_synchro_summon(const Call& call, Context& context) noexcept -> std::optional<Value>
 	{
+		LIBASSERT_DEBUG_ASSERT(call.primitive == dsl::Primitive::CAN_SYNCHRO_SUMMON);
+
 		const auto* required = call.argument<Card>(0);
 		if (!required)
 		{
@@ -94,17 +100,21 @@ namespace cg::execution::primitives
 
 	auto meets_revive_limit(const Call& call, Context&) noexcept -> std::optional<Value>
 	{
+		LIBASSERT_DEBUG_ASSERT(call.primitive == dsl::Primitive::MEETS_REVIVE_LIMIT);
+
 		const auto* card = call.argument<Card>(0);
 		if (card == nullptr)
 		{
 			return std::nullopt;
 		}
 
-		return Boolean{call.card_state_resolver.get().contains_card_type(*card, domain::CardType::MONSTER) && satisfies_revive_limit(call.card_state_resolver, *card)};
+		return Boolean{call.card_state_resolver.get().effective_contains_kind(*card, domain::CardType::MONSTER) && satisfies_revive_limit(call.card_state_resolver, *card)};
 	}
 
 	auto grant_normal_summon(const Call& call, Context& context) noexcept -> std::optional<Value>
 	{
+		LIBASSERT_DEBUG_ASSERT(call.primitive == dsl::Primitive::GRANT_NORMAL_SUMMON);
+
 		const auto* cards = call.argument<Group>(0);
 		if (cards == nullptr)
 		{
@@ -114,7 +124,7 @@ namespace cg::execution::primitives
 		utility::EnumMask positions{domain::Position::FACE_UP_ATTACK};
 		if (const auto* allowed = call.argument<EnumMask>(2))
 		{
-			positions = to_enum_mask<domain::Position>(*allowed);
+			positions = allowed->to<domain::Position>();
 			if (positions.empty() || !positions.subtract(domain::normal_summon_positions).empty())
 			{
 				return std::nullopt;
@@ -145,6 +155,8 @@ namespace cg::execution::primitives
 
 	auto synchro_summon_after_resolution(const Call& call, Context& context) noexcept -> std::optional<Value>
 	{
+		LIBASSERT_DEBUG_ASSERT(call.primitive == dsl::Primitive::SYNCHRO_SUMMON_AFTER_RESOLUTION);
+
 		const auto* required = call.argument<Card>(0);
 		if (!required || required->value() != context.source)
 		{
@@ -162,6 +174,8 @@ namespace cg::execution::primitives
 
 	auto special_summon(const Call& call, Context& context) noexcept -> Task<std::optional<Value>>
 	{
+		LIBASSERT_DEBUG_ASSERT(call.primitive == dsl::Primitive::SPECIAL_SUMMON);
+
 		const auto* card = call.argument<Card>(0);
 		const auto* method = call.argument<Integer>(1);
 		const auto* positions = call.argument<EnumMask>(2);
@@ -171,18 +185,18 @@ namespace cg::execution::primitives
 			co_return std::nullopt;
 		}
 
-		if (!call.card_state_resolver.get().contains_card_type(*card, domain::CardType::MONSTER))
+		if (!call.card_state_resolver.get().effective_contains_kind(*card, domain::CardType::MONSTER))
 		{
 			co_return std::nullopt;
 		}
 
-		auto allowed = to_enum_mask<domain::Position>(*positions);
+		auto allowed = positions->to<domain::Position>();
 		if (!allowed.subtract(domain::face_up_positions).empty())
 		{
 			co_return std::nullopt;
 		}
 		// 链接怪兽不能守备表示,即使卡片效果允许任选表侧表示
-		if (allowed.contains(domain::Position::FACE_UP_DEFENSE) && call.card_state_resolver.get().contains_card_subtype(*card, domain::CardSubtype::LINK))
+		if (allowed.contains(domain::Position::FACE_UP_DEFENSE) && call.card_state_resolver.get().effective_contains_subtype(*card, domain::CardSubtype::LINK))
 		{
 			allowed.remove_with(domain::Position::FACE_UP_DEFENSE);
 		}
@@ -260,7 +274,7 @@ namespace cg::execution::primitives
 			{domain::Reason::EFFECT},
 			domain::MonsterPlacement{.column = std::get<domain::MonsterLocation>(*location).column, .position = position}
 		);
-		modify.set_summon_record(modify.acquire(*card), call.card_state_resolver.get().card_subtypes(*card), context.controller, method_value, from, {});
+		modify.set_summon_record(modify.acquire(*card), call.card_state_resolver.get().effective_subtypes(*card), context.controller, method_value, from, {});
 
 		context.pending_events.emplace_back(domain::EventCode::SPECIAL_SUMMON_SUCCESS, *card);
 
@@ -269,6 +283,8 @@ namespace cg::execution::primitives
 
 	auto ritual_summon(const Call& call, Context& context) noexcept -> Task<std::optional<Value>>
 	{
+		LIBASSERT_DEBUG_ASSERT(call.primitive == dsl::Primitive::RITUAL_SUMMON);
+
 		const auto* position_value = call.argument<Integer>(0);
 		if (position_value == nullptr)
 		{
@@ -296,8 +312,8 @@ namespace cg::execution::primitives
 				}
 
 				if (
-					!call.card_state_resolver.get().contains_card_type(card, domain::CardType::MONSTER) ||
-					!call.card_state_resolver.get().contains_card_subtype(card, domain::CardSubtype::RITUAL)
+					!call.card_state_resolver.get().effective_contains_kind(card, domain::CardType::MONSTER) ||
+					!call.card_state_resolver.get().effective_contains_subtype(card, domain::CardSubtype::RITUAL)
 				)
 				{
 					return true;
@@ -409,7 +425,7 @@ namespace cg::execution::primitives
 				const auto* instance = &card.get();
 				if (
 					instance->controller() != context.controller ||
-					!call.card_state_resolver.get().level(*instance).has_value()
+					!call.card_state_resolver.get().effective_monster_level(*instance).has_value()
 				)
 				{
 					return true;
@@ -456,7 +472,7 @@ namespace cg::execution::primitives
 		std::uint64_t total_level{};
 		for (const auto material: *selected_materials)
 		{
-			const auto level = call.card_state_resolver.get().level(material);
+			const auto level = call.card_state_resolver.get().effective_monster_level(material);
 			if (!level.has_value())
 			{
 				co_return std::nullopt;
@@ -510,7 +526,7 @@ namespace cg::execution::primitives
 		);
 		modify.set_summon_record(
 			modify.acquire(monster),
-			call.card_state_resolver.get().card_subtypes(monster),
+			call.card_state_resolver.get().effective_subtypes(monster),
 			context.controller,
 			domain::SummonMethod::RITUAL,
 			from,
@@ -524,6 +540,8 @@ namespace cg::execution::primitives
 
 	auto negate_summon(const Call& call, Context& context) noexcept -> std::optional<Value>
 	{
+		LIBASSERT_DEBUG_ASSERT(call.primitive == dsl::Primitive::NEGATE_SUMMON);
+
 		const auto* card = call.argument<Card>(0);
 		if (card == nullptr)
 		{

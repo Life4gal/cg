@@ -314,12 +314,16 @@ namespace cg::flow
 			windows.emplace_back(domain::EventCode::BATTLE_DAMAGE, attacker, player, damage);
 		};
 
-		const auto attacker_attack = resolver.attack(attacker);
+		const auto attacker_attack = resolver.effective_monster_attack(attacker);
+		if (!attacker_attack.has_value())
+		{
+			return {};
+		}
 
 		// 直接攻击:攻击力为 0 时不产生战斗伤害
 		if (!target.has_value())
 		{
-			battle_damage(domain::opponent_of(attacker_controller), attacker_attack);
+			battle_damage(domain::opponent_of(attacker_controller), *attacker_attack);
 
 			return {};
 		}
@@ -327,7 +331,7 @@ namespace cg::flow
 		std::vector<state::CardRelation> destroyed{};
 		const auto mark_destroyed = [&](const state::reference_slot_type card) noexcept -> void
 		{
-			if (!resolver.contains_protection(card, domain::Protection::BATTLE))
+			if (!resolver.effective_contains_protection(card, domain::Protection::BATTLE))
 			{
 				destroyed.emplace_back(card);
 			}
@@ -335,31 +339,32 @@ namespace cg::flow
 
 		const auto& defender = target->get();
 		const auto defender_in_attack = state::is_attack(defender);
-		const auto value = defender_in_attack ? resolver.attack(defender) : resolver.defense(defender);
-		if (!value)
+		const auto value = defender_in_attack ? resolver.effective_monster_attack(defender) : resolver.effective_monster_defense(defender);
+		if (!value.has_value())
 		{
 			return destroyed;
 		}
+
 		const auto defender_value = *value;
 
 		// 攻击力低:攻击方受差值伤害
-		if (attacker_attack < defender_value)
+		if (*attacker_attack < defender_value)
 		{
 			if (defender_in_attack)
 			{
 				mark_destroyed(attacker);
 			}
-			battle_damage(attacker_controller, defender_value - attacker_attack);
+			battle_damage(attacker_controller, defender_value - *attacker_attack);
 		}
-		else if (attacker_attack > defender_value)
+		else if (*attacker_attack > defender_value)
 		{
 			mark_destroyed(*target);
 			if (defender_in_attack)
 			{
-				battle_damage(defender.controller(), attacker_attack - defender_value);
+				battle_damage(defender.controller(), *attacker_attack - defender_value);
 			}
 		}
-		else if (defender_in_attack && attacker_attack != 0)
+		else if (defender_in_attack && *attacker_attack != 0)
 		{
 			// 同攻同时判定,其中一方提供的抗性仍然适用
 			// 双方都是0攻时不战破

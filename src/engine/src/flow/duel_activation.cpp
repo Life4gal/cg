@@ -14,7 +14,7 @@ namespace cg::flow
 		const state::Query query{state_};
 		state::Modify modify{state_};
 
-		if (executor_.state_resolver().origin_is_card_subtype(card, domain::CardSubtype::FIELD))
+		if (executor_.state_resolver().origin_contains_subtype(card, domain::CardSubtype::FIELD))
 		{
 			modify.place(modify.acquire(card), domain::FieldSpellPlacement{.position = domain::Position::FACE_UP_ATTACK});
 			co_return {};
@@ -46,10 +46,10 @@ namespace cg::flow
 	auto Duel::resolves_to_graveyard(const state::reference_slot_type card) const noexcept -> bool
 	{
 		const auto& resolver = executor_.state_resolver();
-		const auto subtypes = resolver.card_subtypes(card);
+		const auto subtypes = resolver.effective_subtypes(card);
 
 		// 通常魔法/速攻魔法:使用后送墓;永续/装备/场地留场
-		if (resolver.origin_is_spell_card(card))
+		if (resolver.origin_is_kind(card, domain::CardType::SPELL))
 		{
 			constexpr utility::EnumMask one_shot
 			{
@@ -61,7 +61,7 @@ namespace cg::flow
 		}
 
 		// 陷阱:永续以外的(通常/反击)送墓
-		if (resolver.origin_is_trap_card(card))
+		if (resolver.origin_is_kind(card, domain::CardType::TRAP))
 		{
 			return !subtypes.contains(domain::CardSubtype::CONTINUOUS);
 		}
@@ -136,7 +136,7 @@ namespace cg::flow
 
 		const auto& resolver = executor_.state_resolver();
 		const auto origin_kind = resolver.origin_kind(source);
-		const auto subtypes = resolver.card_subtypes(source);
+		const auto subtypes = resolver.effective_subtypes(source);
 
 		return dsl::speed_of(origin_kind, subtypes, activated->activation);
 	}
@@ -251,7 +251,7 @@ namespace cg::flow
 		// 手牌发动:只有魔法卡的"卡的发动"
 		if (from_hand)
 		{
-			if (!executor_.state_resolver().origin_is_spell_card(source))
+			if (!executor_.state_resolver().origin_is_kind(source, domain::CardType::SPELL))
 			{
 				return fail(domain::RejectReason::INVALID_TARGET, "only spells can be activated from hand (set traps first)");
 			}
@@ -268,7 +268,7 @@ namespace cg::flow
 			}
 
 			// 场地魔法使用专用区域,暂不处理已有场地的替换
-			const auto field_spell = executor_.state_resolver().origin_is_card_subtype(source, domain::CardSubtype::FIELD);
+			const auto field_spell = executor_.state_resolver().origin_contains_subtype(source, domain::CardSubtype::FIELD);
 			const auto available = query.count_zone_empty_card(actor, field_spell ? domain::Zone::FIELD_SPELL : domain::Zone::SPELL_TRAP);
 			if (available == 0)
 			{
@@ -279,7 +279,7 @@ namespace cg::flow
 		{
 			// 盖放当回合的限制只适用于陷阱和速攻魔法
 			const auto& resolver = executor_.state_resolver();
-			if (resolver.origin_is_trap_card(source) || resolver.origin_is_card_subtype(source, domain::CardSubtype::QUICK_PLAY))
+			if (resolver.origin_is_kind(source, domain::CardType::TRAP) || resolver.origin_contains_subtype(source, domain::CardSubtype::QUICK_PLAY))
 			{
 				return fail(domain::RejectReason::CANNOT_ACTIVATE, "trap or quick-play spell set this turn cannot be activated");
 			}
@@ -438,8 +438,8 @@ namespace cg::flow
 
 		const auto& resolver = executor_.state_resolver();
 
-		const auto is_spell = resolver.origin_is_spell_card(card);
-		const auto is_trap = resolver.origin_is_trap_card(card);
+		const auto is_spell = resolver.origin_is_kind(card, domain::CardType::SPELL);
+		const auto is_trap = resolver.origin_is_kind(card, domain::CardType::TRAP);
 
 		if (!is_spell && !is_trap)
 		{
@@ -462,7 +462,7 @@ namespace cg::flow
 		if (field_spell != nullptr)
 		{
 			// 场地魔法只能盖在场地魔法区
-			if (!resolver.card_subtypes(card).contains(domain::CardSubtype::FIELD))
+			if (!resolver.effective_contains_subtype(card, domain::CardSubtype::FIELD))
 			{
 				return fail(domain::RejectReason::INVALID_TARGET, "only field spells can be set in the field spell zone");
 			}
@@ -477,7 +477,7 @@ namespace cg::flow
 
 		if (spell_trap != nullptr)
 		{
-			if (resolver.card_subtypes(card).contains(domain::CardSubtype::FIELD))
+			if (resolver.effective_contains_subtype(card, domain::CardSubtype::FIELD))
 			{
 				return fail(domain::RejectReason::INVALID_TARGET, "field spell must be set in the field spell zone");
 			}

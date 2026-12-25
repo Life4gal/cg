@@ -10,9 +10,9 @@ namespace cg::domain
 	// 卡牌主类型
 	enum class CardType : std::uint8_t
 	{
-		MONSTER,
-		SPELL,
-		TRAP,
+		MONSTER = 0,
+		SPELL = 1,
+		TRAP = 2,
 	};
 
 	// 卡牌子类型
@@ -186,6 +186,15 @@ namespace cg::domain
 		LEFT,
 		// 左上
 		TOP_LEFT,
+	};
+
+	// 数值项,用于那些需要"原本值"的原语
+	enum class BaseNumericProperty : std::uint8_t
+	{
+		// 攻击力
+		ATTACK,
+		// 守备力
+		DEFENSE,
 	};
 
 	// 数值项

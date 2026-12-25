@@ -52,7 +52,7 @@ namespace cg::execution
 				state::is_face_up(card) &&
 				card.get().controller() == player &&
 				card.get().code().has_value() &&
-				resolver.contains_card_type(card, domain::CardType::MONSTER);
+				resolver.effective_contains_kind(card, domain::CardType::MONSTER);
 	}
 
 	auto ExtraSummonRules::order_materials(const std::span<state::reference_slot_type> materials) noexcept -> void

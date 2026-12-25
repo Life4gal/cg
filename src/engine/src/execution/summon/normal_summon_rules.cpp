@@ -106,8 +106,8 @@ namespace cg::execution
 		return
 				card.get().controller() == player_ &&
 				state::zone_of(card) == domain::Zone::HAND &&
-				resolver_.get().origin_is_monster_card(card) &&
-				!resolver_.get().contains_card_subtypes(card, special_summon_only_subtypes);
+				resolver_.get().origin_monster_kind(card) &&
+				!resolver_.get().effective_contains_any_subtypes(card, special_summon_only_subtypes);
 	}
 
 	auto NormalSummonRules::check_placement(

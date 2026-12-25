@@ -64,7 +64,7 @@ namespace cg::flow
 		if (
 			!spec ||
 			groups.size() != spec->inputs.size() ||
-			!executor.state_resolver().contains_card_type(source, domain::CardType::MONSTER)
+			!executor.state_resolver().effective_contains_kind(source, domain::CardType::MONSTER)
 		)
 		{
 			return fail(INVALID_TARGET, "invalid special summon route or inputs");
@@ -80,13 +80,20 @@ namespace cg::flow
 
 		// 当前自身手续只支持出场到己方主怪兽区,额外卡组另有素材与落点规则
 		const auto* destination = std::get_if<domain::MonsterPlacement>(&action.placement);
-		if (action.player != domain::RelativePlayer::SELF || !destination || !std::ranges::contains(domain::field_columns, destination->column) ||
-		    state::is_field_zone(source) || state::zone_of(source) == domain::Zone::EXTRA_DECK)
+		if (
+			action.player != domain::RelativePlayer::SELF ||
+			!destination ||
+			!std::ranges::contains(domain::field_columns, destination->column) ||
+			state::is_field_zone(source) ||
+			state::zone_of(source) == domain::Zone::EXTRA_DECK
+		)
 		{
 			return fail(INVALID_TARGET, "invalid special summon location");
 		}
-		if (destination->position != domain::Position::FACE_UP_ATTACK &&
-		    (destination->position != domain::Position::FACE_UP_DEFENSE || executor.state_resolver().contains_card_subtype(source, domain::CardSubtype::LINK)))
+		if (
+			destination->position != domain::Position::FACE_UP_ATTACK &&
+			(destination->position != domain::Position::FACE_UP_DEFENSE || executor.state_resolver().effective_contains_subtype(source, domain::CardSubtype::LINK))
+		)
 		{
 			return fail(WRONG_POSITION, "invalid special summon position");
 		}

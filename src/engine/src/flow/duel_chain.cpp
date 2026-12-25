@@ -164,7 +164,7 @@ namespace cg::flow
 		// 手牌里的魔法(卡的发动)
 		for (const auto card: query.collect_zone_card(player, domain::Zone::HAND))
 		{
-			if (resolver.origin_is_spell_card(card))
+			if (resolver.origin_is_kind(card, domain::CardType::SPELL))
 			{
 				append(card);
 			}

@@ -130,7 +130,6 @@ namespace cg::content
 		auto level_path = std::format("{}.level", monster_path);
 		auto attack_path = std::format("{}.attack", monster_path);
 		auto defense_path = std::format("{}.defense", monster_path);
-		auto pendulum_scale_path = std::format("{}.pendulum", monster_path);
 		auto link_marker_path = std::format("{}.link_marker", monster_path);
 		auto cannot_be_link_material_path = std::format("{}.cannot_be_link_material", monster_path);
 
@@ -186,45 +185,35 @@ namespace cg::content
 			return std::nullopt;
 		}
 
-		std::optional<domain::LevelRank> level = std::nullopt;
-		if (const auto it = monster.value().find("level");
-			it != monster.value().end() && it.value().is_number_unsigned())
+		const auto read_printed = [&]<typename T>(const char* key, const std::string& location, dsl::CardIdentity::PrintedValue<T>& result) noexcept -> bool
 		{
-			// 等级 => 12
-			// 阶级 => 13
-			const auto value = it.value().get<std::uint64_t>();
-			if (value > 13)
+			const auto it = monster.value().find(key);
+			if (it != monster.value().end() && *it == "?")
 			{
-				fail(std::move(level_path), "cannot greater than 13");
-				return std::nullopt;
+				result = dsl::CardIdentity::Unknown{};
+				return true;
 			}
 
-			level = static_cast<domain::LevelRank>(value);
-		}
+			if (it == monster.value().end() || !it.value().is_number_unsigned())
+			{
+				fail(location, "expected an unsigned integer or '?'");
+				return false;
+			}
 
-		const auto attack_it = monster.value().find("attack");
-		if (attack_it == monster.value().end() || !attack_it.value().is_number_unsigned())
-		{
-			fail(std::move(attack_path), "must be a unsigned integer");
-			return std::nullopt;
-		}
-		const auto attack = attack_it.value().get<nlohmann::json::number_unsigned_t>();
-		if (attack > std::numeric_limits<std::underlying_type_t<domain::AttackDefense>>::max())
-		{
-			fail(std::move(attack_path), std::format("must less than {}", std::numeric_limits<std::underlying_type_t<domain::AttackDefense>>::max()));
-			return std::nullopt;
-		}
+			const auto value = it.value().get<std::uint64_t>();
+			if (value > std::numeric_limits<std::underlying_type_t<T>>::max())
+			{
+				fail(location, std::format("must not exceed {}", std::numeric_limits<std::underlying_type_t<T>>::max()));
+				return false;
+			}
 
-		const auto defense_it = monster.value().find("defense");
-		if (defense_it != monster.value().end() && !defense_it.value().is_number_unsigned())
+			result = static_cast<T>(value);
+			return true;
+		};
+
+		dsl::CardIdentity::PrintedValue<domain::AttackDefense> attack;
+		if (!read_printed("attack", attack_path, attack))
 		{
-			fail(std::move(defense_path), "must be a unsigned integer");
-			return std::nullopt;
-		}
-		const auto defense = defense_it != monster.value().end() ? defense_it.value().get<nlohmann::json::number_unsigned_t>() : 0;
-		if (defense > std::numeric_limits<std::underlying_type_t<domain::AttackDefense>>::max())
-		{
-			fail(std::move(defense_path), std::format("must less than {}", std::numeric_limits<std::underlying_type_t<domain::AttackDefense>>::max()));
 			return std::nullopt;
 		}
 
@@ -232,40 +221,77 @@ namespace cg::content
 		if (const auto it = monster.value().find("pendulum");
 			it != monster.value().end())
 		{
-			pendulum_scale = read_identity_monster_pendulum(it, pendulum_scale_path);
+			pendulum_scale = read_identity_monster_pendulum(it, monster_path);
 			if (!pendulum_scale.has_value())
 			{
 				return std::nullopt;
 			}
 		}
 
-		std::optional<utility::EnumMask<domain::LinkMarker>> link_marker;
+		dsl::CardIdentity::Monster::Character character;
 		if (const auto it = monster.value().find("link_marker");
 			it != monster.value().end())
 		{
+			if (pendulum_scale.has_value())
+			{
+				fail(monster_path, "pendulum and link are mutually exclusive");
+				return std::nullopt;
+			}
+
 			if (monster.value().contains("level") || monster.value().contains("defense"))
 			{
 				fail(monster_path, "link monsters have neither level nor defense");
 				return std::nullopt;
 			}
 
-			link_marker = read_identity_monster_link_marker(it, link_marker_path);
+			const auto link_marker = read_identity_monster_link_marker(it, link_marker_path);
 			if (!link_marker.has_value())
 			{
 				return std::nullopt;
 			}
+
+			character = dsl::CardIdentity::Monster::LinkMonster{.link_markers = *link_marker};
 		}
 		else
 		{
-			if (!level.has_value())
+			const auto level_it = monster.value().find("level");
+			if (level_it == monster.value().end() || !level_it.value().is_number_unsigned())
 			{
-				fail(std::move(level_path), "must be a unsigned integer");
+				fail(std::move(level_path), "must be an unsigned integer");
 				return std::nullopt;
 			}
-			if (defense_it == monster.value().end())
+
+			const auto level_value = level_it.value().get<std::uint64_t>();
+			if (level_value > 13)
 			{
-				fail(std::move(defense_path), "must be a unsigned integer");
+				fail(std::move(level_path), "cannot exceed 13");
 				return std::nullopt;
+			}
+
+			dsl::CardIdentity::PrintedValue<domain::AttackDefense> defense;
+			if (!read_printed("defense", defense_path, defense))
+			{
+				return std::nullopt;
+			}
+
+			const auto level = static_cast<domain::LevelRank>(level_value);
+			if (out_subtypes.contains(domain::CardSubtype::XYZ))
+			{
+				character = dsl::CardIdentity::Monster::XyzMonster
+				{
+						.rank = level,
+						.defense = defense,
+						.pendulum_scale = pendulum_scale
+				};
+			}
+			else
+			{
+				character = dsl::CardIdentity::Monster::LeveledMonster
+				{
+						.level = level,
+						.defense = defense,
+						.pendulum_scale = pendulum_scale
+				};
 			}
 		}
 
@@ -286,12 +312,9 @@ namespace cg::content
 		{
 				.attribute = *attribute,
 				.race = *race,
-				.level = level,
-				.attack = static_cast<domain::AttackDefense>(static_cast<std::underlying_type_t<domain::AttackDefense>>(attack)),
-				.defense = link_marker.has_value() ? std::nullopt : std::optional{static_cast<domain::AttackDefense>(defense)},
-				.pendulum_scale = pendulum_scale,
-				.link_marker = link_marker,
+				.attack = attack,
 				.cannot_be_link_material = cannot_be_link_material,
+				.character = character,
 		};
 	}
 

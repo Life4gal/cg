@@ -20,7 +20,7 @@ namespace cg::execution
 
 		SynchroRequirement requirement
 		{
-				.level = resolver.origin_level(source).value_or(0),
+				.level = resolver.origin_monster_level(source).value_or(0),
 				.min_non_tuners = procedure.min_non_tuners,
 				.max_non_tuners = procedure.max_non_tuners,
 				.candidates = {},
@@ -34,7 +34,7 @@ namespace cg::execution
 			}
 
 			// 阶级和连接值不是等级,暂不支持衍生物消失、灵摆改道及旧叠放素材清算
-			const auto tags = resolver.card_subtypes(card);
+			const auto tags = resolver.effective_subtypes(card);
 			if (
 				!tags.intersect({domain::CardSubtype::XYZ, domain::CardSubtype::LINK, domain::CardSubtype::PENDULUM, domain::CardSubtype::TOKEN_MONSTER}).empty() ||
 				!card.get().overlays().empty()
@@ -43,7 +43,7 @@ namespace cg::execution
 				continue;
 			}
 
-			const auto level = resolver.level(card);
+			const auto level = resolver.effective_monster_level(card);
 			if (!level.has_value() || !*level || *level >= requirement.level)
 			{
 				continue;
@@ -153,7 +153,7 @@ namespace cg::execution
 			card.get().controller() != player ||
 			card.get().owner() != player ||
 			card.get().code() != target.route.code ||
-			!resolver_.get().contains_card_subtype(card, domain::CardSubtype::SYNCHRO)
+			!resolver_.get().effective_contains_subtype(card, domain::CardSubtype::SYNCHRO)
 		)
 		{
 			return std::nullopt;

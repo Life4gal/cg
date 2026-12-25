@@ -134,33 +134,35 @@ namespace cg::content
 				return std::nullopt;
 			}
 
-			if ((tags.contains(CardSubtype::PENDULUM) && tags.contains(CardSubtype::LINK)) || (monster->pendulum_scale && monster->link_marker))
+			if (tags.contains(CardSubtype::LINK) && tags.contains(CardSubtype::PENDULUM))
 			{
 				return Diagnostic{.path = std::move(location), .message = "pendulum and link are mutually exclusive"};
 			}
-			if (tags.contains(CardSubtype::PENDULUM) && !monster->pendulum_scale)
+			if (tags.contains(CardSubtype::PENDULUM) && !monster->pendulum_scale())
 			{
 				return Diagnostic{.path = std::move(location), .message = "tag `PENDULUM` requires `pendulum` data"};
 			}
-			if (tags.contains(CardSubtype::LINK) && !monster->link_marker)
+			if (tags.contains(CardSubtype::LINK) && !monster->link())
 			{
 				return Diagnostic{.path = std::move(location), .message = "tag `LINK` requires `link_marker` data"};
 			}
-			if (monster->link_marker)
+			if (monster->link())
 			{
 				if (
-					monster->link_marker->empty() ||
-					monster->level.has_value() ||
-					monster->defense.has_value() ||
+					monster->link()->link_markers.empty() ||
 					!tags.intersect({CardSubtype::FUSION, CardSubtype::SYNCHRO, CardSubtype::XYZ, CardSubtype::RITUAL, CardSubtype::PENDULUM}).empty()
 				)
 				{
 					return Diagnostic{.path = std::move(location), .message = "invalid link monster identity"};
 				}
 			}
-			else if (!monster->level.has_value() || !monster->defense.has_value())
+			if (const auto* leveled = monster->leveled();
+				leveled &&
+				!std::to_underlying(leveled->level) &&
+				!tags.contains(CardSubtype::TOKEN_MONSTER)
+			)
 			{
-				return Diagnostic{.path = std::move(location), .message = "missing monster level or defense"};
+				return Diagnostic{.path = std::format("{}.identity.monster.level", path), .message = "expected a positive level"};
 			}
 			if (!script.effects.empty() && tags.contains(CardSubtype::NORMAL))
 			{
@@ -614,10 +616,9 @@ namespace cg::content
 								if (
 									!monster ||
 									!identity.subtypes.contains(domain::CardSubtype::SYNCHRO) ||
-									!monster->level.has_value() ||
-									!std::to_underlying(*monster->level) ||
-									identity.subtypes.contains(domain::CardSubtype::XYZ) ||
-									monster->link_marker.has_value()
+									!monster->leveled() ||
+									!std::to_underlying(monster->leveled()->level) ||
+									identity.subtypes.contains(domain::CardSubtype::XYZ)
 								)
 								{
 									fail(path, "synchro requires a SYNCHRO monster with a level");
@@ -643,9 +644,8 @@ namespace cg::content
 									!identity.subtypes.contains(domain::CardSubtype::XYZ) ||
 									identity.subtypes.contains(domain::CardSubtype::SYNCHRO) ||
 									identity.subtypes.contains(domain::CardSubtype::LINK) ||
-									!monster->level.has_value() ||
-									!std::to_underlying(*monster->level) ||
-									monster->link_marker.has_value() ||
+									!monster->xyz() ||
+									!std::to_underlying(monster->xyz()->rank) ||
 									(standard && (!std::to_underlying(standard->level) || !standard->count))
 								)
 								{
@@ -657,13 +657,13 @@ namespace cg::content
 							[&](const dsl::LinkProcedure& body) noexcept -> void
 							{
 								const auto* monster = std::get_if<dsl::CardIdentity::Monster>(&script_.get().identity.kind);
-								if (!monster || !monster->link_marker.has_value())
+								if (!monster || !monster->link())
 								{
 									fail(path, "link requires a link monster");
 									return;
 								}
 
-								if (const auto rating = monster->link_marker->size();
+								if (const auto rating = monster->link()->link_markers.size();
 									!body.min_materials ||
 									body.min_materials > rating ||
 									(
@@ -902,11 +902,11 @@ namespace cg::content
 			auto& tags = script.identity.subtypes;
 			tags.add_with(script.effects.empty() ? domain::CardSubtype::NORMAL : domain::CardSubtype::EFFECT);
 
-			if (monster->pendulum_scale)
+			if (monster->pendulum_scale())
 			{
 				tags.add_with(domain::CardSubtype::PENDULUM);
 			}
-			if (monster->link_marker)
+			if (monster->link())
 			{
 				tags.add_with(domain::CardSubtype::LINK);
 			}

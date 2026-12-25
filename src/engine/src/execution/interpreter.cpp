@@ -651,8 +651,8 @@ namespace cg::execution
 			return std::nullopt;
 		}
 
-		const auto players_mask = primitives::to_enum_mask<domain::PlayerSelector>(*players);
-		const auto zones_mask = primitives::to_enum_mask<domain::Zone>(*zones);
+		const auto players_mask = players->to<domain::PlayerSelector>();
+		const auto zones_mask = zones->to<domain::Zone>();
 		if (
 			players_mask != utility::EnumMask{domain::PlayerSelector::SELF} ||
 			zones_mask != utility::EnumMask{domain::Zone::HAND}

@@ -88,6 +88,7 @@ namespace cg::content
 		do_register("attribute", dsl::ValueClass::ENUM, make_resolver<domain::Attribute>());
 		do_register("race", dsl::ValueClass::ENUM, make_resolver<domain::Race>());
 		do_register("link_marker", dsl::ValueClass::ENUM, make_resolver<domain::LinkMarker>());
+		do_register("base_numeric_property", dsl::ValueClass::ENUM, make_resolver<domain::BaseNumericProperty>());
 		do_register("numeric_property", dsl::ValueClass::ENUM, make_resolver<domain::NumericProperty>());
 		// domain/field.hpp
 		do_register("position", dsl::ValueClass::ENUM, make_resolver<domain::Position>());

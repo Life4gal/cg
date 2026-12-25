@@ -1,6 +1,7 @@
 #include <fstream>
 
 #include <cg/content/vocabulary.hpp>
+#include <cg/execution/handler.hpp>
 #include <cg/content/card_reader_json.hpp>
 
 #include <doctest/doctest.h>
@@ -60,6 +61,30 @@ TEST_CASE("content::Vocabulary is consistent")
 {
 	CHECK_FALSE(vocabulary.empty());
 	CHECK(vocabulary.validate().empty());
+
+	REQUIRE(vocabulary.size() == dsl::vocabulary_table.size());
+	auto previous_kind = dsl::PrimitiveKind::PREDICATE;
+	std::string_view previous_name;
+	for (std::size_t index = 0; index < vocabulary.definitions().size(); ++index)
+	{
+		const auto& definition = vocabulary.definitions()[index];
+		CAPTURE(definition.name);
+		REQUIRE(definition.primitive == static_cast<dsl::Primitive>(index));
+		CHECK(vocabulary.find(definition.primitive) == &definition);
+		const std::string_view name = definition.primitive == dsl::Primitive::CANDIDATE_CARD ? "candidate_card" : std::string_view{definition.name};
+		if (previous_kind == definition.kind)
+		{
+			CHECK(previous_name < name);
+		}
+		previous_name = name;
+		const auto handlers = (execution::primitives::find_handler(definition.primitive) != nullptr) +
+		                      (execution::primitives::find_action_handler(definition.primitive) != nullptr) +
+		                      (execution::primitives::find_interactive_handler(definition.primitive) != nullptr);
+		CHECK(handlers == (definition.kind == dsl::PrimitiveKind::STATIC ? 0 : 1));
+		CHECK(dsl::primitive_name(definition.primitive) == definition.name);
+		CHECK(std::to_underlying(previous_kind) <= std::to_underlying(definition.kind));
+		previous_kind = definition.kind;
+	}
 
 	// "是否改变状态"是原语的事实:当前规则 = ACTION 即会改状态,没有例外
 	// - 一旦出现例外(如某个 ACTION 其实只读),在注册处用显式 mutating 覆盖,并在此放行该原语
@@ -809,6 +834,7 @@ TEST_CASE("content::Link 箭头、张数和效果身份独立校验")
 	CHECK(link.min_materials == 2);
 	CHECK_FALSE(link.max_materials);
 	for (const auto& [path, value]: std::vector<std::pair<std::string, nlohmann::json>>{
+			     {"/identity/monster/level", "?"}, {"/identity/monster/defense", "?"},
 			     {"/identity/monster/level", 3}, {"/identity/monster/level", "not-a-number"}, {"/identity/monster/defense", 0}, {"/identity/monster/link_marker", nlohmann::json::array()},
 			     {"/identity/monster/link_marker/1", "TOP"}, {"/identity/monster/link_marker/1", "UP"}, {"/identity/monster/tags", {"XYZ"}},
 			     {"/identity/monster/tags", {"NORMAL"}}, {"/identity/monster/cannot_be_link_material", 1},
@@ -830,4 +856,55 @@ TEST_CASE("content::Link 箭头、张数和效果身份独立校验")
 	CHECK(result.script->identity.subtypes.contains(domain::CardSubtype::NORMAL));
 	normal["identity"]["monster"]["tags"] = {"EFFECT"};
 	CHECK_FALSE(read_card(normal).script);
+}
+
+TEST_CASE("content::印刷问号只允许用于攻守，等级和阶级保持确定数值")
+{
+	const auto valid = nlohmann::json::parse(
+		R"({"identity":{"monster":{"tags":["XYZ"],"attribute":"LIGHT","race":"DRAGON","level":0,"attack":0,"defense":"?"}}})"
+	);
+	const auto parsed = read_card(valid);
+	REQUIRE(parsed.script);
+	using Monster = dsl::CardIdentity::Monster;
+	const auto& monster = std::get<Monster>(parsed.script->identity.kind);
+	REQUIRE(monster.xyz());
+	CHECK(monster.xyz()->rank == domain::LevelRank{0});
+	CHECK(std::holds_alternative<dsl::CardIdentity::Unknown>(monster.xyz()->defense));
+	CHECK(std::get<domain::AttackDefense>(monster.attack) == domain::AttackDefense{0});
+	auto xyz_pendulum = valid;
+	xyz_pendulum["identity"]["monster"]["pendulum"] = {{"left", 4u}, {"right", 4u}};
+	const auto combined = read_card(xyz_pendulum);
+	REQUIRE(combined.script.has_value());
+	const auto& combined_monster = std::get<Monster>(combined.script->identity.kind);
+	REQUIRE(combined_monster.xyz());
+	CHECK(combined_monster.xyz()->rank == domain::LevelRank{0});
+	REQUIRE(combined_monster.pendulum_scale());
+	CHECK(combined_monster.pendulum_scale()->left == domain::PendulumScale{4});
+	CHECK(combined.script->identity.subtypes.contains(domain::CardSubtype::PENDULUM));
+	for (const auto key: {"attack", "defense"})
+	{
+		CAPTURE(key);
+		auto invalid = valid;
+		auto& data = invalid["identity"]["monster"];
+		data.erase(key);
+		CHECK_FALSE(read_card(invalid).script);
+		for (const auto& value: nlohmann::json::parse(R"([null,false,"0","??",-2,1.5,2147483648])"))
+		{
+			CAPTURE(value);
+			data[key] = value;
+			CHECK_FALSE(read_card(invalid).script);
+		}
+	}
+	auto zero = valid;
+	zero["identity"]["monster"]["level"] = 0u;
+	CHECK(read_card(zero).script);
+	zero["identity"]["monster"].erase("tags");
+	CHECK_FALSE(read_card(zero).script);
+
+	auto unknown_rank = valid;
+	unknown_rank["identity"]["monster"]["level"] = "?";
+	CHECK_FALSE(read_card(unknown_rank).script);
+	auto invalid = valid;
+	invalid["effects"] = nlohmann::json::parse(R"([{"type":"static","apply_to":true,"modifiers":[{"call":"set_base_numeric_property","args":{"property":"LEVEL","value":1}}]}])");
+	CHECK_FALSE(read_card(invalid).script);
 }

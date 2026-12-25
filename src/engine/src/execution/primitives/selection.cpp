@@ -8,6 +8,8 @@
 #include <cg/execution/decision.hpp>
 #include <cg/execution/interpreter.hpp>
 
+#include <libassert/assert.hpp>
+
 namespace cg::execution::primitives
 {
 	namespace
@@ -15,8 +17,8 @@ namespace cg::execution::primitives
 		[[nodiscard]] auto selection_kind(const Call& call) noexcept -> CardSelectionKind
 		{
 			// 权限取自脚本声明的完整范围,不能从筛选后剩下的卡片推断
-			const auto players = to_enum_mask<domain::PlayerSelector>(*call.argument<EnumMask>(0));
-			const auto zones = to_enum_mask<domain::Zone>(*call.argument<EnumMask>(1));
+			const auto players = call.argument<EnumMask>(0)->to<domain::PlayerSelector>();
+			const auto zones = call.argument<EnumMask>(1)->to<domain::Zone>();
 
 			if (players == utility::EnumMask{domain::PlayerSelector::SELF})
 			{
@@ -42,7 +44,7 @@ namespace cg::execution::primitives
 				return std::nullopt;
 			}
 
-			auto cards = collect(call.state, players_of(context, *players), to_enum_mask<domain::Zone>(*zones));
+			auto cards = collect(call.state, players_of(context, *players), zones->to<domain::Zone>());
 			// 先排除本次发动的来源实例,同名的其他卡仍参与条件检查和取对象
 			if (call.expressions.get().size() > filter_index + 1)
 			{
@@ -159,7 +161,7 @@ namespace cg::execution::primitives
 
 	auto players_of(const Context& context, const EnumMask mask) noexcept -> std::vector<domain::Player>
 	{
-		const auto selectors = to_enum_mask<domain::PlayerSelector>(mask);
+		const auto selectors = mask.to<domain::PlayerSelector>();
 
 		std::vector<domain::Player> players{};
 		if (selectors.contains(domain::PlayerSelector::SELF))
@@ -210,7 +212,6 @@ namespace cg::execution::primitives
 		const state::Query query{state};
 
 		Group result{};
-
 		for (const auto player: players)
 		{
 			for (const auto& card: query.collect_zones_card(player, zones))
@@ -248,11 +249,15 @@ namespace cg::execution::primitives
 
 	auto find_cards(const Call& call, Context& context) noexcept -> std::optional<Value>
 	{
+		LIBASSERT_DEBUG_ASSERT(call.primitive == dsl::Primitive::FIND_CARDS);
+
 		return candidates_for(call, 2, context);
 	}
 
 	auto exists_matching(const Call& call, Context& context) noexcept -> std::optional<Value>
 	{
+		LIBASSERT_DEBUG_ASSERT(call.primitive == dsl::Primitive::EXISTS_MATCHING);
+
 		const auto* min = call.argument<Integer>(2);
 		if (min == nullptr || *min < 0)
 		{
@@ -270,7 +275,7 @@ namespace cg::execution::primitives
 				return std::nullopt;
 			}
 			const auto players = players_of(context, *players_mask);
-			const auto zones = to_enum_mask<domain::Zone>(*zones_mask);
+			const auto zones = zones_mask->to<domain::Zone>();
 			const state::Query query{call.state};
 
 			const auto count = std::ranges::fold_left(
@@ -294,36 +299,64 @@ namespace cg::execution::primitives
 		return Boolean{filtered->size() >= required};
 	}
 
-	auto pick(const Call& call, Context& context) noexcept -> Task<std::optional<Value>>
+	namespace
 	{
-		const auto options = selection_options(call, context);
-		if (!options)
+		template<dsl::Primitive Pick>
+		[[nodiscard]] auto do_pick(const Call& call, Context& context) noexcept -> Task<std::optional<Value>>
 		{
-			co_return std::nullopt;
-		}
+			const auto options = selection_options(call, context);
+			if (!options)
+			{
+				co_return std::nullopt;
+			}
 
-		// 结算时可能已无候选,不询问玩家
-		// 返回空组后由脚本决定哪些步骤仍可处理
-		// - 发动时的代价和对象仍须满足最低张数,玩家的非法答复也不能当成空组
-		if (call.primitive == dsl::Primitive::PICK_RESOLUTION && (options->candidates.empty() || options->max == 0))
-		{
-			co_return Group{};
-		}
+			// 结算时可能已无候选,不询问玩家
+			// 返回空组后由脚本决定哪些步骤仍可处理
+			// - 发动时的代价和对象仍须满足最低张数,玩家的非法答复也不能当成空组
+			if constexpr (Pick == dsl::Primitive::PICK_RESOLUTION)
+			{
+				if (options->candidates.empty() || options->max == 0)
+				{
+					co_return Group{};
+				}
+			}
 
-		const CardSelectionDecision decision
-		{
-				.player = context.controller,
-				.kind = selection_kind(call),
-				.min = options->min,
-				.max = options->max,
-				.candidates = options->candidates,
-		};
-		auto selected = co_await select(call.decisions, context.mode, decision);
-		if (!selected.has_value())
-		{
-			co_return std::nullopt;
-		}
+			const CardSelectionDecision decision
+			{
+					.player = context.controller,
+					.kind = selection_kind(call),
+					.min = options->min,
+					.max = options->max,
+					.candidates = options->candidates,
+			};
+			auto selected = co_await select(call.decisions, context.mode, decision);
+			if (!selected.has_value())
+			{
+				co_return std::nullopt;
+			}
 
-		co_return *std::move(selected);
+			co_return *std::move(selected);
+		}
+	}
+
+	auto pick_cost(const Call& call, Context& context) noexcept -> Task<std::optional<Value>>
+	{
+		LIBASSERT_DEBUG_ASSERT(call.primitive == dsl::Primitive::PICK_COST);
+
+		return do_pick<dsl::Primitive::PICK_COST>(call, context);
+	}
+
+	auto pick_resolution(const Call& call, Context& context) noexcept -> Task<std::optional<Value>>
+	{
+		LIBASSERT_DEBUG_ASSERT(call.primitive == dsl::Primitive::PICK_RESOLUTION);
+
+		return do_pick<dsl::Primitive::PICK_RESOLUTION>(call, context);
+	}
+
+	auto pick_target(const Call& call, Context& context) noexcept -> Task<std::optional<Value>>
+	{
+		LIBASSERT_DEBUG_ASSERT(call.primitive == dsl::Primitive::PICK_TARGET);
+
+		return do_pick<dsl::Primitive::PICK_TARGET>(call, context);
 	}
 }

@@ -4,10 +4,14 @@
 #include <cg/state/modify.hpp>
 #include <cg/execution/context.hpp>
 
+#include <libassert/assert.hpp>
+
 namespace cg::execution::primitives
 {
 	auto effect_damage(const Call& call, Context& context, StatementResult& result) noexcept -> std::optional<Value>
 	{
+		LIBASSERT_DEBUG_ASSERT(call.primitive == dsl::Primitive::EFFECT_DAMAGE);
+
 		const state::Query query{call.state};
 		state::Modify modify{call.state};
 
@@ -46,6 +50,8 @@ namespace cg::execution::primitives
 
 	auto recover_life(const Call& call, Context& context) noexcept -> std::optional<Value>
 	{
+		LIBASSERT_DEBUG_ASSERT(call.primitive == dsl::Primitive::RECOVER_LIFE);
+
 		state::Modify modify{call.state};
 
 		const auto* players_mask = call.argument<EnumMask>(0);
@@ -77,6 +83,8 @@ namespace cg::execution::primitives
 	// ReSharper disable once CppParameterMayBeConstPtrOrRef
 	auto pay_life(const Call& call, Context& context) noexcept -> std::optional<Value>
 	{
+		LIBASSERT_DEBUG_ASSERT(call.primitive == dsl::Primitive::PAY_LIFE);
+
 		const state::Query query{call.state};
 		state::Modify modify{call.state};
 
@@ -105,6 +113,8 @@ namespace cg::execution::primitives
 	// ReSharper disable once CppParameterMayBeConstPtrOrRef
 	auto pay_half_life(const Call& call, Context& context) noexcept -> std::optional<Value>
 	{
+		LIBASSERT_DEBUG_ASSERT(call.primitive == dsl::Primitive::PAY_HALF_LIFE);
+
 		const state::Query query{call.state};
 		state::Modify modify{call.state};
 

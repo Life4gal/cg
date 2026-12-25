@@ -22,6 +22,7 @@
 								"call": "is_race",
 								"args": {"card": {"call": "$"}, "race": "DRAGON"}
 							},
+							{"not": {"call": "is_printed_unknown", "args": {"card": {"call": "$"}, "property": "ATTACK"}}},
 							{
 								"ge": [
 									{"call": "origin_attack", "args": {"card": {"call": "$"}}},
@@ -29,6 +30,7 @@
 								]
 							},
 							{"call": "origin_has_defense", "args": {"card": {"call": "$"}}},
+							{"not": {"call": "is_printed_unknown", "args": {"card": {"call": "$"}, "property": "DEFENSE"}}},
 							{
 								"le": [
 									{"call": "origin_defense", "args": {"card": {"call": "$"}}},
@@ -75,6 +77,7 @@
 									"call": "is_race",
 									"args": {"card": {"call": "$"}, "race": "DRAGON"}
 								},
+								{"not": {"call": "is_printed_unknown", "args": {"card": {"call": "$"}, "property": "ATTACK"}}},
 								{
 									"ge": [
 										{"call": "origin_attack", "args": {"card": {"call": "$"}}},
@@ -82,6 +85,7 @@
 									]
 								},
 								{"call": "origin_has_defense", "args": {"card": {"call": "$"}}},
+								{"not": {"call": "is_printed_unknown", "args": {"card": {"call": "$"}, "property": "DEFENSE"}}},
 								{
 									"le": [
 										{"call": "origin_defense", "args": {"card": {"call": "$"}}},

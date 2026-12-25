@@ -78,6 +78,47 @@ TEST_CASE("flow::Duel 怪兽互攻同归于尽")
 	CHECK(life_of(duel, domain::Player::SECOND) == 8000);
 }
 
+TEST_CASE("flow::Duel 问号攻击力在怪兽区按零起算，战斗使用修饰后的当前攻击力")
+{
+	const TempDirectory directory{"cg-battle-unknown"};
+	constexpr domain::CardCode code{70200044};
+	std::string effects;
+	int damage = 1000;
+	SUBCASE("无设置时按零攻战破") {}
+	SUBCASE("原本攻击力设为 1800 后下降 800，与 1000 攻同归于尽")
+	{
+		effects = R"(,"effects":[{"type":"static","apply_to":{"eq":[{"call":"this_card"},{"call":"$"}]},"modifiers":[
+			{"call":"add_numeric_property","args":{"property":"ATTACK","value":-800}},
+			{"call":"set_base_numeric_property","args":{"property":"ATTACK","value":1800}}
+		]}])";
+		damage = 0;
+	}
+	write_script(directory.path(), "70200044.json", R"({"identity":{"monster":{"attribute":"LIGHT","race":"DRAGON","level":4,"attack":"?","defense":0}})" + effects + "}");
+	const TestEnvironment environment{std::array{directory.path(), std::filesystem::path{CG_TEST_CARDS_DIR}}};
+	const auto cards = environment.library.build(std::array{code, plain_monster});
+	REQUIRE(cards);
+	TestSelector selector{};
+	flow::DuelConfig config{};
+	config.decks[0] = {code};
+	config.decks[1] = make_deck(2, plain_monster);
+	config.hand_size = 1;
+	flow::Duel duel{*cards, execution::DecisionDriver{selector.wait}, config};
+	REQUIRE(duel.initialize());
+	advance_to(duel, domain::Phase::MAIN_1);
+	const auto defender = hand_of(duel, domain::Player::FIRST).front();
+	REQUIRE(duel.normal_summon(defender, main_phase_column(), false));
+	advance_to(duel, domain::Phase::END);
+	REQUIRE(duel.advance_phase());
+	advance_to(duel, domain::Phase::MAIN_1);
+	const auto attacker = hand_of(duel, domain::Player::SECOND).front();
+	REQUIRE(duel.normal_summon(attacker, main_phase_column(), false));
+	advance_to(duel, domain::Phase::BATTLE);
+	REQUIRE(duel.declare_attack(attacker, defender));
+	CHECK(state::zone_of(defender) == domain::Zone::GRAVEYARD);
+	CHECK(state::zone_of(attacker) == (damage ? domain::Zone::MONSTER : domain::Zone::GRAVEYARD));
+	CHECK(life_of(duel, domain::Player::FIRST) == 8000 - damage);
+}
+
 TEST_CASE("flow::Duel B1 战破抗性在伤害计算时同时判定,不抵消伤害")
 {
 	constexpr domain::CardCode protector{70500056};

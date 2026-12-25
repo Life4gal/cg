@@ -1,6 +1,7 @@
 #include <cg/execution/card_state_resolver.hpp>
 
 #include <algorithm>
+#include <limits>
 #include <ranges>
 
 #include <cg/dsl/effect.hpp>
@@ -15,6 +16,22 @@ namespace cg::execution
 {
 	namespace
 	{
+		[[nodiscard]] constexpr auto saturating_add(const Integer::value_type value, const Integer::value_type amount) noexcept -> Integer::value_type
+		{
+			using limits = std::numeric_limits<Integer::value_type>;
+
+			if (amount > 0 && value > limits::max() - amount)
+			{
+				return limits::max();
+			}
+			if (amount < 0 && value < limits::min() - amount)
+			{
+				return limits::min();
+			}
+
+			return value + amount;
+		}
+
 		class ActiveEffectGuard
 		{
 		public:
@@ -42,12 +59,13 @@ namespace cg::execution
 		};
 	}
 
-	auto CardStateResolver::collect_static_modifiers(const state::CardInstance& card) const noexcept -> std::vector<std::reference_wrapper<const dsl::StaticModifier>>
+	template<typename Visitor>
+		requires std::is_invocable_v<Visitor, dsl::Primitive, const std::vector<Value>&>
+	auto CardStateResolver::visit_static_modifiers(const state::CardInstance& card, const utility::EnumMask<dsl::Primitive> filter, Visitor visitor) const noexcept -> void
 	{
 		const state::Query query{state_};
 		auto& interpreter = interpreter_.get();
 
-		std::vector<std::reference_wrapper<const dsl::StaticModifier>> result{};
 		for (const auto instance: query.instances())
 		{
 			const auto code = instance.get().code();
@@ -84,9 +102,19 @@ namespace cg::execution
 					continue;
 				}
 
+				const auto matches = [filter](const dsl::StaticModifier& modifier) noexcept -> bool
+				{
+					return filter.contains(modifier.primitive);
+				};
+
+				if (std::ranges::none_of(static_effect->modifiers, matches))
+				{
+					continue;
+				}
+
+				const ActiveEffectGuard guard{active_effects_, &effect};
 				const auto applies = [&]() noexcept -> bool
 				{
-					const ActiveEffectGuard guard{active_effects_, &effect};
 					Context static_context{instance.get().controller(), instance};
 
 					const auto value = interpreter.evaluate_scoped(static_effect->apply_to.expression, card, static_context);
@@ -123,303 +151,141 @@ namespace cg::execution
 
 				for (const auto& modifier: static_effect->modifiers)
 				{
-					result.emplace_back(modifier);
+					if (!matches(modifier))
+					{
+						continue;
+					}
+
+					Context context{instance.get().controller(), instance};
+					if (const auto args = interpreter.evaluate_list(modifier.args, context);
+						args.has_value())
+					{
+						std::invoke(visitor, modifier.primitive, *args);
+					}
 				}
 			}
 		}
-
-		return result;
 	}
 
-	auto CardStateResolver::contains_static_modifier(const state::CardInstance& card, const utility::EnumMask<dsl::Primitive> primitives) const noexcept -> bool
+	template<typename Enum>
+	auto CardStateResolver::static_flags(const state::CardInstance& card, const dsl::Primitive primitive) const noexcept -> utility::EnumMask<Enum>
 	{
-		const auto modifiers = collect_static_modifiers(card);
-
-		return std::ranges::any_of(
-			modifiers,
-			[primitives](const dsl::Primitive primitive) noexcept -> bool
+		utility::EnumMask<Enum> result{};
+		this->visit_static_modifiers(
+			card,
+			{primitive},
+			[&](dsl::Primitive, const std::vector<Value>& args) noexcept -> void
 			{
-				return primitives.contains(primitive);
-			},
-			&dsl::StaticModifier::primitive
-		);
-	}
-
-	auto CardStateResolver::contains_static_modifier(const state::CardInstance& card, const dsl::Primitive primitive) const noexcept -> bool
-	{
-		const auto modifiers = collect_static_modifiers(card);
-
-		return std::ranges::contains(modifiers, primitive, &dsl::StaticModifier::primitive);
-	}
-
-	auto CardStateResolver::select_static_modifier(
-		const state::CardInstance& card,
-		const utility::EnumMask<dsl::Primitive> primitives
-	) const noexcept -> std::vector<std::reference_wrapper<const dsl::StaticModifier>>
-	{
-		auto modifiers = collect_static_modifiers(card);
-
-		std::erase_if(
-			modifiers,
-			[primitives](const std::reference_wrapper<const dsl::StaticModifier>& modifier) noexcept -> bool
-			{
-				return !primitives.contains(modifier.get().primitive);
+				if (const auto* value = args.size() == 1 ? std::get_if<Integer>(&args.front()) : nullptr)
+				{
+					result.add_with(static_cast<Enum>(value->value()));
+				}
 			}
 		);
 
-		return modifiers;
-	}
-
-	auto CardStateResolver::select_static_modifier(const state::CardInstance& card, const dsl::Primitive primitive) const noexcept -> std::vector<std::reference_wrapper<const dsl::StaticModifier>>
-	{
-		return select_static_modifier(card, utility::EnumMask{primitive});
-	}
-
-	auto CardStateResolver::static_code(const state::CardInstance& card, Context& context) const noexcept -> std::optional<domain::CardCode>
-	{
-		auto& interpreter = interpreter_.get();
-
-		for (const auto& modifier: collect_static_modifiers(card) | std::views::transform(&std::reference_wrapper<const dsl::StaticModifier>::get))
-		{
-			if (modifier.primitive == dsl::Primitive::CHANGE_NAME_TO_CODE)
-			{
-				const auto args = interpreter.evaluate_list(modifier.args, context);
-				if (!args.has_value() || args->size() != 1)
-				{
-					continue;
-				}
-
-				if (const auto* value = std::get_if<Integer>(&args->front());
-					value != nullptr)
-				{
-					return static_cast<domain::CardCode>(
-						static_cast<std::underlying_type_t<domain::CardCode>>(static_cast<Integer::value_type>(*value))
-					);
-				}
-
-				continue;
-			}
-
-			if (modifier.primitive == dsl::Primitive::CHANGE_NAME)
-			{
-				const auto args = interpreter.evaluate_list(modifier.args, context);
-				if (!args.has_value() || args->size() != 1)
-				{
-					continue;
-				}
-
-				if (const auto* value = std::get_if<Card>(&args->front());
-					value != nullptr)
-				{
-					return static_cast<const state::CardInstance&>(*value).code();
-				}
-			}
-		}
-
-		return std::nullopt;
-	}
-
-	auto CardStateResolver::static_card_types(const state::CardInstance& card, Context& context) const noexcept -> utility::EnumMask<domain::CardType>
-	{
-		auto& interpreter = interpreter_.get();
-
-		// 同一个原语可能由多个效果各给一次(每张卡各算一份),所以要把所有匹配项都取出来
-		utility::EnumMask<domain::CardType> result{};
-
-		for (const auto& modifier: select_static_modifier(card, dsl::Primitive::ADD_CARD_TYPE) | std::views::transform(&std::reference_wrapper<const dsl::StaticModifier>::get))
-		{
-			const auto args = interpreter.evaluate_list(modifier.args, context);
-			if (!args.has_value() || args->size() != 1)
-			{
-				continue;
-			}
-
-			if (const auto* value = std::get_if<Integer>(&args->front());
-				value != nullptr)
-			{
-				const auto type = static_cast<std::underlying_type_t<domain::CardType>>(static_cast<Integer::value_type>(*value));
-				result.add_with(static_cast<domain::CardType>(type));
-			}
-		}
-
 		return result;
 	}
 
-	auto CardStateResolver::static_card_subtypes(const state::CardInstance& card, Context& context) const noexcept -> utility::EnumMask<domain::CardSubtype>
+	auto CardStateResolver::find_identity(const state::CardInstance& card) const noexcept -> const dsl::CardIdentity*
 	{
-		auto& interpreter = interpreter_.get();
-
-		utility::EnumMask<domain::CardSubtype> result{};
-		for (const auto& modifier: select_static_modifier(card, dsl::Primitive::ADD_CARD_SUBTYPE) | std::views::transform(&std::reference_wrapper<const dsl::StaticModifier>::get))
+		const auto code = card.code();
+		if (!code.has_value())
 		{
-			const auto args = interpreter.evaluate_list(modifier.args, context);
-			if (!args.has_value() || args->size() != 1)
-			{
-				continue;
-			}
-
-			if (const auto* value = std::get_if<Integer>(&args->front());
-				value != nullptr)
-			{
-				const auto subtype = static_cast<std::underlying_type_t<domain::CardSubtype>>(static_cast<Integer::value_type>(*value));
-				result.add_with(static_cast<domain::CardSubtype>(subtype));
-			}
+			return nullptr;
 		}
 
-		return result;
+		return card_set_.get().find_script_identity(*code);
 	}
 
-	auto CardStateResolver::static_removed_card_subtypes(const state::CardInstance& card, Context& context) const noexcept -> utility::EnumMask<domain::CardSubtype>
-	{
-		auto& interpreter = interpreter_.get();
-
-		utility::EnumMask<domain::CardSubtype> result{};
-		for (const auto& modifier: select_static_modifier(card, dsl::Primitive::REMOVE_CARD_SUBTYPE) | std::views::transform(&std::reference_wrapper<const dsl::StaticModifier>::get))
-		{
-			const auto args = interpreter.evaluate_list(modifier.args, context);
-			if (!args.has_value() || args->size() != 1)
-			{
-				continue;
-			}
-
-			if (const auto* value = std::get_if<Integer>(&args->front());
-				value != nullptr)
-			{
-				const auto subtype = static_cast<std::underlying_type_t<domain::CardSubtype>>(static_cast<Integer::value_type>(*value));
-				result.add_with(static_cast<domain::CardSubtype>(subtype));
-			}
-		}
-
-		return result;
-	}
-
-	auto CardStateResolver::static_attributes(const state::CardInstance& card, Context& context) const noexcept -> utility::EnumMask<domain::Attribute>
-	{
-		auto& interpreter = interpreter_.get();
-
-		utility::EnumMask<domain::Attribute> result{};
-		for (const auto& modifier: select_static_modifier(card, dsl::Primitive::ADD_ATTRIBUTE) | std::views::transform(&std::reference_wrapper<const dsl::StaticModifier>::get))
-		{
-			const auto args = interpreter.evaluate_list(modifier.args, context);
-			if (!args.has_value() || args->size() != 1)
-			{
-				continue;
-			}
-
-			if (const auto* value = std::get_if<Integer>(&args->front());
-				value != nullptr)
-			{
-				const auto attribute = static_cast<std::underlying_type_t<domain::Attribute>>(static_cast<Integer::value_type>(*value));
-				result.add_with(static_cast<domain::Attribute>(attribute));
-			}
-		}
-
-		return result;
-	}
-
-	auto CardStateResolver::static_level_bonus(const state::CardInstance& card, Context& context) const noexcept -> Integer::value_type
-	{
-		auto& interpreter = interpreter_.get();
-
-		Integer::value_type total = 0;
-		for (const auto& modifier: select_static_modifier(card, dsl::Primitive::CHANGE_LEVEL) | std::views::transform(&std::reference_wrapper<const dsl::StaticModifier>::get))
-		{
-			const auto args = interpreter.evaluate_list(modifier.args, context);
-			if (!args.has_value() || args->size() != 1)
-			{
-				continue;
-			}
-
-			if (const auto* value = std::get_if<Integer>(&args->front());
-				value != nullptr)
-			{
-				total += static_cast<Integer::value_type>(*value);
-			}
-		}
-
-		return total;
-	}
-
-	auto CardStateResolver::static_numeric_bonus(
+	auto CardStateResolver::query_base_numeric_property(
 		const state::CardInstance& card,
-		const domain::NumericProperty property,
-		Context& context
-	) const noexcept -> Integer::value_type
+		const domain::BaseNumericProperty property,
+		const bool effective
+	) const noexcept -> std::optional<std::underlying_type_t<domain::AttackDefense>>
 	{
-		auto& interpreter = interpreter_.get();
-
-		Integer::value_type total = 0;
-		for (const auto& modifier: select_static_modifier(card, dsl::Primitive::ADD_NUMERIC_PROPERTY) | std::views::transform(&std::reference_wrapper<const dsl::StaticModifier>::get))
+		using value_type = std::underlying_type_t<domain::AttackDefense>;
+		const auto* monster = origin_monster_kind(card);
+		if (!monster)
 		{
-			const auto args = interpreter.evaluate_list(modifier.args, context);
-			if (!args.has_value() || args->size() != 2)
-			{
-				continue;
-			}
-
-			const auto* property_value = std::get_if<Integer>(&args->operator[](0));
-			const auto* amount = std::get_if<Integer>(&args->operator[](1));
-			if (property_value == nullptr || amount == nullptr)
-			{
-				continue;
-			}
-
-			if (const auto p = static_cast<std::underlying_type_t<domain::NumericProperty>>(static_cast<Integer::value_type>(*property_value));
-				static_cast<domain::NumericProperty>(p) == property)
-			{
-				total += static_cast<Integer::value_type>(*amount);
-			}
+			return std::nullopt;
 		}
 
-		const state::Query query{state_};
-
-		// 持续修饰:同样按"属性+数值"叠加
-		for (const auto& modifier: query.lingering_modifiers())
+		const auto* field = property == domain::BaseNumericProperty::ATTACK ? &monster->attack : monster->defense();
+		if (!field)
 		{
-			if (modifier.primitive != dsl::Primitive::ADD_NUMERIC_PROPERTY || modifier.args.size() != 2)
-			{
-				continue;
-			}
-
-			if (modifier.target.get() != card)
-			{
-				continue;
-			}
-
-
-			const auto property_value = static_cast<domain::NumericProperty>(modifier.args[0]);
-			const auto amount = static_cast<Integer::value_type>(modifier.args[1]);
-			if (property_value == property)
-			{
-				total += amount;
-			}
+			return std::nullopt;
 		}
 
-		return total;
-	}
-
-	auto CardStateResolver::static_protections(const state::CardInstance& card, Context& context) const noexcept -> utility::EnumMask<domain::Protection>
-	{
-		auto& interpreter = interpreter_.get();
-
-		utility::EnumMask<domain::Protection> result{};
-		for (const auto& modifier: select_static_modifier(card, dsl::Primitive::ADD_PROTECTION) | std::views::transform(&std::reference_wrapper<const dsl::StaticModifier>::get))
+		// 只有怪兽区内的问号才按 0 起算。不存在的属性不参与修饰。
+		const auto* printed = std::get_if<domain::AttackDefense>(field);
+		if (!state::is_monster_zone(card))
 		{
-			const auto args = interpreter.evaluate_list(modifier.args, context);
-			if (!args.has_value() || args->size() != 1)
-			{
-				continue;
-			}
-
-			if (const auto* value = std::get_if<Integer>(&args->front());
-				value != nullptr)
-			{
-				const auto p = static_cast<std::underlying_type_t<domain::Protection>>(static_cast<Integer::value_type>(*value));
-				result.add_with(static_cast<domain::Protection>(p));
-			}
+			return printed ? std::optional{std::to_underlying(*printed)} : std::nullopt;
 		}
 
-		return result;
+		// 先按来源和脚本顺序应用静态修饰,再按登记顺序应用限时修饰。
+		const auto apply = [&](const dsl::Primitive primitive, const Integer::value_type key, Integer::value_type value) noexcept -> Integer::value_type
+		{
+			const auto update = [&](const Integer::value_type amount) noexcept -> void
+			{
+				if (primitive == dsl::Primitive::SET_BASE_NUMERIC_PROPERTY)
+				{
+					value = amount;
+				}
+				else
+				{
+					value = saturating_add(value, amount);
+				}
+			};
+
+			visit_static_modifiers(
+				card,
+				{primitive},
+				[&](dsl::Primitive, const std::vector<Value>& args) noexcept -> void
+				{
+					if (args.size() != 2)
+					{
+						return;
+					}
+
+					const auto* item = std::get_if<Integer>(&args[0]);
+					const auto* amount = std::get_if<Integer>(&args[1]);
+					if (item && item->value() == key && amount)
+					{
+						update(amount->value());
+					}
+				}
+			);
+
+			for (const state::Query query{state_};
+			     const auto& modifier: query.lingering_modifiers())
+			{
+				if (
+					modifier.primitive == primitive &&
+					modifier.target == card &&
+					modifier.args.size() == 2 &&
+					modifier.args[0] == key
+				)
+				{
+					update(modifier.args[1]);
+				}
+			}
+
+			return std::clamp<Integer::value_type>(value, 0, std::numeric_limits<value_type>::max());
+		};
+
+		const auto base = apply(dsl::Primitive::SET_BASE_NUMERIC_PROPERTY, std::to_underlying(property), printed ? std::to_underlying(*printed) : 0);
+		if (!effective)
+		{
+			return static_cast<value_type>(base);
+		}
+
+		const auto effective_value = apply(
+			dsl::Primitive::ADD_NUMERIC_PROPERTY,
+			std::to_underlying(property == domain::BaseNumericProperty::ATTACK ? domain::NumericProperty::ATTACK : domain::NumericProperty::DEFENSE),
+			base
+		);
+		return static_cast<value_type>(effective_value);
 	}
 
 	CardStateResolver::CardStateResolver(const Interpreter& interpreter, const state::State& state, const content::CardSet& card_set) noexcept
@@ -427,196 +293,754 @@ namespace cg::execution
 		  state_{state},
 		  card_set_{card_set} {}
 
-	auto CardStateResolver::effective_code(const state::CardInstance& card) const noexcept -> domain::CardCode
+	// ReSharper disable once CppMemberFunctionMayBeStatic
+	auto CardStateResolver::printed_code(const state::CardInstance& card) const noexcept -> domain::CardCode
 	{
-		Context context{card.controller(), card};
+		const auto code = card.code();
+		LIBASSERT_ASSERT(code.has_value(), "读取卡密需要已知的卡牌实例");
 
-		if (const auto code = static_code(card, context);
-			code.has_value())
+		return *code;
+	}
+
+	auto CardStateResolver::printed_kind(const state::CardInstance& card) const noexcept -> domain::CardType
+	{
+		const auto* identity = find_identity(card);
+		LIBASSERT_ASSERT(identity != nullptr, "读取卡牌主类型需要已加载的卡牌定义");
+
+		return static_cast<domain::CardType>(identity->kind.index());
+	}
+
+	auto CardStateResolver::printed_is_kind(const state::CardInstance& card, const domain::CardType type) const noexcept -> bool
+	{
+		const auto* identity = find_identity(card);
+
+		return identity && static_cast<domain::CardType>(identity->kind.index()) == type;
+	}
+
+	auto CardStateResolver::printed_monster_kind(const state::CardInstance& card) const noexcept -> const dsl::CardIdentity::Monster*
+	{
+		const auto* identity = find_identity(card);
+
+		return identity ? std::get_if<dsl::CardIdentity::Monster>(&identity->kind) : nullptr;
+	}
+
+	auto CardStateResolver::printed_monster_attribute(const state::CardInstance& card) const noexcept -> std::optional<domain::Attribute>
+	{
+		const auto* monster = printed_monster_kind(card);
+		if (monster == nullptr)
 		{
-			return *code;
+			return std::nullopt;
 		}
 
-		const auto origin_code = card.code();
-		LIBASSERT_DEBUG_ASSERT(origin_code.has_value());
-		if (!origin_code.has_value())
+		return monster->attribute;
+	}
+
+	auto CardStateResolver::printed_monster_race(const state::CardInstance& card) const noexcept -> std::optional<domain::Race>
+	{
+		const auto* monster = printed_monster_kind(card);
+		if (monster == nullptr)
 		{
-			// 里侧?
+			return std::nullopt;
+		}
+
+		return monster->race;
+	}
+
+	auto CardStateResolver::printed_monster_attack(const state::CardInstance& card) const noexcept -> std::optional<std::underlying_type_t<domain::AttackDefense>>
+	{
+		const auto* monster = printed_monster_kind(card);
+		if (monster == nullptr)
+		{
+			return std::nullopt;
+		}
+
+		const auto* attack_value = std::get_if<domain::AttackDefense>(&monster->attack);
+		if (attack_value == nullptr)
+		{
+			return std::nullopt;
+		}
+
+		return std::to_underlying(*attack_value);
+	}
+
+	auto CardStateResolver::printed_monster_defense(const state::CardInstance& card) const noexcept -> std::optional<std::underlying_type_t<domain::AttackDefense>>
+	{
+		const auto* monster = printed_monster_kind(card);
+		if (monster == nullptr)
+		{
+			return std::nullopt;
+		}
+
+		const auto* defense = monster->defense();
+		if (defense == nullptr)
+		{
+			return std::nullopt;
+		}
+
+		const auto* defense_value = std::get_if<domain::AttackDefense>(defense);
+		if (defense_value == nullptr)
+		{
+			return std::nullopt;
+		}
+
+		return std::to_underlying(*defense_value);
+	}
+
+	auto CardStateResolver::printed_monster_level(const state::CardInstance& card) const noexcept -> std::optional<std::underlying_type_t<domain::LevelRank>>
+	{
+		const auto* monster = printed_monster_kind(card);
+		if (monster == nullptr)
+		{
+			return std::nullopt;
+		}
+
+		const auto* leveled = monster->leveled();
+		if (leveled == nullptr)
+		{
+			return std::nullopt;
+		}
+
+		return std::to_underlying(leveled->level);
+	}
+
+	auto CardStateResolver::printed_monster_rank(const state::CardInstance& card) const noexcept -> std::optional<std::underlying_type_t<domain::LevelRank>>
+	{
+		const auto* monster = printed_monster_kind(card);
+		if (monster == nullptr)
+		{
+			return std::nullopt;
+		}
+
+		const auto* xyz = monster->xyz();
+		if (xyz == nullptr)
+		{
+			return std::nullopt;
+		}
+
+		return std::to_underlying(xyz->rank);
+	}
+
+	auto CardStateResolver::printed_monster_pendulum_scale(const state::CardInstance& card) const noexcept -> std::optional<dsl::CardIdentity::Monster::PendulumScale>
+	{
+		const auto* monster = printed_monster_kind(card);
+		if (monster == nullptr)
+		{
+			return std::nullopt;
+		}
+
+		const auto* pendulum_scale = monster->pendulum_scale();
+		if (pendulum_scale == nullptr)
+		{
+			return std::nullopt;
+		}
+
+		return *pendulum_scale;
+	}
+
+	auto CardStateResolver::printed_monster_link_marker(const state::CardInstance& card) const noexcept -> utility::EnumMask<domain::LinkMarker>
+	{
+		const auto* monster = printed_monster_kind(card);
+		if (monster == nullptr)
+		{
 			return {};
 		}
 
-		return *origin_code;
-	}
-
-	auto CardStateResolver::has_code(const state::CardInstance& card, const domain::CardCode code) const noexcept -> bool
-	{
-		if (effective_code(card) == code)
+		const auto* link = monster->link();
+		if (link == nullptr)
 		{
-			return true;
+			return {};
 		}
 
-		const auto origin_code = card.code();
-		LIBASSERT_DEBUG_ASSERT(origin_code.has_value());
-		if (!origin_code.has_value())
+		return link->link_markers;
+	}
+
+	auto CardStateResolver::printed_monster_contains_link_marker(const state::CardInstance& card, const domain::LinkMarker marker) const noexcept -> bool
+	{
+		return printed_monster_link_marker(card).contains(marker);
+	}
+
+	auto CardStateResolver::printed_monster_contains_any_link_markers(const state::CardInstance& card, const utility::EnumMask<domain::LinkMarker> markers) const noexcept -> bool
+	{
+		return !printed_monster_link_marker(card).intersect(markers).empty();
+	}
+
+	auto CardStateResolver::printed_monster_contains_all_link_markers(const state::CardInstance& card, const utility::EnumMask<domain::LinkMarker> markers) const noexcept -> bool
+	{
+		return printed_monster_link_marker(card).intersect(markers) == markers;
+	}
+
+	auto CardStateResolver::printed_spell_kind(const state::CardInstance& card) const noexcept -> const dsl::CardIdentity::Spell*
+	{
+		const auto* identity = find_identity(card);
+
+		return identity ? std::get_if<dsl::CardIdentity::Spell>(&identity->kind) : nullptr;
+	}
+
+	auto CardStateResolver::printed_trap_kind(const state::CardInstance& card) const noexcept -> const dsl::CardIdentity::Trap*
+	{
+		const auto* identity = find_identity(card);
+
+		return identity ? std::get_if<dsl::CardIdentity::Trap>(&identity->kind) : nullptr;
+	}
+
+	auto CardStateResolver::printed_subtypes(const state::CardInstance& card) const noexcept -> utility::EnumMask<domain::CardSubtype>
+	{
+		const auto* identity = find_identity(card);
+
+		return identity ? identity->subtypes : utility::EnumMask<domain::CardSubtype>{};
+	}
+
+	auto CardStateResolver::printed_contains_subtype(const state::CardInstance& card, const domain::CardSubtype subtype) const noexcept -> bool
+	{
+		const auto printed = printed_subtypes(card);
+
+		return printed.contains(subtype);
+	}
+
+	auto CardStateResolver::printed_contains_any_subtypes(const state::CardInstance& card, const utility::EnumMask<domain::CardSubtype> subtypes) const noexcept -> bool
+	{
+		const auto printed = printed_subtypes(card);
+
+		return !printed.intersect(subtypes).empty();
+	}
+
+	auto CardStateResolver::printed_contains_all_subtypes(const state::CardInstance& card, const utility::EnumMask<domain::CardSubtype> subtypes) const noexcept -> bool
+	{
+		const auto printed = printed_subtypes(card);
+
+		return printed.intersect(subtypes) == subtypes;
+	}
+
+	auto CardStateResolver::printed_archetypes(const state::CardInstance& card) const noexcept -> const dsl::CardIdentity::archetypes_type&
+	{
+		const static dsl::CardIdentity::archetypes_type empty{};
+
+		const auto* identity = find_identity(card);
+		return identity ? identity->archetypes : empty;
+	}
+
+	auto CardStateResolver::printed_contains_archetype(const state::CardInstance& card, const dsl::ArchetypeId archetype) const noexcept -> bool
+	{
+		const auto& printed = printed_archetypes(card);
+
+		return std::ranges::contains(printed, archetype);
+	}
+
+	auto CardStateResolver::printed_contains_any_archetypes(const state::CardInstance& card, const std::span<const dsl::ArchetypeId> archetypes) const noexcept -> bool
+	{
+		const auto& printed = printed_archetypes(card);
+
+		return std::ranges::any_of(
+			archetypes,
+			[&printed](const dsl::ArchetypeId& archetype) noexcept -> bool
+			{
+				return std::ranges::contains(printed, archetype);
+			}
+		);
+	}
+
+	auto CardStateResolver::printed_contains_all_archetypes(const state::CardInstance& card, const std::span<const dsl::ArchetypeId> archetypes) const noexcept -> bool
+	{
+		const auto& printed = printed_archetypes(card);
+
+		return std::ranges::all_of(
+			archetypes,
+			[&printed](const dsl::ArchetypeId& archetype) noexcept -> bool
+			{
+				return std::ranges::contains(printed, archetype);
+			}
+		);
+	}
+
+	auto CardStateResolver::printed_code_list(const state::CardInstance& card) const noexcept -> const dsl::CardIdentity::code_list_type&
+	{
+		const static dsl::CardIdentity::code_list_type empty{};
+
+		const auto* identity = find_identity(card);
+		return identity ? identity->code_list : empty;
+	}
+
+	auto CardStateResolver::printed_contains_code(const state::CardInstance& card, const domain::CardCode code) const noexcept -> bool
+	{
+		return card.code() == code || std::ranges::contains(printed_code_list(card), code);
+	}
+
+	auto CardStateResolver::printed_contains_any_codes(const state::CardInstance& card, const std::span<const domain::CardCode> codes) const noexcept -> bool
+	{
+		const auto primary = card.code();
+		const auto& additional = printed_code_list(card);
+
+		return std::ranges::any_of(
+			codes,
+			[&](const domain::CardCode code) noexcept
+			{
+				return primary == code || std::ranges::contains(additional, code);
+			}
+		);
+	}
+
+	auto CardStateResolver::printed_contains_all_codes(const state::CardInstance& card, const std::span<const domain::CardCode> codes) const noexcept -> bool
+	{
+		const auto primary = card.code();
+		const auto& additional = printed_code_list(card);
+
+		return std::ranges::all_of(
+			codes,
+			[&](const domain::CardCode code) noexcept
+			{
+				return primary == code || std::ranges::contains(additional, code);
+			}
+		);
+	}
+
+	auto CardStateResolver::origin_code(const state::CardInstance& card) const noexcept -> domain::CardCode
+	{
+		return printed_code(card);
+	}
+
+	auto CardStateResolver::origin_kind(const state::CardInstance& card) const noexcept -> domain::CardType
+	{
+		return printed_kind(card);
+	}
+
+	auto CardStateResolver::origin_is_kind(const state::CardInstance& card, const domain::CardType type) const noexcept -> bool
+	{
+		return printed_is_kind(card, type);
+	}
+
+	auto CardStateResolver::origin_monster_kind(const state::CardInstance& card) const noexcept -> const dsl::CardIdentity::Monster*
+	{
+		return printed_monster_kind(card);
+	}
+
+	auto CardStateResolver::origin_monster_attribute(const state::CardInstance& card) const noexcept -> std::optional<domain::Attribute>
+	{
+		return printed_monster_attribute(card);
+	}
+
+	auto CardStateResolver::origin_monster_race(const state::CardInstance& card) const noexcept -> std::optional<domain::Race>
+	{
+		return printed_monster_race(card);
+	}
+
+	auto CardStateResolver::origin_monster_attack(const state::CardInstance& card) const noexcept -> std::optional<std::underlying_type_t<domain::AttackDefense>>
+	{
+		return query_base_numeric_property(card, domain::BaseNumericProperty::ATTACK, false);
+	}
+
+	auto CardStateResolver::origin_monster_defense(const state::CardInstance& card) const noexcept -> std::optional<std::underlying_type_t<domain::AttackDefense>>
+	{
+		return query_base_numeric_property(card, domain::BaseNumericProperty::DEFENSE, false);
+	}
+
+	auto CardStateResolver::origin_monster_level(const state::CardInstance& card) const noexcept -> std::optional<std::underlying_type_t<domain::LevelRank>>
+	{
+		return printed_monster_level(card);
+	}
+
+	auto CardStateResolver::origin_monster_rank(const state::CardInstance& card) const noexcept -> std::optional<std::underlying_type_t<domain::LevelRank>>
+	{
+		return printed_monster_rank(card);
+	}
+
+	auto CardStateResolver::origin_monster_pendulum_scale(const state::CardInstance& card) const noexcept -> std::optional<dsl::CardIdentity::Monster::PendulumScale>
+	{
+		return printed_monster_pendulum_scale(card);
+	}
+
+	auto CardStateResolver::origin_monster_link_marker(const state::CardInstance& card) const noexcept -> utility::EnumMask<domain::LinkMarker>
+	{
+		return printed_monster_link_marker(card);
+	}
+
+	auto CardStateResolver::origin_monster_contains_link_marker(const state::CardInstance& card, const domain::LinkMarker marker) const noexcept -> bool
+	{
+		return printed_monster_contains_link_marker(card, marker);
+	}
+
+	auto CardStateResolver::origin_monster_contains_any_link_markers(const state::CardInstance& card, const utility::EnumMask<domain::LinkMarker> markers) const noexcept -> bool
+	{
+		return printed_monster_contains_any_link_markers(card, markers);
+	}
+
+	auto CardStateResolver::origin_monster_contains_all_link_markers(const state::CardInstance& card, const utility::EnumMask<domain::LinkMarker> markers) const noexcept -> bool
+	{
+		return printed_monster_contains_all_link_markers(card, markers);
+	}
+
+	auto CardStateResolver::origin_spell_kind(const state::CardInstance& card) const noexcept -> const dsl::CardIdentity::Spell*
+	{
+		return printed_spell_kind(card);
+	}
+
+	auto CardStateResolver::origin_trap_kind(const state::CardInstance& card) const noexcept -> const dsl::CardIdentity::Trap*
+	{
+		return printed_trap_kind(card);
+	}
+
+	auto CardStateResolver::origin_subtypes(const state::CardInstance& card) const noexcept -> utility::EnumMask<domain::CardSubtype>
+	{
+		return printed_subtypes(card);
+	}
+
+	auto CardStateResolver::origin_contains_subtype(const state::CardInstance& card, const domain::CardSubtype subtype) const noexcept -> bool
+	{
+		return printed_contains_subtype(card, subtype);
+	}
+
+	auto CardStateResolver::origin_contains_any_subtypes(const state::CardInstance& card, const utility::EnumMask<domain::CardSubtype> subtypes) const noexcept -> bool
+	{
+		return printed_contains_any_subtypes(card, subtypes);
+	}
+
+	auto CardStateResolver::origin_contains_all_subtypes(const state::CardInstance& card, const utility::EnumMask<domain::CardSubtype> subtypes) const noexcept -> bool
+	{
+		return printed_contains_all_subtypes(card, subtypes);
+	}
+
+	auto CardStateResolver::origin_archetypes(const state::CardInstance& card) const noexcept -> const dsl::CardIdentity::archetypes_type&
+	{
+		return printed_archetypes(card);
+	}
+
+	auto CardStateResolver::origin_contains_archetype(const state::CardInstance& card, const dsl::ArchetypeId archetype) const noexcept -> bool
+	{
+		return printed_contains_archetype(card, archetype);
+	}
+
+	auto CardStateResolver::origin_contains_any_archetypes(const state::CardInstance& card, const std::span<const dsl::ArchetypeId> archetypes) const noexcept -> bool
+	{
+		return printed_contains_any_archetypes(card, archetypes);
+	}
+
+	auto CardStateResolver::origin_contains_all_archetypes(const state::CardInstance& card, const std::span<const dsl::ArchetypeId> archetypes) const noexcept -> bool
+	{
+		return printed_contains_all_archetypes(card, archetypes);
+	}
+
+	auto CardStateResolver::origin_code_list(const state::CardInstance& card) const noexcept -> const dsl::CardIdentity::code_list_type&
+	{
+		return printed_code_list(card);
+	}
+
+	auto CardStateResolver::origin_contains_code(const state::CardInstance& card, const domain::CardCode code) const noexcept -> bool
+	{
+		return printed_contains_code(card, code);
+	}
+
+	auto CardStateResolver::origin_contains_any_codes(const state::CardInstance& card, const std::span<const domain::CardCode> codes) const noexcept -> bool
+	{
+		return printed_contains_any_codes(card, codes);
+	}
+
+	auto CardStateResolver::origin_contains_all_codes(const state::CardInstance& card, const std::span<const domain::CardCode> codes) const noexcept -> bool
+	{
+		return printed_contains_all_codes(card, codes);
+	}
+
+	auto CardStateResolver::effective_code(const state::CardInstance& card) const noexcept -> domain::CardCode
+	{
+		std::optional<domain::CardCode> code;
+		visit_static_modifiers(
+			card,
+			{dsl::Primitive::CHANGE_NAME, dsl::Primitive::CHANGE_NAME_TO_CODE},
+			[&](const dsl::Primitive primitive, const std::vector<Value>& args) noexcept -> void
+			{
+				if (code.has_value() || args.size() != 1)
+				{
+					return;
+				}
+
+				if (primitive == dsl::Primitive::CHANGE_NAME_TO_CODE)
+				{
+					if (const auto* value = std::get_if<Integer>(&args.front()))
+					{
+						code = static_cast<domain::CardCode>(value->value());
+					}
+				}
+				else if (const auto* other = std::get_if<Card>(&args.front()))
+				{
+					code = other->instance().code();
+				}
+			}
+		);
+
+		return code ? *code : origin_code(card);
+	}
+
+	auto CardStateResolver::effective_kind(const state::CardInstance& card) const noexcept -> utility::EnumMask<domain::CardType>
+	{
+		auto result = static_flags<domain::CardType>(card, dsl::Primitive::ADD_CARD_TYPE);
+		if (const auto* identity = find_identity(card))
 		{
-			// 里侧?
-			return false;
+			result.add_with(static_cast<domain::CardType>(identity->kind.index()));
 		}
 
-		const auto* script = card_set_.get().find_script(*origin_code);
-		return script != nullptr && std::ranges::contains(script->identity.code_list, code);
+		return result;
 	}
 
-	auto CardStateResolver::card_types(const state::CardInstance& card) const noexcept -> utility::EnumMask<domain::CardType>
+	auto CardStateResolver::effective_contains_kind(const state::CardInstance& card, const domain::CardType type) const noexcept -> bool
 	{
-		Context context{card.controller(), card};
+		return effective_kind(card).contains(type);
+	}
 
-		auto result = static_card_types(card, context);
-		result.add_with(origin_kind(card));
+	auto CardStateResolver::effective_contains_any_kind(const state::CardInstance& card, const utility::EnumMask<domain::CardType> types) const noexcept -> bool
+	{
+		return !effective_kind(card).intersect(types).empty();
+	}
+
+	auto CardStateResolver::effective_monster_attribute(const state::CardInstance& card) const noexcept -> utility::EnumMask<domain::Attribute>
+	{
+		const auto origin = origin_monster_attribute(card);
+		if (!origin.has_value())
+		{
+			return {};
+		}
+
+		auto result = static_flags<domain::Attribute>(card, dsl::Primitive::ADD_ATTRIBUTE);
+		result.add_with(*origin);
 
 		return result;
 	}
 
-	auto CardStateResolver::contains_card_type(const state::CardInstance& card, const domain::CardType type) const noexcept -> bool
+	auto CardStateResolver::effective_monster_contains_attribute(const state::CardInstance& card, const domain::Attribute attribute) const noexcept -> bool
 	{
-		const auto result = card_types(card);
-		return result.contains(type);
+		return effective_monster_attribute(card).contains(attribute);
 	}
 
-	auto CardStateResolver::contains_card_types(const state::CardInstance& card, const utility::EnumMask<domain::CardType> types) const noexcept -> bool
+	auto CardStateResolver::effective_monster_race(const state::CardInstance& card) const noexcept -> utility::EnumMask<domain::Race>
 	{
-		const auto result = card_types(card);
-		return !result.intersect(types).empty();
+		const auto race = origin_monster_race(card);
+		if (!race.has_value())
+		{
+			return {};
+		}
+
+		return {*race};
 	}
 
-	auto CardStateResolver::card_subtypes(const state::CardInstance& card) const noexcept -> utility::EnumMask<domain::CardSubtype>
+	auto CardStateResolver::effective_monster_attack(const state::CardInstance& card) const noexcept -> std::optional<std::underlying_type_t<domain::AttackDefense>>
 	{
-		Context context{card.controller(), card};
-
-		auto result = static_card_subtypes(card, context);
-		result.unite_with(origin_card_subtypes(card));
-		result.subtract_with(static_removed_card_subtypes(card, context));
-
-		return result;
+		return query_base_numeric_property(card, domain::BaseNumericProperty::ATTACK, true);
 	}
 
-	auto CardStateResolver::contains_card_subtype(const state::CardInstance& card, const domain::CardSubtype subtype) const noexcept -> bool
+	auto CardStateResolver::effective_monster_defense(const state::CardInstance& card) const noexcept -> std::optional<std::underlying_type_t<domain::AttackDefense>>
 	{
-		const auto result = card_subtypes(card);
-		return result.contains(subtype);
+		return query_base_numeric_property(card, domain::BaseNumericProperty::DEFENSE, true);
 	}
 
-	auto CardStateResolver::contains_card_subtypes(const state::CardInstance& card, const utility::EnumMask<domain::CardSubtype> subtypes) const noexcept -> bool
+	auto CardStateResolver::effective_monster_level(const state::CardInstance& card) const noexcept -> std::optional<std::underlying_type_t<domain::LevelRank>>
 	{
-		const auto result = card_subtypes(card);
-		return !result.intersect(subtypes).empty();
-	}
-
-	auto CardStateResolver::attributes(const state::CardInstance& card) const noexcept -> utility::EnumMask<domain::Attribute>
-	{
-		Context context{card.controller(), card};
-
-		auto result = static_attributes(card, context);
-		result.add_with(origin_attribute(card));
-
-		return result;
-	}
-
-	auto CardStateResolver::contains_attribute(const state::CardInstance& card, const domain::Attribute attribute) const noexcept -> bool
-	{
-		const auto result = attributes(card);
-		return result.contains(attribute);
-	}
-
-	auto CardStateResolver::races(const state::CardInstance& card) const noexcept -> utility::EnumMask<domain::Race>
-	{
-		return {origin_race(card)};
-	}
-
-	auto CardStateResolver::contains_race(const state::CardInstance& card, const domain::Race race) const noexcept -> bool
-	{
-		const auto result = races(card);
-		return result.contains(race);
-	}
-
-	auto CardStateResolver::level(const state::CardInstance& card) const noexcept -> std::optional<std::underlying_type_t<domain::LevelRank>>
-	{
-		const auto origin = origin_level(card);
+		const auto origin = origin_monster_level(card);
 		if (!origin.has_value())
 		{
 			return std::nullopt;
 		}
 
-		Context context{card.controller(), card};
+		Integer::value_type level = *origin;
+		visit_static_modifiers(
+			card,
+			{dsl::Primitive::CHANGE_LEVEL},
+			[&](dsl::Primitive, const std::vector<Value>& args) noexcept -> void
+			{
+				if (const auto* delta = args.size() == 1 ? std::get_if<Integer>(&args.front()) : nullptr)
+				{
+					level = saturating_add(level, delta->value());
+				}
+			}
+		);
 
-		const auto bonus = static_level_bonus(card, context);
-		return static_cast<std::underlying_type_t<domain::LevelRank>>(*origin + bonus);
+		return static_cast<std::underlying_type_t<domain::LevelRank>>(
+			std::clamp<Integer::value_type>(
+				level,
+				*origin == 0 ? 0 : 1,
+				std::numeric_limits<std::underlying_type_t<domain::LevelRank>>::max()
+			)
+		);
 	}
 
-	auto CardStateResolver::attack(const state::CardInstance& card) const noexcept -> std::underlying_type_t<domain::AttackDefense>
+	auto CardStateResolver::effective_monster_rank(const state::CardInstance& card) const noexcept -> std::optional<std::underlying_type_t<domain::LevelRank>>
 	{
-		Context context{card.controller(), card};
-
-		const auto bonus = static_numeric_bonus(card, domain::NumericProperty::ATTACK, context);
-		const auto origin = origin_attack(card);
-		return static_cast<std::underlying_type_t<domain::AttackDefense>>(origin + bonus);
+		return origin_monster_rank(card);
 	}
 
-	auto CardStateResolver::defense(const state::CardInstance& card) const noexcept -> std::optional<std::underlying_type_t<domain::AttackDefense>>
+	auto CardStateResolver::effective_monster_pendulum_scale(const state::CardInstance& card) const noexcept -> std::optional<dsl::CardIdentity::Monster::PendulumScale>
 	{
-		const auto origin = origin_defense(card);
-		if (!origin.has_value())
-		{
-			return std::nullopt;
-		}
-
-		Context context{card.controller(), card};
-
-		const auto bonus = static_numeric_bonus(card, domain::NumericProperty::DEFENSE, context);
-		return static_cast<std::underlying_type_t<domain::AttackDefense>>(*origin + bonus);
+		return origin_monster_pendulum_scale(card);
 	}
 
-	auto CardStateResolver::has_archetype(const state::CardInstance& card, const dsl::ArchetypeId archetype) const noexcept -> bool
+	auto CardStateResolver::effective_monster_link_marker(const state::CardInstance& card) const noexcept -> utility::EnumMask<domain::LinkMarker>
+	{
+		return origin_monster_link_marker(card);
+	}
+
+	auto CardStateResolver::effective_monster_contains_link_marker(const state::CardInstance& card, const domain::LinkMarker marker) const noexcept -> bool
+	{
+		return origin_monster_contains_link_marker(card, marker);
+	}
+
+	auto CardStateResolver::effective_monster_contains_any_link_markers(const state::CardInstance& card, const utility::EnumMask<domain::LinkMarker> markers) const noexcept -> bool
+	{
+		return origin_monster_contains_any_link_markers(card, markers);
+	}
+
+	auto CardStateResolver::effective_monster_contains_all_link_markers(const state::CardInstance& card, const utility::EnumMask<domain::LinkMarker> markers) const noexcept -> bool
+	{
+		return origin_monster_contains_all_link_markers(card, markers);
+	}
+
+	auto CardStateResolver::effective_subtypes(const state::CardInstance& card) const noexcept -> utility::EnumMask<domain::CardSubtype>
+	{
+		auto result = static_flags<domain::CardSubtype>(card, dsl::Primitive::ADD_CARD_SUBTYPE);
+		result.unite_with(origin_subtypes(card));
+		result.subtract_with(static_flags<domain::CardSubtype>(card, dsl::Primitive::REMOVE_CARD_SUBTYPE));
+
+		return result;
+	}
+
+	auto CardStateResolver::effective_contains_subtype(const state::CardInstance& card, const domain::CardSubtype subtype) const noexcept -> bool
+	{
+		return effective_subtypes(card).contains(subtype);
+	}
+
+	auto CardStateResolver::effective_contains_any_subtypes(const state::CardInstance& card, const utility::EnumMask<domain::CardSubtype> subtypes) const noexcept -> bool
+	{
+		return !effective_subtypes(card).intersect(subtypes).empty();
+	}
+
+	auto CardStateResolver::effective_contains_all_subtypes(const state::CardInstance& card, const utility::EnumMask<domain::CardSubtype> subtypes) const noexcept -> bool
+	{
+		return effective_subtypes(card).intersect(subtypes) == subtypes;
+	}
+
+	auto CardStateResolver::effective_archetypes(const state::CardInstance& card) const noexcept -> const dsl::CardIdentity::archetypes_type&
 	{
 		// TODO
-		return origin_has_archetype(card, archetype);
+		return origin_archetypes(card);
 	}
 
-	auto CardStateResolver::protections(const state::CardInstance& card) const noexcept -> utility::EnumMask<domain::Protection>
+	auto CardStateResolver::effective_contains_archetype(const state::CardInstance& card, const dsl::ArchetypeId archetype) const noexcept -> bool
 	{
-		Context context{card.controller(), card};
+		const auto& effected = effective_archetypes(card);
 
-		return static_protections(card, context);
+		return std::ranges::contains(effected, archetype);
 	}
 
-	auto CardStateResolver::contains_protection(const state::CardInstance& card, const domain::Protection protection) const noexcept -> bool
+	auto CardStateResolver::effective_contains_any_archetypes(const state::CardInstance& card, const std::span<const dsl::ArchetypeId> archetypes) const noexcept -> bool
 	{
-		const auto result = protections(card);
-		return result.contains(protection);
+		const auto& effected = effective_archetypes(card);
+
+		return std::ranges::any_of(
+			archetypes,
+			[&effected](const dsl::ArchetypeId& archetype) noexcept -> bool
+			{
+				return std::ranges::contains(effected, archetype);
+			}
+		);
 	}
 
-	auto CardStateResolver::contains_protections(const state::CardInstance& card, const utility::EnumMask<domain::Protection> protections) const noexcept -> bool
+	auto CardStateResolver::effective_contains_all_archetypes(const state::CardInstance& card, const std::span<const dsl::ArchetypeId> archetypes) const noexcept -> bool
 	{
-		const auto result = this->protections(card);
-		return !result.intersect(protections).empty();
+		const auto& effected = effective_archetypes(card);
+
+		return std::ranges::all_of(
+			archetypes,
+			[&effected](const dsl::ArchetypeId& archetype) noexcept -> bool
+			{
+				return std::ranges::contains(effected, archetype);
+			}
+		);
+	}
+
+	auto CardStateResolver::effective_code_list(const state::CardInstance& card) const noexcept -> const dsl::CardIdentity::code_list_type&
+	{
+		// TODO
+		return origin_code_list(card);
+	}
+
+	auto CardStateResolver::effective_contains_code(const state::CardInstance& card, const domain::CardCode code) const noexcept -> bool
+	{
+		return (card.has_code() && effective_code(card) == code) || std::ranges::contains(effective_code_list(card), code);
+	}
+
+	auto CardStateResolver::effective_contains_any_codes(const state::CardInstance& card, const std::span<const domain::CardCode> codes) const noexcept -> bool
+	{
+		const auto primary = card.has_code() ? std::optional{effective_code(card)} : std::nullopt;
+		const auto& additional = effective_code_list(card);
+
+		return std::ranges::any_of(
+			codes,
+			[&](const domain::CardCode code) noexcept
+			{
+				return primary == code || std::ranges::contains(additional, code);
+			}
+		);
+	}
+
+	auto CardStateResolver::effective_contains_all_codes(const state::CardInstance& card, const std::span<const domain::CardCode> codes) const noexcept -> bool
+	{
+		const auto primary = card.has_code() ? std::optional{effective_code(card)} : std::nullopt;
+		const auto& additional = effective_code_list(card);
+
+		return std::ranges::all_of(
+			codes,
+			[&](const domain::CardCode code) noexcept
+			{
+				return primary == code || std::ranges::contains(additional, code);
+			}
+		);
+	}
+
+	auto CardStateResolver::effective_protections(const state::CardInstance& card) const noexcept -> utility::EnumMask<domain::Protection>
+	{
+		return static_flags<domain::Protection>(card, dsl::Primitive::ADD_PROTECTION);
+	}
+
+	auto CardStateResolver::effective_contains_protection(const state::CardInstance& card, const domain::Protection protection) const noexcept -> bool
+	{
+		return effective_protections(card).contains(protection);
+	}
+
+	auto CardStateResolver::effective_contains_any_protections(const state::CardInstance& card, const utility::EnumMask<domain::Protection> protections) const noexcept -> bool
+	{
+		return !effective_protections(card).intersect(protections).empty();
+	}
+
+	auto CardStateResolver::effective_contains_all_protections(const state::CardInstance& card, const utility::EnumMask<domain::Protection> protections) const noexcept -> bool
+	{
+		return effective_protections(card).intersect(protections) == protections;
 	}
 
 	auto CardStateResolver::can_attack_directly(const state::CardInstance& card) const noexcept -> bool
 	{
-		return contains_static_modifier(card, dsl::Primitive::CAN_ATTACK_DIRECTLY);
+		bool direct = false;
+		visit_static_modifiers(
+			card,
+			{dsl::Primitive::CAN_ATTACK_DIRECTLY},
+			[&](dsl::Primitive, const std::vector<Value>&) noexcept -> void
+			{
+				direct = true;
+			}
+		);
+
+		return direct;
 	}
 
 	auto CardStateResolver::normal_summon_requirements(const domain::Player player, const state::reference_slot_type card) const noexcept -> NormalSummonRequirementList
 	{
 		// 规则基线:原本等级(5-6一只,7以上两只),祭品来自自己场上
-		const auto level = origin_level(card);
+		const auto level = origin_monster_level(card);
+		if (!level.has_value())
+		{
+			return {};
+		}
 
 		std::size_t baseline = 0;
-		if (level >= 7)
+		if (*level >= 7)
 		{
 			baseline = 2;
 		}
-		else if (level >= 5)
+		else if (*level >= 5)
 		{
 			baseline = 1;
 		}
@@ -690,363 +1114,5 @@ namespace cg::execution
 					}
 				) |
 				std::ranges::to<NormalSummonRequirementList>();
-	}
-
-	auto CardStateResolver::origin_kind(const state::CardInstance& card) const noexcept -> domain::CardType
-	{
-		const auto origin_code = card.code();
-		LIBASSERT_DEBUG_ASSERT(origin_code.has_value(), "卡牌卡密未知,要么里侧表示,要么是BUG");
-		if (!origin_code.has_value())
-		{
-			return domain::CardType::MONSTER;
-		}
-
-		const auto identity = card_set_.get().find_script_identity(*origin_code);
-		LIBASSERT_DEBUG_ASSERT(identity != nullptr, "卡牌身份未知,要么卡牌未加载,要么是BUG");
-		if (identity == nullptr)
-		{
-			return domain::CardType::MONSTER;
-		}
-
-		if (std::holds_alternative<dsl::CardIdentity::Monster>(identity->kind))
-		{
-			return domain::CardType::MONSTER;
-		}
-
-		if (std::holds_alternative<dsl::CardIdentity::Spell>(identity->kind))
-		{
-			return domain::CardType::SPELL;
-		}
-
-		return domain::CardType::TRAP;
-	}
-
-	auto CardStateResolver::origin_is_card_type(const state::CardInstance& card, const domain::CardType type) const noexcept -> bool
-	{
-		return origin_kind(card) == type;
-	}
-
-	auto CardStateResolver::origin_is_monster_card(const state::CardInstance& card) const noexcept -> bool
-	{
-		return origin_is_card_type(card, domain::CardType::MONSTER);
-	}
-
-	auto CardStateResolver::origin_is_spell_card(const state::CardInstance& card) const noexcept -> bool
-	{
-		return origin_is_card_type(card, domain::CardType::SPELL);
-	}
-
-	auto CardStateResolver::origin_is_trap_card(const state::CardInstance& card) const noexcept -> bool
-	{
-		return origin_is_card_type(card, domain::CardType::TRAP);
-	}
-
-	auto CardStateResolver::origin_monster(const state::CardInstance& card) const noexcept -> const dsl::CardIdentity::Monster*
-	{
-		const auto code = card.code();
-		if (!code.has_value())
-		{
-			return nullptr;
-		}
-
-		const auto* identity = card_set_.get().find_script_identity(*code);
-		if (identity == nullptr)
-		{
-			return nullptr;
-		}
-
-		return std::get_if<dsl::CardIdentity::Monster>(&identity->kind);
-	}
-
-	auto CardStateResolver::origin_card_subtypes(const state::CardInstance& card) const noexcept -> utility::EnumMask<domain::CardSubtype>
-	{
-		const auto origin_code = card.code();
-		LIBASSERT_DEBUG_ASSERT(origin_code.has_value(), "卡牌卡密未知,要么里侧表示,要么是BUG");
-		if (!origin_code.has_value())
-		{
-			return {};
-		}
-
-		const auto identity = card_set_.get().find_script_identity(*origin_code);
-		LIBASSERT_DEBUG_ASSERT(identity != nullptr, "卡牌身份未知,要么卡牌未加载,要么是BUG");
-		if (identity == nullptr)
-		{
-			return {};
-		}
-
-		return identity->subtypes;
-	}
-
-	auto CardStateResolver::origin_is_card_subtype(const state::CardInstance& card, const domain::CardSubtype subtype) const noexcept -> bool
-	{
-		return origin_card_subtypes(card).contains(subtype);
-	}
-
-	auto CardStateResolver::origin_is_card_subtypes(const state::CardInstance& card, const utility::EnumMask<domain::CardSubtype> subtypes) const noexcept -> bool
-	{
-		return !origin_card_subtypes(card).intersect(subtypes).empty();
-	}
-
-	auto CardStateResolver::origin_attribute(const state::CardInstance& card) const noexcept -> domain::Attribute
-	{
-		const auto origin_code = card.code();
-		LIBASSERT_DEBUG_ASSERT(origin_code.has_value(), "卡牌卡密未知,要么里侧表示,要么是BUG");
-		if (!origin_code.has_value())
-		{
-			return domain::Attribute::EARTH;
-		}
-
-		const auto identity = card_set_.get().find_script_identity(*origin_code);
-		LIBASSERT_DEBUG_ASSERT(identity != nullptr, "卡牌身份未知,要么卡牌未加载,要么是BUG");
-		if (identity == nullptr)
-		{
-			return domain::Attribute::EARTH;
-		}
-
-		const auto* monster = std::get_if<dsl::CardIdentity::Monster>(&identity->kind);
-		LIBASSERT_DEBUG_ASSERT(monster != nullptr, "卡牌身份未知或不是怪兽卡");
-		if (monster == nullptr)
-		{
-			return domain::Attribute::EARTH;
-		}
-
-		return monster->attribute;
-	}
-
-	auto CardStateResolver::origin_is_attribute(const state::CardInstance& card, const domain::Attribute attribute) const noexcept -> bool
-	{
-		return origin_attribute(card) == attribute;
-	}
-
-	auto CardStateResolver::origin_race(const state::CardInstance& card) const noexcept -> domain::Race
-	{
-		const auto origin_code = card.code();
-		LIBASSERT_DEBUG_ASSERT(origin_code.has_value(), "卡牌卡密未知,要么里侧表示,要么是BUG");
-		if (!origin_code.has_value())
-		{
-			return domain::Race::WARRIOR;
-		}
-
-		const auto identity = card_set_.get().find_script_identity(*origin_code);
-		LIBASSERT_DEBUG_ASSERT(identity != nullptr, "卡牌身份未知,要么卡牌未加载,要么是BUG");
-		if (identity == nullptr)
-		{
-			return domain::Race::WARRIOR;
-		}
-
-		const auto* monster = std::get_if<dsl::CardIdentity::Monster>(&identity->kind);
-		LIBASSERT_DEBUG_ASSERT(monster != nullptr, "卡牌身份未知或不是怪兽卡");
-		if (monster == nullptr)
-		{
-			return domain::Race::WARRIOR;
-		}
-
-		return monster->race;
-	}
-
-	auto CardStateResolver::origin_is_race(const state::CardInstance& card, const domain::Race race) const noexcept -> bool
-	{
-		return origin_race(card) == race;
-	}
-
-	auto CardStateResolver::origin_rank(const state::CardInstance& card) const noexcept -> std::optional<std::underlying_type_t<domain::LevelRank>>
-	{
-		const auto* monster = origin_monster(card);
-		if (!monster || !monster->level || !origin_is_card_subtype(card, domain::CardSubtype::XYZ))
-		{
-			return std::nullopt;
-		}
-
-		return std::to_underlying(*monster->level);
-	}
-
-	auto CardStateResolver::origin_level(const state::CardInstance& card) const noexcept -> std::optional<std::underlying_type_t<domain::LevelRank>>
-	{
-		const auto* monster = origin_monster(card);
-		if (!monster || !monster->level || !std::to_underlying(*monster->level) || origin_is_card_subtype(card, domain::CardSubtype::XYZ))
-		{
-			return std::nullopt;
-		}
-
-		return std::to_underlying(*monster->level);
-	}
-
-	auto CardStateResolver::origin_is_level(const state::CardInstance& card, const std::underlying_type_t<domain::LevelRank> level) const noexcept -> bool
-	{
-		return level && origin_level(card) == level;
-	}
-
-	auto CardStateResolver::origin_attack(const state::CardInstance& card) const noexcept -> std::underlying_type_t<domain::AttackDefense>
-	{
-		const auto origin_code = card.code();
-		LIBASSERT_DEBUG_ASSERT(origin_code.has_value(), "卡牌卡密未知,要么里侧表示,要么是BUG");
-		if (!origin_code.has_value())
-		{
-			return {};
-		}
-
-		const auto identity = card_set_.get().find_script_identity(*origin_code);
-		LIBASSERT_DEBUG_ASSERT(identity != nullptr, "卡牌身份未知,要么卡牌未加载,要么是BUG");
-		if (identity == nullptr)
-		{
-			return {};
-		}
-
-		const auto* monster = std::get_if<dsl::CardIdentity::Monster>(&identity->kind);
-		LIBASSERT_DEBUG_ASSERT(monster != nullptr, "卡牌身份未知或不是怪兽卡");
-		if (monster == nullptr)
-		{
-			return {};
-		}
-
-		return std::to_underlying(monster->attack);
-	}
-
-	auto CardStateResolver::origin_is_attack(const state::CardInstance& card, const std::underlying_type_t<domain::AttackDefense> attack) const noexcept -> bool
-	{
-		return origin_attack(card) == attack;
-	}
-
-	auto CardStateResolver::origin_defense(const state::CardInstance& card) const noexcept -> std::optional<std::underlying_type_t<domain::AttackDefense>>
-	{
-		const auto* monster = origin_monster(card);
-		if (!monster || !monster->defense)
-		{
-			return std::nullopt;
-		}
-
-		return std::to_underlying(*monster->defense);
-	}
-
-	auto CardStateResolver::origin_is_defense(const state::CardInstance& card, const std::underlying_type_t<domain::AttackDefense> defense) const noexcept -> bool
-	{
-		return origin_defense(card) == defense;
-	}
-
-	auto CardStateResolver::origin_has_pendulum_scale(const state::CardInstance& card) const noexcept -> bool
-	{
-		const auto origin_code = card.code();
-		LIBASSERT_DEBUG_ASSERT(origin_code.has_value(), "卡牌卡密未知,要么里侧表示,要么是BUG");
-		if (!origin_code.has_value())
-		{
-			return false;
-		}
-
-		const auto identity = card_set_.get().find_script_identity(*origin_code);
-		LIBASSERT_DEBUG_ASSERT(identity != nullptr, "卡牌身份未知,要么卡牌未加载,要么是BUG");
-		if (identity == nullptr)
-		{
-			return false;
-		}
-
-		const auto* monster = std::get_if<dsl::CardIdentity::Monster>(&identity->kind);
-		LIBASSERT_DEBUG_ASSERT(monster != nullptr, "卡牌身份未知或不是怪兽卡");
-		if (monster == nullptr)
-		{
-			return false;
-		}
-
-		return monster->pendulum_scale.has_value();
-	}
-
-	auto CardStateResolver::origin_pendulum_scale(const state::CardInstance& card) const noexcept -> dsl::CardIdentity::Monster::PendulumScale
-	{
-		const auto origin_code = card.code();
-		LIBASSERT_DEBUG_ASSERT(origin_code.has_value(), "卡牌卡密未知,要么里侧表示,要么是BUG");
-		if (!origin_code.has_value())
-		{
-			return {};
-		}
-
-		const auto identity = card_set_.get().find_script_identity(*origin_code);
-		LIBASSERT_DEBUG_ASSERT(identity != nullptr, "卡牌身份未知,要么卡牌未加载,要么是BUG");
-		if (identity == nullptr)
-		{
-			return {};
-		}
-
-		const auto* monster = std::get_if<dsl::CardIdentity::Monster>(&identity->kind);
-		LIBASSERT_DEBUG_ASSERT(monster != nullptr, "卡牌身份未知或不是怪兽卡");
-		if (monster == nullptr)
-		{
-			return {};
-		}
-
-		LIBASSERT_DEBUG_ASSERT(monster->pendulum_scale.has_value(), "卡牌没有灵摆刻度");
-		if (!monster->pendulum_scale.has_value())
-		{
-			return {};
-		}
-
-		return *monster->pendulum_scale;
-	}
-
-	auto CardStateResolver::origin_is_pendulum_scale(const state::CardInstance& card, const domain::PendulumSide side, const std::underlying_type_t<domain::PendulumScale> scale) const noexcept -> bool
-	{
-		if (!origin_has_pendulum_scale(card))
-		{
-			return false;
-		}
-
-		const auto value = origin_pendulum_scale(card);
-
-		const auto current = side == domain::PendulumSide::LEFT ? value.left : value.right;
-
-		return static_cast<std::underlying_type_t<domain::PendulumScale>>(current) == scale;
-	}
-
-	auto CardStateResolver::origin_has_link_marker(const state::CardInstance& card) const noexcept -> bool
-	{
-		return !origin_link_marker(card).empty();
-	}
-
-	auto CardStateResolver::origin_link_marker(const state::CardInstance& card) const noexcept -> utility::EnumMask<domain::LinkMarker>
-	{
-		const auto* monster = origin_monster(card);
-		if (monster == nullptr)
-		{
-			return {};
-		}
-
-		if (!monster->link_marker.has_value())
-		{
-			return {};
-		}
-
-		return *monster->link_marker;
-	}
-
-	auto CardStateResolver::origin_contains_link_marker(const state::CardInstance& card, const domain::LinkMarker mark) const noexcept -> bool
-	{
-		return origin_contains_link_markers(card, {mark});
-	}
-
-	auto CardStateResolver::origin_contains_link_markers(const state::CardInstance& card, const utility::EnumMask<domain::LinkMarker> marks) const noexcept -> bool
-	{
-		if (!origin_has_link_marker(card))
-		{
-			return false;
-		}
-
-		return !origin_link_marker(card).intersect(marks).empty();
-	}
-
-	auto CardStateResolver::origin_has_archetype(const state::CardInstance& card, const dsl::ArchetypeId archetype) const noexcept -> bool
-	{
-		const auto origin_code = card.code();
-		LIBASSERT_DEBUG_ASSERT(origin_code.has_value(), "卡牌卡密未知,要么里侧表示,要么是BUG");
-		if (!origin_code.has_value())
-		{
-			return {};
-		}
-
-		const auto identity = card_set_.get().find_script_identity(*origin_code);
-		LIBASSERT_DEBUG_ASSERT(identity != nullptr, "卡牌身份未知,要么卡牌未加载,要么是BUG");
-		if (identity == nullptr)
-		{
-			return {};
-		}
-
-		return std::ranges::contains(identity->archetypes, archetype);
 	}
 }

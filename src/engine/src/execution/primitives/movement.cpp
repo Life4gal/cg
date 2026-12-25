@@ -6,6 +6,8 @@
 #include <cg/execution/movement.hpp>
 #include <cg/execution/card_state_resolver.hpp>
 
+#include <libassert/assert.hpp>
+
 namespace cg::execution::primitives
 {
 	namespace
@@ -18,6 +20,8 @@ namespace cg::execution::primitives
 
 	auto discard(const Call& call, Context& context) noexcept -> std::optional<Value>
 	{
+		LIBASSERT_DEBUG_ASSERT(call.primitive == dsl::Primitive::DISCARD);
+
 		const auto* cards = call.argument<Group>(0);
 		if (cards == nullptr)
 		{
@@ -42,6 +46,8 @@ namespace cg::execution::primitives
 	// ReSharper disable once CppParameterMayBeConstPtrOrRef
 	auto reveal(const Call& call, Context& context) noexcept -> std::optional<Value>
 	{
+		LIBASSERT_DEBUG_ASSERT(call.primitive == dsl::Primitive::REVEAL);
+
 		const auto* cards = call.argument<Group>(0);
 		if (cards == nullptr)
 		{
@@ -86,6 +92,8 @@ namespace cg::execution::primitives
 
 	auto send_to_graveyard(const Call& call, Context& context) noexcept -> std::optional<Value>
 	{
+		LIBASSERT_DEBUG_ASSERT(call.primitive == dsl::Primitive::SEND_TO_GRAVEYARD);
+
 		const auto* cards = call.argument<Group>(0);
 		if (cards == nullptr)
 		{
@@ -109,6 +117,8 @@ namespace cg::execution::primitives
 
 	auto return_to_deck(const Call& call, Context& context) noexcept -> std::optional<Value>
 	{
+		LIBASSERT_DEBUG_ASSERT(call.primitive == dsl::Primitive::RETURN_TO_DECK);
+
 		state::Modify modify{call.state};
 
 		const auto* cards = call.argument<Group>(0);
@@ -163,6 +173,8 @@ namespace cg::execution::primitives
 	// ReSharper disable once CppParameterMayBeConstPtrOrRef
 	auto shuffle_deck(const Call& call, Context& context) noexcept -> std::optional<Value>
 	{
+		LIBASSERT_DEBUG_ASSERT(call.primitive == dsl::Primitive::SHUFFLE_DECK);
+
 		state::Modify modify{call.state};
 
 		const auto* players = call.argument<EnumMask>(0);
@@ -187,6 +199,8 @@ namespace cg::execution::primitives
 
 	auto release(const Call& call, Context& context) noexcept -> std::optional<Value>
 	{
+		LIBASSERT_DEBUG_ASSERT(call.primitive == dsl::Primitive::RELEASE);
+
 		const auto* cards = call.argument<Group>(0);
 		if (cards == nullptr)
 		{
@@ -210,6 +224,8 @@ namespace cg::execution::primitives
 
 	auto draw(const Call& call, Context& context, StatementResult& result) noexcept -> std::optional<Value>
 	{
+		LIBASSERT_DEBUG_ASSERT(call.primitive == dsl::Primitive::DRAW);
+
 		const auto* players_mask = call.argument<EnumMask>(0);
 		const auto* count = call.argument<Integer>(1);
 		if (players_mask == nullptr || count == nullptr)
@@ -257,6 +273,8 @@ namespace cg::execution::primitives
 
 	auto add_to_hand(const Call& call, Context& context) noexcept -> std::optional<Value>
 	{
+		LIBASSERT_DEBUG_ASSERT(call.primitive == dsl::Primitive::ADD_TO_HAND);
+
 		const auto* cards = call.argument<Group>(0);
 		if (cards == nullptr)
 		{
@@ -273,7 +291,7 @@ namespace cg::execution::primitives
 		     const auto card: *cards)
 		{
 			// 额外卡组怪兽回收时回到额外卡组
-			if (call.card_state_resolver.get().origin_is_card_subtypes(card, extra_deck_subtypes))
+			if (call.card_state_resolver.get().origin_contains_any_subtypes(card, extra_deck_subtypes))
 			{
 				movement.return_to_extra_deck(card, domain::Reason::EFFECT);
 			}
@@ -288,6 +306,8 @@ namespace cg::execution::primitives
 
 	auto banish(const Call& call, Context& context) noexcept -> std::optional<Value>
 	{
+		LIBASSERT_DEBUG_ASSERT(call.primitive == dsl::Primitive::BANISH);
+
 		const auto* cards = call.argument<Group>(0);
 		const auto* face_down = call.argument<Boolean>(1);
 		if (cards == nullptr || face_down == nullptr)
@@ -314,6 +334,8 @@ namespace cg::execution::primitives
 
 	auto change_position(const Call& call, Context& context) noexcept -> std::optional<Value>
 	{
+		LIBASSERT_DEBUG_ASSERT(call.primitive == dsl::Primitive::CHANGE_POSITION);
+
 		state::Modify modify{call.state};
 
 		const auto* card = call.argument<Card>(0);
@@ -330,7 +352,7 @@ namespace cg::execution::primitives
 
 		const auto value = static_cast<domain::Position>(static_cast<std::underlying_type_t<domain::Position>>(*position));
 		// 群体改变表示时跳过不适用者,不能发出虚假的变更或翻转事件
-		if (state::is_monster_zone(*card) && call.card_state_resolver.get().origin_has_link_marker(*card))
+		if (state::is_monster_zone(*card) && !call.card_state_resolver.get().origin_monster_link_marker(*card).empty())
 		{
 			return Void{};
 		}

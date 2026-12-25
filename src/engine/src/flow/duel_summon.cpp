@@ -240,7 +240,7 @@ namespace cg::flow
 		const auto card = attempt.card;
 		modify.set_summon_record(
 			modify.acquire(card),
-			executor_.state_resolver().card_subtypes(card),
+			executor_.state_resolver().effective_subtypes(card),
 			card.get().controller(),
 			attempt.method,
 			attempt.from,
@@ -341,7 +341,7 @@ namespace cg::flow
 			return fail(domain::RejectReason::INVALID_TARGET, "only a face-up monster on the field can change position");
 		}
 
-		if (executor_.state_resolver().origin_has_link_marker(card))
+		if (!executor_.state_resolver().origin_monster_link_marker(card).empty())
 		{
 			return fail(domain::RejectReason::WRONG_POSITION, "link monsters cannot change position");
 		}
@@ -387,7 +387,7 @@ namespace cg::flow
 			return fail(domain::RejectReason::NOT_YOUR_TURN, "not your monster");
 		}
 
-		if (!state::is_monster_zone(card) || !state::is_face_down(card.get()) || executor_.state_resolver().origin_has_link_marker(card))
+		if (!state::is_monster_zone(card) || !state::is_face_down(card.get()) || !executor_.state_resolver().origin_monster_link_marker(card).empty())
 		{
 			return fail(domain::RejectReason::INVALID_TARGET, "flip summon requires a face-down monster on the field");
 		}
