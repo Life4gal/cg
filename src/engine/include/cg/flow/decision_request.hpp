@@ -86,6 +86,14 @@ namespace cg::flow
 			candidates_type candidates;
 		};
 
+		// execution::OverlaySelectionDecision
+		class OverlaySelectionDecision
+		{
+		public:
+			Handle host;
+			handles_type candidates;
+		};
+
 		// execution::MonsterLocationDecision
 		class MonsterLocationDecision
 		{
@@ -130,6 +138,7 @@ namespace cg::flow
 					ChainResponseDecision,
 					AttackReplayDecision,
 					CardSelectionDecision,
+					OverlaySelectionDecision,
 					MonsterLocationDecision,
 					SpellTrapLocationDecision,
 					MonsterPositionDecision,

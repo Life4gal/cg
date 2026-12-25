@@ -119,6 +119,8 @@ namespace cg::domain
 		UNAFFECTED_BY_ACTIVATED,
 		// 不受任何效果影响(只能战斗/解放处理)
 		UNAFFECTED_BY_EFFECTS,
+		// 卡片效果的发动不能被无效,不限制连锁响应
+		CANNOT_NEGATE_ACTIVATION,
 
 		// ==========================================================
 		// 规则性保护(非效果抗性)

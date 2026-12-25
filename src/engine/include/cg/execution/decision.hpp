@@ -155,6 +155,17 @@ namespace cg::execution
 		}
 	};
 
+	// 从指定宿主当前完整素材序列中选择一张
+	class OverlaySelectionDecision
+	{
+	public:
+		using candidates_type = std::span<const state::reference_slot_type>;
+
+		domain::Player player;
+		state::reference_slot_type host;
+		candidates_type candidates;
+	};
+
 	// ==========================================================================================================
 	// 选择区域和表示形式
 	// ==========================================================================================================
@@ -207,6 +218,7 @@ namespace cg::execution
 				ChainResponseDecision,
 				AttackReplayDecision,
 				CardSelectionDecision,
+				OverlaySelectionDecision,
 				MonsterLocationDecision,
 				SpellTrapLocationDecision,
 				MonsterPositionDecision,
@@ -222,6 +234,7 @@ namespace cg::execution
 			CHAIN_RESPONSE = utility::variant_index_v<ChainResponseDecision, Decision>,
 			ATTACK_REPLAY = utility::variant_index_v<AttackReplayDecision, Decision>,
 			CARD_SELECTION = utility::variant_index_v<CardSelectionDecision, Decision>,
+			OVERLAY_SELECTION = utility::variant_index_v<OverlaySelectionDecision, Decision>,
 			MONSTER_LOCATION = utility::variant_index_v<MonsterLocationDecision, Decision>,
 			SPELL_TRAP_LOCATION = utility::variant_index_v<SpellTrapLocationDecision, Decision>,
 			MONSTER_POSITION = utility::variant_index_v<MonsterPositionDecision, Decision>,

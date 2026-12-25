@@ -34,6 +34,12 @@ namespace cg::client
 				return false;
 			}
 
+			if (const auto* overlays = std::get_if<flow::PlayerDecisionView::OverlaySelectionDecision>(&decision.payload);
+				overlays && !overlays->valid_for(view))
+			{
+				return false;
+			}
+
 			if (const auto* materials = std::get_if<flow::PlayerDecisionView::SynchroMaterialDecision>(&decision.payload);
 				materials && !materials->valid_for(view))
 			{

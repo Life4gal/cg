@@ -402,6 +402,14 @@ namespace cg::content
 			"当前 Scoped 参数的元素(filter/apply_to/召唤素材等)"
 		);
 		do_register(
+			"chain_activation_is_negatable",
+			dsl::PrimitiveKind::QUERY,
+			all_phases,
+			{},
+			type_id("bool"),
+			"上一环的发动是否允许无效"
+		);
+		do_register(
 			"chain_exists",
 			dsl::PrimitiveKind::QUERY,
 			all_phases,
@@ -542,6 +550,14 @@ namespace cg::content
 			},
 			type_id("int"),
 			"原本等级，超量和连接怪兽无等级"
+		);
+		do_register(
+			"overlay_count",
+			dsl::PrimitiveKind::QUERY,
+			all_phases,
+			{{.name = "card", .kind = dsl::ParamDefinition::Value{.type = type_id("card")}, .required = true}},
+			type_id("int"),
+			"当前附属的超量素材张数"
 		);
 		do_register(
 			"player_state",
@@ -736,6 +752,14 @@ namespace cg::content
 			},
 			type_id("void"),
 			"破坏组内全部卡"
+		);
+		do_register(
+			"detach_overlay",
+			dsl::PrimitiveKind::ACTION,
+			{dsl::Phase::COST},
+			{},
+			type_id("void"),
+			"取除效果来源的一张超量素材作为代价"
 		);
 		do_register(
 			"discard",

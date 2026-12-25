@@ -321,6 +321,23 @@ namespace cg::flow
 
 							return result;
 						},
+						[&](const execution::OverlaySelectionDecision& question) noexcept -> std::optional<PlayerDecisionView::Payload>
+						{
+							if (
+								!state::is_monster_zone(question.host) ||
+								question.host.get().controller() != question.player ||
+								question.candidates.empty() ||
+								!std::ranges::equal(question.candidates, question.host.get().overlays())
+							)
+							{
+								return std::nullopt;
+							}
+
+							return PlayerDecisionView::OverlaySelectionDecision
+							{
+									.host = field_location(question.host)
+							};
+						},
 						[&](const execution::MonsterLocationDecision& question) noexcept -> std::optional<PlayerDecisionView::Payload>
 						{
 							const auto card = summon_card(question);

@@ -717,6 +717,35 @@ namespace cg::state
 		return true;
 	}
 
+	auto Modify::detach_overlay(CardInstance& host, CardInstance& material) noexcept -> bool
+	{
+		const auto data = get_data();
+		const auto& instances = data.instances.get();
+
+		if (
+			!is_monster_zone(host) ||
+			zone_of(material) != domain::Zone::OVERLAY ||
+			!std::ranges::contains(instances, host)
+		)
+		{
+			return false;
+		}
+
+		auto& card_state = get_card_state(host);
+		auto& overlays = card_state.overlays;
+
+		const auto found = std::ranges::find(overlays, material);
+		if (found == overlays.end())
+		{
+			return false;
+		}
+
+		// 附属关系由 attach_overlays 和快照加载保证唯一,普通移动不能取出素材
+		overlays.erase(found);
+		place_in_graveyard(material, {domain::Reason::COST});
+		return true;
+	}
+
 	auto Modify::set_summon_record(
 		CardInstance& card,
 		const utility::EnumMask<domain::CardSubtype> subtypes,

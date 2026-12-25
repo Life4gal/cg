@@ -764,6 +764,42 @@ TEST_CASE("content::CardReaderJson 标签与卡种类是否匹配")
 	}
 }
 
+TEST_CASE("dsl::Xyz 取除仅允许作为无对象效果的独立顶层代价")
+{
+	auto card = nlohmann::json::parse(R"({
+		"identity":{"monster":{"tags":["XYZ"],"attribute":"LIGHT","race":"MACHINE","level":6,"attack":2100,"defense":1600}},
+		"effects":[{"type":"activated","activation":{"mode":"quick"},"zones":["MONSTER","EXTRA_MONSTER"],
+		"cost":[{"call":"detach_overlay"}],"condition":{"call":"chain_activation_is_negatable"},
+			"effect":[{"call":"negate_activation_and_destroy"}]}]
+	})");
+	REQUIRE(read_card(card).script);
+	auto& effect = card["effects"][0];
+	const auto detach = effect["cost"][0];
+	SUBCASE("重复支付")
+	{
+		effect["cost"].push_back(detach);
+	}
+	SUBCASE("混合代价")
+	{
+		effect["cost"].push_back({{"call", "pay_half_life"}});
+	}
+	SUBCASE("取对象")
+	{
+		effect["target"] = nlohmann::json::parse(R"([{"guard":true}])");
+	}
+	SUBCASE("嵌套支付")
+	{
+		effect["cost"] = nlohmann::json::parse(R"([{"if":true,"then":[{"call":"detach_overlay"}]}])");
+	}
+	SUBCASE("结算时取除")
+	{
+		effect["effect"][0] = detach;
+	}
+	const auto result = read_card(card);
+	CHECK_FALSE(result.script);
+	CHECK(contains_message(result.diagnostics, "detach_overlay"));
+}
+
 TEST_CASE("dsl::Synchro 调整和非调整分别筛选,非调整数量范围由手续声明")
 {
 	auto json = nlohmann::json::parse(R"({

@@ -6,7 +6,7 @@ const actions = {
 const zones = { hand: '手牌', deck: '主卡组', extra_deck: '额外卡组', graveyard: '墓地', banished: '除外',
 	monster: '怪兽', extra_monster: '额外怪兽', spell_trap: '魔陷', field_spell: '场地' };
 const positions = { face_up_attack: '表侧攻击', face_up_defense: '表侧守备', face_down_defense: '里侧守备' };
-const questions = { trigger_order: '选择发动顺序', card_selection: '选择卡片',
+const questions = { trigger_order: '选择发动顺序', card_selection: '选择卡片', overlay_selection: '取除一张超量素材',
 	monster_position: '选择表示形式', chain_response: '连锁响应', attack_replay: '攻击卷回' };
 const events = { normal_summon_success: '召唤成功', battle_destroyed: '战斗破坏', card_drawn: '抽卡',
 	sent_to_graveyard: '送去墓地', phase_end: '结束阶段', special_summon_success: '特殊召唤成功', flip: '反转' };
@@ -378,6 +378,23 @@ function prompt(view, question, reply, intent) {
 	const title = element('h2', '', questions[kind]);
 	const list = element('div', 'choices');
 	controls.replaceChildren(title, list);
+	if (kind === 'overlay_selection') {
+		const { host } = question;
+		targets.get(locationKey(host))?.classList.add('summoning');
+		const materials = findSlot(view, host).overlays;
+		title.append(element('small', '', '选择后立即支付代价'));
+		materials.forEach(({ code, owner }, index) => {
+			const item = button('', () => reply([index]), 'choice');
+			const label = element('span', 'label');
+			const name = element('strong', '', String(code));
+			cardText(code).then(data => name.textContent = data.name ?? String(code));
+			label.append(name, '素材 ' + (index + 1) + ' · 持有者 ' + (owner === 'first' ? '先手' : '后手'));
+			item.append(face(code), label);
+			identify(item, code);
+			list.append(item);
+		});
+		return;
+	}
 	if (kind === 'attack_replay') {
 		candidates.forEach((item, index) => list.append(choiceButton(view, item, () => reply([index]))));
 		return;

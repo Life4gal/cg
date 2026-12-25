@@ -125,6 +125,7 @@ namespace cg::execution::primitives
 
 	[[nodiscard]] handler_type attack;
 	[[nodiscard]] handler_type candidate_card;
+	[[nodiscard]] handler_type chain_activation_is_negatable;
 	[[nodiscard]] handler_type chain_exists;
 	[[nodiscard]] handler_type chain_is_card_activation;
 	[[nodiscard]] handler_type defense;
@@ -140,6 +141,7 @@ namespace cg::execution::primitives
 	[[nodiscard]] handler_type origin_attack;
 	[[nodiscard]] handler_type origin_defense;
 	[[nodiscard]] handler_type origin_level;
+	[[nodiscard]] handler_type overlay_count;
 	[[nodiscard]] handler_type player_state;
 	[[nodiscard]] handler_type printed_attack;
 	[[nodiscard]] handler_type printed_defense;
@@ -164,6 +166,7 @@ namespace cg::execution::primitives
 	[[nodiscard]] handler_type change_attack_target;
 	[[nodiscard]] handler_type change_position;
 	[[nodiscard]] handler_type destroy;
+	[[nodiscard]] interactive_handler_type detach_overlay;
 	[[nodiscard]] handler_type discard;
 	[[nodiscard]] action_handler_type draw;
 	[[nodiscard]] action_handler_type effect_damage;

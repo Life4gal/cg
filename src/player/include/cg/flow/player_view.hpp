@@ -102,7 +102,7 @@ namespace cg::flow
 		execution::DisclosureList disclosures;
 
 		// 只在本视图实际列出的卡片中查找,隐藏的身份仍由Card::code表示
-		[[nodiscard]] auto card_at(const CardLocation& location) const noexcept -> const Card*
+		[[nodiscard]] constexpr auto card_at(const CardLocation& location) const noexcept -> const Card*
 		{
 			if (location.index)
 			{

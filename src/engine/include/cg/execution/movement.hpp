@@ -30,7 +30,6 @@ namespace cg::execution
 	public:
 		Movement(state::State& state, events_type& events) noexcept;
 
-		// 送墓及其附加事件
 		auto send_to_graveyard(state::reference_slot_type card, reasons_type reasons) noexcept -> void;
 		auto discard(state::reference_slot_type card, domain::Reason reason) noexcept -> void;
 		auto release(state::reference_slot_type card, reasons_type reasons = {}) noexcept -> void;
@@ -44,5 +43,7 @@ namespace cg::execution
 		// 只有实际回到卡组才需要将持有者计入后续洗牌
 		[[nodiscard]] auto return_to_deck(state::reference_slot_type card, domain::Reason reason, domain::ReturnDeckPlacement placement) noexcept -> bool;
 		auto banish(state::reference_slot_type card, domain::Reason reason, domain::Position position) noexcept -> void;
+
+		[[nodiscard]] auto detach_overlay(state::reference_slot_type host, state::reference_slot_type material) noexcept -> bool;
 	};
 }

@@ -182,6 +182,13 @@ namespace cg::content
 			PRESELECTED,
 		};
 
+		enum class StatementRoot : std::uint8_t
+		{
+			OTHER,
+			UNTARGETED_COST,
+			RESOLUTION,
+		};
+
 		enum class CallSite : std::uint8_t
 		{
 			EXPRESSION,
@@ -490,7 +497,7 @@ namespace cg::content
 				const Phase phase,
 				const std::string_view path,
 				const Selection selection = Selection::INTERACTIVE,
-				const bool resolution_body = false
+				const StatementRoot root = StatementRoot::OTHER
 			) noexcept -> void
 			{
 				phase_ = phase;
@@ -504,8 +511,29 @@ namespace cg::content
 					const auto item = std::format("{}[{}]", path, index);
 					if (const auto* action = std::get_if<dsl::ActionCall>(&statement))
 					{
-						if (action->primitive == Primitive::SYNCHRO_SUMMON_AFTER_RESOLUTION &&
-						    (!resolution_body || list.size() != 1 || action->conjunction != dsl::Conjunction::NONE || action->binding))
+						// 试算不模拟素材移动,因此后续代价和对象不能依赖支付后的局面
+						if (
+							action->primitive == Primitive::DETACH_OVERLAY &&
+							(
+								root != StatementRoot::UNTARGETED_COST ||
+								list.size() != 1 ||
+								action->conjunction != dsl::Conjunction::NONE ||
+								action->binding.has_value()
+							)
+						)
+						{
+							fail(item, "detach_overlay requires a sole top-level cost without targets");
+							return;
+						}
+						if (
+							action->primitive == Primitive::SYNCHRO_SUMMON_AFTER_RESOLUTION &&
+							(
+								root != StatementRoot::RESOLUTION ||
+								list.size() != 1 ||
+								action->conjunction != dsl::Conjunction::NONE ||
+								action->binding.has_value()
+							)
+						)
 						{
 							fail(item, "synchro_summon_after_resolution must be the sole resolution statement");
 							return;
@@ -795,9 +823,11 @@ namespace cg::content
 					{
 						hint_timing(*activated, path + ".hint_timing");
 					}
-					statements(activated->cost, Phase::COST, path + ".cost");
+
+					const auto cost_root = activated->target.empty() ? StatementRoot::UNTARGETED_COST : StatementRoot::OTHER;
+					statements(activated->cost, Phase::COST, path + ".cost", Selection::INTERACTIVE, cost_root);
 					statements(activated->target, Phase::TARGET, path + ".target");
-					statements(activated->effect, Phase::RESOLVE, path + ".effect", Selection::INTERACTIVE, true);
+					statements(activated->effect, Phase::RESOLVE, path + ".effect", Selection::INTERACTIVE, StatementRoot::RESOLUTION);
 				}
 				else if (passive)
 				{

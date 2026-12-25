@@ -199,6 +199,7 @@ namespace cg::flow
 		std::optional<ChainWindow> chain_window_;
 		// 仅在宣言响应期间借用本次攻击,中止时解除关联
 		AttackWindow* pending_attack_;
+		std::span<const state::CardRelation> battle_destroyed_;
 		// 当前正在处理的时点事件(判定"发动时点"要用;嵌套时点结束后恢复)
 		execution::EventWindowList current_windows_;
 

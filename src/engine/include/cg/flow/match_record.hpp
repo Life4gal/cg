@@ -18,8 +18,8 @@ namespace cg::flow
 		friend class MatchReplay;
 
 	public:
-		// v12:独立的连接素材参数,按原格排序,不记录贡献分配和临时场地图
-		constexpr static std::uint32_t current_version = 12;
+		// v14:取除超量素材使用独立的权威决策编号
+		constexpr static std::uint32_t current_version = 14;
 
 		class Initialize {};
 

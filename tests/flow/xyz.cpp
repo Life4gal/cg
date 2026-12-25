@@ -1,6 +1,7 @@
 #include <algorithm>
 #include <array>
 
+#include <cg/execution/effect_executor.hpp>
 #include <cg/flow/match_record.hpp>
 #include <cg/service/match_driver.hpp>
 #include <cg/state/modify.hpp>
@@ -32,10 +33,10 @@ namespace
 		return config;
 	}
 
-	[[nodiscard]] auto prepare(flow::Snapshot& setup) -> flow::handles_type
+	[[nodiscard]] auto prepare(flow::Snapshot& setup, const domain::Player player = first, const std::size_t monsters = 5) -> flow::handles_type
 	{
 		setup.phase = domain::Phase::MAIN_1;
-		auto own = setup.state.player_boards[0].selection_order;
+		auto own = setup.state.player_boards[std::to_underlying(player)].selection_order;
 		std::ranges::stable_partition(
 			own,
 			[&](const auto handle)
@@ -43,7 +44,7 @@ namespace
 				return domain::zone_of(setup.state.cards.at(handle).placement) == Zone::HAND;
 			}
 		);
-		for (std::size_t index = 0; index < 5; ++index)
+		for (std::size_t index = 0; index < monsters; ++index)
 		{
 			setup.state.cards.at(own[index]).placement = domain::MonsterPlacement{domain::field_columns[index], Position::FACE_UP_ATTACK};
 		}
@@ -340,6 +341,404 @@ TEST_CASE("client::Xyz 两套满场各46解,同名实例的路线、撤回、落
 		}
 		CHECK(solutions == 46);
 	}
+}
+
+TEST_CASE("flow::Xyz 无限直接响应强欲之壶,取除时按实例支付并校验待答重放")
+{
+	const test::TestEnvironment environment{std::array{std::filesystem::path{CG_TEST_CARDS_DIR}, std::filesystem::path{CG_CARDS_DIR}}};
+	constexpr domain::CardCode pot{55144522};
+	const auto cards = environment.library.build(std::array{infinity, nova, cyber, ufo, blue, pot}).value();
+	const auto check = [&](const domain::Player controller, const domain::Player actor, const auto slot, const auto count, const auto choice)
+	{
+		CAPTURE(controller);
+		CAPTURE(actor);
+		CAPTURE(slot);
+		CAPTURE(count);
+		CAPTURE(choice);
+		const bool shared = slot >= domain::field_columns.size();
+		const auto column = shared ? domain::extra_columns[slot - domain::field_columns.size()] : domain::field_columns[slot];
+		const auto rival = controller == first ? second : first;
+		auto config = configuration();
+		config.first = controller;
+		if (controller == second)
+		{
+			std::swap(config.decks[0], config.decks[1]);
+			std::swap(config.extra_decks[0], config.extra_decks[1]);
+		}
+
+		flow::MatchRecord record;
+		flow::DuelSession session{91, cards, config, record};
+		REQUIRE(checked_status(session.initialize()) == Status::IDLE);
+		auto setup = session.snapshot().value();
+		const auto own = prepare(setup, controller, count == 3 ? 2 : 1);
+		auto& instances = setup.state.cards;
+		if (count == 3)
+		{
+			instances.at(own[0]).code = cyber;
+			instances.at(own[1]).code = cyber;
+			instances.at(own[1]).owner = rival;
+		}
+		else
+		{
+			instances.at(own[0]).code = count ? nova : infinity;
+		}
+		const auto host = own[count ? 8 : 0];
+		if (!count)
+		{
+			if (shared)
+			{
+				instances.at(host).placement = domain::ExtraMonsterPlacement{column, Position::FACE_UP_ATTACK};
+			}
+			else
+			{
+				instances.at(host).placement = domain::MonsterPlacement{column, Position::FACE_UP_ATTACK};
+			}
+		}
+		REQUIRE(session.restore(setup));
+		if (count == 3)
+		{
+			REQUIRE(checked_status(session.start(summon(own[6], nova, 0, {own[0], own[1]}, Column::C1))) == Status::IDLE);
+		}
+		if (count)
+		{
+			auto overlay = summon(host, infinity, 1, {own[count == 1 ? 0 : 6]}, column);
+			if (shared)
+			{
+				overlay.placement = domain::ExtraMonsterPlacement{column, Position::FACE_UP_ATTACK};
+			}
+			REQUIRE(checked_status(session.start(overlay)) == Status::IDLE);
+		}
+
+		auto position = session.snapshot().value();
+		auto& board = position.state.cards;
+		position.turn_player = actor;
+		flow::handles_type spells;
+		for (const auto handle: position.state.player_boards[std::to_underlying(actor)].selection_order)
+		{
+			if (domain::zone_of(board.at(handle).placement) == Zone::HAND && spells.size() < 2)
+			{
+				spells.push_back(handle);
+				board.at(handle).code = pot;
+			}
+		}
+		REQUIRE(spells.size() == 2);
+		REQUIRE(session.restore(position));
+		const flow::MatchReplay::Checkpoint checkpoint{record.steps.size() - 1, position};
+		flow::PlayerSession player{session, controller};
+		flow::PlayerSession opponent{session, rival};
+		const auto activate = [&](const flow::Handle spell)
+		{
+			REQUIRE(checked_status(session.start(flow::ActivateAction{spell, {pot, 0}})) == Status::WAITING);
+			return checked_status(test::place_hand_spell(session));
+		};
+		const auto deck_size = [&](const flow::Snapshot& snapshot)
+		{
+			return snapshot.state.player_boards[std::to_underlying(actor)].deck_zones.size();
+		};
+		const auto spell = spells[0];
+		const auto status = activate(spell);
+		if (count == 0 || choice == count)
+		{
+			const auto pass = [&](const Status current)
+			{
+				if (count == 0)
+				{
+					REQUIRE(current == Status::IDLE);
+					return;
+				}
+				REQUIRE(current == Status::WAITING);
+				REQUIRE(checked_status(player.reply(session.pending()->id, {})) == Status::IDLE);
+			};
+			pass(status);
+			pass(activate(spells[1]));
+			const auto result = session.snapshot().value();
+			CHECK(result.state.cards.at(host).overlays.size() == count);
+			CHECK(deck_size(result) + 4 == deck_size(position));
+			return;
+		}
+		REQUIRE(status == Status::WAITING);
+		const auto chain = session.pending().value();
+		REQUIRE(chain.player == controller);
+		const auto& responses = std::get<flow::DecisionRequest::ChainResponseDecision>(chain.payload).candidates;
+		REQUIRE(responses.size() == 1);
+		CHECK(responses.front().effect == dsl::EffectRef{infinity, 2});
+		REQUIRE(checked_status(player.reply(chain.id, {0})) == Status::WAITING);
+		const auto request = session.pending().value();
+		auto materials = count == 1 ? flow::handles_type{own[0]} : flow::handles_type{own[0], own[1], own[6]};
+		const auto& request_selection = std::get<flow::DecisionRequest::OverlaySelectionDecision>(request.payload);
+		CHECK(request_selection.host == host);
+		CHECK(request_selection.candidates == materials);
+		const auto prompt = player.pending().value().value();
+		const auto& selection = std::get<flow::PlayerDecisionView::OverlaySelectionDecision>(prompt.payload);
+		CHECK(selection.host.column == column);
+		CHECK(selection.host.zone == (shared ? Zone::EXTRA_MONSTER : Zone::MONSTER));
+		CHECK(selection.valid_for(player.view().value()));
+		CHECK_FALSE(opponent.pending().value());
+		const auto before = session.hash();
+		const auto steps = record.steps.size();
+		CHECK_FALSE(opponent.reply(prompt.id, {0}));
+		CHECK_FALSE(player.reply(chain.id, {0}));
+		CHECK_FALSE(player.reply(prompt.id, {}));
+		CHECK_FALSE(player.reply(prompt.id, {0, 1}));
+		CHECK_FALSE(player.reply(prompt.id, {materials.size()}));
+		CHECK(session.pending()->id == prompt.id);
+		CHECK(session.hash() == before);
+		CHECK(record.steps.size() == steps);
+		const auto replay = flow::MatchReplay::run(92, cards, record, &checkpoint);
+		REQUIRE(replay);
+		CHECK((*replay)->hash() == before);
+		REQUIRE(checked_status(player.reply(prompt.id, {choice})) == Status::IDLE);
+		CHECK_FALSE(player.reply(prompt.id, {choice}));
+		const auto result = session.snapshot().value();
+		const auto& removed = result.state.cards.at(materials[choice]);
+		CHECK(domain::zone_of(removed.placement) == Zone::GRAVEYARD);
+		CHECK(removed.controller == (choice == 1 ? rival : controller));
+		CHECK(removed.move_provenance.reason.contains(domain::Reason::COST));
+		CHECK(domain::zone_of(removed.move_provenance.placement) == Zone::OVERLAY);
+		materials.erase(materials.begin() + static_cast<std::ptrdiff_t>(choice));
+		CHECK(result.state.cards.at(host).overlays == materials);
+		CHECK(result.state.cards.at(host).summon_record.materials == flow::handles_type{own[count == 1 ? 0 : 6]});
+		CHECK(result.state.cards.at(spell).move_provenance.reason.contains(domain::Reason::DESTROY));
+		CHECK(deck_size(result) == deck_size(position));
+		REQUIRE(activate(spells[1]) == Status::IDLE);
+		CHECK(deck_size(session.snapshot().value()) + 2 == deck_size(position));
+		REQUIRE(flow::MatchReplay::run(93, cards, record, &checkpoint));
+	};
+
+	// 每席、每格、双方各发动两次。无素材、单素材、三种取除序号与连续放弃。
+	for (const auto controller: {first, second})
+	{
+		for (const auto actor: {first, second})
+		{
+			for (auto slot = 0uz; slot < domain::field_columns.size() + domain::extra_columns.size(); ++slot)
+			{
+				check(controller, actor, slot, 0uz, 0uz);
+				check(controller, actor, slot, 1uz, 0uz);
+				for (auto choice = 0uz; choice <= 3; ++choice)
+				{
+					check(controller, actor, slot, 3uz, choice);
+				}
+			}
+		}
+	}
+}
+
+TEST_CASE("flow::Xyz 单素材支付、发动资格和无效后的事件")
+{
+	const test::TestEnvironment environment{std::array{std::filesystem::path{CG_TEST_CARDS_DIR}, std::filesystem::path{CG_CARDS_DIR}}};
+	constexpr domain::CardCode ignition{70500002}, counter{70500012}, protected_field{70500052}, shield{70500054};
+	constexpr domain::CardCode battle_trigger{70500065}, mandatory{70500078};
+	const auto cards = environment.library.build(std::array{infinity, nova, ufo, blue, ignition, counter, protected_field, shield, battle_trigger, mandatory}).value();
+	const auto config = configuration();
+	flow::DuelSession session{94, cards, config};
+	REQUIRE(checked_status(session.initialize()) == Status::IDLE);
+	auto setup = session.snapshot().value();
+	const auto own = prepare(setup);
+	const auto other = setup.state.player_boards[1].selection_order;
+	setup.state.cards.at(own[0]).code = nova;
+	setup.state.cards.at(own[1]).code = ignition;
+	setup.state.cards.at(own[2]).code = ignition;
+	REQUIRE(session.restore(setup));
+	REQUIRE(checked_status(session.start(summon(own[8], infinity, 1, {own[0]}, Column::C1))) == Status::IDLE);
+	auto position = session.snapshot().value();
+	auto& board = position.state.cards;
+	const flow::ActivateAction draw{own[1], {ignition, 0}};
+	const auto respond = [&]
+	{
+		const auto response = session.pending().value();
+		REQUIRE(response.player == first);
+		const auto& options = std::get<flow::DecisionRequest::ChainResponseDecision>(response.payload).candidates;
+		REQUIRE(options.size() == 1);
+		CHECK(options.front().source == own[8]);
+		REQUIRE(checked_status(session.reply(first, response.id, {0})) == Status::WAITING);
+		const auto payment = session.pending().value();
+		const auto& selection = std::get<flow::DecisionRequest::OverlaySelectionDecision>(payment.payload);
+		CHECK(selection.host == own[8]);
+		CHECK(selection.candidates == flow::handles_type{own[0]});
+		return checked_status(session.reply(first, payment.id, {0}));
+	};
+
+	SUBCASE("无素材不能响应")
+	{
+		setup.state.cards.at(own[0]).code = infinity;
+		REQUIRE(session.restore(setup));
+		REQUIRE(checked_status(session.start(draw)) == Status::IDLE);
+	}
+	SUBCASE("印刷路线支付后同回合不能再发动,对方回合恢复")
+	{
+		const auto host = own[7];
+		const auto opponent = other[0];
+		auto& initial = setup.state.cards;
+		initial.at(own[0]).code = ufo;
+		initial.at(opponent).code = ignition;
+		initial.at(opponent).placement = domain::MonsterPlacement{Column::C1, Position::FACE_UP_ATTACK};
+		REQUIRE(session.restore(setup));
+		REQUIRE(checked_status(session.start(summon(host, infinity, 0, {own[0], own[3], own[4]}, Column::C1))) == Status::IDLE);
+		REQUIRE(checked_status(session.start(draw)) == Status::WAITING);
+		REQUIRE(checked_status(session.reply(first, session.pending()->id, {0})) == Status::WAITING);
+		REQUIRE(checked_status(session.reply(first, session.pending()->id, {1})) == Status::IDLE);
+		CHECK(session.snapshot()->state.cards.at(host).overlays.size() == 2);
+		REQUIRE(checked_status(session.start(flow::ActivateAction{own[2], {ignition, 0}})) == Status::IDLE);
+		for (const auto advance: {flow::AdvancePhaseAction{domain::Phase::END}, flow::AdvancePhaseAction{},
+		                          flow::AdvancePhaseAction{domain::Phase::STANDBY}, flow::AdvancePhaseAction{domain::Phase::MAIN_1}})
+		{
+			REQUIRE(checked_status(session.start(advance)) == Status::IDLE);
+		}
+		REQUIRE(checked_status(session.start(flow::ActivateAction{opponent, {ignition, 0}})) == Status::WAITING);
+		CHECK(session.pending()->player == first);
+		REQUIRE(checked_status(session.reply(first, session.pending()->id, {})) == Status::IDLE);
+	}
+	SUBCASE("不能无效发动时不提供响应,已在场的魔法效果仍可响应")
+	{
+		board.at(own[5]).code = protected_field;
+		REQUIRE(session.restore(position));
+		REQUIRE(checked_status(session.start(flow::ActivateAction{own[5], {protected_field, 0}})) == Status::IDLE);
+		CHECK(session.snapshot()->state.cards.at(own[8]).overlays.size() == 1);
+		// 场地区域的持续保护只禁止无效发动,不会阻止该发动连锁建立。
+		const auto before = session.snapshot()->state.player_boards[0].deck_zones;
+		REQUIRE(checked_status(session.start(draw)) == Status::IDLE);
+		CHECK(session.snapshot()->state.player_boards[0].deck_zones.size() + 1 == before.size());
+		REQUIRE(checked_status(session.start(flow::ActivateAction{own[5], {protected_field, 1}})) == Status::WAITING);
+		REQUIRE(respond() == Status::IDLE);
+		CHECK(session.snapshot()->state.player_boards[0].life_points == config.life_points + 100);
+	}
+	SUBCASE("来源为代价回到牌组,只无效该环")
+	{
+		board.at(own[5]).code = shield;
+		board.at(own[5]).placement = domain::FieldSpellPlacement{Position::FACE_UP_ATTACK};
+		REQUIRE(session.restore(position));
+		REQUIRE(checked_status(session.start(flow::ActivateAction{own[5], {shield, 2}})) == Status::WAITING);
+		REQUIRE(respond() == Status::IDLE);
+		const auto result = session.snapshot().value();
+		CHECK(domain::zone_of(result.state.cards.at(own[5]).placement) == Zone::DECK);
+		CHECK(result.state.player_boards[0].life_points == config.life_points);
+	}
+	SUBCASE("破坏抗性不阻止发动无效,素材送墓只触发一次")
+	{
+		board.at(own[0]).code = mandatory;
+		board.at(own[5]).code = shield;
+		board.at(own[5]).placement = domain::FieldSpellPlacement{Position::FACE_UP_ATTACK};
+		REQUIRE(session.restore(position));
+		REQUIRE(checked_status(session.start(draw)) == Status::WAITING);
+		REQUIRE(respond() == Status::IDLE);
+		const auto result = session.snapshot().value();
+		CHECK(domain::zone_of(result.state.cards.at(own[1]).placement) == Zone::MONSTER);
+		CHECK(result.state.player_boards[0].life_points == config.life_points + 100);
+		CHECK(result.state.player_boards[0].deck_zones == position.state.player_boards[0].deck_zones);
+		CHECK(result.state.cards.at(own[8]).overlays.empty());
+	}
+	SUBCASE("放弃保留响应机会,反击陷阱无效无限不退还代价")
+	{
+		REQUIRE(checked_status(session.start(draw)) == Status::WAITING);
+		REQUIRE(checked_status(session.reply(first, session.pending()->id, {})) == Status::IDLE);
+		auto next = session.snapshot().value();
+		auto& trap = next.state.cards.at(other[0]);
+		trap.code = counter;
+		trap.placement = domain::SpellTrapPlacement{Column::C1, Position::FACE_DOWN_DEFENSE};
+		REQUIRE(session.restore(next));
+		REQUIRE(checked_status(session.start(flow::ActivateAction{own[2], {ignition, 0}})) == Status::WAITING);
+		REQUIRE(checked_status(session.reply(second, session.pending()->id, {})) == Status::WAITING);
+		REQUIRE(respond() == Status::WAITING);
+		REQUIRE(checked_status(session.reply(second, session.pending()->id, {0})) == Status::IDLE);
+		const auto result = session.snapshot().value();
+		CHECK(domain::zone_of(result.state.cards.at(own[8]).placement) == Zone::GRAVEYARD);
+		CHECK(result.state.cards.at(own[0]).move_provenance.reason.contains(domain::Reason::COST));
+		CHECK_FALSE(result.state.cards.at(own[0]).move_provenance.reason.contains(domain::Reason::RULE));
+	}
+	SUBCASE("计算后仍在场的无限仅在未确定战破时能响应")
+	{
+		position.phase = domain::Phase::BATTLE;
+		position.turn_player = second;
+		board.at(other[0]).placement = domain::MonsterPlacement{Column::C1, Position::FACE_UP_ATTACK};
+		board.at(own[3]).code = battle_trigger;
+		bool destroyed = true;
+		SUBCASE("青眼攻击无限") {}
+		SUBCASE("青眼攻击其他怪兽")
+		{
+			destroyed = false;
+		}
+		REQUIRE(session.restore(position));
+		auto status = checked_status(session.start(flow::DeclareAttackAction{other[0], destroyed ? own[8] : own[4]}));
+		if (status == Status::WAITING && std::holds_alternative<flow::DecisionRequest::TriggerOrderDecision>(session.pending()->payload))
+		{
+			status = checked_status(session.reply(first, session.pending()->id, {0, 1}));
+		}
+		if (!destroyed)
+		{
+			REQUIRE(status == Status::WAITING);
+			status = respond();
+		}
+		REQUIRE(status == Status::IDLE);
+		const auto result = session.snapshot().value();
+		CHECK(result.state.cards.at(own[0]).move_provenance.reason.contains(destroyed ? domain::Reason::RULE : domain::Reason::COST));
+		if (destroyed)
+		{
+			CHECK(result.state.player_boards[0].life_points == config.life_points - (3000 - 2300) + 200);
+		}
+	}
+}
+
+TEST_CASE("execution::Xyz 当前攻击力只计算自身仍持有的素材,叠放记录只含直接素材")
+{
+	const test::TestEnvironment environment{std::array{std::filesystem::path{CG_TEST_CARDS_DIR}, std::filesystem::path{CG_CARDS_DIR}}};
+	const auto cards = environment.library.build(std::array{infinity, nova, cyber}).value();
+	state::State world{};
+	state::Modify modify{world};
+	test::TestSelector selector{};
+	std::mt19937_64 random{42};
+	execution::EffectExecutor executor{world, random, selector.decisions, cards};
+	const auto& resolver = executor.state_resolver();
+
+	auto& host = world.create_card(first, infinity);
+	auto& other = world.create_card(first, infinity);
+	auto& base = world.create_card(first, nova);
+	auto& a = world.create_card(first, cyber);
+	auto& b = world.create_card(second, cyber);
+	modify.place(host, first, domain::ExtraMonsterPlacement{Column::EX1, Position::FACE_UP_ATTACK});
+	modify.place(other, first, domain::MonsterPlacement{Column::C1, Position::FACE_UP_ATTACK});
+	modify.place(base, first, domain::MonsterPlacement{Column::C2, Position::FACE_UP_ATTACK});
+	modify.place(a, first, domain::MonsterPlacement{Column::C3, Position::FACE_UP_ATTACK});
+	modify.place(b, first, domain::MonsterPlacement{Column::C4, Position::FACE_UP_ATTACK});
+	CHECK(resolver.effective_monster_attack(host) == 2100);
+	REQUIRE(modify.attach_overlays(base, {a, b}));
+	REQUIRE(modify.attach_overlays(host, {base}));
+	modify.set_summon_record(host, {domain::CardSubtype::XYZ}, first, domain::SummonMethod::XYZ, domain::ExtraDeckPlacement{}, {base});
+	CHECK(resolver.printed_monster_attack(host) == 2100);
+	CHECK(resolver.origin_monster_attack(host) == 2100);
+	CHECK(resolver.effective_monster_attack(host) == 2700);
+	CHECK(resolver.effective_monster_attack(other) == 2100);
+	modify.change_position(host, Position::FACE_DOWN_DEFENSE);
+	CHECK(resolver.effective_monster_attack(host) == 2100);
+	modify.change_position(host, Position::FACE_UP_ATTACK);
+	CHECK(resolver.effective_monster_attack(host) == 2700);
+	modify.add_lingering_modifier({.source = other, .target = host, .primitive = dsl::Primitive::NEGATE_EFFECTS, .lifetime = dsl::StateLifetime::UNTIL_END_OF_TURN, .args = {}});
+	CHECK(resolver.effective_monster_attack(host) == 2100);
+	CHECK_FALSE(modify.detach_overlay(other, b));
+	CHECK_FALSE(modify.detach_overlay(host, other));
+	REQUIRE(modify.detach_overlay(host, b));
+	CHECK_FALSE(modify.detach_overlay(host, b));
+	CHECK(b.controller() == second);
+	CHECK(state::zone_of(b) == Zone::GRAVEYARD);
+	modify.clear_lingerings(dsl::StateLifetime::UNTIL_END_OF_TURN);
+	CHECK(resolver.effective_monster_attack(host) == 2500);
+	CHECK(host.summon_record().materials.size() == 1);
+	SUBCASE("宿主离场只清算剩余素材,已支付的同名卡不再移动")
+	{
+		const state::CardRelation paid{b};
+		REQUIRE(modify.move_to_graveyard(host, {domain::Reason::EFFECT}));
+		CHECK(host.overlays().empty());
+		CHECK(paid.related());
+		CHECK(b.move_provenance().reason.contains(domain::Reason::COST));
+		CHECK(a.move_provenance().reason.contains(domain::Reason::RULE));
+		CHECK(base.move_provenance().reason.contains(domain::Reason::RULE));
+		return;
+	}
+	SUBCASE("连续取除直到没有素材") {}
+	REQUIRE(modify.detach_overlay(host, a));
+	CHECK(resolver.effective_monster_attack(host) == 2300);
+	REQUIRE(modify.detach_overlay(host, base));
+	CHECK(resolver.effective_monster_attack(host) == 2100);
+	CHECK(host.summon_record().materials.size() == 1);
 }
 
 TEST_CASE("state::Xyz 附属素材不占位,翻面和转移控制权保留,离场清算归还持有者")

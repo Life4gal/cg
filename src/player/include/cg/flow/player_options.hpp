@@ -1,6 +1,7 @@
 #pragma once
 
 #include <optional>
+#include <span>
 #include <variant>
 #include <vector>
 
@@ -105,6 +106,46 @@ namespace cg::flow
 			using variant::variant;
 		};
 
+		// 候选固定为宿主当前公开的完整素材序列,按原序号选一张
+		class OverlaySelectionDecision
+		{
+		public:
+			CardLocation host;
+
+			[[nodiscard]] constexpr auto candidates_for(const PlayerView& view) const noexcept -> std::span<const PlayerView::Overlay>
+			{
+				if (
+					host.index.has_value() ||
+					!host.column.has_value() ||
+					!domain::monster_zones.contains(host.zone)
+				)
+				{
+					return {};
+				}
+
+				for (const auto& slot: view.field)
+				{
+					if (
+						slot.zone == host.zone &&
+						slot.player == host.player &&
+						slot.column == host.column &&
+						slot.card.has_value() &&
+						slot.card->controller == view.viewer
+					)
+					{
+						return slot.overlays;
+					}
+				}
+
+				return {};
+			}
+
+			[[nodiscard]] constexpr auto valid_for(const PlayerView& view) const noexcept -> bool
+			{
+				return !candidates_for(view).empty();
+			}
+		};
+
 		class CardSelectionDecision
 		{
 		public:
@@ -163,6 +204,7 @@ namespace cg::flow
 					TriggerOrderDecision,
 					ChainResponseDecision,
 					AttackReplayDecision,
+					OverlaySelectionDecision,
 					CardSelectionDecision,
 					FieldLocationDecision,
 					MonsterPositionDecision,

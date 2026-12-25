@@ -50,6 +50,7 @@ namespace cg::execution::primitives
 
 			write(dsl::Primitive::ATTACK, &attack);
 			write(dsl::Primitive::CANDIDATE_CARD, &candidate_card);
+			write(dsl::Primitive::CHAIN_ACTIVATION_IS_NEGATABLE, &chain_activation_is_negatable);
 			write(dsl::Primitive::CHAIN_EXISTS, &chain_exists);
 			write(dsl::Primitive::CHAIN_IS_CARD_ACTIVATION, &chain_is_card_activation);
 			write(dsl::Primitive::DEFENSE, &defense);
@@ -65,6 +66,7 @@ namespace cg::execution::primitives
 			write(dsl::Primitive::ORIGIN_ATTACK, &origin_attack);
 			write(dsl::Primitive::ORIGIN_DEFENSE, &origin_defense);
 			write(dsl::Primitive::ORIGIN_LEVEL, &origin_level);
+			write(dsl::Primitive::OVERLAY_COUNT, &overlay_count);
 			write(dsl::Primitive::PLAYER_STATE, &player_state);
 			write(dsl::Primitive::PRINTED_ATTACK, &printed_attack);
 			write(dsl::Primitive::PRINTED_DEFENSE, &printed_defense);
@@ -159,6 +161,10 @@ namespace cg::execution::primitives
 			case dsl::Primitive::PICK_TARGET:
 			{
 				return &pick_target;
+			}
+			case dsl::Primitive::DETACH_OVERLAY:
+			{
+				return &detach_overlay;
 			}
 			case dsl::Primitive::RITUAL_SUMMON:
 			{

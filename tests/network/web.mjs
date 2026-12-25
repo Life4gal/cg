@@ -92,7 +92,7 @@ try {
 	}
 	assert.equal((await stopped)[0], 0);
 	await Promise.all([closed, right.closed, current.closed]);
-	assert.deepEqual(replay, { session: 1, steps: scenario === 'infinity' ? 22 : scenario === 'link' ? 23 : scenario ? 3 : 8, errors: 0 });
+	assert.deepEqual(replay, { session: 1, steps: scenario === 'infinity' ? 30 : scenario === 'link' ? 23 : scenario ? 3 : 8, errors: 0 });
 	await assert.rejects(fetch(first.origin));
 } finally {
 	clearTimeout(deadline);
@@ -152,7 +152,8 @@ async function checkInfinity(left, right, opening, waiting, second) {
 	const respond = async indices => left.intent(await left.receive(question('chain_response')), 'reply', { indices });
 	assert.deepEqual(extra(opening), []);
 	assert.deepEqual(extra(waiting).map(card => card.code), [nova, infinity, infinity]);
-	choose(left, opening, item => item.kind === 'set_spell_trap');
+	const hand = state => state.view.zones.find(zone => zone.zone === 'hand' && zone.player === 'first').cards;
+	choose(left, opening, item => item.kind === 'set_spell_trap' && hand(opening)[item.card.index].code === 41420027);
 	choose(left, await left.receive(), item => item.kind === 'advance_phase' && item.destination === 'end');
 	choose(right, await right.receive(main), item => item.kind === 'activate');
 	right.intent(await right.receive(question('field_location')), 'reply', { indices: [0] });
@@ -235,12 +236,38 @@ async function checkInfinity(left, right, opening, waiting, second) {
 	const observer = await left.receive(landed);
 	const refreshed = await attach(second);
 	await right.closed;
-	for (const state of [actor, observer, await refreshed.receive()]) {
+	const synced = await refreshed.receive();
+	for (const state of [actor, observer, synced]) {
 		const host = state.view.field.find(slot => slot.card?.code === infinity);
 		assert.deepEqual(host.overlays, [cyber, cyber, nova].map(code => ({ code, owner: 'second' })));
 	}
-	refreshed.close();
+	choose(refreshed, synced, item => item.kind === 'advance_phase' && item.destination === 'end');
+	const nextTurn = await left.receive(state => !state.locked && state.view.turn_player === 'first' && state.view.phase === 'main_1' && state.options.length);
+	choose(left, nextTurn, item => item.kind === 'activate' && hand(nextTurn)[item.card.index].code === 55144522);
+	left.intent(await left.receive(question('field_location')), 'reply', { indices: [0] });
+	const chain = await refreshed.receive(question('chain_response'));
+	refreshed.intent(chain, 'reply', { indices: [0] });
+	const pay = await refreshed.receive(question('overlay_selection'));
+	const overlays = state => state.view.field.find(slot => slot.card?.code === infinity).overlays;
+	assert.equal(overlays(pay).length, 3);
+	assert.equal(pay.pending.candidates, undefined);
+	const resumed = await attach(second);
 	await refreshed.closed;
+	const pending = await resumed.receive(question('overlay_selection'));
+	assert.deepEqual(pending.pending, pay.pending);
+	resumed.intent(pending, 'reply', { indices: [3] });
+	const retryPayment = await resumed.receive(question('overlay_selection'));
+	assert.ok(retryPayment.notice);
+	assert.equal(overlays(retryPayment).length, 3);
+	resumed.intent(retryPayment, 'reply', { indices: [1] });
+	for (const seat of [left, resumed]) {
+		const done = await seat.receive(state => !state.locked && landed(state) && overlays(state).length === 2);
+		assert.deepEqual(overlays(done).map(card => card.code), [cyber, nova]);
+		assert.equal(done.pending, null);
+		if (seat === left) assert.equal(hand(done).length, hand(nextTurn).length - 1);
+	}
+	resumed.close();
+	await resumed.closed;
 }
 
 async function checkLink(left, right, opening, waiting, second) {

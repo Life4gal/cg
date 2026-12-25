@@ -79,9 +79,23 @@ namespace cg::execution::primitives
 			}
 		}
 
+		[[nodiscard]] auto can_negate_activation(
+			const ChainLink& link,
+			const dsl::Effect& effect,
+			const CardStateResolver& resolver
+		) noexcept -> bool
+		{
+			return
+					!link.activation_negated() &&
+					!effect.properties.contains(dsl::EffectProperty::CANNOT_NEGATE_ACTIVATION) &&
+					(
+						!link.source_relation().related() ||
+						!resolver.effective_contains_protection(link.source(), domain::Protection::CANNOT_NEGATE_ACTIVATION)
+					);
+		}
+
 		// 执行失败返回空值,无效未成功返回false,只有成功才能继续处理依赖无效的操作
-		// ReSharper disable once CppParameterMayBeConstPtrOrRef
-		auto try_negate(const Call& call, Context& context, const ChainLink::Flag flag) noexcept -> std::optional<bool>
+		auto try_negate(const Call& call, const Context& context, const ChainLink::Flag flag) noexcept -> std::optional<bool>
 		{
 			auto* link = context.previous_link();
 			if (link == nullptr)
@@ -111,7 +125,7 @@ namespace cg::execution::primitives
 			{
 				case ChainLink::Flag::ACTIVATION_NEGATED:
 				{
-					if (link->activation_negated() || effect->properties.contains(dsl::EffectProperty::CANNOT_NEGATE_ACTIVATION))
+					if (!can_negate_activation(*link, *effect, call.card_state_resolver))
 					{
 						return false;
 					}
@@ -137,6 +151,26 @@ namespace cg::execution::primitives
 			}
 		}
 	} // namespace
+
+	// ReSharper disable once CppParameterMayBeConstPtrOrRef
+	auto chain_activation_is_negatable(const Call& call, Context& context) noexcept -> std::optional<Value>
+	{
+		LIBASSERT_DEBUG_ASSERT(call.primitive == dsl::Primitive::CHAIN_ACTIVATION_IS_NEGATABLE);
+
+		const auto* link = context.previous_link();
+		if (!link)
+		{
+			return Boolean{false};
+		}
+
+		const auto* effect = call.card_set.get().find_effect(link->effect_ref());
+		if (!effect)
+		{
+			return std::nullopt;
+		}
+
+		return Boolean{can_negate_activation(*link, *effect, call.card_state_resolver)};
+	}
 
 	// ReSharper disable once CppParameterMayBeConstPtrOrRef
 	auto chain_exists([[maybe_unused]] const Call& call, Context& context) noexcept -> std::optional<Value>

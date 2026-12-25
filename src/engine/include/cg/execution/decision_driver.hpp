@@ -98,6 +98,8 @@ namespace cg::execution
 		[[nodiscard]] auto answer(const AttackReplayDecision& question) const noexcept -> std::size_t;
 		// 空组表示合法放过,空值表示非法答复
 		[[nodiscard]] auto answer(const CardSelectionDecision& question) const noexcept -> std::optional<Group>;
+		// 超量素材
+		[[nodiscard]] auto answer(const OverlaySelectionDecision& question) const noexcept -> std::optional<state::reference_slot_type>;
 		// 选怪兽位置
 		[[nodiscard]] auto answer(const MonsterLocationDecision& question) const noexcept -> std::optional<domain::AnyMonsterLocation>;
 		// 选魔陷位置

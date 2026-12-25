@@ -503,6 +503,19 @@ namespace cg::execution::primitives
 		return read_number(call, &CardStateResolver::origin_monster_level);
 	}
 
+	auto overlay_count(const Call& call, Context&) noexcept -> std::optional<Value>
+	{
+		LIBASSERT_DEBUG_ASSERT(call.primitive == dsl::Primitive::OVERLAY_COUNT);
+
+		const auto* card = call.argument<Card>(0);
+		if (!card)
+		{
+			return std::nullopt;
+		}
+
+		return Integer{static_cast<Integer::value_type>(card->instance().overlays().size())};
+	}
+
 	auto printed_level(const Call& call, Context&) noexcept -> std::optional<Value>
 	{
 		LIBASSERT_DEBUG_ASSERT(call.primitive == dsl::Primitive::PRINTED_LEVEL);

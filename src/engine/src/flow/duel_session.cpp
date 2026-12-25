@@ -361,7 +361,10 @@ namespace cg::flow
 					{
 						return {.min = question.min, .max = question.max, .candidates = to_handles(question.candidates)};
 					},
-
+					[&](const execution::OverlaySelectionDecision& question) noexcept -> DecisionRequest::OverlaySelectionDecision
+					{
+						return {.host = to_handle(question.host), .candidates = to_handles(question.candidates)};
+					},
 					[&](const execution::MonsterLocationDecision& question) noexcept -> DecisionRequest::MonsterLocationDecision
 					{
 						return {.card = to_handle(question.card), .candidates = {question.candidates.begin(), question.candidates.end()}};

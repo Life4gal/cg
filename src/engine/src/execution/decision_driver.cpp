@@ -215,6 +215,17 @@ namespace cg::execution
 		return selected;
 	}
 
+	auto DecisionDriver::answer(const OverlaySelectionDecision& question) const noexcept -> std::optional<state::reference_slot_type>
+	{
+		const auto& indices = wait_.get().answer_;
+		if (indices.size() != 1 || indices.front() >= question.candidates.size())
+		{
+			return std::nullopt;
+		}
+
+		return question.candidates[indices.front()];
+	}
+
 	auto DecisionDriver::answer(const MonsterLocationDecision& question) const noexcept -> std::optional<domain::AnyMonsterLocation>
 	{
 		return single_choice(question.candidates, wait_.get().answer_);

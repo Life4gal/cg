@@ -479,6 +479,14 @@ namespace cg::flow
 								{"candidates", decision.candidates}
 						};
 					},
+					[](const PlayerDecisionView::OverlaySelectionDecision& decision) noexcept -> nlohmann::json
+					{
+						return
+						{
+								{"kind", "overlay_selection"},
+								{"host", decision.host}
+						};
+					},
 					[](const PlayerDecisionView::CardSelectionDecision& decision) noexcept -> nlohmann::json
 					{
 						return

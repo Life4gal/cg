@@ -46,6 +46,27 @@
 		}
 	],
 	"effects": [
-		{"type": "static", "apply_to": false, "modifiers": []}
+		{
+			"type": "static",
+			"zones": ["MONSTER", "EXTRA_MONSTER"],
+			"apply_to": {"eq": [{"call": "$"}, {"call": "this_card"}]},
+			"modifiers": [
+				{"call": "add_numeric_property", "args": {
+					"property": "ATTACK",
+					"value": {"mul": [200, {"call": "overlay_count", "args": {"card": {"call": "this_card"}}}]}
+				}}
+			]
+		},
+		{"type": "static", "apply_to": false, "modifiers": []},
+		{
+			"type": "activated",
+			"activation": {"mode": "quick"},
+			"zones": ["MONSTER", "EXTRA_MONSTER"],
+			"properties": ["ACTIVATION_NEGATE"],
+			"usage": {"kind": "TURN_PER_CARD", "count": 1, "verb": "ACTIVATE"},
+			"condition": {"call": "chain_activation_is_negatable"},
+			"cost": [{"call": "detach_overlay"}],
+			"effect": [{"call": "negate_activation_and_destroy"}]
+		}
 	]
 }

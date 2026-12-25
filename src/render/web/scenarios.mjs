@@ -70,15 +70,16 @@ export const scenarios = new Map([
 	}],
 	['infinity', {
 		cards: ['tests/cards', 'cards'],
-		decks: [Array(8).fill(judgment), [setup, setup, setup, setup, setup, cyber, cyber, ufo, ufo, antares]],
+		decks: [[...Array(4).fill(judgment), ...Array(4).fill(55144522)], [setup, setup, setup, setup, setup, cyber, cyber, ufo, ufo, antares]],
 		extra_decks: [[], [nova, infinity, infinity]],
 		guide: {
-			title: '电子龙·无限 · 双路线超量',
+			title: '电子龙·无限 · 双路线超量与取除素材',
 			steps: [
 				'先手盖放一张神之宣告，结束回合。后手发动“超量演练 · 铺场”。先手在魔法和新星召唤时均放过。',
 				'后手选齐 5 只怪兽，按右侧卡名依次选择落点。用两只电子龙超量召唤新星，放在素材原格。',
 				'点选额外卡组的一张无限。点紫框新星可确认叠放，或点青框选三只 6 星怪兽。撤回全部素材后可以重选。',
-				'先手可用神之宣告无效无限，再用另一张无限试剩余路线。点场上素材数量查看归属。本局只测试超量手续，不实现新星、无限等怪兽的其他效果。',
+				'先手用神之宣告无效第一次召唤，后手用另一张无限试剩余路线。点素材数量查看归属，随后结束回合。',
+				'先手发动强欲之壶。后手连锁无限，点选一张素材支付代价。无限的攻击力随素材减少而下降 200，强欲之壶的发动被无效。本局仅实现无限①③。',
 			],
 		},
 	}],

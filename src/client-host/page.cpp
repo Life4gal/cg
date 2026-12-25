@@ -244,11 +244,15 @@ namespace cg::host
 		}
 
 		const auto size = std::visit(
-			[](const auto& decision)
+			[this](const auto& decision)
 			{
 				if constexpr (requires { decision.candidates; })
 				{
 					return decision.candidates.size();
+				}
+				else if constexpr (requires { decision.candidates_for(session_.current()->view); })
+				{
+					return decision.candidates_for(session_.current()->view).size();
 				}
 				else
 				{

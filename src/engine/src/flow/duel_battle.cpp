@@ -259,10 +259,16 @@ namespace cg::flow
 			windows.emplace_back(period);
 			windows.group_from(0);
 
-			if (auto opened = co_await open_timing(windows, FreeChain::TURN_PLAYER);
-				!opened || outcome_.has_value())
 			{
-				co_return opened;
+				// 计算后确定战破的怪兽尚未送墓,只在本次响应窗口借用其关联
+				const utility::ScopedValue pending{battle_destroyed_, std::span<const state::CardRelation>{destroyed}};
+				if (auto opened = co_await open_timing(windows, FreeChain::TURN_PLAYER);
+					!opened.has_value() ||
+					outcome_.has_value()
+				)
+				{
+					co_return opened;
+				}
 			}
 
 			windows.clear();

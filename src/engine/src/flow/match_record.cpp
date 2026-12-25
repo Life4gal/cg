@@ -77,6 +77,7 @@ namespace cg::flow
 				mix(std::to_underlying(domain::zone_of(location)));
 				mix(std::to_underlying(*domain::column_of(location)));
 			};
+
 			if (const auto* materials = std::get_if<execution::SynchroMaterialDecision>(&*pending))
 			{
 				mix(duel_.handles().handle_of(materials->card).value().raw());
@@ -105,6 +106,14 @@ namespace cg::flow
 				cards && cards->kind == execution::CardSelectionKind::OWN_EXTRA_DECK)
 			{
 				for (const auto card: cards->candidates)
+				{
+					mix(duel_.handles().handle_of(card).value().raw());
+				}
+			}
+			else if (const auto* overlays = std::get_if<execution::OverlaySelectionDecision>(&*pending))
+			{
+				mix(duel_.handles().handle_of(overlays->host).value().raw());
+				for (const auto card: overlays->candidates)
 				{
 					mix(duel_.handles().handle_of(card).value().raw());
 				}

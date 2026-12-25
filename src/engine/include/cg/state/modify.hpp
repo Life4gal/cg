@@ -256,6 +256,9 @@ namespace cg::state
 		// 整批检查后按给定顺序附着,叠放时先承接原素材,再附着原宿主
 		[[nodiscard]] auto attach_overlays(CardInstance& host, const reference_slots_type& materials) noexcept -> bool;
 
+		// 取除一张素材作为代价,其余素材的相对次序不变
+		[[nodiscard]] auto detach_overlay(CardInstance& host, CardInstance& material) noexcept -> bool;
+
 		// =======================
 		// 召唤记录
 		// =======================

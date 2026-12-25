@@ -294,6 +294,16 @@ namespace cg::protocol
 		[[nodiscard]] auto read_payload(const nlohmann::json& value) noexcept(false) -> flow::PlayerDecisionView::Payload
 		{
 			const auto& kind = value.at("kind").get_ref<const nlohmann::json::string_t&>();
+
+			if (kind == "overlay_selection")
+			{
+				require(value.size() == 4);
+
+				return flow::PlayerDecisionView::OverlaySelectionDecision
+				{
+						.host = read_location(value.at("host"))
+				};
+			}
 			if (kind == "synchro_material")
 			{
 				require(value.size() == 9);
@@ -321,6 +331,7 @@ namespace cg::protocol
 						.required = number<std::size_t>(value.at("required")),
 				};
 				const auto card = read_location(value.at("card"));
+
 				return flow::PlayerDecisionView::SynchroMaterialDecision
 				{
 						.card = card,

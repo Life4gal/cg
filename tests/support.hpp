@@ -102,15 +102,21 @@ namespace cg::test
 						execution::DecisionWait::indices_type indices{};
 						for (const auto card: selected)
 						{
-							const auto found = std::ranges::find_if(decision.candidates,
-							                                        [&](const auto candidate) noexcept
-							                                        {
-								                                        return &candidate.get() == &card.get();
-							                                        });
+							const auto found = std::ranges::find_if(
+								decision.candidates,
+								[&](const auto candidate) noexcept
+								{
+									return &candidate.get() == &card.get();
+								}
+							);
 							// 非候选保留越界下标,交给驱动拒绝整组答复
 							indices.push_back(static_cast<execution::DecisionWait::indices_type::value_type>(found - decision.candidates.begin()));
 						}
 						return indices;
+					}
+					else if constexpr (std::same_as<decision_type, execution::OverlaySelectionDecision>)
+					{
+						return decision.candidates.empty() ? execution::DecisionWait::indices_type{} : execution::DecisionWait::indices_type{0};
 					}
 					else if constexpr (std::same_as<decision_type, execution::SpellTrapLocationDecision>)
 					{

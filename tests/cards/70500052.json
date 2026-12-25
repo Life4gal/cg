@@ -11,6 +11,12 @@
 			"type": "activated",
 			"activation": {"mode": "ignition"},
 			"effect": [{"call": "recover_life", "args": {"players": ["SELF"], "amount": 200}}]
+		},
+		{
+			"type": "static",
+			"zones": ["FIELD_SPELL"],
+			"apply_to": {"call": "is_code", "args": {"card": {"call": "$"}, "code": 70500002}},
+			"modifiers": [{"call": "add_protection", "args": {"protection": "CANNOT_NEGATE_ACTIVATION"}}]
 		}
 	]
 }

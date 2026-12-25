@@ -18,6 +18,50 @@ namespace cg::execution::primitives
 		}
 	}
 
+	auto detach_overlay(const Call& call, Context& context) noexcept -> Task<std::optional<Value>>
+	{
+		LIBASSERT_DEBUG_ASSERT(call.primitive == dsl::Primitive::DETACH_OVERLAY);
+
+		const auto host = context.source;
+		const auto materials = host.get().overlays();
+
+		if (
+			!state::is_monster_zone(host) ||
+			host.get().controller() != context.controller ||
+			materials.empty()
+		)
+		{
+			co_return std::nullopt;
+		}
+
+		if (context.mode == InvokeMode::DRY_RUN)
+		{
+			co_return Void{};
+		}
+		if (context.mode != InvokeMode::PAY_COST)
+		{
+			co_return std::nullopt;
+		}
+
+		const auto selected = co_await call.decisions.get().ask<OverlaySelectionDecision>(
+			{
+					.player = context.controller,
+					.host = host,
+					.candidates = materials,
+			}
+		);
+
+		if (Movement movement{call.state, context.pending_events};
+			!selected.has_value() ||
+			!movement.detach_overlay(host, *selected)
+		)
+		{
+			co_return std::nullopt;
+		}
+
+		co_return Void{};
+	}
+
 	auto discard(const Call& call, Context& context) noexcept -> std::optional<Value>
 	{
 		LIBASSERT_DEBUG_ASSERT(call.primitive == dsl::Primitive::DISCARD);

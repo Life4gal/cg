@@ -240,6 +240,21 @@ namespace cg::execution
 		);
 	}
 
+	template<typename Events>
+	auto Movement<Events>::detach_overlay(const state::reference_slot_type host, const state::reference_slot_type material) noexcept -> bool
+	{
+		return execution::move_card(
+			state_.get(),
+			events_.get(),
+			material,
+			{domain::EventCode::SENT_TO_GRAVEYARD},
+			[host](state::Modify& modify, state::CardInstance& instance) noexcept -> bool
+			{
+				return modify.detach_overlay(modify.acquire(host), instance);
+			}
+		);
+	}
+
 	template class Movement<PendingEventList>;
 	template class Movement<EventWindowList>;
 }

@@ -293,6 +293,19 @@ namespace cg::flow
 
 		if (const auto* quick = std::get_if<dsl::Quick>(&activated->activation))
 		{
+			if (
+				std::ranges::any_of(
+					battle_destroyed_,
+					[source](const state::CardRelation& relation) noexcept -> bool
+					{
+						return relation.card() == source && relation.related();
+					}
+				)
+			)
+			{
+				return fail(domain::RejectReason::CANNOT_ACTIVATE, "battle-destroyed monster cannot activate quick effects");
+			}
+
 			if (const auto side = actor == turn_.turn_player() ? domain::RelativePlayer::SELF : domain::RelativePlayer::OPPONENT;
 				(!quick->phases.empty() && !quick->phases.contains(turn_.phase())) ||
 				(quick->turn_player && *quick->turn_player != side)
