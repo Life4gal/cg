@@ -84,12 +84,28 @@ namespace cg::flow
 	class XyzSummonPlan
 	{
 	public:
-		state::reference_slot_type card;
-		domain::AnyMonsterPlacement placement;
-		// 仅本次直接使用的素材,承接的附属实例由状态层转移
-		state::reference_slots_type materials;
-		// 仅需在成功时登记次数的路线有值,放置时尚未占用次数
-		std::optional<dsl::SpecialSummonRoute> limit;
+		class Submission
+		{
+		public:
+			state::reference_slot_type card;
+			domain::AnyMonsterPlacement placement;
+			// 仅本次直接使用的素材,承接的附属实例由状态层转移
+			state::reference_slots_type materials;
+			// 仅需在成功时登记次数的路线有值,放置时尚未占用次数
+			std::optional<dsl::SpecialSummonRoute> limit;
+		};
+
+		// 本环只选实例,不能在清链前冻结手续或依赖陷阱仍在场上
+		class Choice
+		{
+		public:
+			domain::Player player;
+			state::CardRelation target;
+		};
+
+		using input_type = std::variant<Submission, Choice>;
+
+		input_type input;
 	};
 
 	// 后续手续占位,灵摆可能同时放置多只

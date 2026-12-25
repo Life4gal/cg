@@ -1,7 +1,6 @@
 #include <cg/flow/summon/synchro_summon_procedure.hpp>
 
 #include <algorithm>
-#include <array>
 #include <ranges>
 
 #include <cg/state/query.hpp>
@@ -235,41 +234,15 @@ namespace cg::flow
 		SpecialSummonProcedure::send_materials(state, materials, domain::Reason::SYNCHRO, events);
 
 		// 主动提交已按腾位后的局面检查过落点,效果后必须等素材实际离场再询问
-		if (!placement)
+		if (!placement.has_value())
 		{
-			const auto player = card.get().controller();
-			const auto slots = execution::ExtraSummonRules::collect_field_occupancy(state, player).destinations({});
-			if (slots.empty())
+			auto chosen = co_await SpecialSummonProcedure::choose_extra_placement(state, card, decisions);
+			if (!chosen.has_value())
 			{
-				co_return fail(domain::RejectReason::RESOLUTION_FAILED, "no synchro destination after sending materials");
+				co_return std::unexpected{std::move(chosen.error())};
 			}
 
-			const auto location = co_await decisions.ask<execution::MonsterLocationDecision>(
-				{
-						.player = player,
-						.card = execution::Card{card},
-						.candidates = slots
-				}
-			);
-			if (!location.has_value())
-			{
-				co_return fail(domain::RejectReason::RESOLUTION_FAILED, "invalid synchro destination");
-			}
-
-			constexpr std::array positions{domain::Position::FACE_UP_ATTACK, domain::Position::FACE_UP_DEFENSE};
-			const auto position = co_await decisions.ask<execution::MonsterPositionDecision>(
-				{
-						.player = player,
-						.card = execution::Card{card},
-						.candidates = positions
-				}
-			);
-			if (!position)
-			{
-				co_return fail(domain::RejectReason::RESOLUTION_FAILED, "invalid synchro position");
-			}
-
-			placement = domain::make_placement(*location, *position);
+			placement = *chosen;
 		}
 
 		co_return SummonAttempt

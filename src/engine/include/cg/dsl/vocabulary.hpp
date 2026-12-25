@@ -26,6 +26,7 @@ namespace cg::dsl
 		CAN_LINK_SUMMON,
 		CAN_NORMAL_SUMMON,
 		CAN_SYNCHRO_SUMMON,
+		CAN_XYZ_SUMMON,
 		HAS_DEFENSE,
 		HAS_FREE_MAIN_MONSTER_ZONE,
 		HAS_LEVEL,
@@ -129,6 +130,7 @@ namespace cg::dsl
 		SHUFFLE_DECK,
 		SPECIAL_SUMMON,
 		SYNCHRO_SUMMON_AFTER_RESOLUTION,
+		XYZ_SUMMON_AFTER_RESOLUTION,
 
 		// ---------------- STATIC ----------------
 
@@ -262,6 +264,7 @@ namespace cg::dsl
 				"can_link_summon"sv,
 				"can_normal_summon"sv,
 				"can_synchro_summon"sv,
+				"can_xyz_summon"sv,
 				"has_defense"sv,
 				"has_free_main_monster_zone"sv,
 				"has_level"sv,
@@ -366,6 +369,7 @@ namespace cg::dsl
 				"shuffle_deck"sv,
 				"special_summon"sv,
 				"synchro_summon_after_resolution"sv,
+				"xyz_summon_after_resolution"sv,
 
 				// ---------------- STATIC ----------------
 

@@ -110,6 +110,10 @@ namespace cg::execution
 		[[nodiscard]] auto answer(const SynchroMaterialDecision& question) const noexcept -> DecisionWait::indices_type;
 		// 连接召唤材料
 		[[nodiscard]] auto answer(const LinkMaterialDecision& question) const noexcept -> DecisionWait::indices_type;
+		// 选择超量手续(叠放还是标准超量)
+		[[nodiscard]] auto answer(const XyzProcedureDecision& question) const noexcept -> std::optional<std::size_t>;
+		// 超量召唤素材
+		[[nodiscard]] auto answer(const XyzMaterialDecision& question) const noexcept -> DecisionWait::indices_type;
 
 	public:
 		explicit DecisionDriver(DecisionWait& wait) noexcept;

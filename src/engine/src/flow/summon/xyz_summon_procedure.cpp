@@ -13,8 +13,7 @@ namespace cg::flow
 		SpecialSummonAction::xyz_materials_type& selection,
 		const HandleTable& handles,
 		const state::State& state,
-		const execution::EffectExecutor& executor,
-		const std::span<const domain::CardCode> used
+		const execution::EffectExecutor& executor
 	) noexcept -> result_type<XyzSummonPlan>
 	{
 		const auto* script = executor.card_set().find_script(*source.get().code());
@@ -38,8 +37,8 @@ namespace cg::flow
 			return fail(domain::RejectReason::INVALID_TARGET, "invalid xyz source or route");
 		}
 
-		const auto limited = SpecialSummonProcedure::check_script_limit(*script, action.route, source, state::Query{state}, used);
-		if (!limited)
+		const auto limited = SpecialSummonProcedure::check_script_limit(*script, action.route, source, state);
+		if (!limited.has_value())
 		{
 			return std::unexpected{limited.error()};
 		}
@@ -87,31 +86,157 @@ namespace cg::flow
 			selection.cards[index] = *handles.handle_of(materials[index]);
 		}
 
-		return XyzSummonPlan
-		{
-				.card = source,
-				.placement = action.placement,
-				.materials = std::move(materials),
-				.limit = *limited ? std::optional{action.route} : std::nullopt
-		};
+		return XyzSummonPlan{XyzSummonPlan::Submission
+				{
+						.card = source,
+						.placement = action.placement,
+						.materials = std::move(materials),
+						.limit = *limited ? std::optional{action.route} : std::nullopt
+				}};
 	}
 
-	auto XyzSummonProcedure::place(XyzSummonPlan& plan, state::State& state) noexcept -> result_type<SummonPlacement>
+	auto XyzSummonProcedure::choose_target(
+		const execution::XyzSummonRules& rules,
+		const execution::DecisionDriver& decisions,
+		const domain::Player player
+	) noexcept -> execution::Task<std::optional<XyzSummonPlan>>
 	{
-		state::Modify modify{state};
-
-		if (!modify.attach_overlays(modify.acquire(plan.card), plan.materials))
+		const auto targets = rules.available_targets(player);
+		if (targets.empty())
 		{
-			return fail(domain::RejectReason::RESOLUTION_FAILED, "invalid xyz attachment");
+			co_return std::nullopt;
 		}
 
-		return SummonAttempt
+		const auto selected = co_await decisions.ask<execution::CardSelectionDecision>(
+			{
+					.player = player,
+					.kind = execution::CardSelectionKind::OWN_EXTRA_DECK,
+					.min = 1,
+					.max = 1,
+					.candidates = targets
+			}
+		);
+		if (!selected)
 		{
-				.card = plan.card,
+			co_return std::nullopt;
+		}
+
+		co_return XyzSummonPlan{XyzSummonPlan::Choice
+				{
+						.player = player,
+						.target = state::CardRelation{*selected->begin()}
+				}};
+	}
+
+	auto XyzSummonProcedure::place(
+		XyzSummonPlan& plan,
+		state::State& state,
+		const execution::EffectExecutor& executor,
+		const execution::DecisionDriver& decisions
+	) noexcept -> execution::Task<result_type<SummonPlacement>>
+	{
+		auto* submitted = std::get_if<XyzSummonPlan::Submission>(&plan.input);
+		const auto card = submitted ? submitted->card : std::get<XyzSummonPlan::Choice>(plan.input).target.card();
+		state::reference_slots_type materials;
+		std::optional<domain::AnyMonsterPlacement> placement;
+		std::optional<dsl::SpecialSummonRoute> limit;
+		if (submitted)
+		{
+			materials = std::move(submitted->materials);
+			placement = submitted->placement;
+			limit = submitted->limit;
+		}
+		else
+		{
+			const auto& choice = std::get<XyzSummonPlan::Choice>(plan.input);
+			if (!choice.target.related())
+			{
+				co_return SummonSkipped{};
+			}
+
+			const auto player = choice.player;
+			const execution::XyzSummonRules rules{state, executor.card_set(), executor.state_resolver(), executor.interpreter()};
+			const auto procedures = rules.available_procedures(player, card);
+			if (procedures.empty())
+			{
+				co_return SummonSkipped{};
+			}
+
+			const auto* selected = &procedures.front();
+			if (procedures.size() > 1)
+			{
+				const auto index = co_await decisions.ask<execution::XyzProcedureDecision>(
+					{
+							.player = player,
+							.card = card,
+							.candidates = procedures
+					}
+				);
+				if (!index.has_value())
+				{
+					co_return fail(domain::RejectReason::RESOLUTION_FAILED, "invalid xyz procedure");
+				}
+
+				selected = &procedures[*index];
+			}
+
+			const auto indices = co_await decisions.ask<execution::XyzMaterialDecision>(
+				{
+						.player = player,
+						.card = card,
+						.route = selected->route,
+						.selection = selected->selection
+				}
+			);
+			if (indices.empty())
+			{
+				co_return fail(domain::RejectReason::RESOLUTION_FAILED, "invalid xyz materials");
+			}
+
+			for (const state::Query query{state};
+			     const auto index: indices)
+			{
+				const auto* material = query.select_location_card(player, selected->selection.requirement.candidates[index]);
+				if (!material)
+				{
+					co_return fail(domain::RejectReason::RESOLUTION_FAILED, "missing xyz material");
+				}
+
+				materials.emplace_back(*material);
+			}
+
+			execution::ExtraSummonRules::order_materials(materials);
+			const auto& script = *executor.card_set().find_script(selected->route.code);
+			if (dsl::limited_per_turn(script.summons[selected->route.index]))
+			{
+				limit = selected->route;
+			}
+		}
+
+		if (state::Modify modify{state};
+			!modify.attach_overlays(modify.acquire(card), materials))
+		{
+			co_return fail(domain::RejectReason::RESOLUTION_FAILED, "invalid xyz attachment");
+		}
+
+		if (!placement.has_value())
+		{
+			auto chosen = co_await SpecialSummonProcedure::choose_extra_placement(state, card, decisions);
+			if (!chosen.has_value())
+			{
+				co_return std::unexpected{std::move(chosen.error())};
+			}
+
+			placement = *chosen;
+		}
+
+		co_return SummonAttempt
+		{
+				.card = card,
 				.method = domain::SummonMethod::XYZ,
-				.from = SpecialSummonProcedure::place_monster(state, plan.card, plan.placement),
-				.materials = std::move(plan.materials),
-				.limit = plan.limit
+				.from = SpecialSummonProcedure::place_monster(state, card, *placement),
+				.materials = std::move(materials),
+				.limit = limit
 		};
 	}
 }

@@ -19,7 +19,7 @@ namespace cg::flow
 
 	public:
 		// v15:增加效果后连接选材,校验目标、必选项和有序候选
-		constexpr static std::uint32_t current_version = 15;
+		constexpr static std::uint32_t current_version = 16;
 
 		class Initialize {};
 

@@ -109,8 +109,6 @@ namespace cg::flow
 			bool normal_summoned = false;
 			// 本回合是否已进入过战斗阶段
 			bool entered_battle_phase = false;
-			// 仅保存效果外手续的卡名限次,未分类效果沿用实例的效果使用记录
-			std::array<std::vector<domain::CardCode>, 2> limited_special_summons;
 			// 本回合已攻击过的怪兽
 			std::vector<state::reference_slot_type> attacked_monsters;
 		};

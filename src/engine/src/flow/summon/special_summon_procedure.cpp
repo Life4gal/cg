@@ -1,6 +1,7 @@
 #include <cg/flow/summon/special_summon_procedure.hpp>
 
 #include <algorithm>
+#include <array>
 #include <ranges>
 
 #include <cg/state/modify.hpp>
@@ -8,6 +9,7 @@
 #include <cg/execution/context.hpp>
 #include <cg/execution/effect_executor.hpp>
 #include <cg/execution/movement.hpp>
+#include <cg/execution/summon/extra_summon_rules.hpp>
 
 namespace cg::flow
 {
@@ -15,16 +17,17 @@ namespace cg::flow
 		const dsl::CardScript& script,
 		const dsl::SpecialSummonRoute& route,
 		const state::reference_slot_type source,
-		const state::Query& query,
-		const std::span<const domain::CardCode> used
+		const state::State& state
 	) noexcept -> result_type<bool>
 	{
 		using enum domain::RejectReason;
 
+		const state::Query query{state};
+
 		if (const auto* rule = std::get_if<dsl::SummonProcedureRef>(&route))
 		{
 			const auto limited = dsl::limited_per_turn(script.summons[rule->index]);
-			if (limited && std::ranges::contains(used, rule->code))
+			if (limited && query.used_summon_procedure(source.get().controller(), rule->code))
 			{
 				return fail(ALREADY_PERFORMED, "special summon limit reached");
 			}
@@ -51,8 +54,7 @@ namespace cg::flow
 		const SpecialSummonAction::input_type& parameters,
 		const HandleTable& handles,
 		const state::State& state,
-		const execution::EffectExecutor& executor,
-		const std::span<const domain::CardCode> used
+		const execution::EffectExecutor& executor
 	) noexcept -> result_type<ScriptSpecialSummonPlan>
 	{
 		using enum domain::RejectReason;
@@ -70,9 +72,8 @@ namespace cg::flow
 			return fail(INVALID_TARGET, "invalid special summon route or inputs");
 		}
 
-		const state::Query query{state};
 
-		const auto limited = check_script_limit(*script, action.route, source, query, used);
+		const auto limited = check_script_limit(*script, action.route, source, state);
 		if (!limited)
 		{
 			return std::unexpected{limited.error()};
@@ -97,7 +98,8 @@ namespace cg::flow
 		{
 			return fail(WRONG_POSITION, "invalid special summon position");
 		}
-		if (!query.is_location_empty(player, domain::MonsterLocation{destination->column}))
+		if (const state::Query query{state};
+			!query.is_location_empty(player, domain::MonsterLocation{destination->column}))
 		{
 			return fail(ZONE_OCCUPIED, "special summon zone occupied");
 		}
@@ -191,6 +193,47 @@ namespace cg::flow
 
 		events.group_from(first);
 		events.break_effect(events.size());
+	}
+
+	auto SpecialSummonProcedure::choose_extra_placement(
+		const state::State& state,
+		const state::reference_slot_type card,
+		const execution::DecisionDriver& decisions
+	) noexcept -> execution::Task<result_type<domain::AnyMonsterPlacement>>
+	{
+		const auto player = card.get().controller();
+		const auto slots = execution::ExtraSummonRules::collect_field_occupancy(state, player).destinations({});
+		if (slots.empty())
+		{
+			co_return fail(domain::RejectReason::RESOLUTION_FAILED, "no extra deck destination after moving materials");
+		}
+
+		const auto location = co_await decisions.ask<execution::MonsterLocationDecision>(
+			{
+					.player = player,
+					.card = execution::Card{card},
+					.candidates = slots
+			}
+		);
+		if (!location.has_value())
+		{
+			co_return fail(domain::RejectReason::RESOLUTION_FAILED, "invalid extra deck destination");
+		}
+
+		constexpr std::array positions{domain::Position::FACE_UP_ATTACK, domain::Position::FACE_UP_DEFENSE};
+		const auto position = co_await decisions.ask<execution::MonsterPositionDecision>(
+			{
+					.player = player,
+					.card = execution::Card{card},
+					.candidates = positions
+			}
+		);
+		if (!position.has_value())
+		{
+			co_return fail(domain::RejectReason::RESOLUTION_FAILED, "invalid extra deck position");
+		}
+
+		co_return domain::make_placement(*location, *position);
 	}
 
 	auto SpecialSummonProcedure::place_monster(state::State& state, const state::reference_slot_type card, const domain::AnyMonsterPlacement& placement) noexcept -> domain::Placement

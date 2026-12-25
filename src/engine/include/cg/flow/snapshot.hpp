@@ -151,6 +151,8 @@ namespace cg::flow
 			std::array<state::ScriptStatePerPlayerList, 2> player_states;
 			// 持续修饰
 			LingeringModifierList lingering_modifiers;
+			// 按玩家和成功顺序保存本回合已完成的卡名限次手续
+			std::array<std::vector<domain::CardCode>, 2> limited_special_summons;
 		};
 
 		// 随机数源当前状态
@@ -184,8 +186,6 @@ namespace cg::flow
 
 		// 当前回合是否已进行通常召唤
 		bool normal_summoned;
-		// 按玩家和成功顺序保存本回合已完成的卡名限次手续
-		std::array<std::vector<domain::CardCode>, 2> limited_special_summons;
 		// 胜负(已结束时保留,否则恢复会把结束的对局救活)
 		std::optional<Outcome> outcome;
 

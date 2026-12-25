@@ -335,11 +335,33 @@ function chooseResponse(view, candidates, list, reply) {
 
 function prompt(view, question, reply, intent) {
 	const { kind, candidates, optional } = question;
-	if (kind === 'synchro_material' || kind === 'link_material') {
+	if (kind === 'xyz_procedure') {
+		controls.className = 'summon-draft';
+		controls.append(element('h2', '', '选择超量召唤手续'), cardName(view, question.card));
+		targets.get(locationKey(question.card))?.classList.add('summoning');
+		let selected;
+		const confirm = button('确认手续', () => reply([selected]), 'primary');
+		confirm.disabled = true;
+		const routes = candidates.map(({ overlay, count }, index) => {
+			const label = overlay ? '叠放超量 · 选 1 只' : '常规超量 · 选 ' + count + ' 只';
+			return button(label, () => {
+				selected = index;
+				for (const [i, route] of routes.entries()) route.setAttribute('aria-pressed', String(i === index));
+				confirm.disabled = false;
+				confirm.textContent = overlay ? '确认叠放超量' : '确认常规超量';
+			});
+		});
+		controls.append(...routes, element('small', '', '确认手续后不能改选其他手续'), confirm);
+		return;
+	}
+	if (kind === 'synchro_material' || kind === 'link_material' || kind === 'xyz_material') {
 		const { required, selected, available, complete } = question;
 		const toggle = index => intent('toggle_material', { index });
 		controls.className = 'summon-draft';
-		controls.append(element('h2', '', kind === 'link_material' ? '选择连接素材' : '选择同调素材'));
+		const title = kind === 'xyz_material'
+			? (question.overlay ? '选择叠放素材' : '选择超量素材') + ' · ' + selected.length + ' / ' + question.count
+			: kind === 'link_material' ? '选择连接素材' : '选择同调素材';
+		controls.append(element('h2', '', title));
 		targets.get(locationKey(question.card))?.classList.add('summoning');
 		highlight(available.map(index => candidates[index]), index => toggle(available[index]));
 		for (const index of selected) {

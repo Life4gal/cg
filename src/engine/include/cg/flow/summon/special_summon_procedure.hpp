@@ -1,7 +1,5 @@
 #pragma once
 
-#include <span>
-
 #include <cg/execution/event.hpp>
 
 #include <cg/flow/rejection.hpp>
@@ -10,13 +8,13 @@
 
 namespace cg::execution
 {
+	class DecisionDriver;
 	class EffectExecutor;
 }
 
 namespace cg::state
 {
 	class State;
-	class Query;
 }
 
 namespace cg::dsl
@@ -35,8 +33,7 @@ namespace cg::flow
 			const dsl::CardScript& script,
 			const dsl::SpecialSummonRoute& route,
 			state::reference_slot_type source,
-			const state::Query& query,
-			std::span<const domain::CardCode> used
+			const state::State& state
 		) noexcept -> result_type<bool>;
 
 		[[nodiscard]] static auto prepare(
@@ -45,8 +42,7 @@ namespace cg::flow
 			const SpecialSummonAction::input_type& parameters,
 			const HandleTable& handles,
 			const state::State& state,
-			const execution::EffectExecutor& executor,
-			std::span<const domain::CardCode> used
+			const execution::EffectExecutor& executor
 		) noexcept -> result_type<ScriptSpecialSummonPlan>;
 
 		[[nodiscard]] static auto place(
@@ -58,6 +54,13 @@ namespace cg::flow
 
 		// 同调和连接先将直接素材同批送墓,再进入放置时点
 		static auto send_materials(state::State& state, const state::reference_slots_type& materials, domain::Reason reason, execution::PendingEventList& events) noexcept -> void;
+
+		// 效果后同调和超量均在素材离场后按实际空位选择落点与表侧表示
+		[[nodiscard]] static auto choose_extra_placement(
+			const state::State& state,
+			state::reference_slot_type card,
+			const execution::DecisionDriver& decisions
+		) noexcept -> execution::Task<result_type<domain::AnyMonsterPlacement>>;
 
 		// 各类特召支付或处理素材后共用,只移动到已选落点,返回实际出场前的位置
 		[[nodiscard]] static auto place_monster(state::State& state, state::reference_slot_type card, const domain::AnyMonsterPlacement& placement) noexcept -> domain::Placement;

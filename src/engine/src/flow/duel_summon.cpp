@@ -250,13 +250,13 @@ namespace cg::flow
 		// 次数只在召唤成立后登记,与是否开放宣言窗口无关
 		if (attempt.limit)
 		{
-			const auto player = turn_.turn_player();
 			if (const auto* rule = std::get_if<dsl::SummonProcedureRef>(&*attempt.limit))
 			{
-				turn_state_.limited_special_summons[std::to_underlying(player)].push_back(rule->code);
+				modify.record_summon_procedure(card.get().controller(), rule->code);
 			}
 			else
 			{
+				const auto player = turn_.turn_player();
 				const auto& effect = *executor_.card_set().find_effect(std::get<dsl::EffectRef>(*attempt.limit));
 
 				modify.record_use(state::CardRelation{card}, player, effect);

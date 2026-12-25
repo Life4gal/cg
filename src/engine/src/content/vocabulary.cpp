@@ -104,6 +104,14 @@ namespace cg::content
 			"是否存在必须使用发动来源作为素材的同调手续"
 		);
 		do_register(
+			"can_xyz_summon",
+			dsl::PrimitiveKind::PREDICATE,
+			{dsl::Phase::REQUIRE},
+			{},
+			type_id("bool"),
+			"是否能用自己场上的怪兽进行超量召唤"
+		);
+		do_register(
 			"has_defense",
 			dsl::PrimitiveKind::PREDICATE,
 			all_phases,
@@ -1073,6 +1081,14 @@ namespace cg::content
 			},
 			type_id("void"),
 			"本环处理后立即进行必须使用发动来源作为素材的同调召唤"
+		);
+		do_register(
+			"xyz_summon_after_resolution",
+			dsl::PrimitiveKind::ACTION,
+			{dsl::Phase::RESOLVE},
+			{},
+			type_id("void"),
+			"本环处理后立即用自己场上的怪兽进行超量召唤"
 		);
 
 		// ---------------- STATIC ----------------

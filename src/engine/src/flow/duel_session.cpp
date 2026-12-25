@@ -385,6 +385,14 @@ namespace cg::flow
 					{
 						return {.card = to_handle(question.card), .selection = question.selection.get()};
 					},
+					[&](const execution::XyzProcedureDecision& question) noexcept -> DecisionRequest::XyzProcedureDecision
+					{
+						return {.card = to_handle(question.card), .candidates = {question.candidates.begin(), question.candidates.end()}};
+					},
+					[&](const execution::XyzMaterialDecision& question) noexcept -> DecisionRequest::XyzMaterialDecision
+					{
+						return {.card = to_handle(question.card), .route = question.route, .selection = question.selection.get()};
+					},
 			},
 			*wait_.question()
 		);

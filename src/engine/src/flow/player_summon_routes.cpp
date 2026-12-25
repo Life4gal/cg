@@ -16,7 +16,6 @@ namespace cg::flow
 	{
 		const auto& duel = session_.get().duel_;
 		const auto player = builder_.viewer();
-		const auto& used = duel.turn_state_.limited_special_summons[std::to_underlying(player)];
 
 		const state::Query query{duel.state()};
 		const auto& interpreter = duel.executor_.interpreter();
@@ -41,7 +40,7 @@ namespace cg::flow
 			const auto project = [&](const dsl::SpecialSummonRoute& route) noexcept -> void
 			{
 				const auto* spec = script->find_special_summon(route);
-				if (spec == nullptr || !SpecialSummonProcedure::check_script_limit(*script, route, card, query, used))
+				if (spec == nullptr || !SpecialSummonProcedure::check_script_limit(*script, route, card, duel.state()))
 				{
 					return;
 				}
@@ -152,7 +151,7 @@ namespace cg::flow
 				}
 				else if (const auto* xyz = std::get_if<dsl::XyzProcedure>(&procedure))
 				{
-					if (!SpecialSummonProcedure::check_script_limit(*script, route, card, query, used))
+					if (!SpecialSummonProcedure::check_script_limit(*script, route, card, duel.state()))
 					{
 						continue;
 					}

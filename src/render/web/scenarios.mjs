@@ -83,6 +83,21 @@ export const scenarios = new Map([
 			],
 		},
 	}],
+	['wonder', {
+		cards: ['tests/cards', 'cards'],
+		decks: [Array(8).fill(judgment), [73860462, setup, setup, setup, setup, cyber, cyber, ufo, ufo, antares]],
+		extra_decks: [[], [nova, infinity, infinity]],
+		guide: {
+			title: '奇妙超量 · 对方回合的超量召唤',
+			steps: [
+				'先手盖放神之宣告并结束回合。后手盖放奇妙超量，发动“超量演练 · 铺场”，先手放过。',
+				'后手选齐五只怪兽，依次放置。用两只电子龙超量召唤新星，先手放过。后手结束回合。',
+				'先手尝试结束主要阶段，后手发动奇妙超量。先手可用神之宣告无效陷阱发动，本次先放过。',
+				'后手选一张无限，再确认常规或叠放手续。选材可以撤回，确认手续后不能改选另一条。',
+				'选择落点和表示形式。此时先手可以无效召唤。放过后，点击素材数量检查素材及持有者。',
+			],
+		},
+	}],
 	['infinity', {
 		cards: ['tests/cards', 'cards'],
 		decks: [[...Array(4).fill(judgment), ...Array(4).fill(55144522)], [setup, setup, setup, setup, setup, cyber, cyber, ufo, ufo, antares]],

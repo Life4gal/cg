@@ -407,6 +407,32 @@ namespace cg::flow
 
 							return PlayerDecisionView::LinkMaterialDecision{.card = *card, .selection = question.selection.get()};
 						},
+						[&](const execution::XyzProcedureDecision& question) noexcept -> std::optional<PlayerDecisionView::Payload>
+						{
+							const auto card = locate(query, question.player, question.card, true);
+							if (!card.has_value())
+							{
+								return std::nullopt;
+							}
+
+							PlayerDecisionView::XyzProcedureDecision result{.card = *card, .candidates = {}};
+							for (const auto& choice: question.candidates)
+							{
+								result.candidates.push_back(choice.selection.requirement);
+							}
+
+							return result;
+						},
+						[&](const execution::XyzMaterialDecision& question) noexcept -> std::optional<PlayerDecisionView::Payload>
+						{
+							const auto card = locate(query, question.player, question.card, true);
+							if (!card.has_value())
+							{
+								return std::nullopt;
+							}
+
+							return PlayerDecisionView::XyzMaterialDecision{.card = *card, .selection = question.selection.get()};
+						},
 				},
 				decision
 			);

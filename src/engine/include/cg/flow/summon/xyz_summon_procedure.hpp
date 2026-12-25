@@ -2,6 +2,9 @@
 
 #include <cg/flow/summon/special_summon_procedure.hpp>
 
+#include <cg/execution/decision_driver.hpp>
+#include <cg/execution/summon/xyz_summon_rules.hpp>
+
 namespace cg::flow
 {
 	class XyzSummonProcedure
@@ -14,11 +17,21 @@ namespace cg::flow
 			SpecialSummonAction::xyz_materials_type& selection,
 			const HandleTable& handles,
 			const state::State& state,
-			const execution::EffectExecutor& executor,
-			std::span<const domain::CardCode> used
+			const execution::EffectExecutor& executor
 		) noexcept -> result_type<XyzSummonPlan>;
 
+		[[nodiscard]] static auto choose_target(
+			const execution::XyzSummonRules& rules,
+			const execution::DecisionDriver& decisions,
+			domain::Player player
+		) noexcept -> execution::Task<std::optional<XyzSummonPlan>>;
+
 		// 先附着素材腾出格位,再放置目标,召唤是否成立由共用的宣言和响应流程决定
-		[[nodiscard]] static auto place(XyzSummonPlan& plan, state::State& state) noexcept -> result_type<SummonPlacement>;
+		[[nodiscard]] static auto place(
+			XyzSummonPlan& plan,
+			state::State& state,
+			const execution::EffectExecutor& executor,
+			const execution::DecisionDriver& decisions
+		) noexcept -> execution::Task<result_type<SummonPlacement>>;
 	};
 }

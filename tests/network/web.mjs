@@ -48,14 +48,14 @@ try {
 	if (scenario) {
 		assert.deepEqual(Object.keys(guide).sort(), ['steps', 'title']);
 		assert.ok(guide.steps.length >= 3);
-		const extra = { special: [], infinity: [], link: [], ip: [], synchro: [44508094, 44508094], formula: [50091196, 44508094, 44508094] };
+		const extra = { special: [], infinity: [], wonder: [], link: [], ip: [], synchro: [44508094, 44508094], formula: [50091196, 44508094, 44508094] };
 		const cards = state => state.view.zones.find(zone => zone.zone === 'extra_deck' && zone.player === 'first').cards;
 		assert.deepEqual(cards(opening).map(card => card.code), extra[scenario]);
 		const waiting = await right.receive();
 		assert.deepEqual(cards(waiting), []);
 		if (scenario === 'link' || scenario === 'ip') {
 			await checkLink(left, right, opening, waiting, second);
-		} else if (scenario === 'infinity') {
+		} else if (scenario === 'infinity' || scenario === 'wonder') {
 			await checkInfinity(left, right, opening, waiting, second);
 		}
 		const texts = JSON.parse(await readFile(new URL('../assets/cards.zh-CN.json', import.meta.url), 'utf8'));
@@ -92,7 +92,7 @@ try {
 	}
 	assert.equal((await stopped)[0], 0);
 	await Promise.all([closed, right.closed, current.closed]);
-	const steps = { infinity: 30, link: 23, ip: 29 };
+	const steps = { infinity: 30, link: 23, ip: 29, wonder: 35 };
 	assert.deepEqual(replay, { session: 1, steps: steps[scenario] ?? (scenario ? 3 : 8), errors: 0 });
 	await assert.rejects(fetch(first.origin));
 } finally {
@@ -156,6 +156,11 @@ async function checkInfinity(left, right, opening, waiting, second) {
 	const hand = state => state.view.zones.find(zone => zone.zone === 'hand' && zone.player === 'first').cards;
 	choose(left, opening, item => item.kind === 'set_spell_trap' && hand(opening)[item.card.index].code === 41420027);
 	choose(left, await left.receive(), item => item.kind === 'advance_phase' && item.destination === 'end');
+	if (scenario === 'wonder') {
+		const turn = await right.receive(main);
+		const cards = turn.view.zones.find(zone => zone.zone === 'hand' && zone.player === 'second').cards;
+		choose(right, turn, item => item.kind === 'set_spell_trap' && cards[item.card.index].code === 73860462);
+	}
 	choose(right, await right.receive(main), item => item.kind === 'activate');
 	right.intent(await right.receive(question('field_location')), 'reply', { indices: [0] });
 	await respond([]);
@@ -193,6 +198,44 @@ async function checkInfinity(left, right, opening, waiting, second) {
 	await respond([]);
 	const both = await right.receive(main);
 	assert.equal(both.special_summonable.length, 2);
+	if (scenario === 'wonder') {
+		choose(right, both, item => item.kind === 'advance_phase' && item.destination === 'end');
+		const turn = await left.receive(state => !state.locked && state.view.turn_player === 'first' && state.view.phase === 'main_1' && state.options.length);
+		choose(left, turn, item => item.kind === 'advance_phase' && item.destination === 'end');
+		right.intent(await right.receive(question('chain_response')), 'reply', { indices: [0] });
+		await respond([]);
+		const targets = await right.receive(question('card_selection'));
+		assert.deepEqual(targets.pending.candidates.map(card => card.index), [0, 1]);
+		right.intent(targets, 'reply', { indices: [1] });
+		const routes = await right.receive(question('xyz_procedure'));
+		assert.equal(routes.pending.card.index, 1);
+		assert.deepEqual(routes.pending.candidates.map(route => [route.overlay, route.count]), [[false, 3], [true, 1]]);
+		right.intent(routes, 'reply', { indices: [1] });
+		const material = await right.receive(question('xyz_material'));
+		assert.deepEqual(material.pending.selected, []);
+		assert.deepEqual(material.pending.available, [0]);
+		const selected = await edit(material, 'toggle_material', { index: 0 });
+		assert.ok(selected.pending.complete);
+		assert.deepEqual((await edit(selected, 'toggle_material', { index: 0 })).pending, material.pending);
+		const previous = right;
+		right = await attach(second);
+		await previous.closed;
+		const restored = await right.receive(question('xyz_material'));
+		assert.deepEqual(restored.pending, material.pending);
+		right.intent(await edit(restored, 'toggle_material', { index: 0 }), 'confirm');
+		right.intent(await right.receive(question('field_location')), 'reply', { indices: [0] });
+		right.intent(await right.receive(question('monster_position')), 'reply', { indices: [1] });
+		await respond([]);
+		const landed = state => !state.locked && state.view.field.some(slot => slot.card?.code === infinity);
+		for (const state of [await right.receive(landed), await left.receive(landed)]) {
+			const host = state.view.field.find(slot => slot.card?.code === infinity);
+			assert.equal(host.card.position, 'face_up_defense');
+			assert.deepEqual(host.overlays.map(item => item.code), [cyber, cyber, nova]);
+		}
+		right.close();
+		await right.closed;
+		return;
+	}
 	const start = await edit(both, 'begin_special_summon', { index: 1 });
 	assert.equal(start.draft.card.index, 1);
 	const routes = start.draft.routes.map(route => route.method);

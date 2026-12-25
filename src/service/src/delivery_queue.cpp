@@ -55,6 +55,16 @@ namespace cg::service
 							// 素材列表已计入场地格位
 							return size_type{0};
 						}
+						else if constexpr (std::is_same_v<Decision, flow::PlayerDecisionView::XyzProcedureDecision>)
+						{
+							auto size = storage(decision.candidates);
+							for (const auto& requirement: decision.candidates)
+							{
+								size += storage(requirement.candidates);
+							}
+
+							return size;
+						}
 						else if constexpr (requires { decision.selection.requirement; })
 						{
 							return storage(decision.selection.requirement.candidates);

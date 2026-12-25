@@ -18,6 +18,8 @@
 #include <cg/execution/event.hpp>
 #include <cg/execution/value.hpp>
 #include <cg/execution/summon/synchro.hpp>
+#include <cg/execution/summon/xyz_procedure_choice.hpp>
+#include <cg/execution/summon/xyz.hpp>
 #include <cg/execution/summon/link.hpp>
 
 namespace cg::execution
@@ -218,6 +220,25 @@ namespace cg::execution
 		std::reference_wrapper<const LinkSelection> selection;
 	};
 
+	class XyzProcedureDecision
+	{
+	public:
+		using candidates_type = std::span<const XyzProcedureChoice>;
+
+		domain::Player player;
+		state::reference_slot_type card;
+		candidates_type candidates;
+	};
+
+	class XyzMaterialDecision
+	{
+	public:
+		domain::Player player;
+		state::reference_slot_type card;
+		dsl::SummonProcedureRef route;
+		std::reference_wrapper<const XyzSelection> selection;
+	};
+
 	// ==========================================================================================================
 	// 玩家决策
 	// ==========================================================================================================
@@ -232,7 +253,9 @@ namespace cg::execution
 				SpellTrapLocationDecision,
 				MonsterPositionDecision,
 				SynchroMaterialDecision,
-				LinkMaterialDecision
+				LinkMaterialDecision,
+				XyzProcedureDecision,
+				XyzMaterialDecision
 			>
 	{
 	public:
@@ -250,6 +273,8 @@ namespace cg::execution
 			MONSTER_POSITION = utility::variant_index_v<MonsterPositionDecision, Decision>,
 			SYNCHRO_MATERIAL = utility::variant_index_v<SynchroMaterialDecision, Decision>,
 			LINK_MATERIAL = utility::variant_index_v<LinkMaterialDecision, Decision>,
+			XYZ_PROCEDURE = utility::variant_index_v<XyzProcedureDecision, Decision>,
+			XYZ_MATERIAL = utility::variant_index_v<XyzMaterialDecision, Decision>,
 		};
 
 		[[nodiscard]] constexpr auto kind() const noexcept -> Kind

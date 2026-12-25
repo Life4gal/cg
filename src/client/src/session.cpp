@@ -34,20 +34,7 @@ namespace cg::client
 				return false;
 			}
 
-			if (const auto* overlays = std::get_if<flow::PlayerDecisionView::OverlaySelectionDecision>(&decision.payload);
-				overlays && !overlays->valid_for(view))
-			{
-				return false;
-			}
-
-			if (const auto* synchro = std::get_if<flow::PlayerDecisionView::SynchroMaterialDecision>(&decision.payload);
-				synchro && !synchro->valid_for(view))
-			{
-				return false;
-			}
-
-			if (const auto* link = std::get_if<flow::PlayerDecisionView::LinkMaterialDecision>(&decision.payload);
-				link && !link->valid_for(view))
+			if (!decision.valid_for(view))
 			{
 				return false;
 			}
@@ -143,6 +130,12 @@ namespace cg::client
 		return question ? std::get_if<flow::PlayerDecisionView::SynchroMaterialDecision>(&question->payload) : nullptr;
 	}
 
+	auto Session::xyz_material_question() const noexcept -> const flow::PlayerDecisionView::XyzMaterialDecision*
+	{
+		const auto* question = pending();
+		return question ? std::get_if<flow::PlayerDecisionView::XyzMaterialDecision>(&question->payload) : nullptr;
+	}
+
 	auto Session::link_material_question() const noexcept -> const flow::PlayerDecisionView::LinkMaterialDecision*
 	{
 		const auto* question = pending();
@@ -170,33 +163,51 @@ namespace cg::client
 
 	auto Session::material_choices() const noexcept -> std::vector<std::size_t>
 	{
-		const auto* synchro = synchro_material_question();
-		const auto* link = link_material_question();
-		if (!synchro && !link)
+		const auto available = [&](const auto& selection) noexcept
 		{
-			return {};
-		}
+			// 连接值可能有多种分配,已经能确认的组仍可能允许追加素材
+			const auto& candidates = selection.requirement.candidates;
 
-		// 连接值可能有多种分配,已经能确认的组仍可能允许追加素材
-		const auto count = synchro ? synchro->selection.requirement.candidates.size() : link->selection.requirement.candidates.size();
-		std::vector<std::size_t> result;
-		for (auto index = 0uz; index < count; ++index)
-		{
-			if (std::ranges::contains(materials_, index))
+			std::vector<std::size_t> result;
+			for (auto index = 0uz; index < candidates.size(); ++index)
 			{
-				continue;
+				if (std::ranges::contains(materials_, index))
+				{
+					continue;
+				}
+				auto trial = materials_;
+				if constexpr (requires { candidates[index].tuner; })
+				{
+					trial.insert(candidates[index].tuner ? trial.begin() : trial.end(), index);
+				}
+				else
+				{
+					trial.push_back(index);
+				}
+
+				if (selection.can_finish(trial))
+				{
+					result.push_back(index);
+				}
 			}
 
-			auto trial = materials_;
-			const auto tuner = synchro && synchro->selection.requirement.candidates[index].tuner;
-			trial.insert(tuner ? trial.begin() : trial.end(), index);
-			if (synchro ? synchro->selection.can_finish(trial) : link->selection.can_finish(trial))
-			{
-				result.push_back(index);
-			}
+			return result;
+		};
+
+		if (const auto* synchro = synchro_material_question())
+		{
+			return available(synchro->selection);
+		}
+		if (const auto* xyz = xyz_material_question())
+		{
+			return available(xyz->selection);
+		}
+		if (const auto* link = link_material_question())
+		{
+			return available(link->selection);
 		}
 
-		return result;
+		return {};
 	}
 
 	auto Session::toggle_material(const std::size_t index) noexcept -> bool
@@ -204,8 +215,8 @@ namespace cg::client
 		const auto* synchro = synchro_material_question();
 		const auto* link = link_material_question();
 		if (
-			(!synchro && !link) ||
-			index == (synchro ? synchro->selection.required : link->selection.required)
+			(synchro && index == synchro->selection.required) ||
+			(link && index == link->selection.required)
 		)
 		{
 			return false;
@@ -242,9 +253,16 @@ namespace cg::client
 		{
 			return synchro->selection.accepts(materials_);
 		}
+		if (const auto* xyz = xyz_material_question())
+		{
+			return xyz->selection.accepts(materials_);
+		}
+		if (const auto* link = link_material_question())
+		{
+			return link->selection.accepts(materials_);
+		}
 
-		const auto* link = link_material_question();
-		return link && link->selection.accepts(materials_);
+		return false;
 	}
 
 	auto Session::should_pass(const Timing timing) const noexcept -> bool

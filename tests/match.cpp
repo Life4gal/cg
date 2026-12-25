@@ -593,7 +593,7 @@ TEST_CASE("flow::SpecialSummon 主动特召校验、宣言与成功记账")
 		REQUIRE(checked_status(replay->reply(second, replay->pending()->id, {0})) == Status::IDLE);
 		CHECK(replay->hash() == session.hash());
 		const auto failed = session.snapshot().value();
-		CHECK(failed.limited_special_summons[0].empty());
+		CHECK(failed.state.limited_special_summons[0].empty());
 		const auto& negated = failed.state.cards.at(hand[0]);
 		CHECK(domain::zone_of(negated.placement) == domain::Zone::GRAVEYARD);
 		CHECK(negated.move_provenance.reason.contains(domain::Reason::DESTROY));
@@ -602,7 +602,7 @@ TEST_CASE("flow::SpecialSummon 主动特召校验、宣言与成功记账")
 		action.card = hand[1];
 		REQUIRE(checked_status(session.start(action)) == Status::IDLE);
 		reveal();
-		CHECK(session.snapshot()->limited_special_summons[0] == std::vector{alternative});
+		CHECK(session.snapshot()->state.limited_special_summons[0] == std::vector{alternative});
 	}
 	SUBCASE("特召成功后激流葬立即破坏,同名次数保留且可苏生")
 	{
@@ -621,7 +621,7 @@ TEST_CASE("flow::SpecialSummon 主动特召校验、宣言与成功记账")
 		action.card = hand[1];
 		reject(action, Reason::ALREADY_PERFORMED);
 		auto invalid = checkpoint.snapshot;
-		invalid.limited_special_summons[0].push_back(alternative);
+		invalid.state.limited_special_summons[0].push_back(alternative);
 		CHECK_FALSE(session.restore(invalid).has_value());
 		REQUIRE(session.restore(checkpoint.snapshot).has_value());
 		reject(action, Reason::ALREADY_PERFORMED);
@@ -634,7 +634,7 @@ TEST_CASE("flow::SpecialSummon 主动特召校验、宣言与成功记账")
 		CHECK(session.snapshot()->state.cards.at(hand[0]).summon_record.method == domain::SummonMethod::EFFECT_SPECIAL);
 		CHECK(flow::MatchReplay::run(103, cards, record, &checkpoint).value()->hash() == session.hash());
 		auto tampered = checkpoint;
-		tampered.snapshot.limited_special_summons[0].clear();
+		tampered.snapshot.state.limited_special_summons[0].clear();
 		const auto mismatch = flow::MatchReplay::run(104, cards, record, &tampered);
 		REQUIRE_FALSE(mismatch.has_value());
 		CHECK(mismatch.error().reason == flow::MatchReplay::Mismatch::STATE);
@@ -653,7 +653,7 @@ TEST_CASE("flow::SpecialSummon 主动特召校验、宣言与成功记账")
 		REQUIRE(checked_status(session.start(flow::AdvancePhaseAction{domain::Phase::END})) == Status::IDLE);
 		REQUIRE(checked_status(session.start(flow::AdvancePhaseAction{})) == Status::IDLE);
 		CHECK(session.snapshot()->turn_player == second);
-		CHECK(session.snapshot()->limited_special_summons[0].empty());
+		CHECK(session.snapshot()->state.limited_special_summons[0].empty());
 	}
 	SUBCASE("电子龙在主要阶段二按未分类效果主动出场,召唤无效后可再试")
 	{
@@ -675,7 +675,7 @@ TEST_CASE("flow::SpecialSummon 主动特召校验、宣言与成功记账")
 		REQUIRE(checked_status(session.start(action)) == Status::IDLE);
 		const auto result = session.snapshot().value();
 		CHECK(result.state.cards.at(hand[1]).summon_record.method == domain::SummonMethod::EFFECT_SPECIAL);
-		CHECK(result.limited_special_summons[0].empty());
+		CHECK(result.state.limited_special_summons[0].empty());
 		CHECK_FALSE(result.normal_summoned);
 	}
 	CHECK(flow::MatchReplay::run(105, cards, record).value()->hash() == session.hash());
@@ -799,7 +799,7 @@ TEST_CASE("flow::SpecialSummon 未分类效果按支付后的来源记录出场,
 	CHECK(summoned.summon_record.materials.empty());
 	CHECK(summoned.move_provenance.reason.contains(domain::Reason::SUMMON));
 	CHECK(result.state.cards.at(hand[1]).move_provenance.reason.contains(domain::Reason::DISCARD));
-	CHECK(result.limited_special_summons[0].empty());
+	CHECK(result.state.limited_special_summons[0].empty());
 	REQUIRE(summoned.effect_uses.size() == 1);
 	CHECK(summoned.effect_uses.front().count == 1);
 	REQUIRE(session.restore(result).has_value());

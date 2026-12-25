@@ -19,6 +19,7 @@ namespace cg::execution::primitives
 			write(dsl::Primitive::CAN_LINK_SUMMON, &can_link_summon);
 			write(dsl::Primitive::CAN_NORMAL_SUMMON, &can_normal_summon);
 			write(dsl::Primitive::CAN_SYNCHRO_SUMMON, &can_synchro_summon);
+			write(dsl::Primitive::CAN_XYZ_SUMMON, &can_xyz_summon);
 			write(dsl::Primitive::HAS_DEFENSE, &has_defense);
 			write(dsl::Primitive::HAS_FREE_MAIN_MONSTER_ZONE, &has_free_main_monster_zone);
 			write(dsl::Primitive::HAS_LEVEL, &has_level);
@@ -117,6 +118,7 @@ namespace cg::execution::primitives
 			write(dsl::Primitive::SET_STATE_CARD, &set_state_card);
 			write(dsl::Primitive::SHUFFLE_DECK, &shuffle_deck);
 			write(dsl::Primitive::SYNCHRO_SUMMON_AFTER_RESOLUTION, &synchro_summon_after_resolution);
+			write(dsl::Primitive::XYZ_SUMMON_AFTER_RESOLUTION, &xyz_summon_after_resolution);
 
 			return result;
 		}();

@@ -80,6 +80,7 @@ namespace cg::state
 	public:
 		using instances_type = std::deque<CardInstance>;
 		using size_type = instances_type::size_type;
+		using summon_limits_type = std::array<std::vector<domain::CardCode>, 2>;
 
 		class QueryData
 		{
@@ -92,6 +93,7 @@ namespace cg::state
 			std::reference_wrapper<const HiddenData> hidden_data;
 			std::reference_wrapper<const std::array<ScriptStatePerPlayerList, 2>> player_states;
 			std::reference_wrapper<const LingeringModifierList> lingering_modifiers;
+			std::reference_wrapper<const summon_limits_type> limited_special_summons;
 
 		private:
 			explicit QueryData(const State& state) noexcept;
@@ -117,6 +119,7 @@ namespace cg::state
 			std::reference_wrapper<HiddenData> hidden_data;
 			std::reference_wrapper<std::array<ScriptStatePerPlayerList, 2>> player_states;
 			std::reference_wrapper<LingeringModifierList> lingering_modifiers;
+			std::reference_wrapper<summon_limits_type> limited_special_summons;
 
 		private:
 			explicit ModifyData(State& state) noexcept;
@@ -152,6 +155,9 @@ namespace cg::state
 
 		// 持续修饰
 		LingeringModifierList lingering_modifiers_;
+
+		// 本回合按玩家和卡名登记的限次召唤手续,与效果使用次数分开
+		summon_limits_type limited_special_summons_;
 
 	public:
 		explicit State(std::optional<domain::Player> viewer = std::nullopt) noexcept;

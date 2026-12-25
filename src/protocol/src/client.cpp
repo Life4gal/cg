@@ -92,19 +92,7 @@ namespace cg::protocol
 				{
 					auto decision = read_decision(pending, current.view);
 					require(decision.id.session == session && decision.player == current.view.viewer);
-
-					if (const auto* synchro = std::get_if<flow::PlayerDecisionView::SynchroMaterialDecision>(&decision.payload))
-					{
-						require(synchro->valid_for(current.view));
-					}
-					else if (const auto* link = std::get_if<flow::PlayerDecisionView::LinkMaterialDecision>(&decision.payload))
-					{
-						require(link->valid_for(current.view));
-					}
-					else if (const auto* overlays = std::get_if<flow::PlayerDecisionView::OverlaySelectionDecision>(&decision.payload))
-					{
-						require(overlays->valid_for(current.view));
-					}
+					require(decision.valid_for(current.view));
 
 					current.pending->emplace(std::move(decision));
 				}

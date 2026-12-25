@@ -94,6 +94,7 @@ namespace cg::execution::primitives
 	[[nodiscard]] handler_type can_link_summon;
 	[[nodiscard]] handler_type can_normal_summon;
 	[[nodiscard]] handler_type can_synchro_summon;
+	[[nodiscard]] handler_type can_xyz_summon;
 	[[nodiscard]] handler_type has_defense;
 	[[nodiscard]] handler_type has_free_main_monster_zone;
 	[[nodiscard]] handler_type has_level;
@@ -197,6 +198,7 @@ namespace cg::execution::primitives
 	[[nodiscard]] handler_type shuffle_deck;
 	[[nodiscard]] interactive_handler_type special_summon;
 	[[nodiscard]] handler_type synchro_summon_after_resolution;
+	[[nodiscard]] handler_type xyz_summon_after_resolution;
 
 	// ---------------- SELECT ----------------
 

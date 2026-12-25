@@ -1,0 +1,22 @@
+{
+	"identity": {
+		"trap": {"tags": ["NORMAL"]}
+	},
+	"effects": [
+		{
+			"type": "activated",
+			"activation": {"mode": "activation"},
+			"hint_timing": [
+				{"event": "NORMAL_SUMMON_SUCCESS", "side": "OPPONENT"},
+				{"event": "FLIP_SUMMON_SUCCESS", "side": "OPPONENT"},
+				{"event": "SPECIAL_SUMMON_SUCCESS", "side": "OPPONENT"},
+				{"phase": "MAIN_1", "side": "OPPONENT"},
+				{"phase": "MAIN_2", "side": "OPPONENT"}
+			],
+			"condition": {"call": "can_xyz_summon"},
+			"effect": [
+				{"call": "xyz_summon_after_resolution"}
+			]
+		}
+	]
+}

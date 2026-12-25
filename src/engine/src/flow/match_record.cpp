@@ -78,7 +78,36 @@ namespace cg::flow
 				mix(std::to_underlying(*domain::column_of(location)));
 			};
 
-			if (const auto* link = std::get_if<execution::LinkMaterialDecision>(&*pending))
+			const auto mix_xyz = [&](const dsl::SummonProcedureRef route, const execution::XyzSelection& selection) noexcept -> void
+			{
+				mix(static_cast<std::uint64_t>(route.code));
+				mix(route.index);
+				mix(selection.requirement.overlay);
+				mix(selection.requirement.count);
+				mix(selection.requirement.candidates.size());
+				for (const auto& candidate: selection.requirement.candidates)
+				{
+					slot(candidate);
+					const auto* card = query.select_location_card(pending->player(), candidate);
+					mix(duel_.handles().handle_of(*card).value().raw());
+				}
+			};
+
+			if (const auto* procedures = std::get_if<execution::XyzProcedureDecision>(&*pending))
+			{
+				mix(duel_.handles().handle_of(procedures->card).value().raw());
+				mix(procedures->candidates.size());
+				for (const auto& choice: procedures->candidates)
+				{
+					mix_xyz(choice.route, choice.selection);
+				}
+			}
+			else if (const auto* xyz = std::get_if<execution::XyzMaterialDecision>(&*pending))
+			{
+				mix(duel_.handles().handle_of(xyz->card).value().raw());
+				mix_xyz(xyz->route, xyz->selection.get());
+			}
+			else if (const auto* link = std::get_if<execution::LinkMaterialDecision>(&*pending))
 			{
 				mix(duel_.handles().handle_of(link->card).value().raw());
 				const auto& selection = link->selection.get();

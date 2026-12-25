@@ -147,6 +147,7 @@ namespace cg::client
 
 		// 正式选材待答,与下方两类主动召唤草稿独立
 		[[nodiscard]] auto synchro_material_question() const noexcept -> const flow::PlayerDecisionView::SynchroMaterialDecision*;
+		[[nodiscard]] auto xyz_material_question() const noexcept -> const flow::PlayerDecisionView::XyzMaterialDecision*;
 		[[nodiscard]] auto link_material_question() const noexcept -> const flow::PlayerDecisionView::LinkMaterialDecision*;
 		auto reset_materials() noexcept -> void;
 		[[nodiscard]] auto materials() const noexcept -> const std::vector<std::size_t>&;

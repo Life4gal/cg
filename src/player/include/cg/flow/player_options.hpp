@@ -15,6 +15,7 @@
 
 #include <cg/execution/attack_choice.hpp>
 #include <cg/execution/summon/synchro.hpp>
+#include <cg/execution/summon/xyz.hpp>
 
 #include <cg/flow/input_id.hpp>
 #include <cg/flow/action_context.hpp>
@@ -223,6 +224,55 @@ namespace cg::flow
 			}
 		};
 
+	private:
+		[[nodiscard]] static auto valid_xyz(const PlayerView& view, const CardLocation& card, const execution::XyzRequirement& requirement) noexcept -> bool
+		{
+			const auto* source = view.card_at(card);
+
+			return
+					card.is_extra_deck_card() &&
+					card.player == view.viewer &&
+					source &&
+					source->code.has_value() &&
+					source->controller == view.viewer &&
+					source->position == domain::Position::FACE_DOWN_DEFENSE &&
+					view.valid_material_candidates(requirement.candidates, std::identity{}) &&
+					requirement.can_complete({});
+		}
+
+	public:
+		class XyzProcedureDecision
+		{
+		public:
+			CardLocation card;
+			std::vector<execution::XyzRequirement> candidates;
+
+			[[nodiscard]] auto valid_for(const PlayerView& view) const noexcept -> bool
+			{
+				return
+						candidates.size() > 1 &&
+						std::ranges::all_of(
+							candidates,
+							[&](const execution::XyzRequirement& requirement) noexcept -> bool
+							{
+								return valid_xyz(view, card, requirement);
+							}
+						);
+			}
+		};
+
+		class XyzMaterialDecision
+		{
+		public:
+			CardLocation card;
+			execution::XyzSelection selection;
+
+			[[nodiscard]] auto valid_for(const PlayerView& view) const noexcept -> bool
+			{
+				return valid_xyz(view, card, selection.requirement);
+			}
+		};
+
 		class Payload : public std::variant<
 					TriggerOrderDecision,
 					ChainResponseDecision,
@@ -232,7 +282,9 @@ namespace cg::flow
 					FieldLocationDecision,
 					MonsterPositionDecision,
 					SynchroMaterialDecision,
-					LinkMaterialDecision
+					LinkMaterialDecision,
+					XyzProcedureDecision,
+					XyzMaterialDecision
 				>
 		{
 		public:
@@ -243,5 +295,21 @@ namespace cg::flow
 
 		domain::Player player;
 		Payload payload;
+
+		[[nodiscard]] auto valid_for(const PlayerView& view) const noexcept -> bool
+		{
+			return std::visit(
+				[&](const auto& question) noexcept
+				{
+					if constexpr (requires { question.valid_for(view); })
+					{
+						return question.valid_for(view);
+					}
+
+					return true;
+				},
+				payload
+			);
+		}
 	};
 }

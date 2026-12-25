@@ -63,13 +63,16 @@ namespace cg::host
 					{
 							{"kind", kind},
 							{"card", materials.card},
-							{"required", materials.selection.required},
 							{"selected", session_.materials()},
 							{"available", session_.material_choices()},
 							{"complete", session_.materials_complete()},
 							{"candidates", nlohmann::json::array()}
 					};
 
+					if constexpr (requires { materials.selection.required; })
+					{
+						prompt["required"] = materials.selection.required;
+					}
 					for (const auto& candidate: materials.selection.requirement.candidates)
 					{
 						prompt["candidates"].push_back(flow::CardLocation::monster(question->player, location_of(candidate)));
@@ -79,6 +82,12 @@ namespace cg::host
 				if (const auto* synchro = session_.synchro_material_question())
 				{
 					show_materials("synchro_material", *synchro, std::mem_fn(&execution::SynchroCandidate::location));
+				}
+				else if (const auto* xyz = session_.xyz_material_question())
+				{
+					show_materials("xyz_material", *xyz, std::identity{});
+					prompt["overlay"] = xyz->selection.requirement.overlay;
+					prompt["count"] = xyz->selection.requirement.count;
 				}
 				else if (const auto* link = session_.link_material_question())
 				{
@@ -313,7 +322,11 @@ namespace cg::host
 
 		if (const auto* question = session_.pending())
 		{
-			if (session_.synchro_material_question() || session_.link_material_question())
+			if (
+				session_.synchro_material_question() ||
+				session_.xyz_material_question() ||
+				session_.link_material_question()
+			)
 			{
 				if (kind == "toggle_material" && message.at("index").is_number_unsigned())
 				{

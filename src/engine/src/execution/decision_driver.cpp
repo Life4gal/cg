@@ -26,6 +26,10 @@ namespace cg::execution
 		{
 			return materials->selection.get().accepts(indices);
 		}
+		if (const auto* materials = std::get_if<XyzMaterialDecision>(&*question_))
+		{
+			return materials->selection.get().accepts(indices);
+		}
 		if (const auto* materials = std::get_if<LinkMaterialDecision>(&*question_))
 		{
 			return materials->selection.get().accepts(indices);
@@ -35,7 +39,7 @@ namespace cg::execution
 		const auto count = std::visit(
 			[]<typename Decision>(const Decision& decision)
 			{
-				if constexpr (std::is_same_v<Decision, SynchroMaterialDecision> || std::is_same_v<Decision, LinkMaterialDecision>)
+				if constexpr (requires { decision.selection.get().requirement; })
 				{
 					return decision.selection.get().requirement.candidates.size();
 				}
@@ -257,6 +261,28 @@ namespace cg::execution
 	}
 
 	auto DecisionDriver::answer(const LinkMaterialDecision& question) const noexcept -> DecisionWait::indices_type
+	{
+		if (const auto& indices = wait_.get().answer_;
+			question.selection.get().accepts(indices))
+		{
+			return indices;
+		}
+
+		return {};
+	}
+
+	auto DecisionDriver::answer(const XyzProcedureDecision& question) const noexcept -> std::optional<std::size_t>
+	{
+		const auto& indices = wait_.get().answer_;
+		if (indices.size() != 1 || indices.front() >= question.candidates.size())
+		{
+			return std::nullopt;
+		}
+
+		return indices.front();
+	}
+
+	auto DecisionDriver::answer(const XyzMaterialDecision& question) const noexcept -> DecisionWait::indices_type
 	{
 		if (const auto& indices = wait_.get().answer_;
 			question.selection.get().accepts(indices))

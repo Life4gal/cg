@@ -95,6 +95,16 @@ namespace cg::flow
 			return input;
 		}
 
+		[[nodiscard]] auto xyz_input(const execution::XyzRequirement& xyz) noexcept -> nlohmann::json
+		{
+			return
+			{
+					{"overlay", xyz.overlay},
+					{"count", xyz.count},
+					{"candidates", material_slots(xyz.candidates)}
+			};
+		}
+
 		[[nodiscard]] auto link_input(const execution::LinkRequirement& link) noexcept -> nlohmann::json
 		{
 			return
@@ -151,18 +161,13 @@ namespace cg::flow
 			{
 				value["synchro"] = synchro_input(*synchro);
 			}
+			else if (const auto* xyz = std::get_if<execution::XyzRequirement>(&entry.requirement))
+			{
+				value["xyz"] = xyz_input(*xyz);
+			}
 			else if (const auto* link = std::get_if<execution::LinkRequirement>(&entry.requirement))
 			{
 				value["link"] = link_input(*link);
-			}
-			else if (const auto* xyz = std::get_if<execution::XyzRequirement>(&entry.requirement))
-			{
-				value["xyz"] =
-				{
-						{"overlay", xyz->overlay},
-						{"count", xyz->count},
-						{"candidates", material_slots(xyz->candidates)}
-				};
 			}
 
 			return value;
@@ -546,6 +551,24 @@ namespace cg::flow
 								{"main", choices(selection.field.main, column)},
 								{"own_extra", choices(selection.field.own_extra, column)},
 								{"other_extra", choices(selection.field.other_extra, column)}
+						};
+					},
+					[](const PlayerDecisionView::XyzProcedureDecision& decision) noexcept -> nlohmann::json
+					{
+						return
+						{
+								{"kind", "xyz_procedure"},
+								{"card", decision.card},
+								{"candidates", choices(decision.candidates, xyz_input)}
+						};
+					},
+					[](const PlayerDecisionView::XyzMaterialDecision& decision) noexcept -> nlohmann::json
+					{
+						return
+						{
+								{"kind", "xyz_material"},
+								{"card", decision.card},
+								{"xyz", xyz_input(decision.selection.requirement)}
 						};
 					},
 					[](const PlayerDecisionView::LinkMaterialDecision& decision) noexcept -> nlohmann::json

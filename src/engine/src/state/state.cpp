@@ -17,7 +17,8 @@ namespace cg::state
 		  field{state.field_},
 		  hidden_data{state.hidden_data_},
 		  player_states{state.player_states_},
-		  lingering_modifiers{state.lingering_modifiers_} {}
+		  lingering_modifiers{state.lingering_modifiers_},
+		  limited_special_summons{state.limited_special_summons_} {}
 
 	State::ModifyData::ModifyData(State& state) noexcept
 		: instances{state.instances_},
@@ -25,7 +26,8 @@ namespace cg::state
 		  field{state.field_},
 		  hidden_data{state.hidden_data_},
 		  player_states{state.player_states_},
-		  lingering_modifiers{state.lingering_modifiers_} {}
+		  lingering_modifiers{state.lingering_modifiers_},
+		  limited_special_summons{state.limited_special_summons_} {}
 
 	State::State(const std::optional<domain::Player> viewer) noexcept
 		: viewer_{viewer},
@@ -60,6 +62,7 @@ namespace cg::state
 		player_states_[std::to_underlying(domain::Player::SECOND)].clear();
 		// 重置持续修饰
 		lingering_modifiers_.clear();
+		limited_special_summons_ = {};
 	}
 
 	auto State::create_card(const domain::Player owner, const std::optional<domain::CardCode> code) noexcept -> CardInstance&
@@ -149,6 +152,15 @@ namespace cg::state
 			for (const auto arg: modifier.args)
 			{
 				mix(static_cast<std::uint64_t>(arg));
+			}
+		}
+
+		for (const auto& codes: limited_special_summons_)
+		{
+			mix(codes.size());
+			for (const auto code: codes)
+			{
+				mix(static_cast<std::uint64_t>(code));
 			}
 		}
 

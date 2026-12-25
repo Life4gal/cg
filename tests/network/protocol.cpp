@@ -17,9 +17,9 @@ namespace
 	constexpr auto second = domain::Player::SECOND;
 }
 
-TEST_CASE("network::protocol v13 精确解析编号,拒绝额外字段和越界输入")
+TEST_CASE("network::protocol v14 精确解析编号,拒绝额外字段和越界输入")
 {
-	const auto answer = decode(R"({"version":13,"type":"reply","request_id":"18446744073709551615","decision":{"session":"9007199254740993","sequence":"1"},"indices":[2,0]})");
+	const auto answer = decode(R"({"version":14,"type":"reply","request_id":"18446744073709551615","decision":{"session":"9007199254740993","sequence":"1"},"indices":[2,0]})");
 	REQUIRE(answer.has_value());
 	const auto& request = std::get<Request>(*answer);
 	CHECK(request.id == UINT64_MAX);
@@ -34,19 +34,19 @@ TEST_CASE("network::protocol v13 精确解析编号,拒绝额外字段和越界�
 	for (const auto text:
 	     {
 			     R"({"v":1,"type":"ack","seq":"1"})",
-			     R"({"version":12,"type":"ack","seq":"1"})",
-			     R"({"version":13,"type":"ack","seq":"1","player":"first"})",
-			     R"({"version":13,"type":"ack","seq":"1","seq":"2"})",
-			     R"({"version":13,"type":"ack","seq":"18446744073709551616"})",
-			     R"({"version":13,"type":"ack","seq":1})",
-			     R"({"version":13,"type":"expand","request_id":"2","action":"unknown"})",
-			     R"({"version":13,"type":"start","request_id":"1","action_id":{"session":"1","revision":"01"},"action":{"kind":"advance_phase","destination":"standby"}})",
-			     R"({"version":13,"type":"start","request_id":"1","action_id":{"session":"1","revision":"1","extra":0},"action":{"kind":"advance_phase","destination":"standby"}})",
-			     R"({"version":13,"type":"reply","request_id":"1","decision":{"session":"3","sequence":2},"indices":[]})",
-			     R"({"version":13,"type":"reply","request_id":"1","decision":{"session":"3","sequence":"2","extra":0},"indices":[]})",
-			     R"({"version":13,"type":"reply","request_id":"1","decision":{"session":"3","sequence":"2"},"indices":[-1]})",
-			     R"({"version":13,"type":"reply","request_id":"1","decision":{"session":"3","sequence":"2"},"indices":[1.5]})",
-			     R"({"version":13,"type":"bind","session":"1","ticket":""})",
+			     R"({"version":13,"type":"ack","seq":"1"})",
+			     R"({"version":14,"type":"ack","seq":"1","player":"first"})",
+			     R"({"version":14,"type":"ack","seq":"1","seq":"2"})",
+			     R"({"version":14,"type":"ack","seq":"18446744073709551616"})",
+			     R"({"version":14,"type":"ack","seq":1})",
+			     R"({"version":14,"type":"expand","request_id":"2","action":"unknown"})",
+			     R"({"version":14,"type":"start","request_id":"1","action_id":{"session":"1","revision":"01"},"action":{"kind":"advance_phase","destination":"standby"}})",
+			     R"({"version":14,"type":"start","request_id":"1","action_id":{"session":"1","revision":"1","extra":0},"action":{"kind":"advance_phase","destination":"standby"}})",
+			     R"({"version":14,"type":"reply","request_id":"1","decision":{"session":"3","sequence":2},"indices":[]})",
+			     R"({"version":14,"type":"reply","request_id":"1","decision":{"session":"3","sequence":"2","extra":0},"indices":[]})",
+			     R"({"version":14,"type":"reply","request_id":"1","decision":{"session":"3","sequence":"2"},"indices":[-1]})",
+			     R"({"version":14,"type":"reply","request_id":"1","decision":{"session":"3","sequence":"2"},"indices":[1.5]})",
+			     R"({"version":14,"type":"bind","session":"1","ticket":""})",
 			     "[[[[]]]]",
 			     "{}",
 			     "{",
@@ -300,7 +300,7 @@ TEST_CASE("network::protocol 主动特召按定义提交路线,手牌选项和�
 	const auto& special = message.at("action");
 	CHECK(special.at("route").at("kind") == "rule");
 	CHECK(special.at("route").at("index") == 0);
-	CHECK_FALSE(decode(R"({"version":13,"type":"expand","request_id":"8","action":"special_summon"})"));
+	CHECK_FALSE(decode(R"({"version":14,"type":"expand","request_id":"8","action":"special_summon"})"));
 	for (const auto& [path, value]: std::vector<std::pair<std::string, nlohmann::json>>{
 			     {"/card/index", 256}, {"/card/zone", "graveyard"}, {"/route/kind", "unknown"}, {"/route/index", -1},
 			     {"/inputs/0/0/player", "second"}, {"/inputs/0/1", special.at("inputs")[0][0]}, {"/inputs/1", nlohmann::json::array()},
@@ -594,12 +594,12 @@ TEST_CASE("network::protocol 客户端区分成功、拒绝与连接关闭")
 	CHECK(std::holds_alternative<Closed>(decode_output(closed()).value()));
 	for (const auto text:
 	     {
-			     R"({"version":13,"type":"closed","type":"closed"})",
-			     R"({"version":13,"type":"result","request_id":"1","accepted":true,"reason":"wrong_phase"})",
-			     R"({"version":13,"type":"result","request_id":"1","accepted":false,"reason":"unknown"})",
-			     R"({"version":13,"type":"options","request_id":"01","options":null})",
-			     R"({"version":13,"type":"bound","player":"first","session":"1","seq":"2","acknowledged":"3"})",
-			     R"({"version":13,"type":"bind","session":"1","ticket":"seat"})",
+			     R"({"version":14,"type":"closed","type":"closed"})",
+			     R"({"version":14,"type":"result","request_id":"1","accepted":true,"reason":"wrong_phase"})",
+			     R"({"version":14,"type":"result","request_id":"1","accepted":false,"reason":"unknown"})",
+			     R"({"version":14,"type":"options","request_id":"01","options":null})",
+			     R"({"version":14,"type":"bound","player":"first","session":"1","seq":"2","acknowledged":"3"})",
+			     R"({"version":14,"type":"bind","session":"1","ticket":"seat"})",
 	     }
 	)
 	{
@@ -687,6 +687,114 @@ TEST_CASE("network::protocol Formula 待答同步与重连,校验本席素材和
 	CHECK_FALSE(decode_output(message.dump()));
 	answer({1});
 	CHECK(driver.snapshot().has_value());
+}
+
+TEST_CASE("network::protocol Xyz 奇妙超量的手续与素材分开作答,重连保留已选手续")
+{
+	using Column = domain::FieldColumn;
+	using Position = domain::Position;
+	using Zone = domain::Zone;
+	constexpr domain::CardCode infinity{10443957}, nova{58069384}, wonder{73860462}, ufo{7602840};
+	const test::TestEnvironment environment{std::array{std::filesystem::path{CG_TEST_CARDS_DIR}}};
+	const auto cards = environment.library.build(std::array{infinity, nova, wonder, ufo}).value();
+	flow::DuelConfig config{};
+	for (auto& deck: config.decks)
+	{
+		deck.assign(10, ufo);
+	}
+	config.extra_decks[1] = {infinity, infinity};
+	service::MatchDriver driver{17, cards, config};
+	REQUIRE(driver.initialize());
+	auto setup = driver.snapshot().value();
+	setup.phase = domain::Phase::MAIN_1;
+	auto hand = setup.state.player_boards[1].selection_order;
+	auto& instances = setup.state.cards;
+	std::erase_if(
+		hand,
+		[&](const auto handle)
+		{
+			return domain::zone_of(instances.at(handle).placement) != Zone::HAND;
+		}
+	);
+	instances.at(hand.at(0)).code = wonder;
+	instances.at(hand.at(0)).placement = domain::SpellTrapPlacement{Column::C1, Position::FACE_DOWN_DEFENSE};
+	instances.at(hand.at(1)).code = nova;
+	for (auto i = 1uz; i < 5; ++i)
+	{
+		instances.at(hand.at(i)).placement = domain::MonsterPlacement{domain::field_columns[i - 1], Position::FACE_UP_ATTACK};
+	}
+	const auto opening = driver.restore(setup).value();
+	auto seats = driver.start(first, opening.first.actions->id, flow::action::AdvancePhase{domain::Phase::END}).value();
+	const auto answer = [&](indices_type indices)
+	{
+		seats = driver.reply(second, seats.second.pending.value()->id, std::move(indices)).value();
+	};
+	answer({0});
+	answer({1});
+	client::Session actor{17, second};
+	const auto sync = [&]()
+	{
+		CHECK(update(17, {3, seats.first}).find("10443957") == std::string::npos);
+		CHECK_FALSE(seats.first.pending.value());
+		const auto wire = update(17, {3, driver.reconnect(second).value()});
+		const auto output = decode_output(wire);
+		REQUIRE(output);
+		const auto& received = std::get<Update>(*output);
+		CHECK(update(received.session, received.message) == wire);
+		REQUIRE(actor.apply(received.message.update));
+		return nlohmann::json::parse(wire);
+	};
+	const auto routes = sync();
+	const auto& question = routes.at("pending");
+	CHECK(question.at("kind") == "xyz_procedure");
+	CHECK(question.at("card").at("index") == 1);
+	REQUIRE(question.at("candidates").size() == 2);
+	CHECK(question.at("candidates")[0].at("count") == 3);
+	CHECK(question.at("candidates")[1].at("overlay") == true);
+	for (const auto& [path, value]: std::vector<std::pair<std::string, nlohmann::json>>{
+			     {"/card/player", "first"}, {"/card/index", 2}, {"/candidates/0/count", 4}, {"/candidates/1/count", 2},
+			     {"/candidates/0/candidates/0/zone", "graveyard"}, {"/candidates", {question.at("candidates")[0]}}, {"/unknown", 1}})
+	{
+		CAPTURE(path);
+		auto invalid = routes;
+		invalid["pending"][nlohmann::json::json_pointer{path}] = value;
+		CHECK_FALSE(decode_output(invalid.dump()));
+	}
+	answer({0});
+	const auto materials = sync();
+	CHECK(materials.at("pending").at("kind") == "xyz_material");
+	CHECK(materials.at("pending").at("xyz") == question.at("candidates")[0]);
+	REQUIRE(actor.xyz_material_question());
+	CHECK(actor.materials().empty());
+	CHECK_FALSE(actor.toggle_material(3));
+	REQUIRE(actor.toggle_material(1));
+	CHECK_FALSE(actor.materials_complete());
+	CHECK(actor.material_choices() == indices_type{0, 2});
+	REQUIRE(actor.apply(driver.reconnect(second).value()));
+	REQUIRE(actor.xyz_material_question());
+	CHECK(actor.materials().empty());
+	for (const auto& [path, value]: std::vector<std::pair<std::string, nlohmann::json>>{
+			     {"/card/player", "first"}, {"/required", 1}, {"/xyz/count", 0}, {"/xyz/overlay", true},
+			     {"/xyz/candidates/0", question.at("candidates")[0].at("candidates")[1]}, {"/xyz/unknown", false}})
+	{
+		CAPTURE(path);
+		auto invalid = materials;
+		invalid["pending"][nlohmann::json::json_pointer{path}] = value;
+		CHECK_FALSE(decode_output(invalid.dump()));
+	}
+	for (auto i: {2uz, 0uz, 1uz})
+	{
+		REQUIRE(actor.toggle_material(i));
+	}
+	CHECK(actor.materials_complete());
+	CHECK(actor.material_choices().empty());
+	answer(actor.materials());
+	CHECK(sync().at("pending").at("kind") == "field_location");
+	answer({0});
+	CHECK(sync().at("pending").at("kind") == "monster_position");
+	answer({0});
+	REQUIRE(driver.snapshot());
+	CHECK(update(17, {4, seats.first}).find("10443957") != std::string::npos);
 }
 
 TEST_CASE("network::protocol Link 选材复用公开箭头,成组后可加选、撤销和重连")

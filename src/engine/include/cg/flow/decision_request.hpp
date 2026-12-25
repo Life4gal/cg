@@ -139,6 +139,25 @@ namespace cg::flow
 			execution::LinkSelection selection;
 		};
 
+		// execution::XyzProcedureDecision
+		class XyzProcedureDecision
+		{
+		public:
+			using candidates_type = std::vector<execution::XyzProcedureChoice>;
+
+			Handle card;
+			candidates_type candidates;
+		};
+
+		// execution::XyzMaterialDecision
+		class XyzMaterialDecision
+		{
+		public:
+			Handle card;
+			dsl::SummonProcedureRef route;
+			execution::XyzSelection selection;
+		};
+
 		// execution::Decision
 		class Payload : public std::variant<
 					TriggerOrderDecision,
@@ -150,7 +169,9 @@ namespace cg::flow
 					SpellTrapLocationDecision,
 					MonsterPositionDecision,
 					SynchroMaterialDecision,
-					LinkMaterialDecision
+					LinkMaterialDecision,
+					XyzProcedureDecision,
+					XyzMaterialDecision
 				>
 		{
 		public:

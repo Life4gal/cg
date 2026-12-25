@@ -41,7 +41,8 @@ namespace cg::state
 			domain::TurnId new_turn_id,
 			const HiddenData& new_hidden_data,
 			std::array<ScriptStatePerPlayerList, 2> new_player_states,
-			LingeringModifierList new_lingering_modifiers
+			LingeringModifierList new_lingering_modifiers,
+			State::summon_limits_type new_summon_limits
 		) noexcept -> void;
 
 		// =========================================================================================================
@@ -91,6 +92,8 @@ namespace cg::state
 
 		// 按寿命清点持续修饰
 		auto clear_lingerings(dsl::StateLifetime lifetime) noexcept -> void;
+
+		auto record_summon_procedure(domain::Player player, domain::CardCode code) noexcept -> void;
 
 		// ==================================================================================
 		// 卡牌实例位置变换

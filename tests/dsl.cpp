@@ -983,3 +983,38 @@ TEST_CASE("dsl::Link 效果后连接只允许查询发动条件和提交独立�
 	}
 	CHECK_FALSE(read_card(card).script);
 }
+
+TEST_CASE("dsl::Xyz 效果后超量无必选来源,只允许查询发动条件和独立处理")
+{
+	auto card = nlohmann::json::parse(R"({
+		"identity":{"trap":{"tags":["NORMAL"]}},
+		"effects":[{"type":"activated","activation":{"mode":"activation"},
+			"condition":{"call":"can_xyz_summon"},"effect":[{"call":"xyz_summon_after_resolution"}]}]
+	})");
+	REQUIRE(read_card(card).script);
+	auto& effect = card["effects"][0];
+	auto& body = effect["effect"];
+	SUBCASE("多余的必选来源")
+	{
+		effect["condition"]["args"]["required_material"] = {{"call", "this_card"}};
+	}
+	SUBCASE("代价")
+	{
+		effect["cost"] = body;
+	}
+	SUBCASE("后续处理")
+	{
+		body.push_back({{"call", "pay_half_life"}});
+	}
+	SUBCASE("嵌套处理")
+	{
+		body = nlohmann::json::array({{{"if", true}, {"then", body}}});
+	}
+	SUBCASE("素材不能递归试算")
+	{
+		card["identity"] = nlohmann::json::parse(R"({"monster":{"tags":["XYZ"],"attribute":"LIGHT","race":"MACHINE","level":6,"attack":2100,"defense":1600}})");
+		card["summons"] = nlohmann::json::parse(R"([{"method":"xyz","level":6,"count":3,"material":{"call":"can_xyz_summon"}}])");
+		card.erase("effects");
+	}
+	CHECK_FALSE(read_card(card).script);
+}

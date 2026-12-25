@@ -79,6 +79,10 @@ namespace cg::state
 		// 获取持续修饰
 		[[nodiscard]] auto lingering_modifiers() const noexcept -> const LingeringModifierList&;
 
+		// 本回合各席已成功使用的卡名限次召唤手续
+		[[nodiscard]] auto limited_special_summons() const noexcept -> const State::summon_limits_type&;
+		[[nodiscard]] auto used_summon_procedure(domain::Player player, domain::CardCode code) const noexcept -> bool;
+
 		// =========================================================================================================
 		// 场地
 		// =========================================================================================================

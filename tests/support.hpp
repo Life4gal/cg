@@ -122,7 +122,11 @@ namespace cg::test
 					{
 						return {0};
 					}
-					else if constexpr (std::same_as<decision_type, execution::SynchroMaterialDecision> || std::same_as<decision_type, execution::LinkMaterialDecision>)
+					else if constexpr (std::same_as<decision_type, execution::XyzProcedureDecision>)
+					{
+						return {0};
+					}
+					else if constexpr (requires { decision.selection.get().requirement; })
 					{
 						const auto& selection = decision.selection.get();
 						execution::DecisionWait::indices_type indices;

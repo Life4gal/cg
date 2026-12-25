@@ -59,7 +59,8 @@ namespace cg::state
 		const domain::TurnId new_turn_id,
 		const HiddenData& new_hidden_data,
 		std::array<ScriptStatePerPlayerList, 2> new_player_states,
-		LingeringModifierList new_lingering_modifiers
+		LingeringModifierList new_lingering_modifiers,
+		State::summon_limits_type new_summon_limits
 	) noexcept -> void
 	{
 		const auto data = get_data();
@@ -67,11 +68,13 @@ namespace cg::state
 		auto& hidden_data = data.hidden_data.get();
 		auto& player_states = data.player_states.get();
 		auto& lingering_modifiers = data.lingering_modifiers.get();
+		auto& limited_special_summons = data.limited_special_summons.get();
 
 		turn_id = new_turn_id;
 		hidden_data = new_hidden_data;
 		player_states = std::move(new_player_states);
 		lingering_modifiers = std::move(new_lingering_modifiers);
+		limited_special_summons = std::move(new_summon_limits);
 	}
 
 	auto Modify::set_life_points(const domain::Player player, const std::underlying_type_t<domain::AttackDefense> value) noexcept -> void
@@ -210,6 +213,15 @@ namespace cg::state
 				return entry.lifetime == lifetime;
 			}
 		);
+	}
+
+	auto Modify::record_summon_procedure(const domain::Player player, const domain::CardCode code) noexcept -> void
+	{
+		const auto data = get_data();
+		auto& summons = data.limited_special_summons.get();
+		auto& summon = summons[std::to_underlying(player)];
+
+		summon.push_back(code);
 	}
 
 	auto Modify::apply_placement(CardInstance& card, const domain::Placement placement) noexcept -> void
@@ -540,6 +552,11 @@ namespace cg::state
 	{
 		const auto data = get_data();
 		auto& lingering_modifiers = data.lingering_modifiers.get();
+
+		for (auto& used: data.limited_special_summons.get())
+		{
+			used.clear();
+		}
 
 		for (auto& instance: data.instances.get())
 		{

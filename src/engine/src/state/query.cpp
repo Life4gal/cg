@@ -326,6 +326,21 @@ namespace cg::state
 		return data.lingering_modifiers.get();
 	}
 
+	auto Query::limited_special_summons() const noexcept -> const State::summon_limits_type&
+	{
+		const auto& data = get_data();
+
+		return data.limited_special_summons.get();
+	}
+
+	auto Query::used_summon_procedure(const domain::Player player, const domain::CardCode code) const noexcept -> bool
+	{
+		const auto& summons = limited_special_summons();
+		const auto& summon = summons[std::to_underlying(player)];
+
+		return std::ranges::contains(summon, code);
+	}
+
 	auto Query::life_points(const domain::Player player) const noexcept -> std::underlying_type_t<domain::AttackDefense>
 	{
 		const auto data = get_data();

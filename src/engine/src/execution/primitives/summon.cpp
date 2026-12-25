@@ -14,6 +14,7 @@
 #include <cg/execution/interpreter.hpp>
 #include <cg/execution/summon/normal_summon_rules.hpp>
 #include <cg/execution/summon/synchro_summon_rules.hpp>
+#include <cg/execution/summon/xyz_summon_rules.hpp>
 #include <cg/execution/summon/link_summon_rules.hpp>
 
 #include <libassert/assert.hpp>
@@ -120,6 +121,21 @@ namespace cg::execution::primitives
 		return Boolean{rules.has_available_target(context.controller, state::CardRelation{required->value()})};
 	}
 
+	// ReSharper disable once CppParameterMayBeConstPtrOrRef
+	auto can_xyz_summon(const Call& call, Context& context) noexcept -> std::optional<Value>
+	{
+		LIBASSERT_DEBUG_ASSERT(call.primitive == dsl::Primitive::CAN_XYZ_SUMMON);
+
+		const XyzSummonRules rules
+		{
+				call.state,
+				call.card_set,
+				call.card_state_resolver,
+				call.interpreter
+		};
+		return Boolean{rules.has_available_target(context.controller)};
+	}
+
 	auto meets_revive_limit(const Call& call, Context&) noexcept -> std::optional<Value>
 	{
 		LIBASSERT_DEBUG_ASSERT(call.primitive == dsl::Primitive::MEETS_REVIVE_LIMIT);
@@ -209,6 +225,18 @@ namespace cg::execution::primitives
 					.player = context.controller
 			}
 		);
+		return Void{};
+	}
+
+	auto xyz_summon_after_resolution(const Call& call, Context& context) noexcept -> std::optional<Value>
+	{
+		LIBASSERT_DEBUG_ASSERT(call.primitive == dsl::Primitive::XYZ_SUMMON_AFTER_RESOLUTION);
+
+		if (context.mode != InvokeMode::DRY_RUN)
+		{
+			context.pending_actions.emplace_back(XyzSummonRequestAction{.player = context.controller});
+		}
+
 		return Void{};
 	}
 

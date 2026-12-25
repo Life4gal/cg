@@ -167,6 +167,18 @@ namespace cg::protocol
 			);
 		}
 
+		[[nodiscard]] auto read_xyz(const nlohmann::json& input) noexcept(false) -> execution::XyzRequirement
+		{
+			require(input.size() == 3);
+
+			return
+			{
+					.overlay = input.at("overlay").get<bool>(),
+					.count = number<execution::XyzRequirement::size_type>(input.at("count")),
+					.candidates = read_material_slots(input)
+			};
+		}
+
 		[[nodiscard]] auto read_link(const nlohmann::json& input) noexcept(false) -> execution::LinkRequirement
 		{
 			require(input.size() == 4);
@@ -209,15 +221,7 @@ namespace cg::protocol
 			}
 			else if (value.contains("xyz"))
 			{
-				const auto& input = value.at("xyz");
-				require(input.size() == 3);
-
-				result.requirement = execution::XyzRequirement
-				{
-						.overlay = input.at("overlay").get<bool>(),
-						.count = number<execution::XyzRequirement::size_type>(input.at("count")),
-						.candidates = read_material_slots(input)
-				};
+				result.requirement = read_xyz(value.at("xyz"));
 			}
 			else if (value.contains("link"))
 			{
@@ -340,6 +344,26 @@ namespace cg::protocol
 				{
 						.card = card,
 						.selection = std::move(selection)
+				};
+			}
+			if (kind == "xyz_procedure")
+			{
+				require(value.size() == 5);
+
+				return flow::PlayerDecisionView::XyzProcedureDecision
+				{
+						.card = read_location(value.at("card")),
+						.candidates = array_of(value.at("candidates"), read_xyz)
+				};
+			}
+			if (kind == "xyz_material")
+			{
+				require(value.size() == 5);
+
+				return flow::PlayerDecisionView::XyzMaterialDecision
+				{
+						.card = read_location(value.at("card")),
+						.selection = {.requirement = read_xyz(value.at("xyz"))}
 				};
 			}
 			if (kind == "link_material")

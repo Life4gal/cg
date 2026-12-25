@@ -53,6 +53,13 @@ namespace cg::execution
 		domain::Player player;
 	};
 
+	// 只指定召唤玩家,没有必须作为素材的发动来源
+	class XyzSummonRequestAction
+	{
+	public:
+		domain::Player player;
+	};
+
 	// 变更进行中攻击的攻击对象(效果行为)
 	class ChangeAttackTargetAction
 	{
@@ -69,6 +76,7 @@ namespace cg::execution
 				AdditionalNormalSummonRequestAction,
 				SynchroSummonRequestAction,
 				LinkSummonRequestAction,
+				XyzSummonRequestAction,
 				ChangeAttackTargetAction,
 				NegateAttackAction
 			>

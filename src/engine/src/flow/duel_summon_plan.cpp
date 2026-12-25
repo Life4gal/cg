@@ -87,8 +87,7 @@ namespace cg::flow
 			{
 					[&](const SpecialSummonAction::input_type& inputs) noexcept -> result_type<SummonPlan>
 					{
-						const auto& used = turn_state_.limited_special_summons[std::to_underlying(player)];
-						return SpecialSummonProcedure::prepare(*source, action, inputs, handles_, state_, executor_, used);
+						return SpecialSummonProcedure::prepare(*source, action, inputs, handles_, state_, executor_);
 					},
 					[&](SpecialSummonAction::synchro_materials_type& selection) noexcept -> result_type<SummonPlan>
 					{
@@ -100,8 +99,7 @@ namespace cg::flow
 					},
 					[&](SpecialSummonAction::xyz_materials_type& selection) noexcept -> result_type<SummonPlan>
 					{
-						const auto& used = turn_state_.limited_special_summons[std::to_underlying(player)];
-						return XyzSummonProcedure::prepare(*source, action, selection, handles_, state_, executor_, used);
+						return XyzSummonProcedure::prepare(*source, action, selection, handles_, state_, executor_);
 					}
 			},
 			action.parameters
@@ -163,6 +161,14 @@ namespace cg::flow
 				co_return *std::move(choice);
 			}
 		}
+		else if (const auto* xyz = std::get_if<execution::XyzSummonRequestAction>(&action))
+		{
+			const execution::XyzSummonRules rules{state_, executor_.card_set(), executor_.state_resolver(), executor_.interpreter()};
+			if (auto choice = co_await XyzSummonProcedure::choose_target(rules, decisions_, xyz->player))
+			{
+				co_return *std::move(choice);
+			}
+		}
 		else if (const auto* link = std::get_if<execution::LinkSummonRequestAction>(&action))
 		{
 			const execution::LinkSummonRules rules{state_, executor_.card_set(), executor_.state_resolver(), executor_.interpreter()};
@@ -213,7 +219,7 @@ namespace cg::flow
 		// 超量召唤
 		if (auto* xyz = std::get_if<XyzSummonPlan>(&plan))
 		{
-			co_return XyzSummonProcedure::place(*xyz, state_);
+			co_return co_await XyzSummonProcedure::place(*xyz, state_, executor_, decisions_);
 		}
 		// 连接召唤
 		if (auto* link = std::get_if<LinkSummonPlan>(&plan))

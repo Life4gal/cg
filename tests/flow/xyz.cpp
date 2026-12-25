@@ -159,7 +159,7 @@ TEST_CASE("flow::Xyz 超量承接、召唤无效、归属和快照")
 		REQUIRE(checked_status(session.start(overlay)) == Status::WAITING);
 		REQUIRE(checked_status(session.reply(second, session.pending()->id, {0})) == Status::IDLE);
 		const auto result = session.snapshot().value();
-		CHECK(result.limited_special_summons[0].empty());
+		CHECK(result.state.limited_special_summons[0].empty());
 		CHECK(result.state.player_boards[1].life_points == config.life_points + 100);
 		for (const auto handle: {own[8], own[0], own[1], own[6]})
 		{
@@ -195,7 +195,7 @@ TEST_CASE("flow::Xyz 超量承接、召唤无效、归属和快照")
 		REQUIRE(checked_status(session.start(overlay)) == Status::WAITING);
 		REQUIRE(checked_status(session.reply(second, session.pending()->id, {0})) == Status::IDLE);
 		const auto result = session.snapshot().value();
-		CHECK(result.limited_special_summons[0].empty());
+		CHECK(result.state.limited_special_summons[0].empty());
 		CHECK(result.state.cards.at(own[8]).overlays.empty());
 		CHECK(result.state.cards.at(own[8]).move_provenance.reason.contains(domain::Reason::DESTROY));
 		for (const auto handle: {own[0], own[1], own[6]})
@@ -817,7 +817,7 @@ TEST_CASE("flow::Xyz 印刷与叠放两种先后顺序均成立,限次只封叠�
 		const auto overlay = summon(own[7], infinity, 1, {own[0]}, Column::C1);
 		const auto standard = summon(own[8], infinity, 0, {own[4], own[2], own[3]}, Column::C3);
 		REQUIRE(checked_status(session.start(overlay_first ? overlay : standard)) == Status::IDLE);
-		CHECK(session.snapshot()->limited_special_summons[0].size() == (overlay_first ? 1 : 0));
+		CHECK(session.snapshot()->state.limited_special_summons[0].size() == (overlay_first ? 1 : 0));
 		flow::PlayerSession seat{session, first};
 		const auto actions = seat.action_context().value();
 		client::Session actor{90, first};
@@ -829,9 +829,372 @@ TEST_CASE("flow::Xyz 印刷与叠放两种先后顺序均成立,限次只封叠�
 		CHECK(std::get<execution::XyzRequirement>(draft->routes[*draft->route].requirement).overlay != overlay_first);
 		REQUIRE(checked_status(session.start(overlay_first ? standard : overlay)) == Status::IDLE);
 		const auto after = session.snapshot().value();
-		CHECK(after.limited_special_summons[0].size() == 1);
+		CHECK(after.state.limited_special_summons[0].size() == 1);
 		CHECK(after.state.cards.at(own[8]).overlays == flow::handles_type{own[2], own[3], own[4]});
 		CHECK(after.state.cards.at(own[7]).overlays == flow::handles_type{own[0]});
 		CHECK(flow::MatchReplay::run(91, cards, record).value()->hash() == session.hash());
+	}
+}
+
+TEST_CASE("flow::Xyz 奇妙超量在对方回合选择同名实例、手续、素材并重放")
+{
+	using Request = flow::DecisionRequest;
+	using Indices = flow::DuelSession::indices_type;
+	constexpr domain::CardCode wonder{73860462}, draw{70500002};
+	const test::TestEnvironment environment{std::array{std::filesystem::path{CG_TEST_CARDS_DIR}, std::filesystem::path{CG_CARDS_DIR}}};
+	const auto cards = environment.library.build(std::array{infinity, nova, ufo, blue, wonder, judgment, draw}).value();
+	for (const auto player: {first, second})
+	{
+		SUBCASE(player == first ? "先手发动" : "后手发动")
+		{
+			const auto turn = domain::opponent_of(player);
+			const auto side = std::to_underlying(player);
+			const auto opponent = std::to_underlying(turn);
+			auto config = configuration();
+			config.first = turn;
+			config.extra_decks[0].clear();
+			config.extra_decks[side] = {infinity, infinity};
+			flow::MatchRecord record;
+			flow::DuelSession session{88, cards, config, record};
+			REQUIRE(checked_status(session.initialize()) == Status::IDLE);
+			auto setup = session.snapshot().value();
+			const auto own = prepare(setup, player);
+			const auto other = prepare(setup, turn, 0);
+			auto& board = setup.state.cards;
+			board.at(own[0]).code = nova;
+			for (auto i = 1uz; i < 5; ++i)
+			{
+				board.at(own[i]).code = ufo;
+			}
+			board.at(own[5]).code = wonder;
+			board.at(own[5]).placement = domain::SpellTrapPlacement{Column::C1, Position::FACE_DOWN_DEFENSE};
+			board.at(other[0]).code = judgment;
+			board.at(other[0]).placement = domain::SpellTrapPlacement{Column::C1, Position::FACE_DOWN_DEFENSE};
+			bool overlay = true, chain_two = false, negate = false, cancel = false, single = false, empty = false;
+			SUBCASE("叠放") {}
+			SUBCASE("常规")
+			{
+				overlay = false;
+			}
+			SUBCASE("无效陷阱发动")
+			{
+				cancel = true;
+			}
+			SUBCASE("无效叠放召唤")
+			{
+				negate = true;
+			}
+			SUBCASE("无效常规召唤")
+			{
+				negate = true;
+				overlay = false;
+			}
+			SUBCASE("连锁2叠放后抽卡")
+			{
+				chain_two = true;
+			}
+			SUBCASE("连锁2常规后抽卡")
+			{
+				chain_two = true;
+				overlay = false;
+			}
+			SUBCASE("仅叠放可用")
+			{
+				single = true;
+				board.at(own[1]).code = board.at(own[2]).code = blue;
+			}
+			SUBCASE("本席已用叠放仍可常规")
+			{
+				setup.state.limited_special_summons[side] = {infinity};
+				single = true;
+				overlay = false;
+			}
+			SUBCASE("对方使用叠放不限制本席")
+			{
+				setup.state.limited_special_summons[opponent] = {infinity};
+			}
+			SUBCASE("本席已用叠放且常规不足时不能发动")
+			{
+				setup.state.limited_special_summons[side] = {infinity};
+				board.at(own[1]).code = board.at(own[2]).code = blue;
+				empty = true;
+			}
+			if (chain_two)
+			{
+				board.at(other[1]).code = draw;
+				board.at(other[1]).placement = domain::MonsterPlacement{Column::C1, Position::FACE_UP_ATTACK};
+			}
+			REQUIRE(session.restore(setup));
+			const flow::MatchReplay::Checkpoint checkpoint{record.steps.size() - 1, session.snapshot().value()};
+			flow::PlayerSession actor{session, player}, observer{session, turn};
+			const flow::DuelAction start = chain_two ? flow::DuelAction{flow::ActivateAction{other[1], {draw, 0}}} : flow::DuelAction{flow::AdvancePhaseAction{domain::Phase::END}};
+			auto status = checked_status(session.start(start));
+			if (empty)
+			{
+				CHECK(status == Status::IDLE);
+				continue;
+			}
+			REQUIRE(status == Status::WAITING);
+			const auto chain = std::get<Request::ChainResponseDecision>(session.pending()->payload);
+			REQUIRE(chain.candidates.at(0).source == own[5]);
+			CHECK(chain.length == (chain_two ? 1 : 0));
+			REQUIRE(checked_status(actor.reply(session.pending()->id, {0})) == Status::WAITING);
+			REQUIRE(std::get<Request::ChainResponseDecision>(session.pending()->payload).candidates.at(0).source == other[0]);
+			status = checked_status(observer.reply(session.pending()->id, cancel ? Indices{0} : Indices{}));
+			if (cancel)
+			{
+				REQUIRE(status == Status::IDLE);
+				CHECK(session.snapshot()->state.limited_special_summons == setup.state.limited_special_summons);
+				CHECK(flow::MatchReplay::run(89, cards, record).value()->hash() == session.hash());
+				continue;
+			}
+			REQUIRE(status == Status::WAITING);
+			const auto extra = std::get<Request::CardSelectionDecision>(session.pending()->payload);
+			REQUIRE(extra.candidates.size() == 2);
+			REQUIRE_FALSE(observer.pending().value());
+			REQUIRE(checked_status(actor.reply(session.pending()->id, {1})) == Status::WAITING);
+			const auto chosen = record.steps.size() - 1;
+			if (!single)
+			{
+				const auto pending = session.pending().value();
+				const auto& routes = std::get<Request::XyzProcedureDecision>(pending.payload);
+				REQUIRE(routes.candidates.size() == 2);
+				CHECK(routes.card == extra.candidates[1]);
+				CHECK_FALSE(routes.candidates[0].selection.requirement.overlay);
+				CHECK(routes.candidates[1].selection.requirement.overlay);
+				CHECK_FALSE(actor.reply(pending.id, {2}));
+				CHECK_FALSE(actor.reply(pending.id, {0, 1}));
+				CHECK_FALSE(observer.reply(pending.id, {1}));
+				REQUIRE(checked_status(actor.reply(pending.id, {overlay ? 1uz : 0uz})) == Status::WAITING);
+				CHECK_FALSE(actor.reply(pending.id, {0}));
+			}
+			const auto pending = session.pending().value();
+			const auto& question = std::get<Request::XyzMaterialDecision>(pending.payload);
+			CHECK(question.card == extra.candidates[1]);
+			CHECK(question.route.index == (overlay ? 1 : 0));
+			CHECK(question.selection.requirement.candidates.size() == (overlay ? 1 : 4));
+			const auto before = session.hash();
+			for (const auto& invalid: std::array{Indices{}, Indices{0, 0, 1}, Indices{99}, Indices{0, 1}})
+			{
+				CHECK_FALSE(actor.reply(pending.id, invalid));
+				CHECK(session.hash() == before);
+				CHECK(session.pending()->id == pending.id);
+			}
+			REQUIRE(checked_status(actor.reply(pending.id, overlay ? Indices{0} : Indices{2, 0, 1})) == Status::WAITING);
+			const auto slots = std::get<Request::MonsterLocationDecision>(session.pending()->payload);
+			REQUIRE(slots.candidates.size() == (overlay ? 3 : 5));
+			CHECK(slots.candidates.front() == domain::AnyMonsterLocation{domain::MonsterLocation{overlay ? Column::C1 : Column::C2}});
+			REQUIRE(checked_status(actor.reply(session.pending()->id, {slots.candidates.size() - 1})) == Status::WAITING);
+			status = checked_status(actor.reply(session.pending()->id, {1}));
+			if (!chain_two)
+			{
+				REQUIRE(status == Status::WAITING);
+				REQUIRE(std::get<Request::ChainResponseDecision>(session.pending()->payload).candidates.at(0).source == other[0]);
+				status = checked_status(observer.reply(session.pending()->id, negate ? Indices{0} : Indices{}));
+			}
+			REQUIRE(status == Status::IDLE);
+			const auto result = session.snapshot().value();
+			const auto& summoned = result.state.cards.at(question.card);
+			CHECK(result.state.player_boards[opponent].deck_zones.size() + chain_two == setup.state.player_boards[opponent].deck_zones.size());
+			CHECK(result.state.limited_special_summons[opponent] == setup.state.limited_special_summons[opponent]);
+			CHECK(result.state.limited_special_summons[side].size() == setup.state.limited_special_summons[side].size() + (overlay && !negate));
+			CHECK(summoned.permanent_flags.contains(state::PermanentFlag::PROPERLY_SUMMONED) == !negate);
+			const auto direct = overlay ? flow::handles_type{own[0]} : flow::handles_type{own[1], own[2], own[3]};
+			if (negate)
+			{
+				CHECK(summoned.overlays.empty());
+				for (const auto handle: direct)
+				{
+					CHECK(domain::zone_of(result.state.cards.at(handle).placement) == Zone::GRAVEYARD);
+				}
+			}
+			else
+			{
+				CHECK(domain::position_of(summoned.placement) == Position::FACE_UP_DEFENSE);
+				CHECK(summoned.summon_record.method == domain::SummonMethod::XYZ);
+				CHECK(summoned.summon_record.materials == direct);
+				CHECK(summoned.overlays == direct);
+			}
+			CHECK(flow::MatchReplay::run(89, cards, record).value()->hash() == session.hash());
+			CHECK(flow::MatchReplay::run(90, cards, record, &checkpoint).value()->hash() == session.hash());
+			std::get<flow::MatchRecord::Reply>(record.steps[chosen].input).indices = {0};
+			const auto replay = flow::MatchReplay::run(91, cards, record);
+			REQUIRE_FALSE(replay);
+			CHECK(replay.error().step == chosen);
+			CHECK(replay.error().reason == flow::MatchReplay::Mismatch::ORDER);
+		}
+	}
+}
+
+TEST_CASE("flow::Xyz 奇妙超量逐环重查,先处理的召唤只消耗本席的叠放手续")
+{
+	using Request = flow::DecisionRequest;
+	constexpr domain::CardCode wonder{73860462}, moon{14087893};
+	const test::TestEnvironment environment{std::array{std::filesystem::path{CG_TEST_CARDS_DIR}, std::filesystem::path{CG_CARDS_DIR}}};
+	const auto cards = environment.library.build(std::array{infinity, nova, ufo, blue, wonder, moon}).value();
+	auto config = configuration();
+	config.first = second;
+	config.extra_decks[0] = {infinity, infinity};
+	config.hand_size = 7;
+	flow::MatchRecord record;
+	flow::DuelSession session{95, cards, config, record};
+	REQUIRE(checked_status(session.initialize()) == Status::IDLE);
+	auto setup = session.snapshot().value();
+	const auto own = prepare(setup, first);
+	const auto other = prepare(setup, second, 0);
+	auto& board = setup.state.cards;
+	board.at(own[0]).code = board.at(own[1]).code = nova;
+	board.at(own[5]).code = wonder;
+	board.at(own[5]).placement = domain::SpellTrapPlacement{Column::C1, Position::FACE_DOWN_DEFENSE};
+	const flow::AdvancePhaseAction end{domain::Phase::END};
+	const auto answer = [&](flow::DuelSession::indices_type indices)
+	{
+		const auto pending = session.pending().value();
+		return checked_status(session.reply(pending.player, pending.id, std::move(indices)));
+	};
+
+	SUBCASE("月之书使唯一一组素材不足,没有额外卡或素材待答")
+	{
+		board.at(own[0]).code = board.at(own[1]).code = blue;
+		board.at(other[0]).code = moon;
+		board.at(other[0]).placement = domain::SpellTrapPlacement{Column::C1, Position::FACE_DOWN_DEFENSE};
+		REQUIRE(session.restore(setup));
+		REQUIRE(checked_status(session.start(end)) == Status::WAITING);
+		if (session.pending()->player == second)
+		{
+			REQUIRE(answer({}) == Status::WAITING);
+		}
+		REQUIRE(session.pending()->player == first);
+		REQUIRE(answer({0}) == Status::WAITING);
+		REQUIRE(session.pending()->player == second);
+		REQUIRE(answer({0}) == Status::WAITING);
+		const auto targets = std::get<Request::CardSelectionDecision>(session.pending()->payload);
+		const auto it = std::ranges::find(targets.candidates, own[2]);
+		REQUIRE(it != targets.candidates.end());
+		REQUIRE(answer({static_cast<std::size_t>(it - targets.candidates.begin())}) == Status::IDLE);
+		const auto result = session.snapshot().value();
+		CHECK(domain::position_of(result.state.cards.at(own[2]).placement) == Position::FACE_DOWN_DEFENSE);
+		CHECK(result.state.limited_special_summons[0].empty());
+	}
+	SUBCASE("同链两张奇妙超量,第二环叠放后第一环只剩常规手续")
+	{
+		// 回合玩家留六张手牌,结束阶段无需进入手牌调整。
+		board.at(other[0]).placement = domain::MonsterPlacement{Column::C1, Position::FACE_UP_ATTACK};
+		board.at(own[6]).code = wonder;
+		board.at(own[6]).placement = domain::SpellTrapPlacement{Column::C2, Position::FACE_DOWN_DEFENSE};
+		REQUIRE(session.restore(setup));
+		REQUIRE(checked_status(session.start(end)) == Status::WAITING);
+		REQUIRE(std::get<Request::ChainResponseDecision>(session.pending()->payload).candidates.size() == 2);
+		REQUIRE(answer({0}) == Status::WAITING);
+		REQUIRE(std::get<Request::ChainResponseDecision>(session.pending()->payload).length == 1);
+		REQUIRE(answer({0}) == Status::WAITING);
+		const auto extra = std::get<Request::CardSelectionDecision>(session.pending()->payload);
+		REQUIRE(extra.candidates.size() == 2);
+		REQUIRE(answer({0}) == Status::WAITING);
+		REQUIRE(std::get<Request::XyzProcedureDecision>(session.pending()->payload).candidates.size() == 2);
+		REQUIRE(answer({1}) == Status::WAITING);
+		REQUIRE(std::get<Request::XyzMaterialDecision>(session.pending()->payload).selection.requirement.overlay);
+		REQUIRE(answer({0}) == Status::WAITING);
+		REQUIRE(answer({0}) == Status::WAITING);
+		REQUIRE(answer({0}) == Status::WAITING);
+		REQUIRE(std::get<Request::CardSelectionDecision>(session.pending()->payload).candidates.size() == 1);
+		REQUIRE(answer({0}) == Status::WAITING);
+		const auto standard = std::get<Request::XyzMaterialDecision>(session.pending()->payload);
+		CHECK_FALSE(standard.selection.requirement.overlay);
+		REQUIRE(answer({0, 1, 2}) == Status::WAITING);
+		REQUIRE(answer({0}) == Status::WAITING);
+		REQUIRE(answer({0}) == Status::IDLE);
+		const auto result = session.snapshot().value();
+		CHECK(result.state.limited_special_summons[0] == std::vector{infinity});
+		CHECK(result.state.limited_special_summons[1].empty());
+		CHECK(result.state.cards.at(extra.candidates[0]).overlays == flow::handles_type{own[0]});
+		CHECK(result.state.cards.at(extra.candidates[1]).overlays == flow::handles_type{own[2], own[3], own[4]});
+		REQUIRE(session.restore(result));
+		CHECK(session.snapshot()->state.limited_special_summons == result.state.limited_special_summons);
+		REQUIRE(checked_status(session.start(end)) == Status::IDLE);
+		REQUIRE(session.snapshot()->phase == domain::Phase::END);
+		CHECK(session.snapshot()->state.limited_special_summons == result.state.limited_special_summons);
+		REQUIRE(checked_status(session.start(flow::AdvancePhaseAction{})) == Status::IDLE);
+		const auto next = session.snapshot().value();
+		CHECK(next.turn_player == first);
+		CHECK(next.state.limited_special_summons[0].empty());
+		CHECK(next.state.limited_special_summons[1].empty());
+	}
+	CHECK(flow::MatchReplay::run(96, cards, record).value()->hash() == session.hash());
+}
+
+TEST_CASE("flow::Xyz 同回合第二张奇妙超量能否再次叠放取决于首次召唤是否成功")
+{
+	using Request = flow::DecisionRequest;
+	using Indices = flow::DuelSession::indices_type;
+	constexpr domain::CardCode wonder{73860462};
+	const test::TestEnvironment environment{std::array{std::filesystem::path{CG_TEST_CARDS_DIR}, std::filesystem::path{CG_CARDS_DIR}}};
+	const auto cards = environment.library.build(std::array{infinity, nova, ufo, blue, wonder, judgment}).value();
+	for (const auto player: {first, second})
+	{
+		for (const bool negate: {false, true})
+		{
+			CAPTURE(player);
+			CAPTURE(negate);
+			const auto side = std::to_underlying(player);
+			const auto turn = domain::opponent_of(player);
+			auto config = configuration();
+			config.first = turn;
+			config.extra_decks[0].clear();
+			config.extra_decks[side] = {infinity, infinity};
+			flow::MatchRecord record;
+			flow::DuelSession session{97, cards, config, record};
+			REQUIRE(session.initialize());
+			auto setup = session.snapshot().value();
+			const auto own = prepare(setup, player, 2);
+			const auto trap = prepare(setup, turn, 0).front();
+			auto& board = setup.state.cards;
+			for (auto i = 0uz; i < 2; ++i)
+			{
+				board.at(own[i]).code = nova;
+				board.at(own[i + 2]).code = wonder;
+				board.at(own[i + 2]).placement = domain::SpellTrapPlacement{domain::field_columns[i], Position::FACE_DOWN_DEFENSE};
+			}
+			board.at(trap).code = judgment;
+			board.at(trap).placement = domain::SpellTrapPlacement{Column::C1, Position::FACE_DOWN_DEFENSE};
+			REQUIRE(session.restore(setup));
+			const auto answer = [&](const domain::Player seat, Indices indices)
+			{
+				return checked_status(session.reply(seat, session.pending()->id, std::move(indices)));
+			};
+			REQUIRE(checked_status(session.start(flow::AdvancePhaseAction{domain::Phase::END})) == Status::WAITING);
+			REQUIRE(answer(player, {0}) == Status::WAITING);
+			REQUIRE(answer(turn, {}) == Status::WAITING);
+			// 第二张先不连锁,等待第一张的召唤结果。
+			REQUIRE(answer(player, {}) == Status::WAITING);
+			const auto summon_one = [&](const std::size_t count)
+			{
+				REQUIRE(std::get<Request::CardSelectionDecision>(session.pending()->payload).candidates.size() == count);
+				REQUIRE(answer(player, {0}) == Status::WAITING);
+				const auto material = std::get<Request::XyzMaterialDecision>(session.pending()->payload);
+				REQUIRE(material.selection.requirement.overlay);
+				REQUIRE(material.selection.requirement.candidates.size() == count);
+				REQUIRE(answer(player, {0}) == Status::WAITING);
+				REQUIRE(answer(player, {0}) == Status::WAITING);
+				return answer(player, {0});
+			};
+			REQUIRE(summon_one(2) == Status::WAITING);
+			const auto status = answer(turn, negate ? Indices{0} : Indices{});
+			if (negate)
+			{
+				REQUIRE(status == Status::WAITING);
+				REQUIRE(std::get<Request::ChainResponseDecision>(session.pending()->payload).candidates.at(0).source == own[3]);
+				REQUIRE(answer(player, {0}) == Status::WAITING);
+				REQUIRE(summon_one(1) == Status::IDLE);
+			}
+			else
+			{
+				REQUIRE(status == Status::IDLE);
+			}
+			const auto result = session.snapshot().value();
+			CHECK(result.state.limited_special_summons[side] == std::vector{infinity});
+			CHECK(domain::zone_of(result.state.cards.at(own[3]).placement) == (negate ? Zone::GRAVEYARD : Zone::SPELL_TRAP));
+			CHECK(flow::MatchReplay::run(98, cards, record).value()->hash() == session.hash());
+		}
 	}
 }

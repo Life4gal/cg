@@ -21,6 +21,8 @@ namespace cg::execution
 		// 己方合格怪兽所在的格位,同列的主怪兽区和额外怪兽区分开计算
 		locations_type candidates;
 
+		[[nodiscard]] constexpr auto operator==(const XyzRequirement&) const noexcept -> bool = default;
+
 		// 只检查手续的张数约束,候选不足时手续本身仍然有效
 		[[nodiscard]] constexpr auto valid_range() const noexcept -> bool
 		{
@@ -52,7 +54,37 @@ namespace cg::execution
 		{
 			return selected.size() == count && can_complete(selected);
 		}
+	};
 
-		[[nodiscard]] constexpr auto operator==(const XyzRequirement&) const noexcept -> bool = default;
+	// 正式选材答复只含当前手续的候选下标,主动操作继续按格位校验
+	class XyzSelection
+	{
+	public:
+		XyzRequirement requirement;
+
+		[[nodiscard]] constexpr auto operator==(const XyzSelection&) const noexcept -> bool = default;
+
+		[[nodiscard]] constexpr auto can_finish(const std::span<const std::size_t> indices) const noexcept -> bool
+		{
+			if (indices.size() > requirement.count || !requirement.can_complete({}))
+			{
+				return false;
+			}
+
+			for (auto it = indices.begin(); it != indices.end(); ++it)
+			{
+				if (*it >= requirement.candidates.size() || std::ranges::find(indices.begin(), it, *it) != it)
+				{
+					return false;
+				}
+			}
+
+			return true;
+		}
+
+		[[nodiscard]] constexpr auto accepts(const std::span<const std::size_t> indices) const noexcept -> bool
+		{
+			return indices.size() == requirement.count && can_finish(indices);
+		}
 	};
 }
