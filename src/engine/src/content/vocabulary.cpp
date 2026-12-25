@@ -74,6 +74,16 @@ namespace cg::content
 			"是否可以变为里侧守备表示"
 		);
 		do_register(
+			"can_link_summon",
+			dsl::PrimitiveKind::PREDICATE,
+			{dsl::Phase::REQUIRE},
+			{
+					{.name = "required_material", .kind = dsl::ParamDefinition::Value{.type = type_id("card")}, .required = true},
+			},
+			type_id("bool"),
+			"是否存在必须使用发动来源作为素材的连接手续"
+		);
+		do_register(
 			"can_normal_summon",
 			dsl::PrimitiveKind::PREDICATE,
 			all_phases,
@@ -831,6 +841,16 @@ namespace cg::content
 			},
 			type_id("void"),
 			"在有限期内给卡附加数值修饰(攻击力/守备力等)"
+		);
+		do_register(
+			"link_summon_after_resolution",
+			dsl::PrimitiveKind::ACTION,
+			{dsl::Phase::RESOLVE},
+			{
+					{.name = "required_material", .kind = dsl::ParamDefinition::Value{.type = type_id("card")}, .required = true},
+			},
+			type_id("void"),
+			"本环处理后立即进行必须使用发动来源作为素材的连接召唤"
 		);
 		do_register(
 			"negate_activation",

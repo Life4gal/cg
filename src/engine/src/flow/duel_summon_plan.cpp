@@ -163,6 +163,14 @@ namespace cg::flow
 				co_return *std::move(choice);
 			}
 		}
+		else if (const auto* link = std::get_if<execution::LinkSummonRequestAction>(&action))
+		{
+			const execution::LinkSummonRules rules{state_, executor_.card_set(), executor_.state_resolver(), executor_.interpreter()};
+			if (auto choice = co_await LinkSummonProcedure::choose_target(rules, decisions_, link->player, source))
+			{
+				co_return *std::move(choice);
+			}
+		}
 
 		co_return std::nullopt;
 	}
@@ -210,7 +218,7 @@ namespace cg::flow
 		// 连接召唤
 		if (auto* link = std::get_if<LinkSummonPlan>(&plan))
 		{
-			co_return LinkSummonProcedure::place(*link, state_, events);
+			co_return co_await LinkSummonProcedure::place(*link, state_, executor_, decisions_, events);
 		}
 
 		co_return fail(domain::RejectReason::INVALID_TARGET, "unsupported summon procedure");

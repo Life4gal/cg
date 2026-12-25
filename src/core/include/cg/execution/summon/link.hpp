@@ -4,7 +4,6 @@
 #include <array>
 #include <bitset>
 #include <span>
-#include <utility>
 #include <variant>
 #include <vector>
 
@@ -101,6 +100,8 @@ namespace cg::execution
 		constexpr explicit LinkField(const domain::Player player) noexcept
 			: player_{player} {}
 
+		[[nodiscard]] constexpr auto operator==(const LinkField&) const noexcept -> bool = default;
+
 		// 包括不能作为素材的占位者,仅表侧连接怪兽传入非空箭头
 		constexpr auto add(const domain::AnyMonsterLocation& slot, const domain::Player controller, const markers_type markers) noexcept -> void
 		{
@@ -196,6 +197,8 @@ namespace cg::execution
 		size_type max_materials;
 		locations_type candidates;
 
+		[[nodiscard]] constexpr auto operator==(const LinkRequirement&) const noexcept -> bool = default;
+
 		[[nodiscard]] constexpr auto valid_range() const noexcept -> bool
 		{
 			return min_materials > 0 && min_materials <= max_materials && max_materials <= target.size();
@@ -230,6 +233,117 @@ namespace cg::execution
 			return sums[target.size()];
 		}
 
-		[[nodiscard]] constexpr auto operator==(const LinkRequirement&) const noexcept -> bool = default;
+		// 至多七格,枚举包含已选项的完整解
+		// 回调返回 false 时停止
+		template<typename Visitor>
+			requires std::is_invocable_r_v<bool, Visitor, std::size_t, locations_type>
+		constexpr auto visit_completions(const LinkField& field, const std::size_t selected, Visitor visitor) const noexcept -> void
+		{
+			if (!valid_range() || candidates.size() > domain::total_field_columns + domain::total_extra_columns)
+			{
+				return;
+			}
+
+			locations_type group{};
+			for (auto mask = selected; mask < (1uz << candidates.size()); ++mask)
+			{
+				if ((mask & selected) != selected)
+				{
+					continue;
+				}
+
+				group.clear();
+				for (std::size_t i = 0; i < candidates.size(); ++i)
+				{
+					if (mask & (1uz << i))
+					{
+						group.push_back(candidates[i]);
+					}
+				}
+
+				if (!accepts(field, group))
+				{
+					continue;
+				}
+
+				auto destinations = field.destinations(group, target);
+				if (destinations.empty())
+				{
+					continue;
+				}
+
+				if (!std::invoke(visitor, mask, std::move(destinations)))
+				{
+					return;
+				}
+			}
+		}
+	};
+
+	// 正式连接选材的公开事实,候选顺序用于本席答复和权威复核
+	class LinkSelection
+	{
+	public:
+		using indices_type = std::vector<std::size_t>;
+
+		LinkRequirement requirement;
+		LinkField field;
+		std::size_t required;
+
+		[[nodiscard]] constexpr auto operator==(const LinkSelection&) const noexcept -> bool = default;
+
+		[[nodiscard]] constexpr auto accepts(const std::span<const std::size_t> indices) const noexcept -> bool
+		{
+			if (indices.size() > requirement.max_materials || !std::ranges::contains(indices, required))
+			{
+				return false;
+			}
+
+			LinkRequirement::locations_type selected;
+			for (const auto index: indices)
+			{
+				if (index >= requirement.candidates.size())
+				{
+					return false;
+				}
+
+				selected.push_back(requirement.candidates[index]);
+			}
+
+			return requirement.accepts(field, selected) && !field.destinations(selected, requirement.target).empty();
+		}
+
+		// 试算可补入必选项,实际答复则必须显式包含它。
+		[[nodiscard]] constexpr auto can_finish(const std::span<const std::size_t> indices) const noexcept -> bool
+		{
+			const auto count = requirement.candidates.size();
+			if (required >= count || count > domain::total_field_columns + domain::total_extra_columns)
+			{
+				return false;
+			}
+
+			std::size_t selected = 0;
+			for (const auto index: indices)
+			{
+				if (index >= count || (selected & (1uz << index)))
+				{
+					return false;
+				}
+				selected |= 1uz << index;
+			}
+
+			bool found = false;
+			requirement.visit_completions(
+				field,
+				selected | (1uz << required),
+				[&](std::size_t, const LinkRequirement::locations_type&) noexcept -> bool
+				{
+					found = true;
+					return false;
+				}
+			);
+
+			return found;
+		}
 	};
 }

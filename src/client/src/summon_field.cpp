@@ -6,8 +6,8 @@ namespace cg::client
 {
 	SummonField::SummonField(const flow::PlayerView& view) noexcept
 		: player_{view.viewer},
-		  occupied_{flow::extra_summon_field(view)},
-		  links_{player_}
+		  occupied_{view.make_extra_summon_field()},
+		  links_{view.make_link_field()}
 	{
 		for (const auto& slot: view.field)
 		{
@@ -24,18 +24,6 @@ namespace cg::client
 				}
 
 				continue;
-			}
-
-			const flow::CardLocation location
-			{
-					.player = slot.player,
-					.zone = slot.zone,
-					.column = slot.column,
-					.index = std::nullopt
-			};
-			if (const auto position = location.monster_slot(slot.card->controller))
-			{
-				links_.add(*position, slot.card->controller, slot.link_marker);
 			}
 
 			const tribute_type tribute

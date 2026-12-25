@@ -944,3 +944,42 @@ TEST_CASE("content::印刷问号只允许用于攻守，等级和阶级保持确
 	invalid["effects"] = nlohmann::json::parse(R"([{"type":"static","apply_to":true,"modifiers":[{"call":"set_base_numeric_property","args":{"property":"LEVEL","value":1}}]}])");
 	CHECK_FALSE(read_card(invalid).script);
 }
+
+TEST_CASE("dsl::Link 效果后连接只允许查询发动条件和提交独立的来源必选请求")
+{
+	auto card = nlohmann::json::parse(R"({
+		"identity":{"monster":{"attribute":"DARK","race":"CYBERSE","attack":800,"link_marker":["BOTTOM_LEFT","BOTTOM_RIGHT"]}},
+		"summons":[{"method":"link","material":true,"min_materials":2}],
+		"effects":[{"type":"activated","activation":{"mode":"quick"},"zones":["MONSTER","EXTRA_MONSTER"],
+			"condition":{"call":"can_link_summon","args":{"required_material":{"call":"this_card"}}},
+			"effect":[{"call":"link_summon_after_resolution","args":{"required_material":{"call":"this_card"}}}]}]
+	})");
+	REQUIRE(read_card(card).script);
+	auto& effect = card["effects"][0];
+	auto& body = effect["effect"];
+	SUBCASE("递归查询")
+	{
+		card["summons"][0]["material"] = effect["condition"];
+	}
+	SUBCASE("查询指定其他素材")
+	{
+		effect["condition"]["args"]["required_material"]["call"] = "event_card";
+	}
+	SUBCASE("处理指定其他素材")
+	{
+		body[0]["args"]["required_material"]["call"] = "event_card";
+	}
+	SUBCASE("代价")
+	{
+		effect["cost"] = body;
+	}
+	SUBCASE("后续处理")
+	{
+		body.push_back({{"call", "pay_half_life"}});
+	}
+	SUBCASE("嵌套处理")
+	{
+		body = nlohmann::json::array({{{"if", true}, {"then", body}}});
+	}
+	CHECK_FALSE(read_card(card).script);
+}

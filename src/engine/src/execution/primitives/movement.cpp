@@ -196,8 +196,15 @@ namespace cg::execution::primitives
 		for (Movement movement{call.state, context.pending_events};
 		     const auto card: *cards)
 		{
-			const auto owner = card.get().owner();
-			if (movement.return_to_deck(card, move_reason(context), placement) && !std::ranges::contains(owners, owner))
+			// 返回额外卡组的怪兽不参与主卡组置顶和洗牌
+			if (call.card_state_resolver.get().origin_contains_any_subtypes(card, extra_deck_subtypes))
+			{
+				movement.return_to_extra_deck(card, move_reason(context));
+				continue;
+			}
+
+			if (const auto owner = card.get().owner();
+				movement.return_to_deck(card, move_reason(context), placement) && !std::ranges::contains(owners, owner))
 			{
 				owners.push_back(owner);
 			}

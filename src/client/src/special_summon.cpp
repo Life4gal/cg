@@ -35,51 +35,31 @@ namespace cg::client
 		}
 
 		std::size_t available = 0;
-		execution::LinkField::locations_type group{};
-		for (auto mask = selected; mask < (1uz << candidates.size()); ++mask)
-		{
-			if ((mask & selected) != selected)
+		bool found = false;
+		requirement.visit_completions(
+			links_,
+			selected,
+			[&](const std::size_t mask, execution::LinkRequirement::locations_type destinations) noexcept -> bool
 			{
-				continue;
-			}
-
-			group.clear();
-			for (std::size_t i = 0; i < candidates.size(); ++i)
-			{
-				if (mask & (1uz << i))
+				found = true;
+				if (!draft)
 				{
-					group.push_back(candidates[i]);
+					return false;
 				}
-			}
 
-			if (!requirement.accepts(links_, group))
-			{
-				continue;
-			}
+				// 成组后仍可加选,移走另一只可能改变落点
+				if (mask == selected)
+				{
+					draft->destinations = std::move(destinations);
+				}
+				available |= mask & ~selected;
 
-			auto destinations = links_.destinations(group, requirement.target);
-			if (destinations.empty())
-			{
-				continue;
-			}
-
-			if (!draft)
-			{
 				return true;
 			}
-
-			// 成组后仍可加选,多移走一只可能同时改变箭头与共享格的可用性
-			if (mask == selected)
-			{
-				draft->destinations = std::move(destinations);
-			}
-
-			available |= mask & ~selected;
-		}
-
+		);
 		if (!draft)
 		{
-			return false;
+			return found;
 		}
 
 		for (std::size_t i = 0; i < candidates.size(); ++i)

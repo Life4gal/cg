@@ -6,7 +6,8 @@ const tuner = 87979586, dragon = 43096270, star = 44508094;
 const guard = 21615956, servant = 32274490, rock = 13039848, formula = 50091196;
 const setup = 70500079, ufo = 7602840, antares = 42391240, nova = 58069384, infinity = 10443957;
 
-const codeTalker = 53413628, decode = 1861629;
+const codeTalker = 53413628, decode = 1861629, ip = 65741786;
+const linkDeck = [setup, rat, setup, rat, setup, cyber, cyber, ufo, ufo, ufo, rat, rat, setup];
 
 // 自制演练卡与实卡分开,不占用原版数据库中的卡文或卡图
 export const fixtures = new Map([
@@ -56,7 +57,7 @@ export const scenarios = new Map([
 	}],
 	['link', {
 		cards: ['tests/cards', 'cards'],
-		decks: [Array(8).fill(judgment), [setup, rat, setup, rat, setup, cyber, cyber, ufo, ufo, ufo, rat, rat, setup]],
+		decks: [Array(8).fill(judgment), linkDeck],
 		extra_decks: [[], [codeTalker, decode, decode]],
 		guide: {
 			title: '解码语者 · 连接召唤',
@@ -65,6 +66,20 @@ export const scenarios = new Map([
 				'用两只电子龙连接召唤码语者，放在后手左侧额外怪兽区。先手放过。',
 				'选解码语者。试选码语者与一只飞碟机人，可选落点或再加一只。按卡名撤回后，改选三只飞碟机人，只能放在码语者下方。先手用神之宣告无效召唤。',
 				'后手通常召唤巨大老鼠，再用它和码语者召唤另一张解码语者。演练仅验证连接手续，未实现连接怪兽的具体效果。',
+			],
+		},
+	}],
+	['ip', {
+		cards: ['tests/cards', 'cards'],
+		decks: [Array(8).fill(judgment), linkDeck],
+		extra_decks: [[], [ip, decode, decode]],
+		guide: {
+			title: 'I:P 百变莱娜 · 效果后连接召唤',
+			steps: [
+				'先手盖放神之宣告，结束回合。后手发动铺场魔法，先手放过。依次放置两只电子龙和三只飞碟机人。',
+				'后手用两只电子龙连接召唤 I:P 百变莱娜，先手放过。后手结束回合。',
+				'先手尝试结束主要阶段，后手发动 I:P ①，选择一张解码语者。本局只实现 I:P 的①。',
+				'必选的 I:P 已锁定。点一只飞碟机人后可直接确认，也能追加一只或撤回。确认后选择额外怪兽区，先手可用神之宣告无效召唤。',
 			],
 		},
 	}],

@@ -169,7 +169,7 @@ namespace cg::flow
 				if (question.card.reveals_deck_card(question.player))
 				{
 					const auto code = question.card.instance().code();
-					if (!code)
+					if (!code.has_value())
 					{
 						return std::nullopt;
 					}
@@ -194,7 +194,7 @@ namespace cg::flow
 								const auto source = locate(query, question.player, card);
 								const auto code = card.get().code();
 
-								if (!source || !code || card.get().controller() != question.player)
+								if (!source.has_value() || !code.has_value() || card.get().controller() != question.player)
 								{
 									return std::nullopt;
 								}
@@ -242,7 +242,7 @@ namespace cg::flow
 							for (const auto& choice: question.candidates)
 							{
 								const auto source = locate(query, question.player, choice.source);
-								if (!source || choice.source.get().controller() != question.player)
+								if (!source.has_value() || choice.source.get().controller() != question.player)
 								{
 									return std::nullopt;
 								}
@@ -255,7 +255,7 @@ namespace cg::flow
 						[&](const execution::AttackReplayDecision& question) noexcept -> std::optional<PlayerDecisionView::Payload>
 						{
 							const auto attacker = locate(query, question.player, question.attacker);
-							if (!attacker)
+							if (!attacker.has_value())
 							{
 								return std::nullopt;
 							}
@@ -268,7 +268,7 @@ namespace cg::flow
 								if (const auto* monster = std::get_if<execution::AttackMonster>(&choice))
 								{
 									const auto target = locate(query, question.player, monster->target);
-									if (!target)
+									if (!target.has_value())
 									{
 										return std::nullopt;
 									}
@@ -292,7 +292,7 @@ namespace cg::flow
 							if (question.allows_deck_search())
 							{
 								const auto ordered = search_candidates(duel, question);
-								if (!ordered)
+								if (!ordered.has_value())
 								{
 									return std::nullopt;
 								}
@@ -311,7 +311,7 @@ namespace cg::flow
 							for (const auto card: question.candidates)
 							{
 								const auto location = locate(query, question.player, card, question.kind == execution::CardSelectionKind::OWN_EXTRA_DECK);
-								if (!location)
+								if (!location.has_value())
 								{
 									return std::nullopt;
 								}
@@ -341,7 +341,7 @@ namespace cg::flow
 						[&](const execution::MonsterLocationDecision& question) noexcept -> std::optional<PlayerDecisionView::Payload>
 						{
 							const auto card = summon_card(question);
-							if (!card)
+							if (!card.has_value())
 							{
 								return std::nullopt;
 							}
@@ -362,7 +362,7 @@ namespace cg::flow
 						[&](const execution::SpellTrapLocationDecision& question) noexcept -> std::optional<PlayerDecisionView::Payload>
 						{
 							const auto card = locate(query, question.player, question.card);
-							if (!card)
+							if (!card.has_value())
 							{
 								return std::nullopt;
 							}
@@ -376,7 +376,7 @@ namespace cg::flow
 						[&](const execution::MonsterPositionDecision& question) noexcept -> std::optional<PlayerDecisionView::Payload>
 						{
 							const auto card = summon_card(question);
-							if (!card)
+							if (!card.has_value())
 							{
 								return std::nullopt;
 							}
@@ -390,12 +390,22 @@ namespace cg::flow
 						[&](const execution::SynchroMaterialDecision& question) noexcept -> std::optional<PlayerDecisionView::Payload>
 						{
 							const auto card = locate(query, question.player, question.card, true);
-							if (!card)
+							if (!card.has_value())
 							{
 								return std::nullopt;
 							}
 
 							return PlayerDecisionView::SynchroMaterialDecision{.card = *card, .selection = question.selection.get()};
+						},
+						[&](const execution::LinkMaterialDecision& question) noexcept -> std::optional<PlayerDecisionView::Payload>
+						{
+							const auto card = locate(query, question.player, question.card, true);
+							if (!card.has_value())
+							{
+								return std::nullopt;
+							}
+
+							return PlayerDecisionView::LinkMaterialDecision{.card = *card, .selection = question.selection.get()};
 						},
 				},
 				decision

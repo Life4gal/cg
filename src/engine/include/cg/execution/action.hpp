@@ -46,6 +46,13 @@ namespace cg::execution
 		domain::Player player;
 	};
 
+	// 连接目标在本环结算后选择,素材须包含原发动来源关联
+	class LinkSummonRequestAction
+	{
+	public:
+		domain::Player player;
+	};
+
 	// 变更进行中攻击的攻击对象(效果行为)
 	class ChangeAttackTargetAction
 	{
@@ -61,6 +68,7 @@ namespace cg::execution
 	class PendingAction : public std::variant<
 				AdditionalNormalSummonRequestAction,
 				SynchroSummonRequestAction,
+				LinkSummonRequestAction,
 				ChangeAttackTargetAction,
 				NegateAttackAction
 			>

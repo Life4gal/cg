@@ -116,7 +116,7 @@ namespace cg::client
 		cards_type summonable_;
 		cards_type special_summonable_;
 		// 当前正式选材题的本地答复,换题、同步或页面刷新时重新锁定必选项
-		execution::SynchroSelection::indices_type synchro_materials_;
+		std::vector<std::size_t> materials_;
 		Draft draft_;
 		request_id_type next_request_;
 		// 当前等待结果的本地提交序号,同一时刻最多有一条主动请求在途
@@ -147,11 +147,12 @@ namespace cg::client
 
 		// 正式选材待答,与下方两类主动召唤草稿独立
 		[[nodiscard]] auto synchro_material_question() const noexcept -> const flow::PlayerDecisionView::SynchroMaterialDecision*;
-		auto reset_synchro_materials() noexcept -> void;
-		[[nodiscard]] auto synchro_materials() const noexcept -> const execution::SynchroSelection::indices_type&;
-		[[nodiscard]] auto synchro_material_choices() const noexcept -> execution::SynchroSelection::indices_type;
-		[[nodiscard]] auto toggle_synchro_material(std::size_t index) noexcept -> bool;
-		[[nodiscard]] auto synchro_materials_complete() const noexcept -> bool;
+		[[nodiscard]] auto link_material_question() const noexcept -> const flow::PlayerDecisionView::LinkMaterialDecision*;
+		auto reset_materials() noexcept -> void;
+		[[nodiscard]] auto materials() const noexcept -> const std::vector<std::size_t>&;
+		[[nodiscard]] auto material_choices() const noexcept -> std::vector<std::size_t>;
+		[[nodiscard]] auto toggle_material(std::size_t index) noexcept -> bool;
+		[[nodiscard]] auto materials_complete() const noexcept -> bool;
 
 		// 是否应对当前正式待答自动提交空答复
 		[[nodiscard]] auto should_pass(Timing timing) const noexcept -> bool;

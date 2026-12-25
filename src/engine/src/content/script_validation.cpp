@@ -333,17 +333,18 @@ namespace cg::content
 				}
 
 				check_arguments(*definition, args, std::format("{}.args", path), element);
-				if (!error_ && (primitive == Primitive::CAN_SYNCHRO_SUMMON || primitive == Primitive::SYNCHRO_SUMMON_AFTER_RESOLUTION))
+				const auto summon_query = primitive == Primitive::CAN_SYNCHRO_SUMMON || primitive == Primitive::CAN_LINK_SUMMON;
+				if (!error_ && (summon_query || primitive == Primitive::SYNCHRO_SUMMON_AFTER_RESOLUTION || primitive == Primitive::LINK_SUMMON_AFTER_RESOLUTION))
 				{
 					if (const auto* material = std::get_if<dsl::PrimitiveCall>(&args[0]);
 						!material || material->primitive != Primitive::THIS_CARD)
 					{
 						fail(path, "required_material must be this_card");
 					}
-					// 防止同调素材筛选递归调用可行性查询
-					if (primitive == Primitive::CAN_SYNCHRO_SUMMON && !activation_condition_)
+					// 防止召唤素材筛选递归调用可行性查询
+					if (summon_query && !activation_condition_)
 					{
-						fail(path, "can_synchro_summon requires an activation condition");
+						fail(path, "summon feasibility query requires an activation condition");
 					}
 				}
 				if (!error_ && primitive == Primitive::SPECIAL_SUMMON)
@@ -526,7 +527,10 @@ namespace cg::content
 							return;
 						}
 						if (
-							action->primitive == Primitive::SYNCHRO_SUMMON_AFTER_RESOLUTION &&
+							(
+								action->primitive == Primitive::SYNCHRO_SUMMON_AFTER_RESOLUTION ||
+								action->primitive == Primitive::LINK_SUMMON_AFTER_RESOLUTION
+							) &&
 							(
 								root != StatementRoot::RESOLUTION ||
 								list.size() != 1 ||
@@ -535,7 +539,7 @@ namespace cg::content
 							)
 						)
 						{
-							fail(item, "synchro_summon_after_resolution must be the sole resolution statement");
+							fail(item, "summon after resolution must be the sole resolution statement");
 							return;
 						}
 						if (selection == Selection::PRESELECTED && action->primitive == Primitive::PICK_COST)

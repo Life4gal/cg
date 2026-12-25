@@ -1,4 +1,5 @@
 #include <cg/execution/summon/synchro_summon_rules.hpp>
+#include <cg/execution/summon/link_summon_rules.hpp>
 
 #include "fixture.hpp"
 
@@ -553,4 +554,41 @@ TEST_CASE("execution::Formula 原来源失去控制、离场或同一实例再�
 		CHECK(rules.available_targets(player, state::CardRelation{tuner}).size() == 1);
 	}
 	CHECK(rules.available_targets(player, source).empty());
+}
+
+TEST_CASE("execution::Link 必选来源失去控制或同一实例离场再出场均不能继续旧手续")
+{
+	constexpr domain::CardCode ip{65741786}, ufo{7602840}, decode{1861629};
+	constexpr auto player = domain::Player::FIRST;
+	const TestEnvironment environment{std::array{std::filesystem::path{CG_TEST_CARDS_DIR}}};
+	const auto cards = environment.library.build(std::array{ip, ufo, decode}).value();
+	state::State world{};
+	state::Modify modify{world};
+	TestSelector selector{};
+	execution::EffectExecutor executor{world, g_random, selector.decisions, cards};
+	auto& required = world.create_card(player, ip);
+	auto& other = world.create_card(player, ufo);
+	auto& target = world.create_card(player, decode);
+	const domain::MonsterPlacement place{domain::FieldColumn::C1, domain::Position::FACE_UP_ATTACK};
+	modify.place(required, place);
+	modify.place(other, domain::MonsterPlacement{domain::FieldColumn::C2, domain::Position::FACE_UP_ATTACK});
+	modify.move_to_extra_deck(target, {domain::Reason::RULE});
+	const execution::LinkSummonRules rules{world, cards, executor.state_resolver(), executor.interpreter()};
+	const state::CardRelation source{required};
+	const auto targets = rules.available_targets(player, source);
+	REQUIRE(targets.size() == 1);
+	SUBCASE("转移控制")
+	{
+		modify.move_to_monster(required, domain::Player::SECOND, {domain::Reason::EFFECT}, place);
+		CHECK_FALSE(rules.has_available_target(player, state::CardRelation{required}));
+	}
+	SUBCASE("回额外再出场")
+	{
+		modify.move_to_extra_deck(required, {domain::Reason::EFFECT});
+		CHECK_FALSE(rules.has_available_target(player, source));
+		modify.move_to_monster(required, player, {domain::Reason::SUMMON}, place);
+		CHECK(rules.has_available_target(player, state::CardRelation{required}));
+	}
+	CHECK_FALSE(rules.has_available_target(player, source));
+	CHECK_FALSE(rules.build_material_selection(player, targets.front(), source));
 }

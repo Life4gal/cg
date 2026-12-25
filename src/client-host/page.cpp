@@ -57,23 +57,32 @@ namespace cg::host
 			if (const auto* question = session_.pending())
 			{
 				auto& prompt = state["pending"];
-				if (const auto* materials = session_.synchro_material_question())
+				const auto show_materials = [&](const std::string_view kind, const auto& materials, auto location_of) noexcept -> void
 				{
-					// 页面只展示操作库给出的选择,不需要求解用的等级、数量和占用掩码
 					prompt =
 					{
-							{"kind", "synchro_material"},
-							{"card", materials->card},
-							{"required", materials->selection.required},
-							{"selected", session_.synchro_materials()},
-							{"available", session_.synchro_material_choices()},
-							{"complete", session_.synchro_materials_complete()},
+							{"kind", kind},
+							{"card", materials.card},
+							{"required", materials.selection.required},
+							{"selected", session_.materials()},
+							{"available", session_.material_choices()},
+							{"complete", session_.materials_complete()},
 							{"candidates", nlohmann::json::array()}
 					};
-					for (const auto& candidate: materials->selection.requirement.candidates)
+
+					for (const auto& candidate: materials.selection.requirement.candidates)
 					{
-						prompt["candidates"].push_back(flow::CardLocation::monster(question->player, candidate.location));
+						prompt["candidates"].push_back(flow::CardLocation::monster(question->player, location_of(candidate)));
 					}
+				};
+
+				if (const auto* synchro = session_.synchro_material_question())
+				{
+					show_materials("synchro_material", *synchro, std::mem_fn(&execution::SynchroCandidate::location));
+				}
+				else if (const auto* link = session_.link_material_question())
+				{
+					show_materials("link_material", *link, std::identity{});
 				}
 				else
 				{
@@ -304,16 +313,15 @@ namespace cg::host
 
 		if (const auto* question = session_.pending())
 		{
-			if (session_.synchro_material_question())
+			if (session_.synchro_material_question() || session_.link_material_question())
 			{
 				if (kind == "toggle_material" && message.at("index").is_number_unsigned())
 				{
-					return session_.toggle_synchro_material(message.at("index").get<protocol::index_type>());
+					return session_.toggle_material(message.at("index").get<protocol::index_type>());
 				}
-
-				if (kind == "confirm" && session_.synchro_materials_complete())
+				if (kind == "confirm" && session_.materials_complete())
 				{
-					submit(protocol::Reply{.decision = question->id, .indices = session_.synchro_materials()});
+					submit(protocol::Reply{.decision = question->id, .indices = session_.materials()});
 					return true;
 				}
 

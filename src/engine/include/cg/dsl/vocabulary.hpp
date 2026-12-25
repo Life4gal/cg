@@ -23,6 +23,7 @@ namespace cg::dsl
 		// ---------------- PREDICATE ----------------
 
 		CAN_CHANGE_TO_FACE_DOWN = 0,
+		CAN_LINK_SUMMON,
 		CAN_NORMAL_SUMMON,
 		CAN_SYNCHRO_SUMMON,
 		HAS_DEFENSE,
@@ -105,6 +106,7 @@ namespace cg::dsl
 		GRANT_BASE_NUMERIC_PROPERTY,
 		GRANT_NORMAL_SUMMON,
 		GRANT_NUMERIC_PROPERTY,
+		LINK_SUMMON_AFTER_RESOLUTION,
 		NEGATE_ACTIVATION,
 		NEGATE_ACTIVATION_AND_DESTROY,
 		NEGATE_ATTACK,
@@ -257,6 +259,7 @@ namespace cg::dsl
 				// ---------------- PREDICATE ----------------
 
 				"can_change_to_face_down"sv,
+				"can_link_summon"sv,
 				"can_normal_summon"sv,
 				"can_synchro_summon"sv,
 				"has_defense"sv,
@@ -340,6 +343,7 @@ namespace cg::dsl
 				"grant_base_numeric_property"sv,
 				"grant_normal_summon"sv,
 				"grant_numeric_property"sv,
+				"link_summon_after_resolution"sv,
 				"negate_activation"sv,
 				"negate_activation_and_destroy"sv,
 				"negate_attack"sv,

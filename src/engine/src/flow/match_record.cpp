@@ -72,16 +72,31 @@ namespace cg::flow
 		{
 			mix(std::to_underlying(pending->kind()));
 			mix(std::to_underlying(pending->player()));
-			const auto slot = [&](const domain::AnyMonsterLocation& location) noexcept
+			const auto slot = [&](const domain::AnyMonsterLocation& location) noexcept -> void
 			{
 				mix(std::to_underlying(domain::zone_of(location)));
 				mix(std::to_underlying(*domain::column_of(location)));
 			};
 
-			if (const auto* materials = std::get_if<execution::SynchroMaterialDecision>(&*pending))
+			if (const auto* link = std::get_if<execution::LinkMaterialDecision>(&*pending))
 			{
-				mix(duel_.handles().handle_of(materials->card).value().raw());
-				const auto& selection = materials->selection.get();
+				mix(duel_.handles().handle_of(link->card).value().raw());
+				const auto& selection = link->selection.get();
+				mix(selection.required);
+				mix(selection.requirement.target.value());
+				mix(selection.requirement.min_materials);
+				mix(selection.requirement.max_materials);
+				for (const auto& candidate: selection.requirement.candidates)
+				{
+					slot(candidate);
+					const auto* card = query.select_location_card(pending->player(), candidate);
+					mix(duel_.handles().handle_of(*card).value().raw());
+				}
+			}
+			else if (const auto* synchro = std::get_if<execution::SynchroMaterialDecision>(&*pending))
+			{
+				mix(duel_.handles().handle_of(synchro->card).value().raw());
+				const auto& selection = synchro->selection.get();
 				mix(selection.required);
 				for (const auto& candidate: selection.requirement.candidates)
 				{

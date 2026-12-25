@@ -1,7 +1,10 @@
 #include <cg/flow/summon/link_summon_procedure.hpp>
 
+#include <algorithm>
+#include <ranges>
+
+#include <cg/state/query.hpp>
 #include <cg/execution/effect_executor.hpp>
-#include <cg/execution/summon/link_summon_rules.hpp>
 
 namespace cg::flow
 {
@@ -78,24 +81,132 @@ namespace cg::flow
 			selection.cards[index] = *handles.handle_of(materials[index]);
 		}
 
-		return LinkSummonPlan
-		{
-				.card = source,
-				.placement = action.placement,
-				.materials = std::move(materials)
-		};
+		return LinkSummonPlan{LinkSummonPlan::Submission
+				{
+						.card = source,
+						.placement = action.placement,
+						.materials = std::move(materials)
+				}};
 	}
 
-	auto LinkSummonProcedure::place(LinkSummonPlan& plan, state::State& state, execution::PendingEventList& events) noexcept -> result_type<SummonPlacement>
+	auto LinkSummonProcedure::choose_target(
+		const execution::LinkSummonRules& rules,
+		const execution::DecisionDriver& decisions,
+		const domain::Player player,
+		const state::CardRelation& required
+	) noexcept -> execution::Task<std::optional<LinkSummonPlan>>
 	{
-		SpecialSummonProcedure::send_materials(state, plan.materials, domain::Reason::LINK, events);
-
-		return SummonAttempt
+		const auto targets = rules.available_targets(player, required);
+		if (targets.empty())
 		{
-				.card = plan.card,
+			co_return std::nullopt;
+		}
+
+		const auto cards = targets | std::views::transform(&execution::LinkSummonRules::Target::card) | std::ranges::to<state::reference_slots_type>();
+		const auto selected = co_await decisions.ask<execution::CardSelectionDecision>(
+			{
+					.player = player,
+					.kind = execution::CardSelectionKind::OWN_EXTRA_DECK,
+					.min = 1,
+					.max = 1,
+					.candidates = cards,
+			}
+		);
+		if (!selected)
+		{
+			co_return std::nullopt;
+		}
+
+		const auto card = *selected->begin();
+		const auto target = std::ranges::find(targets, card, &execution::LinkSummonRules::Target::card);
+
+		co_return LinkSummonPlan{LinkSummonPlan::Choice
+				{
+						.player = player,
+						.required = required,
+						.target = state::CardRelation{card},
+						.route = target->route
+				}};
+	}
+
+	auto LinkSummonProcedure::place(
+		LinkSummonPlan& plan,
+		state::State& state,
+		const execution::EffectExecutor& executor,
+		const execution::DecisionDriver& decisions,
+		execution::PendingEventList& events
+	) noexcept -> execution::Task<result_type<SummonPlacement>>
+	{
+		auto* submitted = std::get_if<LinkSummonPlan::Submission>(&plan.input);
+		const auto card = submitted ? submitted->card : std::get<LinkSummonPlan::Choice>(plan.input).target.card();
+		state::reference_slots_type materials;
+		std::optional<domain::AnyMonsterPlacement> placement;
+		if (submitted)
+		{
+			materials = std::move(submitted->materials);
+			placement = submitted->placement;
+		}
+		else
+		{
+			const auto& choice = std::get<LinkSummonPlan::Choice>(plan.input);
+			if (!choice.required.related() || !choice.target.related())
+			{
+				co_return SummonSkipped{};
+			}
+
+			const execution::LinkSummonRules rules{state, executor.card_set(), executor.state_resolver(), executor.interpreter()};
+			const auto selection = rules.build_material_selection(choice.player, {.card = card, .route = choice.route}, choice.required);
+			if (!selection.has_value())
+			{
+				co_return SummonSkipped{};
+			}
+
+			const auto indices = co_await decisions.ask<execution::LinkMaterialDecision>({.player = choice.player, .card = card, .selection = *selection});
+			if (indices.empty())
+			{
+				co_return fail(domain::RejectReason::RESOLUTION_FAILED, "invalid link materials");
+			}
+
+			for (const state::Query query{state};
+			     const auto index: indices)
+			{
+				const auto* material = query.select_location_card(choice.player, selection->requirement.candidates[index]);
+				if (!material)
+				{
+					co_return fail(domain::RejectReason::RESOLUTION_FAILED, "missing link material");
+				}
+
+				materials.emplace_back(*material);
+			}
+
+			execution::ExtraSummonRules::order_materials(materials);
+		}
+
+		SpecialSummonProcedure::send_materials(state, materials, domain::Reason::LINK, events);
+		if (!placement.has_value())
+		{
+			const auto player = card.get().controller();
+			const auto field = execution::LinkSummonRules::collect_field(state, player, executor.state_resolver());
+			const auto slots = field.destinations({}, executor.state_resolver().origin_monster_link_marker(card));
+			if (slots.empty())
+			{
+				co_return fail(domain::RejectReason::RESOLUTION_FAILED, "no link destination after sending materials");
+			}
+			const auto location = co_await decisions.ask<execution::MonsterLocationDecision>({.player = player, .card = execution::Card{card}, .candidates = slots});
+			if (!location.has_value())
+			{
+				co_return fail(domain::RejectReason::RESOLUTION_FAILED, "invalid link destination");
+			}
+
+			placement = domain::make_placement(*location, domain::Position::FACE_UP_ATTACK);
+		}
+
+		co_return SummonAttempt
+		{
+				.card = card,
 				.method = domain::SummonMethod::LINK,
-				.from = SpecialSummonProcedure::place_monster(state, plan.card, plan.placement),
-				.materials = std::move(plan.materials),
+				.from = SpecialSummonProcedure::place_monster(state, card, *placement),
+				.materials = std::move(materials),
 				.limit = std::nullopt
 		};
 	}

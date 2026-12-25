@@ -23,6 +23,7 @@ namespace
 	using Arrows = execution::LinkField::markers_type;
 	using enum domain::LinkMarker;
 	constexpr domain::CardCode decode{1861629}, talker{53413628}, honey{34472920}, guard{2220237}, ufo{7602840}, blue{89631139};
+	constexpr domain::CardCode ip{65741786};
 	constexpr domain::CardCode nova{58069384}, cyber{70095154}, judgment{41420027}, reborn{83764718}, torrential{53582587}, mandatory{70500078}, negate{70500080};
 
 	// 原版返回的操作席相对位,共享格换算为项目的物理列
@@ -98,6 +99,210 @@ TEST_CASE("execution::Link 精确合计、重复格和非法列")
 	field.add(shared, second, {TOP, BOTTOM});
 	CHECK(field.material_value(shared) == 0);
 	CHECK(field.destinations(std::array{shared}, rule.target).empty());
+}
+
+TEST_CASE("execution::LinkSelection 锁定发动来源并只允许可完成的素材组")
+{
+	using Indices = execution::LinkSelection::indices_type;
+	const auto source = domain::MonsterLocation{Column::C1};
+	const auto other = domain::MonsterLocation{Column::C2};
+	execution::LinkField field{first};
+	field.add(source, first, {TOP, BOTTOM_LEFT});
+	field.add(other, first, {TOP});
+	execution::LinkSelection selection
+	{
+			.requirement = {.target = {TOP, BOTTOM_LEFT}, .min_materials = 2, .max_materials = 2, .candidates = {source, other}},
+			.field = field,
+			.required = 0
+	};
+	CHECK(selection.can_finish({}));
+	CHECK(selection.can_finish(Indices{0}));
+	CHECK(selection.accepts(Indices{0, 1}));
+	CHECK_FALSE(selection.accepts(Indices{1, 0, 1}));
+	CHECK_FALSE(selection.accepts(Indices{1}));
+	CHECK(selection.can_finish(Indices{1})); // 选材尚未完成,缺少的必选来源仍可补入
+}
+
+TEST_CASE("flow::Link 百变莱娜在原链中的召唤时点、必选素材与重放")
+{
+	using Indices = flow::DuelSession::indices_type;
+	constexpr domain::CardCode draw{70500002};
+	const test::TestEnvironment environment{std::array{std::filesystem::path{CG_TEST_CARDS_DIR}, std::filesystem::path{CG_CARDS_DIR}}};
+	const auto cards = environment.library.build(std::array{ip, decode, ufo, draw, judgment}).value();
+	auto config = configuration();
+	config.first = second;
+	flow::MatchRecord record;
+	flow::DuelSession session{81, cards, config, record};
+	REQUIRE(checked_status(session.initialize()) == Status::IDLE);
+	auto setup = session.snapshot().value();
+	setup.phase = domain::Phase::MAIN_1;
+	const auto own = hand_then_extra(setup, first);
+	const auto other = hand_then_extra(setup, second);
+	auto& board = setup.state.cards;
+	board.at(own[0]).code = ip;
+	board.at(own[0]).placement = domain::ExtraMonsterPlacement{Column::EX1, Position::FACE_UP_ATTACK};
+	board.at(own[1]).placement = domain::MonsterPlacement{Column::C1, Position::FACE_UP_ATTACK};
+	board.at(own[2]).placement = domain::MonsterPlacement{Column::C2, Position::FACE_UP_ATTACK};
+	board.at(own[3]).placement = domain::MonsterPlacement{Column::C3, Position::FACE_UP_ATTACK};
+	board.at(other[0]).code = judgment;
+	board.at(other[0]).placement = domain::SpellTrapPlacement{Column::C1, Position::FACE_DOWN_DEFENSE};
+	bool chain_two = false, negate_summon = false;
+	SUBCASE("主要阶段1连锁1放过神宣") {}
+	SUBCASE("主要阶段2连锁1神宣无效召唤")
+	{
+		setup.turn_id = domain::TurnId{3};
+		setup.phase = domain::Phase::MAIN_2;
+		negate_summon = true;
+	}
+	SUBCASE("连锁2先连接再抽卡,不插入神宣")
+	{
+		chain_two = true;
+		board.at(other[1]).code = draw;
+		board.at(other[1]).placement = domain::MonsterPlacement{Column::C1, Position::FACE_UP_ATTACK};
+	}
+	REQUIRE(session.restore(setup));
+	const flow::MatchReplay::Checkpoint checkpoint{record.steps.size() - 1, session.snapshot().value()};
+	flow::PlayerSession actor{session, first}, opponent{session, second};
+	const flow::DuelAction start = chain_two ? flow::DuelAction{flow::ActivateAction{other[1], {draw, 0}}} : flow::DuelAction{flow::AdvancePhaseAction{domain::Phase::END}};
+	REQUIRE(checked_status(session.start(start)) == Status::WAITING);
+	const auto response = std::get<Request::ChainResponseDecision>(session.pending()->payload);
+	REQUIRE(response.candidates.size() == 1);
+	CHECK(response.candidates.front().source == own[0]);
+	CHECK(response.length == (chain_two ? 1 : 0));
+	REQUIRE(checked_status(actor.reply(session.pending()->id, {0})) == Status::WAITING);
+	const auto extra = std::get<Request::CardSelectionDecision>(session.pending()->payload);
+	REQUIRE(extra.candidates.size() == 2);
+	REQUIRE_FALSE(opponent.pending().value());
+	REQUIRE(checked_status(actor.reply(session.pending()->id, {1})) == Status::WAITING);
+	const auto chosen_step = record.steps.size() - 1;
+	const auto pending = session.pending().value();
+	const auto& question = std::get<Request::LinkMaterialDecision>(pending.payload);
+	CHECK(question.card == extra.candidates[1]);
+	const auto& selection = question.selection;
+	const auto& candidates = selection.requirement.candidates;
+	REQUIRE(candidates.size() == 4);
+	const auto required = selection.required;
+	REQUIRE(candidates.at(required) == slot(first, 5));
+	const auto index = [&](const std::size_t i)
+	{
+		return static_cast<std::size_t>(std::ranges::find(candidates, slot(first, i)) - candidates.begin());
+	};
+	const auto a = index(0), b = index(1), c = index(2);
+	const auto before = session.hash();
+	for (const auto& invalid: std::array{Indices{}, Indices{required}, Indices{a, b, c}, Indices{required, a, a}, Indices{required, 99}})
+	{
+		CHECK_FALSE(actor.reply(pending.id, invalid));
+		CHECK(session.pending()->id == pending.id);
+		CHECK(session.hash() == before);
+		CHECK(record.steps.size() == chosen_step + 1);
+	}
+	CHECK_FALSE(opponent.reply(pending.id, {required, a}));
+	REQUIRE(checked_status(actor.reply(pending.id, {required, a})) == Status::WAITING);
+	CHECK_FALSE(actor.reply(pending.id, {required, a}));
+	const auto slots = std::get<Request::MonsterLocationDecision>(session.pending()->payload);
+	CHECK(mask_of(first, slots.candidates) == 0x60);
+	CHECK(std::get<flow::MatchRecord::Reply>(record.steps.back().input).decision == execution::Decision::Kind::LINK_MATERIAL);
+	auto status = checked_status(actor.reply(session.pending()->id, {1}));
+	if (!chain_two)
+	{
+		REQUIRE(status == Status::WAITING);
+		REQUIRE(std::get<Request::ChainResponseDecision>(session.pending()->payload).candidates.at(0).source == other[0]);
+		status = checked_status(opponent.reply(session.pending()->id, negate_summon ? Indices{0} : Indices{}));
+	}
+	REQUIRE(status == Status::IDLE);
+	const auto result = session.snapshot().value();
+	const auto& summoned = result.state.cards.at(question.card);
+	CHECK(result.state.player_boards[1].deck_zones.size() + chain_two == setup.state.player_boards[1].deck_zones.size());
+	CHECK(domain::zone_of(summoned.placement) == (negate_summon ? Zone::GRAVEYARD : Zone::EXTRA_MONSTER));
+	CHECK(summoned.permanent_flags.contains(state::PermanentFlag::PROPERLY_SUMMONED) == !negate_summon);
+	if (!negate_summon)
+	{
+		CHECK(domain::position_of(summoned.placement) == Position::FACE_UP_ATTACK);
+		CHECK(summoned.summon_record.method == domain::SummonMethod::LINK);
+		CHECK(summoned.summon_record.materials == flow::handles_type{own[1], own[0]});
+	}
+	for (const auto handle: {own[0], own[1]})
+	{
+		CHECK(domain::zone_of(result.state.cards.at(handle).placement) == Zone::GRAVEYARD);
+		CHECK(result.state.cards.at(handle).move_provenance.reason == utility::EnumMask{domain::Reason::LINK});
+	}
+	CHECK(flow::MatchReplay::run(82, cards, record).value()->hash() == session.hash());
+	CHECK(flow::MatchReplay::run(83, cards, record, &checkpoint).value()->hash() == session.hash());
+	std::get<flow::MatchRecord::Reply>(record.steps[chosen_step].input).indices = {0};
+	const auto replay = flow::MatchReplay::run(84, cards, record);
+	REQUIRE_FALSE(replay);
+	CHECK(replay.error().step == chosen_step);
+	CHECK(replay.error().reason == flow::MatchReplay::Mismatch::ORDER);
+}
+
+TEST_CASE("flow::Link 百变莱娜的发动条件和结算时的来源关联")
+{
+	constexpr domain::CardCode wing{63356631};
+	const test::TestEnvironment environment{std::array{std::filesystem::path{CG_TEST_CARDS_DIR}, std::filesystem::path{CG_CARDS_DIR}}};
+	const auto cards = environment.library.build(std::array{ip, decode, ufo, wing, blue}).value();
+	auto config = configuration();
+	config.first = second;
+	flow::DuelSession session{85, cards, config};
+	REQUIRE(session.initialize());
+	auto setup = session.snapshot().value();
+	setup.phase = domain::Phase::MAIN_1;
+	const auto own = hand_then_extra(setup, first);
+	const auto trap = hand_then_extra(setup, second).front();
+	auto& board = setup.state.cards;
+	board.at(own[0]).code = ip;
+	board.at(own[0]).placement = domain::MonsterPlacement{Column::C1, Position::FACE_UP_ATTACK};
+	board.at(own[1]).placement = domain::MonsterPlacement{Column::C2, Position::FACE_UP_ATTACK};
+	bool interrupt = false;
+	SUBCASE("没有合格的另一只素材")
+	{
+		board.at(own[1]).code = blue;
+	}
+	SUBCASE("额外怪兽不能使用连接怪兽作为素材")
+	{
+		board.at(own[6]).code = ip;
+		board.at(own[7]).code = ip;
+	}
+	SUBCASE("本方主要阶段")
+	{
+		setup.turn_player = first;
+	}
+	SUBCASE("对方战斗阶段")
+	{
+		setup.turn_id = domain::TurnId{3};
+		setup.phase = domain::Phase::BATTLE;
+	}
+	SUBCASE("凤翼的爆风使来源离场,同名卡不能代替或再次使用")
+	{
+		interrupt = true;
+		board.at(own[2]).code = ip;
+		board.at(own[2]).placement = domain::MonsterPlacement{Column::C3, Position::FACE_UP_ATTACK};
+		board.at(trap).code = wing;
+		board.at(trap).placement = domain::SpellTrapPlacement{Column::C1, Position::FACE_DOWN_DEFENSE};
+	}
+	REQUIRE(session.restore(setup));
+	const flow::AdvancePhaseAction end{setup.phase == domain::Phase::BATTLE ? domain::Phase::MAIN_2 : domain::Phase::END};
+	if (!interrupt)
+	{
+		REQUIRE(checked_status(session.start(end)) == Status::IDLE);
+		return;
+	}
+	REQUIRE(checked_status(session.start(end)) == Status::WAITING);
+	const auto options = std::get<Request::ChainResponseDecision>(session.pending()->payload);
+	REQUIRE(options.candidates.size() == 2);
+	REQUIRE(options.candidates[0].source == own[0]);
+	REQUIRE(checked_status(session.reply(first, session.pending()->id, {0})) == Status::WAITING);
+	REQUIRE(checked_status(session.reply(second, session.pending()->id, {0})) == Status::WAITING);
+	REQUIRE(checked_status(session.reply(second, session.pending()->id, {0})) == Status::WAITING);
+	const auto targets = std::get<Request::CardSelectionDecision>(session.pending()->payload).candidates;
+	const auto found = std::ranges::find(targets, own[0]);
+	REQUIRE(found != targets.end());
+	REQUIRE(checked_status(session.reply(second, session.pending()->id, {static_cast<std::size_t>(found - targets.begin())})) == Status::IDLE);
+	const auto result = session.snapshot().value();
+	CHECK(domain::zone_of(result.state.cards.at(own[0]).placement) == Zone::EXTRA_DECK);
+	CHECK(result.state.player_boards[0].deck_zones == setup.state.player_boards[0].deck_zones);
+	CHECK(domain::zone_of(result.state.cards.at(own[1]).placement) == Zone::MONSTER);
+	CHECK(domain::zone_of(result.state.cards.at(own[2]).placement) == Zone::MONSTER);
+	CHECK(checked_status(session.start(end)) == Status::IDLE);
 }
 
 TEST_CASE("execution::Link 逐张枚举贡献分配,交叉检查所有目标连接值")

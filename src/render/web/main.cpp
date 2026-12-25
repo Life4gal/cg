@@ -26,7 +26,7 @@ auto wmain(const int argc, const wchar_t* const argv[]) -> int
 		}
 		else
 		{
-			std::fputs("Usage: cg-web [--no-browser] [--scenario default|special|synchro|formula|infinity|link]\n", stderr);
+			std::fputs("Usage: cg-web [--no-browser] [--scenario default|special|synchro|formula|infinity|link|ip]\n", stderr);
 			return option == L"--help" ? 0 : 1;
 		}
 	}

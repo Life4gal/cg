@@ -18,8 +18,8 @@ namespace cg::flow
 		friend class MatchReplay;
 
 	public:
-		// v14:取除超量素材使用独立的权威决策编号
-		constexpr static std::uint32_t current_version = 14;
+		// v15:增加效果后连接选材,校验目标、必选项和有序候选
+		constexpr static std::uint32_t current_version = 15;
 
 		class Initialize {};
 

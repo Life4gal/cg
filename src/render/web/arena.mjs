@@ -335,11 +335,11 @@ function chooseResponse(view, candidates, list, reply) {
 
 function prompt(view, question, reply, intent) {
 	const { kind, candidates, optional } = question;
-	if (kind === 'synchro_material') {
+	if (kind === 'synchro_material' || kind === 'link_material') {
 		const { required, selected, available, complete } = question;
 		const toggle = index => intent('toggle_material', { index });
 		controls.className = 'summon-draft';
-		controls.append(element('h2', '', '选择同调素材'));
+		controls.append(element('h2', '', kind === 'link_material' ? '选择连接素材' : '选择同调素材'));
 		targets.get(locationKey(question.card))?.classList.add('summoning');
 		highlight(available.map(index => candidates[index]), index => toggle(available[index]));
 		for (const index of selected) {

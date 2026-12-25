@@ -11,6 +11,10 @@
 #include <cg/domain/player.hpp>
 
 #include <cg/execution/disclosure.hpp>
+#include <cg/execution/summon/normal_summon_requirement.hpp>
+#include <cg/execution/summon/synchro.hpp>
+#include <cg/execution/summon/xyz.hpp>
+#include <cg/execution/summon/link.hpp>
 
 #include <cg/flow/card_location.hpp>
 #include <cg/flow/outcome.hpp>
@@ -139,6 +143,97 @@ namespace cg::flow
 			}
 
 			return &*slot->card;
+		}
+
+		// 主动路线和正式选材题只允许使用本席场上表侧怪兽的可见事实
+		template<typename Candidates, typename LocationOf>
+			requires std::is_invocable_r_v<domain::AnyMonsterLocation, LocationOf, typename Candidates::value_type>
+		[[nodiscard]] constexpr auto valid_material_candidates(const Candidates& candidates, LocationOf location_of) const noexcept -> bool
+		{
+			for (auto candidate = candidates.begin(); candidate != candidates.end(); ++candidate)
+			{
+				const auto& slot = std::invoke(location_of, *candidate);
+				const auto location = CardLocation::monster(viewer, slot);
+				const auto* material = card_at(location);
+				if (
+					!location.monster_slot(viewer) ||
+					!material ||
+					!material->code ||
+					material->controller != viewer ||
+					(material->position != domain::Position::FACE_UP_ATTACK && material->position != domain::Position::FACE_UP_DEFENSE) ||
+					std::ranges::find(candidates.begin(), candidate, slot, location_of) != candidate
+				)
+				{
+					return false;
+				}
+			}
+
+			return true;
+		}
+
+		[[nodiscard]] constexpr auto valid_synchro_candidates(const execution::SynchroRequirement& requirement) const noexcept -> bool
+		{
+			const auto valid_candidate = [](const execution::SynchroCandidate& candidate) noexcept -> bool
+			{
+				return candidate.level != 0;
+			};
+
+			return
+					requirement.valid_range() &&
+					std::ranges::all_of(requirement.candidates, valid_candidate) &&
+					valid_material_candidates(requirement.candidates, std::mem_fn(&execution::SynchroCandidate::location));
+		}
+
+		[[nodiscard]] constexpr auto make_extra_summon_field() const noexcept -> execution::ExtraSummonField
+		{
+			execution::ExtraSummonField result{};
+			for (const auto& slot: field)
+			{
+				if (!slot.card.has_value() || !slot.column.has_value())
+				{
+					continue;
+				}
+
+				if (slot.zone == domain::Zone::EXTRA_MONSTER)
+				{
+					auto& columns = slot.card->controller == viewer ? result.own_extra : result.other_extra;
+					columns.add_with(*slot.column);
+				}
+				else if (slot.zone == domain::Zone::MONSTER && slot.player == viewer)
+				{
+					result.main.add_with(*slot.column);
+				}
+			}
+
+			return result;
+		}
+
+		// 主动连接和正式选材共用当前视图中的占位与公开箭头
+		[[nodiscard]] constexpr auto make_link_field() const noexcept -> execution::LinkField
+		{
+			execution::LinkField result{viewer};
+			for (const auto& slot: field)
+			{
+				if (!slot.card.has_value() || !slot.column.has_value())
+				{
+					continue;
+				}
+
+				const CardLocation location
+				{
+						.player = slot.player,
+						.zone = slot.zone,
+						.column = slot.column,
+						.index = std::nullopt,
+				};
+				if (const auto position = location.monster_slot(slot.card->controller);
+					position.has_value())
+				{
+					result.add(*position, slot.card->controller, slot.link_marker);
+				}
+			}
+
+			return result;
 		}
 	};
 }

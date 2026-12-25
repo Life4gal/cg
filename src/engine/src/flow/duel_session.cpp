@@ -381,6 +381,10 @@ namespace cg::flow
 					{
 						return {.card = to_handle(question.card), .selection = question.selection.get()};
 					},
+					[&](const execution::LinkMaterialDecision& question) noexcept -> DecisionRequest::LinkMaterialDecision
+					{
+						return {.card = to_handle(question.card), .selection = question.selection.get()};
+					},
 			},
 			*wait_.question()
 		);

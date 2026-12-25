@@ -132,6 +132,13 @@ namespace cg::flow
 			execution::SynchroSelection selection;
 		};
 
+		class LinkMaterialDecision
+		{
+		public:
+			Handle card;
+			execution::LinkSelection selection;
+		};
+
 		// execution::Decision
 		class Payload : public std::variant<
 					TriggerOrderDecision,
@@ -142,7 +149,8 @@ namespace cg::flow
 					MonsterLocationDecision,
 					SpellTrapLocationDecision,
 					MonsterPositionDecision,
-					SynchroMaterialDecision
+					SynchroMaterialDecision,
+					LinkMaterialDecision
 				>
 		{
 		public:

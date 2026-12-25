@@ -7,80 +7,12 @@
 
 #include <cg/dsl/special_summon_route.hpp>
 
-#include <cg/execution/summon/normal_summon_requirement.hpp>
-#include <cg/execution/summon/synchro.hpp>
-#include <cg/execution/summon/xyz.hpp>
-#include <cg/execution/summon/link.hpp>
-
 #include <cg/flow/input_id.hpp>
 #include <cg/flow/player_action.hpp>
 #include <cg/flow/player_view.hpp>
 
 namespace cg::flow
 {
-	[[nodiscard]] constexpr auto extra_summon_field(const PlayerView& view) noexcept -> execution::ExtraSummonField
-	{
-		execution::ExtraSummonField occupied{};
-		for (const auto& slot: view.field)
-		{
-			if (!slot.card || !slot.column)
-			{
-				continue;
-			}
-
-			if (slot.zone == domain::Zone::EXTRA_MONSTER)
-			{
-				auto& columns = slot.card->controller == view.viewer ? occupied.own_extra : occupied.other_extra;
-				columns.add_with(*slot.column);
-			}
-			else if (slot.zone == domain::Zone::MONSTER && slot.player == view.viewer)
-			{
-				occupied.main.add_with(*slot.column);
-			}
-		}
-
-		return occupied;
-	}
-
-	// 主动路线和正式选材题只允许使用本席场上表侧怪兽的可见事实
-	template<typename Candidates, typename LocationOf>
-		requires std::is_invocable_r_v<domain::AnyMonsterLocation, LocationOf, typename Candidates::value_type>
-	[[nodiscard]] constexpr auto valid_material_candidates(const PlayerView& view, const Candidates& candidates, LocationOf location_of) noexcept -> bool
-	{
-		for (auto candidate = candidates.begin(); candidate != candidates.end(); ++candidate)
-		{
-			const auto& slot = std::invoke(location_of, *candidate);
-			const auto location = CardLocation::monster(view.viewer, slot);
-			const auto* material = view.card_at(location);
-			if (
-				!location.monster_slot(view.viewer) ||
-				!material ||
-				!material->code ||
-				material->controller != view.viewer ||
-				(material->position != domain::Position::FACE_UP_ATTACK && material->position != domain::Position::FACE_UP_DEFENSE) ||
-				std::ranges::find(candidates.begin(), candidate, slot, location_of) != candidate
-			)
-			{
-				return false;
-			}
-		}
-
-		return true;
-	}
-
-	[[nodiscard]] constexpr auto valid_synchro_candidates(const PlayerView& view, const execution::SynchroRequirement& requirement) noexcept -> bool
-	{
-		const auto valid_candidate = [](const execution::SynchroCandidate& candidate) noexcept -> bool
-		{
-			return candidate.level != 0;
-		};
-
-		return
-				requirement.valid_range() &&
-				std::ranges::all_of(requirement.candidates, valid_candidate) &&
-				valid_material_candidates(view, requirement.candidates, std::mem_fn(&execution::SynchroCandidate::location));
-	}
-
 	// 本席可见的一条主动特召路线,同一实例可以对应多条定义
 	class SpecialSummonRouteView
 	{
@@ -260,19 +192,28 @@ namespace cg::flow
 					}
 
 					if (const auto* synchro = std::get_if<execution::SynchroRequirement>(&it->requirement);
-						synchro && !valid_synchro_candidates(view, *synchro)
+						synchro && !view.valid_synchro_candidates(*synchro)
 					)
 					{
 						return false;
 					}
 					if (const auto* xyz = std::get_if<execution::XyzRequirement>(&it->requirement);
-						xyz && (!xyz->valid_range() || !valid_material_candidates(view, xyz->candidates, std::identity{}))
+						xyz &&
+						(
+							!xyz->valid_range() ||
+							!view.valid_material_candidates(xyz->candidates, std::identity{})
+						)
 					)
 					{
 						return false;
 					}
 					if (const auto* link = std::get_if<execution::LinkRequirement>(&it->requirement);
-						link && (it->allow_defense || !link->valid_range() || !valid_material_candidates(view, link->candidates, std::identity{}))
+						link &&
+						(
+							it->allow_defense ||
+							!link->valid_range() ||
+							!view.valid_material_candidates(link->candidates, std::identity{})
+						)
 					)
 					{
 						return false;

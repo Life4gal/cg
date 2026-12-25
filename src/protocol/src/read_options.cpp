@@ -167,6 +167,19 @@ namespace cg::protocol
 			);
 		}
 
+		[[nodiscard]] auto read_link(const nlohmann::json& input) noexcept(false) -> execution::LinkRequirement
+		{
+			require(input.size() == 4);
+
+			return
+			{
+					.target = read_markers(input.at("target")),
+					.min_materials = number<execution::LinkRequirement::size_type>(input.at("min")),
+					.max_materials = number<execution::LinkRequirement::size_type>(input.at("max")),
+					.candidates = read_material_slots(input)
+			};
+		}
+
 		[[nodiscard]] auto read_special_requirement(const nlohmann::json& value) noexcept(false) -> flow::SpecialSummonRouteView
 		{
 			require(value.size() == 3uz + (value.contains("selection") || value.contains("synchro") || value.contains("xyz") || value.contains("link")));
@@ -208,16 +221,7 @@ namespace cg::protocol
 			}
 			else if (value.contains("link"))
 			{
-				const auto& input = value.at("link");
-				require(input.size() == 4);
-
-				result.requirement = execution::LinkRequirement
-				{
-						.target = read_markers(input.at("target")),
-						.min_materials = number<execution::LinkRequirement::size_type>(input.at("min")),
-						.max_materials = number<execution::LinkRequirement::size_type>(input.at("max")),
-						.candidates = read_material_slots(input)
-				};
+				result.requirement = read_link(value.at("link"));
 			}
 
 			return result;
@@ -291,7 +295,7 @@ namespace cg::protocol
 			return read_location(value.at("target"));
 		}
 
-		[[nodiscard]] auto read_payload(const nlohmann::json& value) noexcept(false) -> flow::PlayerDecisionView::Payload
+		[[nodiscard]] auto read_payload(const nlohmann::json& value, const flow::PlayerView& view) noexcept(false) -> flow::PlayerDecisionView::Payload
 		{
 			const auto& kind = value.at("kind").get_ref<const nlohmann::json::string_t&>();
 
@@ -336,6 +340,21 @@ namespace cg::protocol
 				{
 						.card = card,
 						.selection = std::move(selection)
+				};
+			}
+			if (kind == "link_material")
+			{
+				require(value.size() == 6);
+
+				return flow::PlayerDecisionView::LinkMaterialDecision
+				{
+						.card = read_location(value.at("card")),
+						.selection =
+						{
+								.requirement = read_link(value.at("link")),
+								.field = view.make_link_field(),
+								.required = number<std::size_t>(value.at("required"))
+						}
 				};
 			}
 
@@ -619,13 +638,13 @@ namespace cg::protocol
 		throw InvalidMessage{};
 	}
 
-	auto read_decision(const nlohmann::json& value) noexcept(false) -> flow::PlayerDecisionView
+	auto read_decision(const nlohmann::json& value, const flow::PlayerView& view) noexcept(false) -> flow::PlayerDecisionView
 	{
 		return
 		{
 				.id = value.at("id").get<flow::DecisionId>(),
 				.player = named<domain::Player>(value.at("player")),
-				.payload = read_payload(value)
+				.payload = read_payload(value, view)
 		};
 	}
 }

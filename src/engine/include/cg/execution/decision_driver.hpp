@@ -106,8 +106,10 @@ namespace cg::execution
 		[[nodiscard]] auto answer(const SpellTrapLocationDecision& question) const noexcept -> std::optional<domain::SpellTrapLocation>;
 		// 选怪兽表示形式
 		[[nodiscard]] auto answer(const MonsterPositionDecision& question) const noexcept -> std::optional<domain::Position>;
-
+		// 同调召唤材料
 		[[nodiscard]] auto answer(const SynchroMaterialDecision& question) const noexcept -> DecisionWait::indices_type;
+		// 连接召唤材料
+		[[nodiscard]] auto answer(const LinkMaterialDecision& question) const noexcept -> DecisionWait::indices_type;
 
 	public:
 		explicit DecisionDriver(DecisionWait& wait) noexcept;

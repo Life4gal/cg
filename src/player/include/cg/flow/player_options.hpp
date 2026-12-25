@@ -190,13 +190,36 @@ namespace cg::flow
 					!source->code.has_value() ||
 					source->controller != view.viewer ||
 					source->position != domain::Position::FACE_DOWN_DEFENSE ||
-					!valid_synchro_candidates(view, selection.requirement)
+					!view.valid_synchro_candidates(selection.requirement)
 				)
 				{
 					return false;
 				}
 
-				return selection.field == extra_summon_field(view) && selection.can_finish({});
+				return selection.field == view.make_extra_summon_field() && selection.can_finish({});
+			}
+		};
+
+		class LinkMaterialDecision
+		{
+		public:
+			CardLocation card;
+			execution::LinkSelection selection;
+
+			[[nodiscard]] auto valid_for(const PlayerView& view) const noexcept -> bool
+			{
+				const auto* source = view.card_at(card);
+
+				return
+						card.is_extra_deck_card() &&
+						card.player == view.viewer &&
+						source &&
+						source->code.has_value() &&
+						source->controller == view.viewer &&
+						source->position == domain::Position::FACE_DOWN_DEFENSE &&
+						view.valid_material_candidates(selection.requirement.candidates, std::identity{}) &&
+						selection.field == view.make_link_field() &&
+						selection.can_finish({});
 			}
 		};
 
@@ -208,7 +231,8 @@ namespace cg::flow
 					CardSelectionDecision,
 					FieldLocationDecision,
 					MonsterPositionDecision,
-					SynchroMaterialDecision
+					SynchroMaterialDecision,
+					LinkMaterialDecision
 				>
 		{
 		public:

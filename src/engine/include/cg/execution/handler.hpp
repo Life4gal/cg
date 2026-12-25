@@ -91,6 +91,7 @@ namespace cg::execution::primitives
 	// ---------------- PREDICATE ----------------
 
 	[[nodiscard]] handler_type can_change_to_face_down;
+	[[nodiscard]] handler_type can_link_summon;
 	[[nodiscard]] handler_type can_normal_summon;
 	[[nodiscard]] handler_type can_synchro_summon;
 	[[nodiscard]] handler_type has_defense;
@@ -173,6 +174,7 @@ namespace cg::execution::primitives
 	[[nodiscard]] handler_type grant_base_numeric_property;
 	[[nodiscard]] handler_type grant_normal_summon;
 	[[nodiscard]] handler_type grant_numeric_property;
+	[[nodiscard]] handler_type link_summon_after_resolution;
 	[[nodiscard]] handler_type negate_activation;
 	[[nodiscard]] handler_type negate_activation_and_destroy;
 	[[nodiscard]] handler_type negate_attack;

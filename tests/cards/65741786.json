@@ -1,0 +1,43 @@
+{
+	"identity": {
+		"monster": {
+			"attribute": "DARK",
+			"race": "CYBERSE",
+			"attack": 800,
+			"link_marker": ["BOTTOM_LEFT", "BOTTOM_RIGHT"]
+		}
+	},
+	"summons": [
+		{
+			"method": "link",
+			"min_materials": 2,
+			"max_materials": 2,
+			"material": {"not": {"call": "is_card_subtype", "args": {"card": {"call": "$"}, "subtype": "LINK"}}}
+		}
+	],
+	"effects": [
+		{
+			"type": "activated",
+			"activation": {"mode": "quick", "phases": ["MAIN_1", "MAIN_2"], "turn_player": "OPPONENT"},
+			"usage": {"kind": "TURN_PER_NAME", "count": 1, "verb": "USE"},
+			"zones": ["MONSTER", "EXTRA_MONSTER"],
+			"hint_timing": [
+				{"event": "NORMAL_SUMMON_SUCCESS", "side": "OPPONENT"},
+				{"event": "FLIP_SUMMON_SUCCESS", "side": "OPPONENT"},
+				{"event": "SPECIAL_SUMMON_SUCCESS", "side": "OPPONENT"},
+				{"phase": "MAIN_1", "side": "OPPONENT"},
+				{"phase": "MAIN_2", "side": "OPPONENT"}
+			],
+			"condition": {
+				"call": "can_link_summon",
+				"args": {"required_material": {"call": "this_card"}}
+			},
+			"effect": [
+				{
+					"call": "link_summon_after_resolution",
+					"args": {"required_material": {"call": "this_card"}}
+				}
+			]
+		}
+	]
+}

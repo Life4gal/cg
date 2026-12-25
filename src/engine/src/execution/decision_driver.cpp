@@ -26,12 +26,16 @@ namespace cg::execution
 		{
 			return materials->selection.get().accepts(indices);
 		}
+		if (const auto* materials = std::get_if<LinkMaterialDecision>(&*question_))
+		{
+			return materials->selection.get().accepts(indices);
+		}
 
 		// 单选默认恰好一项,连锁可放过,必发组须给出完整顺序
 		const auto count = std::visit(
 			[]<typename Decision>(const Decision& decision)
 			{
-				if constexpr (std::is_same_v<Decision, SynchroMaterialDecision>)
+				if constexpr (std::is_same_v<Decision, SynchroMaterialDecision> || std::is_same_v<Decision, LinkMaterialDecision>)
 				{
 					return decision.selection.get().requirement.candidates.size();
 				}
@@ -242,6 +246,17 @@ namespace cg::execution
 	}
 
 	auto DecisionDriver::answer(const SynchroMaterialDecision& question) const noexcept -> DecisionWait::indices_type
+	{
+		if (const auto& indices = wait_.get().answer_;
+			question.selection.get().accepts(indices))
+		{
+			return indices;
+		}
+
+		return {};
+	}
+
+	auto DecisionDriver::answer(const LinkMaterialDecision& question) const noexcept -> DecisionWait::indices_type
 	{
 		if (const auto& indices = wait_.get().answer_;
 			question.selection.get().accepts(indices))

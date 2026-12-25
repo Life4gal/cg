@@ -187,7 +187,7 @@ namespace cg::host
 			}
 			page_ = peer;
 			std::ignore = session_.cancel();
-			session_.reset_synchro_materials();
+			session_.reset_materials();
 
 			if (link_ == Link::INITIAL)
 			{

@@ -40,8 +40,14 @@ namespace cg::client
 				return false;
 			}
 
-			if (const auto* materials = std::get_if<flow::PlayerDecisionView::SynchroMaterialDecision>(&decision.payload);
-				materials && !materials->valid_for(view))
+			if (const auto* synchro = std::get_if<flow::PlayerDecisionView::SynchroMaterialDecision>(&decision.payload);
+				synchro && !synchro->valid_for(view))
+			{
+				return false;
+			}
+
+			if (const auto* link = std::get_if<flow::PlayerDecisionView::LinkMaterialDecision>(&decision.payload);
+				link && !link->valid_for(view))
 			{
 				return false;
 			}
@@ -90,7 +96,7 @@ namespace cg::client
 		}
 
 		current_ = std::move(update);
-		reset_synchro_materials();
+		reset_materials();
 		refresh_actions();
 		summonable_ = std::move(cards);
 		special_summonable_ = std::move(specials);
@@ -137,38 +143,54 @@ namespace cg::client
 		return question ? std::get_if<flow::PlayerDecisionView::SynchroMaterialDecision>(&question->payload) : nullptr;
 	}
 
-	auto Session::reset_synchro_materials() noexcept -> void
+	auto Session::link_material_question() const noexcept -> const flow::PlayerDecisionView::LinkMaterialDecision*
 	{
-		synchro_materials_.clear();
-		if (const auto* question = synchro_material_question())
+		const auto* question = pending();
+		return question ? std::get_if<flow::PlayerDecisionView::LinkMaterialDecision>(&question->payload) : nullptr;
+	}
+
+	auto Session::reset_materials() noexcept -> void
+	{
+		materials_.clear();
+
+		if (const auto* synchro = synchro_material_question())
 		{
-			const auto& selection = question->selection;
-			synchro_materials_.push_back(selection.required);
+			materials_.push_back(synchro->selection.required);
+		}
+		else if (const auto* link = link_material_question())
+		{
+			materials_.push_back(link->selection.required);
 		}
 	}
 
-	auto Session::synchro_materials() const noexcept -> const execution::SynchroSelection::indices_type&
+	auto Session::materials() const noexcept -> const std::vector<std::size_t>&
 	{
-		return synchro_materials_;
+		return materials_;
 	}
 
-	auto Session::synchro_material_choices() const noexcept -> execution::SynchroSelection::indices_type
+	auto Session::material_choices() const noexcept -> std::vector<std::size_t>
 	{
-		const auto* question = synchro_material_question();
-		if (!question || synchro_materials_complete())
+		const auto* synchro = synchro_material_question();
+		const auto* link = link_material_question();
+		if (!synchro && !link)
 		{
 			return {};
 		}
 
-		const auto& selection = question->selection;
-		const auto& candidates = selection.requirement.candidates;
-		execution::SynchroSelection::indices_type result;
-		for (std::size_t index = 0; index < candidates.size(); ++index)
+		// 连接值可能有多种分配,已经能确认的组仍可能允许追加素材
+		const auto count = synchro ? synchro->selection.requirement.candidates.size() : link->selection.requirement.candidates.size();
+		std::vector<std::size_t> result;
+		for (auto index = 0uz; index < count; ++index)
 		{
-			auto trial = synchro_materials_;
-			trial.insert(candidates[index].tuner ? trial.begin() : trial.end(), index);
+			if (std::ranges::contains(materials_, index))
+			{
+				continue;
+			}
 
-			if (selection.can_finish(trial))
+			auto trial = materials_;
+			const auto tuner = synchro && synchro->selection.requirement.candidates[index].tuner;
+			trial.insert(tuner ? trial.begin() : trial.end(), index);
+			if (synchro ? synchro->selection.can_finish(trial) : link->selection.can_finish(trial))
 			{
 				result.push_back(index);
 			}
@@ -177,43 +199,52 @@ namespace cg::client
 		return result;
 	}
 
-	auto Session::toggle_synchro_material(const std::size_t index) noexcept -> bool
+	auto Session::toggle_material(const std::size_t index) noexcept -> bool
 	{
-		const auto* question = synchro_material_question();
-		if (!question || index == question->selection.required)
+		const auto* synchro = synchro_material_question();
+		const auto* link = link_material_question();
+		if (
+			(!synchro && !link) ||
+			index == (synchro ? synchro->selection.required : link->selection.required)
+		)
 		{
 			return false;
 		}
 
-		if (const auto found = std::ranges::find(synchro_materials_, index);
-			found != synchro_materials_.end())
+		if (const auto found = std::ranges::find(materials_, index);
+			found != materials_.end())
 		{
-			if (found == synchro_materials_.begin())
+			if (synchro && found == materials_.begin())
 			{
-				reset_synchro_materials();
+				reset_materials();
 			}
 			else
 			{
-				synchro_materials_.erase(found);
+				materials_.erase(found);
 			}
 
 			return true;
 		}
 
-		if (!std::ranges::contains(synchro_material_choices(), index))
+		if (!std::ranges::contains(material_choices(), index))
 		{
 			return false;
 		}
 
-		const auto tuner = question->selection.requirement.candidates[index].tuner;
-		synchro_materials_.insert(tuner ? synchro_materials_.begin() : synchro_materials_.end(), index);
+		const auto tuner = synchro && synchro->selection.requirement.candidates[index].tuner;
+		materials_.insert(tuner ? materials_.begin() : materials_.end(), index);
 		return true;
 	}
 
-	auto Session::synchro_materials_complete() const noexcept -> bool
+	auto Session::materials_complete() const noexcept -> bool
 	{
-		const auto* question = synchro_material_question();
-		return question && question->selection.accepts(synchro_materials_);
+		if (const auto* synchro = synchro_material_question())
+		{
+			return synchro->selection.accepts(materials_);
+		}
+
+		const auto* link = link_material_question();
+		return link && link->selection.accepts(materials_);
 	}
 
 	auto Session::should_pass(const Timing timing) const noexcept -> bool

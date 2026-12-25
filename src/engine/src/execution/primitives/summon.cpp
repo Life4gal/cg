@@ -14,6 +14,7 @@
 #include <cg/execution/interpreter.hpp>
 #include <cg/execution/summon/normal_summon_rules.hpp>
 #include <cg/execution/summon/synchro_summon_rules.hpp>
+#include <cg/execution/summon/link_summon_rules.hpp>
 
 #include <libassert/assert.hpp>
 
@@ -55,6 +56,27 @@ namespace cg::execution::primitives
 					}
 				)
 		};
+	}
+
+	// ReSharper disable once CppParameterMayBeConstPtrOrRef
+	auto can_link_summon(const Call& call, Context& context) noexcept -> std::optional<Value>
+	{
+		LIBASSERT_DEBUG_ASSERT(call.primitive == dsl::Primitive::CAN_LINK_SUMMON);
+
+		const auto* required = call.argument<Card>(0);
+		if (!required)
+		{
+			return std::nullopt;
+		}
+
+		const LinkSummonRules rules
+		{
+				call.state,
+				call.card_set,
+				call.card_state_resolver,
+				call.interpreter
+		};
+		return Boolean{rules.has_available_target(context.controller, state::CardRelation{required->value()})};
 	}
 
 	// ReSharper disable once CppParameterMayBeConstPtrOrRef
@@ -149,6 +171,24 @@ namespace cg::execution::primitives
 					.candidates = *cards,
 			}
 		);
+
+		return Void{};
+	}
+
+	auto link_summon_after_resolution(const Call& call, Context& context) noexcept -> std::optional<Value>
+	{
+		LIBASSERT_DEBUG_ASSERT(call.primitive == dsl::Primitive::LINK_SUMMON_AFTER_RESOLUTION);
+
+		const auto* required = call.argument<Card>(0);
+		if (!required || required->value() != context.source)
+		{
+			return std::nullopt;
+		}
+
+		if (context.mode != InvokeMode::DRY_RUN)
+		{
+			context.pending_actions.emplace_back(LinkSummonRequestAction{.player = context.controller});
+		}
 
 		return Void{};
 	}

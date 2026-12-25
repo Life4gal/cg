@@ -98,9 +98,26 @@ namespace cg::flow
 	class LinkSummonPlan
 	{
 	public:
-		state::reference_slot_type card;
-		domain::AnyMonsterPlacement placement;
-		state::reference_slots_type materials;
+		class Submission
+		{
+		public:
+			state::reference_slot_type card;
+			domain::AnyMonsterPlacement placement;
+			state::reference_slots_type materials;
+		};
+
+		class Choice
+		{
+		public:
+			domain::Player player;
+			state::CardRelation required;
+			state::CardRelation target;
+			dsl::SummonProcedureRef route;
+		};
+
+		using input_type = std::variant<Submission, Choice>;
+
+		input_type input;
 	};
 
 	class SummonPlan : public std::variant<

@@ -163,6 +163,6 @@ namespace cg::protocol
 	[[nodiscard]] auto read_view(const nlohmann::json& value) noexcept(false) -> flow::PlayerView;
 	[[nodiscard]] auto read_actions(const nlohmann::json& value, session_type session, const flow::PlayerView& view) noexcept(false) -> flow::ActionContext;
 	[[nodiscard]] auto read_action(const nlohmann::json& value) noexcept(false) -> flow::PlayerAction;
-	[[nodiscard]] auto read_decision(const nlohmann::json& value) noexcept(false) -> flow::PlayerDecisionView;
+	[[nodiscard]] auto read_decision(const nlohmann::json& value, const flow::PlayerView& view) noexcept(false) -> flow::PlayerDecisionView;
 	[[nodiscard]] auto identifier(const nlohmann::json& value) noexcept(false) -> identifier_type;
 }

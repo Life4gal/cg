@@ -16,6 +16,7 @@ namespace cg::execution::primitives
 			// ---------------- PREDICATE ----------------
 
 			write(dsl::Primitive::CAN_CHANGE_TO_FACE_DOWN, &can_change_to_face_down);
+			write(dsl::Primitive::CAN_LINK_SUMMON, &can_link_summon);
 			write(dsl::Primitive::CAN_NORMAL_SUMMON, &can_normal_summon);
 			write(dsl::Primitive::CAN_SYNCHRO_SUMMON, &can_synchro_summon);
 			write(dsl::Primitive::HAS_DEFENSE, &has_defense);
@@ -95,6 +96,7 @@ namespace cg::execution::primitives
 			write(dsl::Primitive::GRANT_BASE_NUMERIC_PROPERTY, &grant_base_numeric_property);
 			write(dsl::Primitive::GRANT_NORMAL_SUMMON, &grant_normal_summon);
 			write(dsl::Primitive::GRANT_NUMERIC_PROPERTY, &grant_numeric_property);
+			write(dsl::Primitive::LINK_SUMMON_AFTER_RESOLUTION, &link_summon_after_resolution);
 			write(dsl::Primitive::NEGATE_ACTIVATION, &negate_activation);
 			write(dsl::Primitive::NEGATE_ACTIVATION_AND_DESTROY, &negate_activation_and_destroy);
 			write(dsl::Primitive::NEGATE_ATTACK, &negate_attack);

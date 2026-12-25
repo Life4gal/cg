@@ -94,6 +94,17 @@ namespace cg::flow
 
 			return input;
 		}
+
+		[[nodiscard]] auto link_input(const execution::LinkRequirement& link) noexcept -> nlohmann::json
+		{
+			return
+			{
+					{"target", protocol::markers(link.target)},
+					{"min", link.min_materials},
+					{"max", link.max_materials},
+					{"candidates", material_slots(link.candidates)}
+			};
+		}
 	}
 
 	auto to_json(nlohmann::json& result, const ActionContext& context) noexcept -> void
@@ -142,13 +153,7 @@ namespace cg::flow
 			}
 			else if (const auto* link = std::get_if<execution::LinkRequirement>(&entry.requirement))
 			{
-				value["link"] =
-				{
-						{"target", protocol::markers(link->target)},
-						{"min", link->min_materials},
-						{"max", link->max_materials},
-						{"candidates", material_slots(link->candidates)}
-				};
+				value["link"] = link_input(*link);
 			}
 			else if (const auto* xyz = std::get_if<execution::XyzRequirement>(&entry.requirement))
 			{
@@ -541,6 +546,16 @@ namespace cg::flow
 								{"main", choices(selection.field.main, column)},
 								{"own_extra", choices(selection.field.own_extra, column)},
 								{"other_extra", choices(selection.field.other_extra, column)}
+						};
+					},
+					[](const PlayerDecisionView::LinkMaterialDecision& decision) noexcept -> nlohmann::json
+					{
+						return
+						{
+								{"kind", "link_material"},
+								{"card", decision.card},
+								{"required", decision.selection.required},
+								{"link", link_input(decision.selection.requirement)}
 						};
 					},
 			},

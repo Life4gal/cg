@@ -18,6 +18,7 @@
 #include <cg/execution/event.hpp>
 #include <cg/execution/value.hpp>
 #include <cg/execution/summon/synchro.hpp>
+#include <cg/execution/summon/link.hpp>
 
 namespace cg::execution
 {
@@ -209,6 +210,14 @@ namespace cg::execution
 		std::reference_wrapper<const SynchroSelection> selection;
 	};
 
+	class LinkMaterialDecision
+	{
+	public:
+		domain::Player player;
+		state::reference_slot_type card;
+		std::reference_wrapper<const LinkSelection> selection;
+	};
+
 	// ==========================================================================================================
 	// 玩家决策
 	// ==========================================================================================================
@@ -222,7 +231,8 @@ namespace cg::execution
 				MonsterLocationDecision,
 				SpellTrapLocationDecision,
 				MonsterPositionDecision,
-				SynchroMaterialDecision
+				SynchroMaterialDecision,
+				LinkMaterialDecision
 			>
 	{
 	public:
@@ -239,6 +249,7 @@ namespace cg::execution
 			SPELL_TRAP_LOCATION = utility::variant_index_v<SpellTrapLocationDecision, Decision>,
 			MONSTER_POSITION = utility::variant_index_v<MonsterPositionDecision, Decision>,
 			SYNCHRO_MATERIAL = utility::variant_index_v<SynchroMaterialDecision, Decision>,
+			LINK_MATERIAL = utility::variant_index_v<LinkMaterialDecision, Decision>,
 		};
 
 		[[nodiscard]] constexpr auto kind() const noexcept -> Kind
